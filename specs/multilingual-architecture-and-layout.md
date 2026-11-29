@@ -1,154 +1,81 @@
-# RFC: Multilingual Host Architecture and Symmetric Crate/Package Layout
+# RFC: Multilingual Host Architecture and Layout
 
-Status: Proposed (pre-publish architecture decision; no refactoring started).
-Baseline: `main` at `d1a96b4` (9 npm packages under `packages/`, 2 Rust crates under `crates/`).
+Status: Proposed RFC recording the selected architectural direction; runtime extraction and contract relocation are not implemented. Acceptance of this direction does not imply that they have happened.
 
-## Recommendation (Summary)
+Baseline: `origin/main` at `ec67199e9ee92ac897d07dfa8a23e5bf9f32cdc8`, merged into this branch before these documentation edits. The existing Rust workspace has two crates and the TypeScript workspace has nine packages.
 
-Before publishing to npm or crates.io, adopt a **Contract-First Hybrid (Option C)** with a **symmetric 4-layer layout**:
+## Summary
 
-1. **Share canonical contracts and behavioral parity first, not a mandatory WASM runtime kernel.** Keep **WIT under `contracts/` as the canonical source of truth** (WKG/WAC-compatible; declarative TS/Rust SDKs sit above it as ergonomic authoring/wiring layers) alongside wire/manifest schemas. Organize language-agnostic JSON test vectors under `conformance/` keyed by contract version (covering positive, adversarial denial, and manifest/wire migration cases), and run them in CI against both Rust and TypeScript.
-2. **Extract a pure, no-IO `loop-core` Rust crate now, without forcing a `.wasm` dependency onto TypeScript consumers yet.** Keep `loop-core` strictly `wasm32-unknown-unknown`-clean (zero `tokio`, `wasmtime`, `wry`/`tao`, or OS I/O), including pure manifest/compatibility/migration validation (`manifest`/`compat`). Promote specific high-complexity, synchronous host-side kernels (such as a future policy evaluator or semantic UI tree differ) to a small zero-dep `.wasm` module (`@loop-kit/core-wasm`) or C/Python FFI *only* when drift risk or a third host language justifies the bundler/boundary cost.
-3. **Make Rust and TypeScript naming symmetric before first publish.** Split Rust `loop-host` into `loop-core` (pure state/policy/validation/compat) and `loop-host-native` (Wasmtime + WASI + OS kits + optional `desktop` feature), alongside `loop-cli` (`publish = false`). Do **not** create a `loop-host-browser` Rust crate. On the TypeScript side, keep platform-specific adapters (`@loop-kit/host-browser`, `@loop-kit/host-native`, `@loop-kit/renderer-dom`, `@loop-kit/component-polyengine`) and pure domain packages (`@loop-kit/ui`, `@loop-kit/workspace`, `@loop-kit/scripting`), and decide whether to fold `@loop-kit/capabilities` + `@loop-kit/host` into `@loop-kit/core` (8 packages, exact symmetry with `loop-core`) or keep the current 9 package names unchanged.
+For maintainers deciding how Rust and TypeScript share contracts without conflating implementation and authority, choose **Option C: contract-first hybrid**. Root `contracts/` owns canonical shared/published WIT and wire schemas; sibling root `conformance/` will own shared versioned, language-neutral vectors. Keep idiomatic TypeScript and Rust cores; no WASM core is mandatory. The contracts directory exists, but consolidation is planned and `conformance/` does not yet exist.
 
----
+Retain all nine focused TypeScript packages: `@loop-kit/capabilities`, `@loop-kit/host`, `@loop-kit/ui`, `@loop-kit/scripting`, `@loop-kit/workspace`, `@loop-kit/host-browser`, `@loop-kit/host-native`, `@loop-kit/renderer-dom`, and `@loop-kit/component-polyengine`. Do not invent an `@loop-kit/core` dumping ground: [package guidance](../packages/AGENTS.md) forbids vague core/common/utils packages.
 
-## Context and Current Asymmetry
+The Rust direction separates pure `loop-core`, clean for `wasm32-unknown-unknown` and free of Tokio, Wasmtime, Wry/Tao and OS I/O, from I/O-bearing `loop-host-native`. Keep `loop-cli` in its current CLI role and desktop as a native feature; do not add a Rust browser crate. Neither proposed Rust crate exists yet: the current crates are `crates/loop-host` and `crates/loop-cli`.
 
-Today, Loop Kit has two implementation paths that evolved independently (see [ARCHITECTURE.md](../ARCHITECTURE.md)):
+## Current inventory
 
-- **TypeScript (`packages/*`, 9 packages at `0.1.0`, root-only exports):**
-  - Pure / no-platform-IO: `@loop-kit/capabilities` (identity contracts), `@loop-kit/host` (in-process scopes, leases, services, host-kit resolution), `@loop-kit/ui` (semantic UI schemas, keyed revision/event state, `packages/ui/wit/surfaces.wit`), `@loop-kit/workspace` (snapshots, build receipts, generation/stale-replacement lifecycle), `@loop-kit/scripting` (guest callback SDK + injected host bindings).
-  - Platform / runtime adapters: `@loop-kit/host-browser` (browser composition, worker, WebGPU), `@loop-kit/host-native` (native kit metadata + strict JSON framing over an injected process bridge), `@loop-kit/renderer-dom` (DOM renderer with focus/selection restoration; no general tree diff module yet), `@loop-kit/component-polyengine` (Polyengine runtime/worker integration).
-- **Rust (`crates/*`, 2 crates at `0.1.1`):**
-  - `loop-host` mixes pure policy/validation (`document_runtime/policy.rs`, grant/Notes policy, view/action validation), Wasmtime 48 component execution (`wasmtime`, `wasmtime-wasi`, `tokio`), native kit orchestration, and optional Windows desktop GUI (`wry`/`tao` under the `desktop` feature). Its WIT lives at `crates/loop-host/wit/application.wit`.
-  - `loop-cli` (`publish = false`, binary `loop`) wraps `loop-host` with CLI commands, `dev` scaffolding, and subprocess framing (`config_process.rs`).
+The [implemented architecture](../ARCHITECTURE.md) describes two independent runtime paths. `loop-host` combines pure validation and policy with Wasmtime, native I/O and optional desktop integration; `loop-cli` wraps it. The nine TypeScript packages above include portable contracts and lifecycle logic as well as browser, native bridge, DOM and engine adapters. Adapters are environment-specific and are not all pure.
 
-Three pre-publish problems follow from this layout:
+Root [contracts](../contracts/README.md) already contains `README.md`, `document-tool/`, `host-kit-v1.json` and `host-kit-protocol-golden.json`, among other inputs. Four WIT sources remain colocated with current consumers:
 
-1. **Naming collision:** `@loop-kit/host` is a platform-neutral lifecycle core, while Rust `loop-host` is a Wasmtime + desktop native host.
-2. **Scattered contracts and conformance:** WIT files live in both `packages/ui/wit/` and `crates/loop-host/wit/`, and conformance tests live separately in `crates/loop-host/src/document_runtime/conformance.rs` and `tooling/host-browser/conformance-worker.ts`.
-3. **Coupled Rust crate:** Pure policy and validation logic in `loop-host` cannot be tested, reused, or compiled to `wasm32` without pulling in `wasmtime` and `tokio`.
+- [Native application](../crates/loop-host/wit/application.wit)
+- [Scripting engine world](../packages/scripting/engine/world.wit)
+- [Scripting services](../packages/scripting/wit/services.wit)
+- [UI surfaces](../packages/ui/wit/surfaces.wit)
 
----
+These are the existing source authorities until identity-preserving relocation; relocation is planned, not performed. [Document-tool WIT](../contracts/document-tool/wit/document.wit) and its guest worlds already reside under `contracts/document-tool/`; guest dependency copies are derived inputs, not independent authorities. Fixture and experimental worlds do not by their presence become supported profiles. Existing conformance tests are local to runtimes; a shared root `conformance/` has not been created.
 
-## Real-World Multi-Host WASM Precedents
+## Options and promotion
 
-| Project | Architecture Pattern | How Host Logic Is Shared | Practical Tradeoffs |
-| --- | --- | --- | --- |
-| **Wasmtime + JCO** ([wasmtime](https://github.com/bytecodealliance/wasmtime), [jco](https://github.com/bytecodealliance/jco), [preview2-shim](https://bytecodealliance.github.io/jco/wasi/preview2-shim.html)) | **Option A:** Shared WIT contracts + cross-runtime conformance suite + idiomatic per-language host shims | WIT (`wasi:*` 0.2/0.3) is the single source of truth. Rust implements host imports in `wasmtime-wasi`; JS/browser implements them in `@bytecodealliance/preview2-shim`. Parity is verified by running Wasmtime's WASI conformance suite against JCO/Node while allowing capability-safe browser differences. | Idiomatic async, zero WASM-in-JS marshaling overhead, clean bundler story. Requires maintaining parallel host implementations backed by strict conformance tests. |
-| **Extism** ([extism/extism](https://github.com/extism/extism), [extism/js-sdk](https://github.com/extism/js-sdk), [kernel](https://github.com/extism/extism/blob/main/kernel/Cargo.toml)) | **Option C (Hybrid):** Tiny zero-dep Rust WASM kernel + idiomatic host runtimes | Native hosts (Rust, C `libextism`, Python/Go/Ruby via C FFI) wrap Wasmtime. JS (`@extism/extism`) and Java (`chicory-sdk`) use the host's native WASM runtime and implement `Plugin`, manifests, config, and host-function callbacks natively. Every host embeds a tiny zero-dependency Rust-to-WASM kernel (`extism-runtime-kernel`) for linear-memory allocation and ABI state. | Proves that compiling *only* a tiny, synchronous, zero-dep kernel to WASM works across browsers and native hosts while keeping async host glue and callbacks native. |
-| **wasmCloud** ([wasmCloud/wasmCloud](https://github.com/wasmCloud/wasmCloud)) | **Single-language host + WIT boundary** | Rust owns the embeddable host runtime (`crates/wash-runtime`, wrapping Wasmtime with capability plugins) and CLI (`crates/wash`); top-level `wit/` holds shared contracts. TypeScript and Go live in separate repos for guest components or out-of-process providers, not browser-native hosts. | Strong model for Rust crate separation (`wash-runtime` vs `wash` + top-level `wit/`), but does not solve browser-native JS host sharing on its own. |
-| **Cedar & OPA** ([cedar-policy/cedar](https://github.com/cedar-policy/cedar), [OPA Wasm](https://www.openpolicyagent.org/docs/wasm)) | **Option B (for pure evaluators):** Pure core compiled to WASM for JS + native crate | Cedar separates `cedar-policy-core` (pure Rust evaluator/validator) from `cedar-policy` (Rust API), `cedar-policy-cli`, and `cedar-wasm` (JS/TS wrapper). OPA compiles Rego policies to pure no-IO `.wasm` modules with a versioned ABI where hosts supply memory and builtin callbacks. | Eliminates semantic drift for complex, security-critical synchronous evaluators. Worth the WASM boundary cost *once* the core logic is too complex to reimplement safely. |
+| Option | Approach | Tradeoff |
+| --- | --- | --- |
+| A | Canonical contracts and shared vectors, with idiomatic Rust and TypeScript implementations. | Avoids binary and bundler costs, but parity depends on representative shared tests. |
+| B | One pure Rust core compiled to WASM for TypeScript and linked natively or through FFI elsewhere. | Reduces implementation drift, but adds binary distribution, initialization and marshaling costs, especially around live callbacks and lifetimes. |
+| C — selected | Option A now, with an optional narrowly scoped WASM kernel or FFI later if demonstrated need outweighs its costs. | Preserves idiomatic hosts and a measured escape hatch without committing to a binary or speculative packages. |
 
----
+A demonstrated cross-language drift, performance or additional host-language need may justify evaluating a specific pure kernel or FFI boundary. Neither an arbitrary line-count threshold nor an anticipated solver mandates promotion. Do not add speculative package stubs. Host I/O, async glue, live callbacks and authority remain in trusted adapters.
 
-## Comparison of Sharing Options
+## Layout and ownership
 
-We need to share pure deterministic logic (capability identities, scopes/leases, grants/policy, lifecycle state machines, UI semantic validation/diffing, workspace receipts, manifest/compatibility checks, framing) across Rust, TypeScript, and future host languages—without compiling Wasmtime to WASM and while keeping platform shims (DOM/WebGPU, Wasmtime, Wry/Tao, OS processes) native.
+| Boundary | Responsibility | Owners and direction |
+| --- | --- | --- |
+| Contracts | Shared/published WIT and wire schemas, including versioned identities. | Root `contracts/` is the single canonical owner. Consumers use pinned, generated or vendored copies, never independent editable authorities. Existing colocated sources remain authoritative until moved. |
+| Conformance | Language-neutral versioned fixtures and expected behavior: positive, denial, revocation and disposal cases; migration cases only when specified. | Proposed sibling root `conformance/`. Contract owner/integrator reviews vectors; TypeScript and Rust runtime owners own harnesses. Host policy and I/O stay in adapters; CI enforces parity. Adapter-local unit tests remain useful. |
+| Pure Rust | Portable deterministic logic, without Tokio, Wasmtime, Wry/Tao or OS I/O. | Proposed `loop-core`; move existing pure manifest or validation logic only when justified. No speculative `loop_core::compat` resolver or migration framework. |
+| Native Rust and CLI | Wasmtime/WASI, native kits, OS I/O and optional desktop; CLI commands and orchestration. | Proposed `loop-host-native` with desktop feature; existing `loop-cli` retains its CLI role. No Rust browser crate. |
+| TypeScript | Focused contracts, lifecycle, UI, scripting, workspace and platform adapters. | Keep `@loop-kit/capabilities`, `@loop-kit/host`, `@loop-kit/ui`, `@loop-kit/scripting`, `@loop-kit/workspace`, `@loop-kit/host-browser`, `@loop-kit/host-native`, `@loop-kit/renderer-dom`, and `@loop-kit/component-polyengine`. |
 
-### Option A: Shared WIT Contracts + JSON Conformance Suite + Idiomatic Cores in Rust & TS
+Symmetry means responsibility boundaries, not identical package counts or names. Declarative SDKs sit above the canonical WIT. Platform-bound capabilities, permission enforcement and live callbacks remain in trusted hosts. Pure or virtualizable components may be distributed through WKG and composed through WAC, but composition never grants authority or bypasses host checks.
 
-- **How it works:** Authoritative WIT + wire schemas live in `contracts/`. Language-agnostic JSON test fixtures live in `conformance/` and run in CI against both `loop-core` (Rust) and `@loop-kit/*` (TypeScript). Each host language implements the pure state machines idiomatically.
-- **Strengths:**
-  - Zero WASM-in-JS tax: no async `.wasm` init, no bundler/Vite/Workers asset headaches, no CSP `wasm-unsafe-eval` issues, no JS↔WASM serialization on hot UI/lifecycle paths.
-  - Preserves existing repo invariant: ordinary TS consumers have no native or binary dependency (`packages/AGENTS.md`).
-  - Matches Wasmtime + JCO directly and fits Loop Kit's current pure-core size (hundreds of lines per domain, not a compiler or full policy language).
-- **Weaknesses:**
-  - Re-implements pure rules per host language; adding Python or C hosts later multiplies maintenance unless a native core is exposed.
-  - Relies on conformance suite completeness (including denial/mutation tests) to catch drift.
+## Phasing
 
-### Option B: Pure No-IO Rust Core (`loop-core`) Compiled to WASM (JS) + Native Crate/FFI (Rust/C/Python)
+### Immediate decisions in this RFC
 
-- **How it works:** All shared logic lives once in `loop-core` (Rust). Rust hosts link it natively; C/Python hosts link via C-FFI/UniFFI; TypeScript/browser packages wrap a compiled `loop-core.wasm` binary.
-- **Strengths:**
-  - Single implementation of every policy, lifecycle, UI, and receipt invariant across all host languages.
-  - Adding Python, Go, or C hosts later requires only thin FFI wrappers.
-- **Weaknesses:**
-  - **Premature friction for JS/TS:** Every ordinary TS package (`@loop-kit/host`, `@loop-kit/ui`, `@loop-kit/workspace`) becomes async-initialized or bundler-sensitive.
-  - **Awkward boundary for live host objects:** Scopes and leases in `@loop-kit/host` own live JS disposers, callbacks, and `AbortSignal`s; mirroring handle tables across WASM adds indirection for simple Map/Set transitions.
-  - **Coupled release pipeline:** Every npm release now requires Rust `wasm32` builds and binary artifact verification.
+Select Option C, retain all nine TypeScript packages, and confirm the `loop-core`/`loop-host-native` direction. Establish root `contracts/` as the single canonical shared/published WIT and wire-schema owner, aligned with its [catalog](../contracts/README.md), and define the sibling `conformance/` ownership above. These decisions do not themselves move files, create crates or establish runtime parity.
 
-### Option C (Recommended): Contract-First Hybrid (Option A Now, Option B Promotion Path)
+### Minimal first-consumer guardrails
 
-- **How it works:**
-  1. **Foundation (now, pre-publish):** Establish `contracts/` (canonical WIT + schemas) and `conformance/` (contract-versioned JSON vectors, including migration fixtures) as the source of truth, and keep **both** Rust (`loop-core`) and TypeScript (`packages/*`) pure, zero-IO, and conformance-tested.
-  2. **Architectural discipline in Rust:** Build `loop-core` from day one with zero I/O, zero `tokio`, zero `wasmtime`, and CI verification that `cargo check -p loop-core --target wasm32-unknown-unknown` passes.
-  3. **Targeted promotion (later, only when triggered):** Keep async host glue, live callbacks, and lightweight scope/lease containers native in each language permanently. Pure/virtualizable capabilities with a WIT contract can ship directly as standard WKG/WAC WASM Components; promote *only* specific synchronous, high-complexity trusted host-side kernels (e.g., an expressive policy/grant evaluator, a general UI semantic tree differ, or a 3rd host language via C/Python FFI) to a tiny zero-dep `.wasm` kernel (Extism/Cedar pattern) behind the existing package APIs and conformance suite.
-- **Why this wins without overengineering:**
-  - Ships clean, idiomatic, zero-WASM-friction npm packages and crates today.
-  - Solves the immediate risk (Rust/TS drift) with `contracts/` + `conformance/` rather than premature WASM marshaling.
-  - Preserves a zero-rewrite escape hatch to Option B for any submodule that grows complex enough to warrant a single Rust binary kernel.
+When an actual contract or module is moved or extracted:
 
-**Explicit promotion triggers (when to introduce a `.wasm` or FFI kernel):**
-- A pure submodule exceeds ~1,500–2,000 LOC of tricky branching/algorithmic logic (e.g., full semantic tree diffing, SAT/PubGrub version solving, or complex capability policy evaluation) where conformance vectors alone feel brittle; **or**
-- A third host language (Python, C/C++) enters active support and needs `loop-core` via C-FFI/UniFFI.
+1. Preserve exact identities during canonical extraction and verify bindings and packaging for drift.
+2. Exercise representative TypeScript and Rust positive and denial/lifetime vectors against shared expected results.
+3. Once `loop-core` exists, run `cargo check --locked -p loop-core --target wasm32-unknown-unknown` as a guardrail.
 
----
+### Deferred work
 
-## Proposed Symmetric Crate & Package Layout
+- [#11](https://github.com/isaac10334/loop/issues/11): companion contract-lifecycle RFC covering contract, implementation and WASI/toolchain versioning axes; migrations and compatibility matrices; WKG/WAC tiers; and documentation snapshots.
+- [#16](https://github.com/isaac10334/loop/issues/16): sandbox, authority and lifecycle hardening and the full shared positive/denial/migration conformance CI matrix.
+- [#18](https://github.com/isaac10334/loop/issues/18): human/agent CLI UX, machine diagnostics, trusted plugin lifecycle and dependency resolution. Extraction does not include a speculative `loop_core::compat` solver.
+- [#19](https://github.com/isaac10334/loop/issues/19): Polyengine supply-chain and maintenance audit, including isolate/demote, fork or replace. Retain `@loop-kit/component-polyengine` now without promising permanent dependency or standard runtime status.
 
-### 4-Layer Architecture
+## Invariants and non-goals
 
-| Layer | Responsibility | Shared Root | Rust Crates (`crates/`) | TypeScript Packages (`packages/`) |
-| --- | --- | --- | --- | --- |
-| **0. Contracts & Conformance** | Canonical WIT interfaces (WKG/WAC-compatible), versioned wire/manifest schemas, contract-versioned JSON test vectors (positive, adversarial denial, and migration cases) | `contracts/`, `conformance/` | *(test/build inputs)* | *(test/build inputs)* |
-| **1. Pure Core (no-IO)** | Capability IDs, grants/policy, scopes/leases, UI semantic schemas & validation, workspace snapshots/receipts, manifest/compat & migration validation, strict framing | — | `loop-core` *(pure, `wasm32`-clean; internal modules `capabilities`, `policy`, `lifecycle`, `ui`, `workspace`, `manifest`/`compat`, `framing`)* | `@loop-kit/core` *(capabilities + host lifecycle/kits + compat/framing)*, `@loop-kit/ui`, `@loop-kit/workspace` |
-| **2. Host Runtimes & Bridges** | WASM component execution, async host glue, platform capabilities, registry/OCI/filesystem I/O | — | `loop-host-native` *(Wasmtime + WASI + native kits + optional `desktop` feature)* | `@loop-kit/host-browser` *(browser WASM/JCO + workers + WebGPU)*, `@loop-kit/host-native` *(TS bridge to `loop-host-native`)* |
-| **3. Renderers, Guest SDKs & Apps** | UI renderers, guest authoring SDKs, optional engine adapters, CLI | — | `loop-cli` (`publish = false`, `loop` bin); future `loop-guest` | `@loop-kit/renderer-dom`, `@loop-kit/scripting` *(guest SDK)*, `@loop-kit/component-polyengine` |
+Preserve exact public namespace, package, interface, world, version and wire/profile IDs. Moving WIT sources or renaming Rust crates never permits changing wire identities. Nominal identity and host authorization are distinct: WKG/WAC composition grants no authority, and permissions and live callbacks remain in trusted hosts. Denial, revocation, cancellation and disposal remain explicit, testable obligations.
 
-### Key Naming & Boundary Decisions
+This RFC does not mandate a WASM core, a speculative compatibility resolver or downstream product concepts or models. It does not implement extraction, relocation, a new migration framework, or a separate desktop crate.
 
-1. **Split `loop-host` into `loop-core` + `loop-host-native`:**
-   - Resolves the current ambiguity where `loop-host` in Rust meant "Wasmtime + desktop host" while `@loop-kit/host` in TS meant "platform-neutral lifecycle core."
-   - Keeps `manifest`/`compat` (pure manifest parsing, contract-semver compatibility resolution, and migration transforms) inside `loop-core` rather than adding another crate, while keeping OCI/WKG/registry fetching and filesystem caching in `loop-cli` (or an I/O resolver in `loop-host-native`). Guest/project compatibility checks validate against `loop-core`'s contract semver table rather than exact CLI binary versions.
-   - Keeps `desktop` (`wry`/`tao`) as a Cargo feature on `loop-host-native` for now (avoiding a separate `loop-desktop` crate until a second desktop shell or independent release cadence justifies it).
-   - **No `loop-host-browser` Rust crate:** Browser hosting stays in TypeScript (`@loop-kit/host-browser`) using the browser's native WASM runtime and JCO/transpiled bindings.
-2. **TypeScript package granularity (8 vs. 9 packages):**
-   - **Recommended (8 packages):** Fold tiny `@loop-kit/capabilities` + `@loop-kit/host` into `@loop-kit/core`, keeping `@loop-kit/ui` and `@loop-kit/workspace` separate because they have zero dependency on host lifecycle and tree-shake cleanly for UI-only or workspace-only consumers. This gives exact naming symmetry with `loop-core`.
-   - **Minimal-churn alternative (9 packages):** Keep all 9 current npm package names as-is (zero TS import renames) and only clarify in docs that `@loop-kit/capabilities` + `@loop-kit/host` + `@loop-kit/ui` + `@loop-kit/workspace` collectively mirror Rust `loop-core`.
-   - Either way, keep root-only exports (`packages/AGENTS.md`) and avoid a dumping-ground package that mixes pure logic with DOM, Wasmtime, or engine adapters.
-3. **Why Rust uses one `loop-core` crate while TS uses 3–4 focused pure packages:**
-   - In Cargo, one cohesive `loop-core` crate with well-scoped modules (and optional Cargo features if needed) avoids multi-crate version-lockstep boilerplate and keeps `crates.io` publishing simple (`loop-core` + `loop-host-native`).
-   - In npm, separate `@loop-kit/core`, `@loop-kit/ui`, and `@loop-kit/workspace` packages match JS ecosystem expectations (minimal install surface, zero circular deps, independent consumer graphs).
-4. **Canonical WIT and two capability tiers:**
-   - **WIT under `contracts/` is canonical** for all shared and published contracts so WKG, WAC, `wit-bindgen`, `jco`, and WIT semver tooling work natively. Declarative TS/Rust SDKs sit *above* canonical WIT for ergonomic authoring and wiring (and optional draft WIT export during local prototyping).
-   - **Two capability tiers:** (i) *Platform-bound & authority-owning capabilities* (DOM/WebGPU, Wry/Tao, OS filesystem/processes, live host callbacks, grant/policy enforcement) stay native host code; (ii) *pure/virtualizable/middleware capabilities* can ship as portable Loop Kit WASM Components distributed via WKG and composed via WAC. Composed capability components remain sandboxed bytecode—WAC composition never bypasses host grant checks or mints authority, and coarse-grained boundaries should be preferred in browsers to avoid per-frame JCO marshaling overhead.
+## Acceptance criteria
 
----
-
-## Minimal Migration Path (Pre-Publish)
-
-Execute in four small, independently verifiable slices—no big-bang rewrite:
-
-1. **Slice 1 — Contracts & Conformance Foundation (non-breaking):**
-   - Create root `contracts/` (consolidating canonical WIT from `crates/loop-host/wit/application.wit` and `packages/ui/wit/surfaces.wit` in a WKG/WAC-compatible layout, plus versioned JSON wire/manifest schemas).
-   - Create root `conformance/` keyed by contract version with initial JSON test vectors covering: capability grant/denial policy, scope/lease disposal & revocation, UI frame/revision/event validation, workspace receipt/stale-generation checks, manifest/wire migrations, and strict JSON framing.
-   - Wire both `cargo test` and `bun test` to run `conformance/` in CI.
-2. **Slice 2 — Extract Rust `loop-core` (workspace-internal):**
-   - Create `crates/loop-core` (zero `tokio`/`wasmtime`/`wry`), moving pure policy (`document_runtime/policy.rs`), grant checks, view/action validation, framing/receipt types, and pure `manifest`/`compat` resolution out of `loop-host` and `loop-cli`.
-   - Add `cargo check -p loop-core --target wasm32-unknown-unknown` to CI as a permanent no-IO guardrail.
-3. **Slice 3 — Rename `loop-host` → `loop-host-native` (pre-crates.io publish):**
-   - Rename `crates/loop-host` to `crates/loop-host-native` (updating `Cargo.toml`, `crates/loop-cli`, scripts, and docs). Keep `desktop` as a feature flag.
-4. **Slice 4 — Optional TS Consolidation (pre-npm publish):**
-   - If adopting the 8-package layout, fold `@loop-kit/capabilities` + `@loop-kit/host` into `@loop-kit/core` and update internal workspace dependencies + `RELEASING.md` / `bun run verify`. (Skip Slice 4 if keeping the 9-package layout.)
-
----
-
-## Non-Goals & Deferred Work
-
-- **Non-goals:** No Wasmtime-in-WASM; no mandatory `loop-core.wasm` in TS packages before first publish; no splitting `desktop` (`wry`/`tao`) into its own crate yet; no refactoring in this RFC branch.
-- **Companion RFC (tracked separately):**
-  - [Issue #11](https://github.com/isaac10334/loop/issues/11) (`specs: draft companion RFC specs/versioning-and-contract-lifecycle.md`): 3-axis versioning model (WIT contract semver vs. crate/npm semver vs. WASI/toolchain ABI profile), interface evolution and manifest migration guarantees, WKG/WAC publishing & authority rules, and post-publish static tag-based docs versioning in CI.
-- **Deferred (trigger-gated):**
-  - `crates/loop-core-wasm` + `@loop-kit/core-wasm`: defer until a pure trusted host-side kernel (policy engine, dependency solver, or semantic UI tree diff) hits the complexity trigger.
-  - `crates/loop-core-ffi` (C/Python bindings): defer until a non-Rust, non-JS host language is actively targeted.
-  - `crates/loop-guest`: defer until Rust guest authoring needs shared helpers beyond generated `wit-bindgen` bindings.
-
----
-
-## Acceptance Criteria for Approving This RFC
-
-1. Confirm **Option C (Contract-First Hybrid)** as the pre-publish sharing strategy, canonical WIT under `contracts/`, and the explicit WASM/FFI promotion triggers.
-2. Confirm the Rust 3-crate split (`loop-core` including `manifest`/`compat`, `loop-host-native`, `loop-cli`) with `desktop` kept as a feature flag and no `loop-host-browser` Rust crate.
-3. Choose between **8 TS packages** (`@loop-kit/core` unifying `capabilities` + `host`) vs. **9 TS packages** (keep current npm names unchanged) before running `bun run release:prepare`.
+- Option C, the nine named TypeScript packages, the Rust responsibility split and canonical contract/conformance ownership are the selected direction.
+- Existing paths and unimplemented extraction are accurately distinguished from the target layout; the first-consumer guardrails and deferred issue owners are explicit.
+- Identity, authority, failure and lifetime invariants remain intact; no runtime parity or extraction is claimed before its evidence exists.
