@@ -7,8 +7,9 @@ Keep credentials and unrelated personal tasks out of reports.
 
 ## Find authoritative knowledge
 
-Read root [AGENTS](../../AGENTS.md), then the instructions for the paths being
-changed. Load only the material needed for the task:
+Root [AGENTS](../../AGENTS.md) is the always-loaded entry point; this document
+holds the detailed workflow playbook. Load only the scoped `AGENTS.md` files and
+owners needed for the paths being changed:
 
 | Question | Owner |
 | --- | --- |
@@ -26,45 +27,124 @@ supported promise or a passing unit test into installed-runtime evidence.
 
 ## GitHub issues, worktrees and pull requests
 
-1. Establish the outcome, owned paths, acceptance checks and non-goals. Inspect
-   `git status --short`, the current branch and `git worktree list` before Git
-   changes. Preserve all existing tracked and untracked work; do not reset, clean,
-   stash, rebase or overwrite someone else's changes to obtain a clean baseline.
-2. An existing GitHub issue supplies scope, not authority to publish or merge.
-   Read its acceptance and relevant discussion when assigned. Use the issue ID in
-   branch/PR descriptions when one exists; do not invent an issue number or require
-   a new issue for every local edit. Before an authorized issue creation, look for
-   duplicates. Include outcome, scope, acceptance and unresolved decisions; link
-   the owning spec rather than copying it. Issue creation, comments, edits and
-   closure require an explicit request covering those external writes.
-3. For a new non-trivial implementation task, create a separate branch and isolated
-   Git worktree from an identified local baseline, such as `lk-<id>-<short-topic>`
-   (or `<short-topic>` without an ID), rather than piling unrelated edits onto a
-   dirty checkout. Record branch, baseline revision and path. A worktree does not
-   include dirty source changes: if those are required, stop and agree on their
-   integration rather than copying them or committing them silently. A task
-   explicitly scoped to the current checkout may stay there when ownership is
-   clear. Changing cwd alone is not isolation. No automatic fetch or tool install
-   is required to create a local worktree.
-4. Keep one integration owner. Independent workers use separate worktrees or
-   explicitly disjoint owned paths; shared contracts and lockfiles need an assigned
-   owner. Review the complete composed diff before handoff. Do not remove another
-   task's branch/worktree; remove your own only after confirmed integration and
-   authorization, checking for untracked work first.
-5. Use `git` and GitHub CLI (`gh`) actively for clean version control:
-   - **Local commits:** Making scoped local commits of your own verified changes on
-     a dedicated task branch (or when cleanly isolated from unrelated dirty files)
-     is encouraged so work does not accumulate as uncommitted churn. Stage only
-     owned files — never `git add -A` on a dirty worktree.
-   - **GitHub CLI (`gh`):** Read-only inspection (`gh issue view`, `gh pr view`,
-     `gh run list`) is always permitted. Pushing your task branch and opening a
-     draft PR (`gh pr create --draft`) is permitted for scoped tasks or when
-     requested. State outcome, linked issue/spec, compatibility effects, checks
-     actually run, skipped checks and blockers.
-   - **Explicit approval required:** Never merge, force-push, rewrite shared
-     history, bypass branch protection, close issues or publish releases without
-     explicit approval for that action. Use closing keywords only when closure is
-     intended and authorized.
+1. **Session-start sync and triage:** Establish the outcome, owned paths, acceptance
+   checks and non-goals. Inspect `git status --short`, `git branch -vv` and
+   `git worktree list`; preserve tracked and untracked work. When `origin` exists,
+   run `git fetch --prune origin` to update refs without resetting, cleaning, stashing,
+   rebasing or overwriting local changes or another session's branches. Before
+   non-trivial work, inspect open work with `gh pr list` and `gh issue list`; use
+   `issue-graph` when installed to understand linked dependencies. Read-only GitHub
+   queries are permitted.
+2. **Autonomous work selection:** For open-ended prompts such as “choose issues/PRs
+   and get to work” or “pick something useful,” perform the full loop without
+   requiring the user to restate it: first unblock high-leverage open PR follow-ups
+   (CI failures and review feedback); next choose an unblocked open issue. If no
+   suitable PR or issue exists, or investigation reveals a concrete high-value gap,
+   create a concise issue after checking for duplicates, then isolate the task in a
+   fresh worktree from up-to-date `origin/main`, implement, verify, commit, push and
+   open a draft PR. File separate concise follow-up issues for concrete adjacent or
+   deferred work and link them from the PR. An issue provides scope, not authority
+   to merge or release; use existing acceptance and discussion, and link the owning
+   spec rather than copying it.
+3. **Worktrees and multi-stream sessions:** Keep the primary checkout clean on the
+   default branch. Create a separate root-level Git worktree for each non-trivial
+   task from the up-to-date default branch (for example, `origin/main`), as a
+   sibling of the primary checkout; never nest worktrees. Do not automatically switch
+   `HEAD` in a shared checkout at turn end. Record branch, baseline revision and path.
+   A worktree excludes dirty changes: if those changes are needed, stop and agree on
+   integration rather than copying or committing them silently. Keep one coherent
+   scope per branch/PR. A session may run independent streams in separate
+   worktrees/branches with separate commits or draft PRs; use one integration owner
+   for shared contracts and review the composed diff. Never remove another task's
+   branch/worktree; check for untracked work before authorized removal of your own.
+4. **Backbone issue threads, commits and draft PRs:** Treat long-lived GitHub
+   issues as collaborative backbone threads. Before working on an issue or PR,
+   read its full comment history and linked issues/PRs. Make clean, scoped
+   commits of verified changes; stage only owned files, never `git add -A` on a
+   dirty worktree. Push task branches and open draft PRs with
+   `gh pr create --draft` for scoped work, linking incremental slices with
+   `Part of #N` (reserve `Closes #N` for work that actually completes the whole
+   issue). Describe outcome, linked issue/spec, compatibility effects, checks
+   actually run, skipped checks and blockers; include screenshots for UI
+   changes. Prefer commenting on and extending an existing backbone issue—posting
+   a brief progress/handoff comment when pausing or opening a PR—over spawning
+   fragmented micro-issues. Open a new concise issue with `gh issue create` only
+   for a genuinely distinct deferred area (after checking duplicates), and
+   cross-reference related `#issues`/`#PRs` so `issue-graph` stays connected. On
+   Windows PowerShell, always pipe a single-quoted here-string (`@' ... '@`)
+   into `gh ... --body-file -` rather than double-quoted `@" ... "@`, so
+   backticks never get interpreted as PowerShell escape sequences.
+5. **Optional local verification and review tools:** When installed, `agent-browser`
+   can automate `site/` browser examples and capture screenshots; `portless` can
+   provide stable named localhost URLs across worktrees. Use `before-and-after` for
+   structured visual PR evidence when available. Apply `web-interface-guidelines`
+   selectively to UI accessibility and responsive checks, excluding Vercel-specific
+   copy rules. Never assume these tools or install them as part of the workflow.
+6. **Approval boundaries:** Draft PRs and concise follow-up issue creation are
+   allowed for scoped tasks. Merging, force-pushing, rewriting shared history,
+   bypassing branch protection, closing issues, releasing/publishing, deployment,
+   workflow dispatch, installing global tools/dependencies or changing global or
+   account/repository settings require an explicit user request. Use closing
+   keywords only when issue/PR closure is intended and authorized.
+
+## Optional triage and verification recipes
+
+For a linked backlog, run the graph on demand with existing GitHub authentication:
+
+```sh
+npx -y issue-graph@latest open isaac10334/loop --format json --no-open --no-save
+npx -y issue-graph@latest graph 'isaac10334/loop#12' 'isaac10334/loop#14' --format json --no-open --no-save
+```
+
+The `open` command emitted JSON in the evaluation; `graph` emitted human/Markdown
+output despite `--format json`. Inspect the output before parsing it. A user-local
+skill is optional; do not bundle it in `skills/catalog.json` for this recipe.
+
+Keep the [knowledge vault](knowledge.md) as the discovery map to authoritative
+owners. Do not add a duplicate `lat.md` graph. Defer `trackcn` until at least two
+actively updated external skill or UI overlays across repositories warrant upstream
+tracking; the current skill catalog already checks vendored content digests.
+
+For site changes, with optional tools already installed, build and serve from each
+worktree (the server honors `PORT`):
+
+```sh
+bun run docs:build
+portless run bun run docs:serve
+```
+
+Open the named URL printed by portless in another terminal. Its proxy may require
+local setup or trust changes; those require separate authorization. For example:
+
+```sh
+agent-browser open <named-url>
+agent-browser snapshot -i
+agent-browser set viewport 375 812
+agent-browser screenshot <screenshot-path>
+agent-browser close
+```
+
+Exercise the affected interaction, compare matching viewport screenshots before and
+after, and inspect errors as needed. `before-and-after` is an optional skill for
+structured PR media, not a capture CLI; its attachment workflow needs `gh >= 2.99`
+for `gh --attach`. Apply `web-interface-guidelines` selectively: accessibility,
+keyboard/focus, responsive layout, forms, reduced motion and interaction states.
+Exclude Vercel-specific copywriting, brand and font assumptions.
+
+For Windows clean-room verification, use three tiers:
+
+1. Prefer ephemeral GitHub Actions `windows-latest` VMs for automated clean-room
+   runs of `scripts/test-cli.ps1 -Binary <path>`, `scripts/test-install.ps1` and
+   `scripts/test-bootstrap.ps1`, as applicable. Configure those jobs explicitly;
+   this recommendation does not assert they already run.
+2. For daily local iteration, run relocated, PATH-isolated `scripts/test-cli.ps1`
+   and `scripts/test-install.ps1`. For rare pre-release full-OS or virgin-profile
+   checks, optionally use `dockur/windows` under WSL2 with `/dev/kvm`, Docker or
+   Podman, `/dev/net/tun` and `NET_ADMIN`; allow at least 32 GB free disk, an ISO
+   download and a slow VM boot. Windows 11 Home WSL2 exposed `/dev/kvm` in the
+   evaluated environment; this is not a guarantee for every host.
+3. Avoid `dockur/windows` on standard GitHub-hosted runners: `/dev/kvm` is not
+   guaranteed. A local relocated smoke test is not a fresh OS installation.
 
 ## Validation and review
 
@@ -137,7 +217,9 @@ No scheduler, task runner or orchestrator is introduced here.
 ## Documents, questions and tasks
 
 - Guides teach a supported path; reference documents describe current behavior.
-- Specs record proposed/selected behavior, interfaces and executable acceptance.
+- Keep `/docs` and `/specs` focused on durable architecture, contracts and accepted
+  designs rather than task TODO lists. Specs also record proposed behavior,
+  interfaces and executable acceptance.
 - [QUESTIONS.md](../../QUESTIONS.md) holds unresolved product/authority choices.
   Write one question per bullet with a recommendation and consequence. Resolve
   answers into the owning spec, then remove answered questions.
