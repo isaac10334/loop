@@ -46,9 +46,11 @@ supported promise or a passing unit test into installed-runtime evidence.
    deferred work and link them from the PR. An issue provides scope, not authority
    to merge or release; use existing acceptance and discussion, and link the owning
    spec rather than copying it.
-3. **Worktrees and multi-stream sessions:** Create each non-trivial task's branch or
-   worktree from the up-to-date default branch (for example, `origin/main`) at the
-   repository root; never nest worktrees. Record branch, baseline revision and path.
+3. **Worktrees and multi-stream sessions:** Keep the primary checkout clean on the
+   default branch. Create a separate root-level Git worktree for each non-trivial
+   task from the up-to-date default branch (for example, `origin/main`), as a
+   sibling of the primary checkout; never nest worktrees. Do not automatically switch
+   `HEAD` in a shared checkout at turn end. Record branch, baseline revision and path.
    A worktree excludes dirty changes: if those changes are needed, stop and agree on
    integration rather than copying or committing them silently. Keep one coherent
    scope per branch/PR. A session may run independent streams in separate
@@ -156,7 +158,9 @@ No scheduler, task runner or orchestrator is introduced here.
 ## Documents, questions and tasks
 
 - Guides teach a supported path; reference documents describe current behavior.
-- Specs record proposed/selected behavior, interfaces and executable acceptance.
+- Keep `/docs` and `/specs` focused on durable architecture, contracts and accepted
+  designs rather than task TODO lists. Specs also record proposed behavior,
+  interfaces and executable acceptance.
 - [QUESTIONS.md](../../QUESTIONS.md) holds unresolved product/authority choices.
   Write one question per bullet with a recommendation and consequence. Resolve
   answers into the owning spec, then remove answered questions.

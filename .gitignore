@@ -6,6 +6,7 @@
 **/dist/
 **/.loop/
 /.vscode/
+AGENTS.local.md
 .env
 .env.*
 *token*.txt
