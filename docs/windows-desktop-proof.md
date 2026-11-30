@@ -71,7 +71,7 @@ Native loop-host: Wasmtime linker + resource table + per-use notes policy
 Existing Windows desktop provider: Tao + Wry/WebView2 + bundled DOM renderer
 ```
 
-- [WIT contract](../crates/loop-host/wit/application.wit#L1-L33): scoped notes
+- [WIT contract](../contracts/application/wit/application.wit#L1-L33): scoped notes
   resources with denied/revoked results, semantic actions/nodes/views and async
   Rust dispatch. Acquiring another handle never elevates authority. The separate
   synchronous world is the TypeScript compatibility path, not P3 JS support.

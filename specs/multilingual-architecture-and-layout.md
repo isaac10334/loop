@@ -1,12 +1,12 @@
 # RFC: Multilingual Host Architecture and Layout
 
-Status: Proposed RFC recording the selected architectural direction; runtime extraction and contract relocation are not implemented. Acceptance of this direction does not imply that they have happened.
+Status: Proposed RFC recording the selected architectural direction; Rust runtime extraction is not implemented; canonical WIT ownership and the first TypeScript conformance slice are implemented. Acceptance of the remaining direction does not imply Rust extraction or cross-runtime parity.
 
 Baseline: `origin/main` at `ec67199e9ee92ac897d07dfa8a23e5bf9f32cdc8`, merged into this branch before these documentation edits. The existing Rust workspace has two crates and the TypeScript workspace has nine packages.
 
 ## Summary
 
-For maintainers deciding how Rust and TypeScript share contracts without conflating implementation and authority, choose **Option C: contract-first hybrid**. Root `contracts/` owns canonical shared/published WIT and wire schemas; sibling root `conformance/` will own shared versioned, language-neutral vectors. Keep idiomatic TypeScript and Rust cores; no WASM core is mandatory. The contracts directory exists, but consolidation is planned and `conformance/` does not yet exist.
+For maintainers deciding how Rust and TypeScript share contracts without conflating implementation and authority, choose **Option C: contract-first hybrid**. Root `contracts/` owns canonical shared/published WIT and wire schemas; sibling root `conformance/` will own shared versioned, language-neutral vectors. Keep idiomatic TypeScript and Rust cores; no WASM core is mandatory. Canonical WIT is consolidated and the first TypeScript vectors live in [conformance](../conformance/README.md); Rust parity remains unimplemented.
 
 Retain all nine focused TypeScript packages: `@loop-kit/capabilities`, `@loop-kit/host`, `@loop-kit/ui`, `@loop-kit/scripting`, `@loop-kit/workspace`, `@loop-kit/host-browser`, `@loop-kit/host-native`, `@loop-kit/renderer-dom`, and `@loop-kit/component-polyengine`. Do not invent an `@loop-kit/core` dumping ground: [package guidance](../packages/AGENTS.md) forbids vague core/common/utils packages.
 
@@ -16,14 +16,14 @@ The Rust direction separates pure `loop-core`, clean for `wasm32-unknown-unknown
 
 The [implemented architecture](../ARCHITECTURE.md) describes two independent runtime paths. `loop-host` combines pure validation and policy with Wasmtime, native I/O and optional desktop integration; `loop-cli` wraps it. The nine TypeScript packages above include portable contracts and lifecycle logic as well as browser, native bridge, DOM and engine adapters. Adapters are environment-specific and are not all pure.
 
-Root [contracts](../contracts/README.md) already contains `README.md`, `document-tool/`, `host-kit-v1.json` and `host-kit-protocol-golden.json`, among other inputs. Four WIT sources remain colocated with current consumers:
+Root [contracts](../contracts/README.md) already contains `README.md`, `document-tool/`, `host-kit-v1.json` and `host-kit-protocol-golden.json`, among other inputs. The four shared WIT authorities now live under root `contracts/`:
 
-- [Native application](../crates/loop-host/wit/application.wit)
-- [Scripting engine world](../packages/scripting/engine/world.wit)
-- [Scripting services](../packages/scripting/wit/services.wit)
-- [UI surfaces](../packages/ui/wit/surfaces.wit)
+- [Native application](../contracts/application/wit/application.wit)
+- [Scripting engine world](../contracts/scripting/engine/world.wit)
+- [Scripting services](../contracts/scripting/wit/services.wit)
+- [UI surfaces](../contracts/ui/wit/surfaces.wit)
 
-These are the existing source authorities until identity-preserving relocation; relocation is planned, not performed. [Document-tool WIT](../contracts/document-tool/wit/document.wit) and its guest worlds already reside under `contracts/document-tool/`; guest dependency copies are derived inputs, not independent authorities. Fixture and experimental worlds do not by their presence become supported profiles. Existing conformance tests are local to runtimes; a shared root `conformance/` has not been created.
+Their identities and bytes are preserved. Packaging copies are derived inputs recorded in the [registry](../contracts/wit-registry.json) and checked for byte drift. [Document-tool WIT](../contracts/document-tool/wit/document.wit) and its guest worlds already reside under `contracts/document-tool/`; guest dependency copies are derived inputs, not independent authorities. Fixture and experimental worlds do not by their presence become supported profiles. The shared root `conformance/` executes capability-host vectors in TypeScript; document-runtime tests remain local and Rust parity is not yet claimed.
 
 ## Options and promotion
 
@@ -39,8 +39,8 @@ A demonstrated cross-language drift, performance or additional host-language nee
 
 | Boundary | Responsibility | Owners and direction |
 | --- | --- | --- |
-| Contracts | Shared/published WIT and wire schemas, including versioned identities. | Root `contracts/` is the single canonical owner. Consumers use pinned, generated or vendored copies, never independent editable authorities. Existing colocated sources remain authoritative until moved. |
-| Conformance | Language-neutral versioned fixtures and expected behavior: positive, denial, revocation and disposal cases; migration cases only when specified. | Proposed sibling root `conformance/`. Contract owner/integrator reviews vectors; TypeScript and Rust runtime owners own harnesses. Host policy and I/O stay in adapters; CI enforces parity. Adapter-local unit tests remain useful. |
+| Contracts | Shared/published WIT and wire schemas, including versioned identities. | Root `contracts/` is the single canonical owner. Consumers use pinned, generated or vendored copies, never independent editable authorities. Colocated packaging inputs are registered, byte-checked derived copies. |
+| Conformance | Language-neutral versioned fixtures and expected behavior: positive, denial, revocation and disposal cases; migration cases only when specified. | Sibling root `conformance/`, initially executing capability-host vectors in TypeScript. Contract owner/integrator reviews vectors; TypeScript and Rust runtime owners own harnesses. Host policy and I/O stay in adapters; CI currently checks the TypeScript profile, not Rust parity. Adapter-local unit tests remain useful. |
 | Pure Rust | Portable deterministic logic, without Tokio, Wasmtime, Wry/Tao or OS I/O. | Proposed `loop-core`; move existing pure manifest or validation logic only when justified. No speculative `loop_core::compat` resolver or migration framework. |
 | Native Rust and CLI | Wasmtime/WASI, native kits, OS I/O and optional desktop; CLI commands and orchestration. | Proposed `loop-host-native` with desktop feature; existing `loop-cli` retains its CLI role. No Rust browser crate. |
 | TypeScript | Focused contracts, lifecycle, UI, scripting, workspace and platform adapters. | Keep `@loop-kit/capabilities`, `@loop-kit/host`, `@loop-kit/ui`, `@loop-kit/scripting`, `@loop-kit/workspace`, `@loop-kit/host-browser`, `@loop-kit/host-native`, `@loop-kit/renderer-dom`, and `@loop-kit/component-polyengine`. |
@@ -72,7 +72,7 @@ When an actual contract or module is moved or extracted:
 
 Preserve exact public namespace, package, interface, world, version and wire/profile IDs. Moving WIT sources or renaming Rust crates never permits changing wire identities. Nominal identity and host authorization are distinct: WKG/WAC composition grants no authority, and permissions and live callbacks remain in trusted hosts. Denial, revocation, cancellation and disposal remain explicit, testable obligations.
 
-This RFC does not mandate a WASM core, a speculative compatibility resolver or downstream product concepts or models. It does not implement extraction, relocation, a new migration framework, or a separate desktop crate.
+This RFC does not mandate a WASM core, a speculative compatibility resolver or downstream product concepts or models. The first slice implements identity-preserving WIT relocation and TypeScript conformance only, not Rust extraction, a new migration framework, or a separate desktop crate.
 
 ## Acceptance criteria
 

@@ -1,0 +1,33 @@
+{
+  "schemaVersion": 1,
+  "contract": "capability-host",
+  "version": "1.0.0",
+  "capability": { "id": "loop:conformance/counter", "version": "1.0.0" },
+  "vectors": [
+    { "id": "granted-use", "class": "positive", "provider": true, "granted": true, "steps": [
+      { "op": "acquire", "expect": "ok" }, { "op": "use", "expect": 42 }
+    ] },
+    { "id": "ungranted-use", "class": "denial", "provider": true, "granted": false, "steps": [
+      { "op": "acquire", "expect": "ok" }, { "op": "use", "expect": "denied" }
+    ] },
+    { "id": "missing-provider", "class": "denial", "provider": false, "granted": true, "steps": [
+      { "op": "acquire", "expect": "rejected" }
+    ] },
+    { "id": "revoked-grant", "class": "denial", "provider": true, "granted": true, "steps": [
+      { "op": "acquire", "expect": "ok" }, { "op": "use", "expect": 42 },
+      { "op": "revoke-grant" }, { "op": "use", "expect": "revoked" }
+    ] },
+    { "id": "scope-disposal", "class": "disposal", "provider": true, "granted": true, "steps": [
+      { "op": "acquire", "expect": "ok" }, { "op": "dispose-scope" },
+      { "op": "lease-value", "expect": "rejected" }, { "op": "use", "expect": "revoked" },
+      { "op": "acquire", "expect": "rejected" }, { "op": "dispose-scope" },
+      { "op": "release" }, { "op": "cleanup-count", "expect": 1 }
+    ] },
+    { "id": "provider-removal", "class": "disposal", "provider": true, "granted": true, "steps": [
+      { "op": "acquire", "expect": "ok" }, { "op": "unregister" },
+      { "op": "lease-value", "expect": "rejected" }, { "op": "use", "expect": "revoked" },
+      { "op": "acquire", "expect": "rejected" }, { "op": "unregister" },
+      { "op": "cleanup-count", "expect": 1 }
+    ] }
+  ]
+}
