@@ -12,9 +12,25 @@ metadata never grants access. Existing identities remain compatibility contracts
 | [UI surfaces](../packages/ui/wit/surfaces.wit) | Surface protocol; support depends on the actual host/profile. |
 | [Async document runtime](../specs/async-document-runtime.md) | Proposed new profile; requires parser, resource and real-host acceptance. |
 
-Tool-only WIT lives in [tooling fixtures](../tooling/fixtures/wit/README.md), not
-the standard-surface catalog. WIT/world profiles can stay beside their owning
-package/crate; this index does not require copying them into one directory.
+Root `contracts/` is the single canonical owner for shared/published WIT and
+wire schemas. Consumers use pinned, generated or vendored copies, never independent
+editable authorities. The four colocated sources above remain their current source
+authorities until their planned identity-preserving relocation; no new root paths
+are implied. [Document-tool WIT](document-tool/wit/document.wit) and its guest
+worlds already live here; guest dependency copies are derived inputs. Tool-only WIT
+lives in [tooling fixtures](../tooling/fixtures/wit/README.md). Fixtures and
+experimental guest worlds are not supported profiles merely because they exist.
+
+## Conformance ownership
+
+The sibling root `conformance/` is planned, not yet created. It will contain
+language-neutral versioned fixtures and expected behavior: positive cases,
+denial/revocation/disposal cases, and migration cases when specified. The contract
+owner/integrator reviews vectors; TypeScript and Rust runtime owners own harnesses.
+Host policy and I/O remain in adapters, and CI verifies parity. Adapter-local unit
+tests remain useful.
+
+## Contract workflow
 
 1. Write the problem, proposed interface/world, lifetime/authority/error rules and
    executable acceptance in an owning spec. Put unresolved choices in QUESTIONS.
