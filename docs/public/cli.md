@@ -32,6 +32,43 @@ Static inspect reads literal metadata without importing config. Evaluation, run,
 
 Paths resolve from the explicitly selected project/config root, not arbitrary parent discovery. Unknown required schemas/fields reject. Config imports, source inventory and dependency locks must agree; do not work around currency checks with private source imports.
 
+## Opt in to an exact development CLI version
+
+For config-mode `loop dev`, place `.loop-cli-version` directly in the explicit
+project root with one exact numeric version, for example:
+
+```text
+0.1.1
+```
+
+Only `X.Y.Z` is accepted (no leading zeroes, ranges, `v`/`=` prefixes, suffixes,
+comments or spaces); one final LF or CRLF is allowed. The UTF-8 file is limited to
+128 bytes and must be a regular non-link file. It is inert: Rust reads it before
+resolving or running Bun, starting a worker or evaluating trusted config. A
+malformed/unreadable file or mismatch fails closed with exit 2. Diagnostics name
+the required and actual versions and the current executable path; a match is
+reported on stderr, leaving `--json` stdout unchanged. A match still requires
+`--trust-local-config` before evaluation.
+
+The file is optional: absence keeps old-project behavior. Only the explicit root
+is checked, never ancestors or dependencies. This guard does not apply to run,
+build, inspect, restart or legacy `loop.toml` operations. Legacy `host_version`
+selects the generated host crate; it does not pin the CLI. Older CLI binaries lack
+this enforcement: check the actual command path and use a source build containing
+the guard. To resolve a mismatch, invoke a compatible binary by explicit path or
+correct PATH; change the project pin only after reviewing compatibility.
+
+An exact version is a compatibility check, not executable artifact or source
+identity. Different builds may report the same version. Record the executable's
+SHA-256, source revision and build recipe separately when exact bytes matter.
+This check grants no config trust or guest authority and offers no protection
+against malicious same-user file replacement races.
+
+For browser development, a printed listening URL means the local server is
+listening, not that a browser connected or the application is ready. The browser
+kit uses Bun for its evaluator, bundling and development server; it is not a Vite
+server and does not imply Vite's HMR behavior.
+
 ## Errors and recovery
 
 Config-mode JSON errors carry diagnostic code/message. Exit codes distinguish invocation/schema (2), trust (3), tool/runtime/build (4), conflict/busy/stale (5) and protocol (6). Clap syntax/help may exit before the JSON handler. Preserve the diagnostic code before deciding whether to retry. Legacy errors retain their existing stderr/exit behavior.
