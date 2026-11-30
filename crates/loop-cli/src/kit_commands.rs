@@ -493,6 +493,9 @@ pub fn execute(r: KitRequest) -> Result<Value, KitError> {
         return scaffold(&r);
     }
     let root = r.root.canonicalize()?;
+    if r.operation == "dev" {
+        crate::cli_requirement::check_dev(&root).map_err(KitError::from)?;
+    }
     if r.operation == "inspect" && !r.evaluate_config {
         if let Some(plan) = &r.plan {
             let bytes = std::fs::read(plan)?;

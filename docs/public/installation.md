@@ -25,8 +25,11 @@ Use the selected checkout with Bun and the pinned Rust toolchain. Install worksp
 
 ```powershell
 bun install --frozen-lockfile
-cargo build --locked -p loop-cli
-.\target\debug\loop.exe --help
+# Build SDK output and embedded assets, then Cargo with --locked.
+$cli = .\scripts\build-cli.ps1
+& $cli --version
+& $cli --help
+.\scripts\test-cli.ps1 -Binary $cli
 ```
 
 Rust compilation on Windows requires MSVC/Windows SDK; native windows require WebView2. Browser execution uses the browser kit and a local browser, not Tao/Wry. The [quick start](quickstart.md) documents reviewed packed dependencies and an outside-checkout consumer.

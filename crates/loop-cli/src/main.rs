@@ -1,3 +1,4 @@
+mod cli_requirement;
 #[cfg(test)]
 mod cli_tests;
 mod config_process;
