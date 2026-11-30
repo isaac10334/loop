@@ -6,28 +6,34 @@ metadata never grants access. Existing identities remain compatibility contracts
 
 | Contract source | State and owner |
 | --- | --- |
-| [Native application](../crates/loop-host/wit/application.wit) | Implemented scoped Rust host/starter profile; not a generic TypeScript host adapter. |
-| [Scripting engine](../packages/scripting/engine/world.wit) | Fixed engine imports/exports; dynamic script methods use this engine ABI. |
-| [Scripting services](../packages/scripting/wit/services.wit) | Engine service bridge; concrete hosts enforce access. |
-| [UI surfaces](../packages/ui/wit/surfaces.wit) | Surface protocol; support depends on the actual host/profile. |
+| [Native application](application/wit/application.wit) | Implemented scoped Rust host/starter profile; not a generic TypeScript host adapter. |
+| [Scripting engine](scripting/engine/world.wit) | Fixed engine imports/exports; dynamic script methods use this engine ABI. |
+| [Scripting services](scripting/wit/services.wit) | Engine service bridge; concrete hosts enforce access. |
+| [UI surfaces](ui/wit/surfaces.wit) | Surface protocol; support depends on the actual host/profile. |
 | [Async document runtime](../specs/async-document-runtime.md) | Proposed new profile; requires parser, resource and real-host acceptance. |
 
 Root `contracts/` is the single canonical owner for shared/published WIT and
 wire schemas. Consumers use pinned, generated or vendored copies, never independent
-editable authorities. The four colocated sources above remain their current source
-authorities until their planned identity-preserving relocation; no new root paths
-are implied. [Document-tool WIT](document-tool/wit/document.wit) and its guest
+editable authorities. [The WIT registry](wit-registry.json) lists every derived
+packaging/vendor copy and its canonical source. Cargo and npm build inputs stay
+inside their published artifacts; guest dependency copies support WIT tooling.
+Edit canonical sources, then copy their bytes to the registered destinations.
+`bun run repo check` and `bun run verify` reject byte drift, missing copies, and
+unregistered WIT outside `contracts/`, `experiments/` and `tooling/fixtures/`
+(excluding dependency/build caches). [Document-tool WIT](document-tool/wit/document.wit) and its guest
 worlds already live here; guest dependency copies are derived inputs. Tool-only WIT
 lives in [tooling fixtures](../tooling/fixtures/wit/README.md). Fixtures and
 experimental guest worlds are not supported profiles merely because they exist.
 
 ## Conformance ownership
 
-The sibling root `conformance/` is planned, not yet created. It will contain
+The sibling root [conformance](../conformance/README.md) contains the first
+capability-host vectors and a public-export TypeScript runner. It owns
 language-neutral versioned fixtures and expected behavior: positive cases,
 denial/revocation/disposal cases, and migration cases when specified. The contract
 owner/integrator reviews vectors; TypeScript and Rust runtime owners own harnesses.
-Host policy and I/O remain in adapters, and CI verifies parity. Adapter-local unit
+Host policy and I/O remain in adapters. Rust execution and cross-runtime parity
+remain follow-up work; the current runner is TypeScript-only. Adapter-local unit
 tests remain useful.
 
 ## Contract workflow

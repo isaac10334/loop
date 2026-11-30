@@ -10,7 +10,7 @@ for(const glob of ['crates/loop-cli/host-tools/**/*.ts','crates/loop-cli/templat
  if(path.includes('/node_modules/')||path.includes('\\node_modules\\'))continue;
  sources[path.replaceAll('\\','/')]=sha(new Uint8Array(await Bun.file(resolve(root,path)).arrayBuffer()));
 }
-for(const [source,target] of [['contracts/host-kit-protocol-golden.json','protocol-golden.json'],['scripts/manage.ps1','manage.ps1'],['rust-toolchain.toml','rust-toolchain.toml'],['crates/loop-host/wit/application.wit','application.wit']]) {
+for(const [source,target] of [['contracts/host-kit-protocol-golden.json','protocol-golden.json'],['scripts/manage.ps1','manage.ps1'],['rust-toolchain.toml','rust-toolchain.toml'],['contracts/application/wit/application.wit','application.wit']]) {
  const bytes=await Bun.file(resolve(root,source!)).bytes();
  sources[source!]=sha(bytes);
  await Bun.write(resolve(root,'crates/loop-cli/assets',target!),bytes);

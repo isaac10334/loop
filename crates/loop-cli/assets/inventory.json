@@ -80,7 +80,7 @@
     "crates/loop-cli/templates/rust/lib.rs": "bfe3b657a4bd0d552cb10205d8612bfebd32d42eb1ca805d9f1058cf65ecafb9",
     "crates/loop-cli/templates/typescript/app.ts": "b8c957fd58dcd18be38b906eb46c00bdba7dded0b910fa5b43acd3e276f33011",
     "crates/loop-cli/templates/typescript/build.mjs": "2db578ebdd951a4bcfcfb5e3fab0fcbec55eccad0202c30cc75aef5cc5779af6",
-    "crates/loop-host/wit/application.wit": "bd183ce1377c0920c469744131895440c926303b2a8d53e9cc5c2a9fbf10ee39",
+    "contracts/application/wit/application.wit": "bd183ce1377c0920c469744131895440c926303b2a8d53e9cc5c2a9fbf10ee39",
     "packages/capabilities/dist/index.d.ts": "21f52b10591c9cfdd268e851bb3ba550e81b679087a8abc024f70481c0c85e44",
     "packages/capabilities/dist/index.d.ts.map": "0e8614316e0caaad3045c13e0de4ff75785859316968f6653bec949b7934d425",
     "packages/capabilities/dist/index.js": "26c479a3bc740b1fc765df51ccb1c4994dd1618a9c9181b2735f75e4ca472e59",
