@@ -14,13 +14,21 @@ own sequencing. [Architecture](../ARCHITECTURE.md) describes implemented softwar
 
 ## Follow-up direction: author, build, activate, revert
 
-The next end-to-end test should let an application author or an agent edit a
-Component from inside a running host, build a pinned source snapshot, review the
-result and requested grants, preview it in a fresh instance, and select or restore
-an artifact generation without rebuilding the application. Use the existing
-[workspace build contracts](../packages/workspace/README.md) and measured
-[browser/native runtime profiles](async-document-runtime.md); do not equate
-TypeScript execution with the Component sandbox.
+The [foreground byte proof](../tooling/host-browser/README.md) connects a pinned
+[workspace recipe](../packages/workspace/README.md) to a trusted local compiler,
+then runs the same import-free Component in Chrome and the native CLI. It previews
+new generations, retains the last good selection on failure, and restores the
+previous artifact without recompilation. This is a narrow first slice, not an
+in-app authoring UI or a general toolchain installer.
+
+Next, use the existing [semantic profiles](async-document-runtime.md) to preview a
+Component with explicit grants. The browser and native hosts must independently
+check the same requested provider operation and show denial after revocation or
+replacement. The [custom browser kit](../examples/host-kits/custom-provider/README.md)
+exercises trusted coordinator and provider hooks separately; it does not use the
+Component sandbox. The [native CLI fixture](../tooling/host-config/cli.test.ts)
+runs real TypeScript providers against a test transport, not a visible native
+window. Neither fixture establishes cross-host grant parity ([#26](https://github.com/isaac10334/loop/issues/26)).
 
 Keep three extension roles separate. A CLI command Component can propose or
 transform data; a toolchain integration describes version resolution and build

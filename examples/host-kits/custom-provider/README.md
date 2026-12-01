@@ -32,8 +32,11 @@ bun test examples/host-kits/custom-provider/app.test.ts
 node examples/host-kits/custom-provider/browser-check.mjs <loop-executable> <prepared-consumer> <new-receipt-directory>
 ```
 
-The browser check uses headless Chromium only. It checks static relocation,
-pointer/Enter/Space, input validation/recovery and stopped/detached controls.
+The browser check uses headless Chromium. For the official kit it checks static
+relocation, pointer/Enter/Space, input validation/recovery and stopped/detached
+controls. For the custom kit it verifies the pinned coordinator and plugin hooks,
+refusal of a static build with live callbacks, real browser dispatch and provider
+interaction, and ordered `prepare`, `ready`, `quiesce` with joined shutdown.
 The unit checks cover provider overflow, direct invalid calls, extracted references
 after disposal and independent launch state. These do not establish guest isolation
 or visible native execution.
