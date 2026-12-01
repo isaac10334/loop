@@ -1,7 +1,7 @@
 # @loop-kit/component-polyengine
 
 Two explicit adapters share pinned Polyengine 0.6.7: the document/semantic profile
-below and import-free string-call Components. Neither automatically registers a
+below and import-free string or byte-call Components. Neither automatically registers a
 capability provider or grants host authority.
 
 ## Import-free Components
@@ -14,7 +14,13 @@ instantiation, the worker verifies those pins and rejects **all host imports**.
 `exports` is an explicit allowlist of root functions; there is no WASI shim,
 filesystem, clock, network, GPU or document provider.
 
-`session.call(name, args)` accepts up to 16 finite numeric, boolean or string
+For `list<u8>` inputs and results, use `createPureByteComponentSession` with
+that same worker. Call `session.call(name, bytes)` with a `Uint8Array`. The
+byte profile limits artifacts to 4 MiB and input and output to 16 KiB each.
+Use the translated export name (for example, `invokeV1` for `invoke-v1`). It
+has the same import denial, deadline, and post-lift budget limitations.
+
+On the string profile, `session.call(name, args)` accepts up to 16 finite numeric, boolean or string
 arguments and returns a string. Calls serialize by rejecting concurrent entry;
 they do not queue or retry. A trusted application adapter owns WIT-specific shapes
 and any JSON checkpoint schema. Defaults: 2 MiB decoded argument/result budget

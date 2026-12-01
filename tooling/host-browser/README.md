@@ -27,6 +27,14 @@ TextDecoder-only enforcement workaround. Registry `latest` remains
 workaround, engine patch, private API or falsely named pre-decode check is shipped.
 The production worker does bound decoded output **before** cloning to the app.
 
+For cross-runtime byte-call evidence, run
+`bun tooling/host-browser/foreground-byte-proof.ts <built-loop-binary>`.
+It compiles foreground drafts using the pinned local parser, runs the exact
+receipt-pinned Components in the CLI's Wasmtime profile and Chrome, then checks
+that the original bytes also work after restoring the previous selection. This
+is import-free Component evidence, not browser/native host-kit or semantic UI
+parity.
+
 For actual evaluated config/installed tarballs, use:
 
 ```sh
