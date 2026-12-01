@@ -245,3 +245,57 @@ test("quiesce failure leaves old selected, restore failure is visible rather tha
   expect(f.candidates.every(candidate => !candidate.writable)).toBe(true);
   await f.owner.dispose();
 });
+
+test("explicit restore creates a fresh generation from the prior receipt without rebuilding or editing", async () => {
+  const f = await fixture();
+  const first = await f.activate();
+  expect(f.owner.inspect().previous).toBeUndefined();
+  await expect(f.owner.restore(first.generation)).rejects.toThrow("no longer the previous");
+  f.owner.edit(await createSourceSnapshot({ "main.ts": "second" }));
+  const second = await f.activate();
+  const draft = await createSourceSnapshot({ "main.ts": "unsaved" });
+  const revision = f.owner.edit(draft);
+  expect(f.owner.inspect().previous).toBe(first);
+  const result = await f.owner.restore(first.generation);
+  expect(result.status).toBe("activated");
+  expect(f.owner.inspect().active).toEqual({ ...first, generation: result.generation });
+  expect(result.generation).toBeGreaterThan(second.generation);
+  expect(f.owner.inspect()).toMatchObject({ draft, revision, previous: second, editor: f.editor });
+  expect(f.owner.inspect().draft).toBe(draft);
+  expect(f.builds).toHaveLength(2);
+  expect(f.candidates.map(candidate => candidate.writable)).toEqual([false, false, true]);
+  await expect(f.owner.restore(first.generation)).rejects.toThrow("no longer the previous");
+  await f.owner.dispose();
+  expect(f.owner.inspect().previous).toBeUndefined();
+});
+
+test("denied and superseded restores keep the current generation and previous selection", async () => {
+  const f = await fixture();
+  const first = await f.activate();
+  f.owner.edit(await createSourceSnapshot({ "main.ts": "second" }));
+  const second = await f.activate();
+  const prepare = f.ports.prepare;
+  f.ports.prepare = async () => { throw Error("old artifact denied by current policy"); };
+  const denied = await f.owner.restore(first.generation);
+  expect(denied.status).toBe("failed");
+  expect(denied.error).toEqual(Error("old artifact denied by current policy"));
+  expect(f.owner.inspect().active).toBe(second);
+  expect(f.owner.inspect().previous).toBe(first);
+  f.ports.prepare = prepare;
+  const quiesce = f.ports.quiesce;
+  const entered = deferred<void>(), release = deferred<void>();
+  f.ports.quiesce = async candidate => { await quiesce(candidate); entered.resolve(); await release.promise; };
+  const restoring = f.owner.restore(first.generation);
+  await entered.promise;
+  const draft = await createSourceSnapshot({ "main.ts": "newer draft" });
+  f.owner.edit(draft);
+  release.resolve();
+  expect((await restoring).status).toBe("superseded");
+  expect(f.owner.inspect().active).toBe(second);
+  expect(f.owner.inspect().previous).toBe(first);
+  expect(f.owner.inspect().draft).toBe(draft);
+  expect(f.events).toContain(`resume:${second.generation}`);
+  expect(f.candidates.map(candidate => candidate.writable)).toEqual([false, true, false]);
+  expect(f.builds).toHaveLength(2);
+  await f.owner.dispose();
+});
