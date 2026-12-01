@@ -265,7 +265,7 @@ test('registered readiness arriving during replacement is cancelled without runn
   const config=resolve(root,'loop.config.ts'),source=await Bun.file(config).text();await writeFile(config,source.replace('prepare(){count++;}',`ready(){globalThis.__loopLateReady.count++;}`));running=await launch(await evaluate({root,trustLocalConfig:true}),{instance:'late-ready-replace',epoch:'first',dev:true});
   const endpoint=running.endpoint!,client=crypto.randomUUID(),oldPlan=(running.inspect() as any).planId;expect((await fetch(endpoint+'/__loop/client',{method:'POST',body:client})).status).toBe(200);await writeFile(resolve(root,'app.ts'),'export function start() { return 5; }');
   let deadline=Date.now()+10000;while((running.inspect() as any).state!=='replacing'&&Date.now()<deadline)await Bun.sleep(20);expect((running.inspect() as any).state).toBe('replacing');const ready=await fetch(endpoint+'/__loop/ready',{method:'POST',body:client});expect(ready.status).toBe(200);expect(await ready.json()).toEqual({state:'replacing'});expect(global.__loopLateReady.count).toBe(0);
-  expect((await fetch(endpoint+'/__loop/disposed',{method:'POST',body:client})).status).toBe(200);deadline=Date.now()+10000;while((running.inspect() as any).planId===oldPlan&&Date.now()<deadline)await Bun.sleep(20);expect((running.inspect() as any).planId).not.toBe(oldPlan);await running.stop();
+  expect((await fetch(endpoint+'/__loop/disposed',{method:'POST',body:client})).status).toBe(200);deadline=Date.now()+10000;while((running.inspect() as any).planId===oldPlan&&Date.now()<deadline)await Bun.sleep(20);expect((running.inspect() as any).planId).not.toBe(oldPlan);const {generation}=await(await fetch(endpoint+'/__loop/state')).json();expect((await fetch(endpoint+'/__loop/disposed',{method:'POST',body:client,headers:{'x-loop-generation':String(generation)}})).status).toBe(200);await running.stop();
  }finally{if(running)await running.stop().catch(()=>{});delete global.__loopLateReady;await rm(root,{recursive:true,force:true});}
 },30000);
 test('a disposed old-generation ready cannot activate a replacement',async()=>{
@@ -287,9 +287,9 @@ test('a disposed old-generation ready cannot activate a replacement',async()=>{
   release();const priorReady=await first;expect(priorReady.status).toBe(200);expect(await priorReady.json()).toEqual({state:'replacing'});
   deadline=Date.now()+12000;while(Date.now()<deadline&&(running.inspect() as any).planId===oldPlan)await Bun.sleep(25);
   expect((running.inspect() as any).planId).not.toBe(oldPlan);expect((running.inspect() as any).state).toBe('awaiting-browser');
-  const newClient=crypto.randomUUID();expect((await fetch(endpoint+'/__loop/client',{method:'POST',body:newClient})).status).toBe(200);
-  expect((await fetch(endpoint+'/__loop/ready',{method:'POST',body:newClient})).status).toBe(200);expect((running.inspect() as any).state).toBe('active');
-  expect((await fetch(endpoint+'/__loop/disposed',{method:'POST',body:newClient})).status).toBe(200);await running.stop();
+  const newClient=crypto.randomUUID();expect((await fetch(endpoint+'/__loop/client',{method:'POST',body:newClient})).status).toBe(409);const {generation}=await(await fetch(endpoint+'/__loop/state')).json(),headers={'x-loop-generation':String(generation)};
+  expect((await fetch(endpoint+'/__loop/ready',{method:'POST',body:oldClient,headers})).status).toBe(200);expect((running.inspect() as any).state).toBe('active');
+  expect((await fetch(endpoint+'/__loop/disposed',{method:'POST',body:oldClient})).status).toBe(409);expect((await fetch(endpoint+'/__loop/disposed',{method:'POST',body:oldClient,headers})).status).toBe(200);await running.stop();
  }finally{release();if(running)await running.stop().catch(()=>{});delete global.__loopGenerationTest;await rm(root,{recursive:true,force:true});}
 },30000);
 test('stop joins an old ready hook already blocking replacement',async()=>{
@@ -330,3 +330,52 @@ test('a failed ready hook requests cleanup without self-deadlock',async()=>{
 test('real bundled child handshake, explicit trust refusal, evaluated closure, stale input',async()=>{const root=await fixture();try{await expect(evaluate({root})).rejects.toMatchObject({code:'E_CONFIG_TRUST'});const ev=await evaluate({root,trustLocalConfig:true});expect(ev.plan.plugins[0]?.hooks).toEqual(['prepare']);await writeFile(resolve(root,'app.ts'),'export function start(){return 2}');await expect(assertCurrent(ev)).rejects.toMatchObject({code:'E_STALE_INPUT'});
  const child=Bun.spawn([process.execPath,'--no-install','--no-env-file',resolve('crates/loop-cli/host-tools/dist/worker.js')],{cwd:root,stdin:'pipe',stdout:'pipe',stderr:'pipe'});const iterator=frames(child.stdout)[Symbol.asyncIterator]();child.stdin.write(frame({type:'hello',protocol:1,nonce:'n',supportedPlanSchemas:[1]}));const ack=await iterator.next();expect(ack.value.nonce).toBe('n');child.stdin.write(frame({type:'request',epoch:'e',id:'1',generation:1,operation:'evaluate',payload:{root,trustLocalConfig:true}}));expect((await iterator.next()).value.type).toBe('accepted');const result=(await iterator.next()).value;expect(result.type).toBe('completed');expect(result.result.targetId).toBe('web');child.stdin.write(frame({type:'request',epoch:'e',id:'2',generation:1,operation:'shutdown',payload:{}}));await iterator.next();expect((await iterator.next()).value.type).toBe('completed');child.stdin.end();expect(await child.exited).toBe(0);
  }finally{await rm(root,{recursive:true,force:true});}},30000);
+
+test('owning-document dev reload joins disposal, retains admission and fences stale acknowledgements',async()=>{
+ const root=await fixture();let running:Awaited<ReturnType<typeof launch>>|undefined;
+ try{
+  running=await launch(await evaluate({root,trustLocalConfig:true}),{instance:'document-reload',epoch:'first',dev:true});
+  const endpoint=running.endpoint!,client=crypto.randomUUID(),post=(route:string,generation=0,body=client)=>fetch(endpoint+'/__loop/'+route,{method:'POST',body,headers:{'x-loop-client':client,'x-loop-generation':String(generation)}});
+  expect((await post('client')).status).toBe(200);expect((await post('ready')).status).toBe(200);
+  const plan=(running.inspect() as any).planId;expect((await post('reload')).status).toBe(202);
+  let deadline=Date.now()+10000;while((running.inspect() as any).state!=='replacing'&&Date.now()<deadline)await Bun.sleep(20);
+  expect((running.inspect() as any).state).toBe('replacing');await Bun.sleep(100);expect((running.inspect() as any).state).toBe('replacing');
+  expect((await post('client',0,crypto.randomUUID())).status).toBe(409);
+  expect((await post('disposed')).status).toBe(200);
+  deadline=Date.now()+10000;while((running.inspect() as any).state!=='awaiting-browser'&&Date.now()<deadline)await Bun.sleep(20);
+  const state=await(await fetch(endpoint+'/__loop/state')).json();expect(state.state).toBe('awaiting-browser');expect(state.generation).toBe(1);expect((running.inspect() as any).planId).toBe(plan);
+  expect((await post('client',0,crypto.randomUUID())).status).toBe(409);
+  expect((await post('ready',1)).status).toBe(200);
+  expect((await post('failed',0,'stale completion')).status).toBe(409);
+  expect((await post('disposed')).status).toBe(409);
+  let stopped=false;const stopping=running.stop().then(()=>{stopped=true;});await Bun.sleep(100);expect(stopped).toBe(false);
+  expect((await post('reload',1)).status).toBe(409);expect((await post('disposed')).status).toBe(409);await Bun.sleep(50);expect(stopped).toBe(false);
+  expect((await post('disposed',1)).status).toBe(200);await stopping;expect((running.inspect() as any).state).toBe('stopped');
+ }finally{await running?.stop().catch(()=>{});await rm(root,{recursive:true,force:true});}
+},30000);
+test('failed reload cleanup stops without releasing the admitted reservation',async()=>{
+ const root=await fixture();let running:Awaited<ReturnType<typeof launch>>|undefined;
+ try{
+  running=await launch(await evaluate({root,trustLocalConfig:true}),{instance:'reload-cleanup-failure',epoch:'first',dev:true});
+  const endpoint=running.endpoint!,client=crypto.randomUUID(),post=(route:string,body=client)=>fetch(endpoint+'/__loop/'+route,{method:'POST',body,headers:{'x-loop-client':client,'x-loop-generation':'0'}});
+  await post('client');await post('ready');await post('reload');
+  const deadline=Date.now()+10000;while((running.inspect() as any).state!=='replacing'&&Date.now()<deadline)await Bun.sleep(20);
+  expect((await post('failed','controlled cleanup failure')).status).toBe(200);
+  await expect(running.stop()).rejects.toThrow('Launch cleanup failed');
+  expect((running.inspect() as any).state).toBe('failed');expect((running.inspect() as any).failure).toContain('cleanup incomplete');
+  expect(await Bun.file(resolve(root,'.loop/instances/web/reload-cleanup-failure/active.lock')).exists()).toBe(true);
+ }finally{await running?.stop().catch(()=>{});await rm(root,{recursive:true,force:true});}
+},30000);
+
+test('stop joins a promoted browser incarnation before readiness or bootstrap completes',async()=>{
+ const root=await fixture();let running:Awaited<ReturnType<typeof launch>>|undefined;
+ try{
+  running=await launch(await evaluate({root,trustLocalConfig:true}),{instance:'reserved-bootstrap-stop',epoch:'first',dev:true});
+  const endpoint=running.endpoint!,client=crypto.randomUUID(),post=(route:string,generation=0)=>fetch(endpoint+'/__loop/'+route,{method:'POST',body:client,headers:{'x-loop-generation':String(generation)}});
+  await post('client');await post('ready');await post('reload');let deadline=Date.now()+10000;while((running.inspect() as any).state!=='replacing'&&Date.now()<deadline)await Bun.sleep(20);
+  await post('disposed');deadline=Date.now()+10000;while((running.inspect() as any).state!=='awaiting-browser'&&Date.now()<deadline)await Bun.sleep(20);
+  expect((running.inspect() as any).state).toBe('awaiting-browser');let finished=false;const stopping=running.stop().then(()=>{finished=true;});await Bun.sleep(100);expect(finished).toBe(false);
+  expect((await post('disposed')).status).toBe(409);await Bun.sleep(50);expect(finished).toBe(false);
+  expect((await post('ready',1)).status).toBe(200);expect((await post('disposed',1)).status).toBe(200);await stopping;expect((running.inspect() as any).state).toBe('stopped');
+ }finally{await running?.stop().catch(()=>{});await rm(root,{recursive:true,force:true});}
+},30000);

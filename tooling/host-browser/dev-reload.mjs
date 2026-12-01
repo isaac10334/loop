@@ -1,0 +1,51 @@
+// Actual Chrome; uses an already-installed Playwright module, never installs a browser.
+import {readFile,writeFile,mkdir} from 'node:fs/promises';
+import {resolve,join} from 'node:path';
+import {pathToFileURL} from 'node:url';
+const output=resolve(process.argv[2]),fixtures=JSON.parse(await readFile(join(output,'fixtures.json'),'utf8'));
+const {chromium}=await import(pathToFileURL(process.env.PLAYWRIGHT_MODULE??'C:/Users/ijhar/Desktop/deepseek-harness/node_modules/.pnpm/playwright@1.61.1/node_modules/playwright/index.mjs').href);
+await mkdir(join(output,'chrome-temp'));process.env.TEMP=join(output,'chrome-temp');process.env.TMP=process.env.TEMP;
+const context=await chromium.launchPersistentContext(join(output,'chrome-profile'),{executablePath:process.env.CHROME_EXECUTABLE??'C:/Program Files/Google/Chrome/Application/chrome.exe',headless:true,args:['--no-first-run','--no-default-browser-check']});
+const receipt={browser:context.browser()?.version(),tests:[],pageErrors:[],limits:['Ordinary trusted TypeScript and semantic DOM; not Component/WebGPU conformance','Native refresh intentionally remains denied; no recovery/takeover operation is exercised']};
+const assert=(condition,message)=>{if(!condition)throw Error(message);};
+const record=async fixture=>JSON.parse(await readFile(fixture.recordPath,'utf8'));
+const waitRecord=async(fixture,state)=>{for(let n=0;n<500;n++){const value=await record(fixture);if(value.state===state)return value;await new Promise(r=>setTimeout(r,20));}throw Error('Record did not become '+state);};
+const within=async promise=>{let timer;try{return await Promise.race([promise,new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('Browser race checkpoint timed out')),15000);})]);}finally{clearTimeout(timer);}};
+const pages=[];
+try{
+ const [happy,lost,failure,reserved,boot]=fixtures;
+ const page=await context.newPage();pages.push(page);page.on('pageerror',e=>receipt.pageErrors.push(String(e)));
+ await page.goto(happy.endpoint);await page.getByRole('status').filter({hasText:'Browser active'}).waitFor();
+ await page.evaluate(()=>{globalThis.__documentIdentity=crypto.randomUUID();globalThis.__lifecycle.hold=true;});const documentIdentity=await page.evaluate(()=>globalThis.__documentIdentity);
+ await page.getByRole('button',{name:'Reload',exact:true}).click();await page.waitForFunction(()=>globalThis.__lifecycle.pending===1);
+ const denied=await context.newPage();pages.push(denied);await denied.goto(happy.endpoint);await denied.getByRole('status').filter({hasText:'Browser ownership denied (409)'}).waitFor();
+ assert(await page.evaluate(()=>globalThis.__lifecycle.starts===1),'New runtime started before old cleanup');
+ await page.evaluate(()=>{globalThis.__lifecycle.hold=false;});await page.waitForFunction(()=>globalThis.__lifecycle.starts===2&&globalThis.__lifecycle.cleanups===1);await page.getByRole('status').filter({hasText:'Browser active'}).waitFor();
+ assert(await page.evaluate(()=>globalThis.__documentIdentity)===documentIdentity,'Reload replaced owning document');
+ receipt.tests.push({name:'reload-joins-cleanup-retains-document-second-tab-denied',events:await page.evaluate(()=>globalThis.__lifecycle.events)});
+ await page.evaluate(()=>{globalThis.__lifecycle.hold=true;});const app=join(happy.root,'app.ts');await writeFile(app,(await readFile(app,'utf8')).replace('version-one','version-two'));
+ await page.waitForFunction(()=>globalThis.__lifecycle.pending===1);assert(await page.evaluate(()=>globalThis.__lifecycle.starts===2),'Source replacement overlapped cleanup');
+ await page.evaluate(()=>{globalThis.__lifecycle.hold=false;});await page.waitForFunction(()=>globalThis.__lifecycle.starts===3);await page.getByRole('status').filter({hasText:'Browser active'}).waitFor();assert(await page.locator('#app').textContent()==='version-two','Same-graph source rebuild did not load new output');
+ receipt.tests.push({name:'same-graph-rebuild-rejoins-cleanup',events:await page.evaluate(()=>globalThis.__lifecycle.events)});
+ await page.evaluate(()=>{globalThis.__lifecycle.hold=true;});await writeFile(happy.stop,'stop\n');await page.waitForFunction(()=>globalThis.__lifecycle.pending===1);await waitRecord(happy,'stopping');
+ assert((await record(happy)).state==='stopping','Stop completed before runtime cleanup');await page.evaluate(()=>{globalThis.__lifecycle.hold=false;});await waitRecord(happy,'stopped');assert(await page.evaluate(()=>globalThis.__lifecycle.cleanups===3),'Explicit stop omitted refreshed runtime cleanup');
+ receipt.tests.push({name:'explicit-stop-after-reload-awaits-cleanup',events:await page.evaluate(()=>globalThis.__lifecycle.events)});
+ const lostPage=await context.newPage();pages.push(lostPage);await lostPage.goto(lost.endpoint);await lostPage.getByRole('status').filter({hasText:'Browser active'}).waitFor();await lostPage.reload();await lostPage.getByRole('status').filter({hasText:'Browser ownership denied (409)'}).waitFor();const fallback=await lostPage.getByRole('status').textContent();
+ assert(fallback.includes('launch.json')&&fallback.includes('incomplete stop')&&fallback.includes('do not clear locks'),'Native refresh lacks safe visible recovery');await lostPage.screenshot({path:join(output,'native-refresh-denial.png')});
+ await writeFile(lost.stop,'stop\n');const lostRecord=await waitRecord(lost,'failed');assert(lostRecord.failure.includes('cleanup incomplete'),'Lost-document stop claimed disposal');assert((await readFile(lost.reservation,'utf8')).trim()===lostRecord.epoch,'Incomplete stop released reservation');
+ receipt.tests.push({name:'native-refresh-denied-visible-incomplete-stop-fails-closed',fallback,failure:lostRecord.failure});
+ const failurePage=await context.newPage();pages.push(failurePage);await failurePage.goto(failure.endpoint);await failurePage.getByRole('status').filter({hasText:'Browser active'}).waitFor();await failurePage.evaluate(()=>{globalThis.__lifecycle.reject=true;});await failurePage.getByRole('button',{name:'Reload',exact:true}).click();await failurePage.getByRole('status').filter({hasText:'Browser lifecycle failed'}).waitFor();const failed=await waitRecord(failure,'failed');assert(failed.failure.includes('cleanup incomplete'),'Failed cleanup was acknowledged');assert((await readFile(failure.reservation,'utf8')).trim()===failed.epoch,'Failed cleanup released reservation');
+ receipt.tests.push({name:'reload-cleanup-failure-no-reactivation-reservation-retained',starts:await failurePage.evaluate(()=>globalThis.__lifecycle.starts),failure:failed.failure});
+ const reservedPage=await context.newPage();pages.push(reservedPage);await reservedPage.goto(reserved.endpoint);await reservedPage.getByRole('status').filter({hasText:'Browser active'}).waitFor();
+ let reservedObserved;const successorReserved=new Promise(resolve=>reservedObserved=resolve);let resumeReserved;const reservedGate=new Promise(resolve=>resumeReserved=resolve);
+ await reservedPage.route('**/__loop/state',async route=>{const response=await route.fetch();const state=await response.json();if(state.state==='awaiting-browser'&&state.generation===1){reservedObserved();await reservedGate;await route.fulfill({json:{state:'stopping',generation:1}});}else await route.fulfill({response});});
+ await reservedPage.getByRole('button',{name:'Reload',exact:true}).click();await within(successorReserved);await writeFile(reserved.stop,'stop\n');await waitRecord(reserved,'stopping');await new Promise(r=>setTimeout(r,150));assert((await record(reserved)).state==='stopping','Reserved successor stop did not join acknowledgement');resumeReserved();await waitRecord(reserved,'stopped');
+ assert(await reservedPage.evaluate(()=>globalThis.__lifecycle.starts===1&&globalThis.__lifecycle.cleanups===1),'Reserved successor unexpectedly activated');receipt.tests.push({name:'stop-during-reserved-successor-no-bootstrap-cleanly-acknowledged',events:await reservedPage.evaluate(()=>globalThis.__lifecycle.events)});
+ const bootPage=await context.newPage();pages.push(bootPage);await bootPage.goto(boot.endpoint);await bootPage.getByRole('status').filter({hasText:'Browser active'}).waitFor();
+ let bootObserved;const successorBoot=new Promise(resolve=>bootObserved=resolve);let resumeBoot;const bootGate=new Promise(resolve=>resumeBoot=resolve);
+ await bootPage.route('**/app.js?incarnation=*',async route=>{const response=await route.fetch();bootObserved();await bootGate;await route.fulfill({response});});
+ await bootPage.getByRole('button',{name:'Reload',exact:true}).click();await within(successorBoot);await writeFile(boot.stop,'stop\n');await waitRecord(boot,'stopping');await new Promise(r=>setTimeout(r,150));assert((await record(boot)).state==='stopping','Boot stop completed before pending import joined');resumeBoot();const bootRecord=await waitRecord(boot,'failed');
+ assert(bootRecord.failure.includes('cleanup incomplete'),'Rejected cancelled bootstrap falsely acknowledged disposal');assert((await readFile(boot.reservation,'utf8')).trim()===bootRecord.epoch,'Unacknowledged bootstrap released reservation');assert(await bootPage.evaluate(()=>globalThis.__lifecycle.starts===1),'Aborted imported bootstrap activated application');receipt.tests.push({name:'stop-during-pending-successor-import-fails-closed-no-early-unlock',failure:bootRecord.failure,events:await bootPage.evaluate(()=>globalThis.__lifecycle.events)});
+ assert(!receipt.pageErrors.length,'Unexpected page errors');receipt.passed=true;
+}catch(error){receipt.failure={message:String(error),stack:error.stack};process.exitCode=1;}
+finally{for(const page of pages)await page.evaluate(()=>{if(globalThis.__lifecycle)globalThis.__lifecycle.hold=false;}).catch(()=>{});await context.close();await writeFile(join(output,'receipt.json'),JSON.stringify(receipt,null,2));console.log(JSON.stringify(receipt,null,2));}
