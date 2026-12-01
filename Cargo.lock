@@ -1716,6 +1716,7 @@ dependencies = [
  "clap",
  "ctrlc",
  "dialoguer",
+ "libc",
  "loop-host",
  "minijinja",
  "serde",
@@ -1724,6 +1725,8 @@ dependencies = [
  "tempfile",
  "tokio",
  "toml",
+ "wasmtime",
+ "wat",
 ]
 
 [[package]]

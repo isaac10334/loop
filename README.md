@@ -155,6 +155,30 @@ cargo clippy --locked --workspace --all-features --all-targets -- -D warnings
 
 See [Windows development setup](crates/loop-cli/WINDOWS.md#development-checkout-no-installed-loop-required) for prerequisites and PATH setup.
 
+### Import-free CLI Components (preview)
+
+The CLI can install a binary WebAssembly Component into an explicit local store,
+verify it, and run it without Bun or project config. Supply the reviewed lowercase
+SHA-256 digest as `<digest>`; it identifies bytes but does not authenticate their
+publisher. Use a local store and source directory you control.
+
+```text
+loop plugin --store ./plugins install ./tool.wasm --sha256 <digest>
+loop plugin --store ./plugins verify <digest>
+loop plugin --store ./plugins run <digest> --input hello
+```
+
+Export exactly `invoke-v1: func(request: list<u8>) -> list<u8>` at the Component
+root, with no imports. Install and verify check the ABI without instantiating the
+Component; run checks it again and creates a fresh Wasmtime store with fuel and
+memory limits. Successful commands return JSON; run returns `outputBase64`. The
+artifact limit is 4 MiB and the input/output limits are 16 KiB each. This profile
+is for local byte transforms (use `--input=-text` for leading hyphens), not
+third-party execution as a service, trusted host-kit plugins, or toolchain
+execution. The execution limits do not
+bound the engine's compilation time or total process memory. There is no registry
+lookup, implicit activation, or automatic download.
+
 ### Releases and packaging
 
 Packaging, version-bump policy, dry-run checks, and publishing workflows live in [RELEASING.md](RELEASING.md) and [`.github/WORKFLOWS.md`](.github/WORKFLOWS.md).

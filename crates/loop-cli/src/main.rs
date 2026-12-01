@@ -5,6 +5,7 @@ mod config_process;
 mod dev;
 mod kit_commands;
 mod manage;
+mod plugin;
 use anyhow::{Context, Result, bail};
 use clap::{Args, Parser, Subcommand};
 use loop_host::{Action, Notes, Rights};
@@ -155,6 +156,8 @@ enum Command {
         #[arg(long)]
         writable: bool,
     },
+    /// Install, verify, or run a pinned import-free CLI Component.
+    Plugin(plugin::Options),
     /// Offline bundled skills. Mutations plan unless --write is explicit.
     Skills {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
@@ -446,6 +449,7 @@ fn execute() -> Result<()> {
             source,
             writable,
         }),
+        Command::Plugin(options) => plugin::execute(options),
         Command::Skills { args } => run_skills(args),
     }
 }

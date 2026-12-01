@@ -12,6 +12,40 @@ contain proposed help and two complete source projects. The existing
 [execution plan](../docs/development-alpha/execution-plan.md#host-kit-implementation-lane)
 own sequencing. [Architecture](../ARCHITECTURE.md) describes implemented software.
 
+## Follow-up direction: author, build, activate, revert
+
+The next end-to-end test should let an application author or an agent edit a
+Component from inside a running host, build a pinned source snapshot, review the
+result and requested grants, preview it in a fresh instance, and select or restore
+an artifact generation without rebuilding the application. Use the existing
+[workspace build contracts](../packages/workspace/README.md) and measured
+[browser/native runtime profiles](async-document-runtime.md); do not equate
+TypeScript execution with the Component sandbox.
+
+Keep three extension roles separate. A CLI command Component can propose or
+transform data; a toolchain integration describes version resolution and build
+steps, while a separately authorized executor performs installation and spawning;
+a host kit chooses runtime placement and supplies reviewed adapters. Retain the
+trusted TypeScript evaluator as a compatibility path. Do not require it for
+literal inspection, pure CLI plugins, or Component-only launch plans. Browser and
+native host-provider parity needs evidence against the same contract, not a shared
+label or arbitrary host-code loading. [Moon/Proto's plugin split](https://github.com/moonrepo/plugins)
+shows why CLI extensions and toolchains should not share an implicit trust grant.
+[wash-runtime](https://github.com/wasmCloud/wasmCloud/tree/main/crates/wash-runtime)
+is a candidate for cloud workload lifecycle and WASI services; test it as an
+adapter before adopting any of its bindings as Loop contracts.
+
+Start managed builds as a second implementation of the workspace build provider
+using the [cloud build gate](cloud-build.md). Cloud Component hosting is a separate
+execution profile. Custom privileged providers require an independent isolation and
+proxy boundary, not automatic installation into a tenant or platform host.
+
+For [Goblins-inspired](https://spritely.institute/goblins) composition, start with
+explicit capability references and reviewable activation of immutable generations.
+A preview must be able to use substitute providers and discard its local changes.
+Restoring a generation and its compatible local state does not undo committed
+external effects. Remote references and durable transactions are later design work.
+
 ## 1. Vocabulary and selected initial integrations
 
 | Term | Contract |
