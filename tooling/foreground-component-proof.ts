@@ -55,6 +55,7 @@ export async function proveForegroundComponent(cli: string) {
     const tool = await compiler();
     const recipe = await createBuildRecipe({ toolchain: tool.pin, task, outputs: [output] });
     const artifacts = new Map<Digest, Uint8Array>();
+    let compilerCalls = 0;
     const buildProvider = createPinnedBuildProvider({
       async resolveRecipe(pin) { if (pin === recipe.digest) return recipe; },
       async execute(request, snapshot, selected, signal) {
@@ -66,6 +67,7 @@ export async function proveForegroundComponent(cli: string) {
         const buildDir = await mkdtemp(join(root, "build-"));
         try {
           await writeFile(join(buildDir, sourcePath), snapshot.files[sourcePath]!);
+          compilerCalls++;
           await run(tool.node, [tool.entry, "parse", sourcePath, "-o", output], {
             cwd: buildDir, env: tool.env, windowsHide: true, timeout: 10_000, maxBuffer: 64 * 1024, signal,
           });
@@ -138,8 +140,17 @@ export async function proveForegroundComponent(cli: string) {
       const stillCallable = await plugin(["run", active!.digest.slice(7)]);
       assert.equal(stillCallable.sha256, active!.digest.slice(7));
       assert.equal(Buffer.from(stillCallable.outputBase64!, "base64").toString("utf8"), "second");
-      return { passed: true, recipe: recipe.digest, firstArtifact, activeArtifact: active!.digest,
-        failedBuildRetainedDraftAndActive: true, runtime: targetProfile };
+      const previous = owner.inspect().previous!;
+      assert.equal(previous.receipt.outputs[output], firstArtifact);
+      const restore = await owner.restore(previous.generation);
+      assert.equal(restore.status, "activated", String(restore.error));
+      assert.equal(compilerCalls, 3, "Restore must not call the compiler");
+      assert.equal(active!.digest, firstArtifact);
+      assert.equal(active!.result, "first");
+      assert.equal(owner.inspect().draft.digest, broken.digest);
+      assert.equal(owner.inspect().editor, editor);
+      return { passed: true, recipe: recipe.digest, firstArtifact, secondArtifact: `sha256:${stillCallable.sha256}`,
+        restoredArtifact: active!.digest, compilerCalls, failedBuildRetainedDraftAndActive: true, runtime: targetProfile };
     } finally {
       await owner.dispose();
       assert.equal(active, undefined);

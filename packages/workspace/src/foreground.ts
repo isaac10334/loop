@@ -55,11 +55,16 @@ export interface ForegroundBuildResult {
 /** Editor/draft are sibling state: replacement and failed builds never dispose or
  * mutate editor. Only edit advances draft revision, even for identical sources. */
 export interface ForegroundDevelopment<Editor> {
-  inspect(): { readonly editor: Editor; readonly draft: SourceSnapshot; readonly revision: number; readonly active: ForegroundGeneration | undefined; readonly disposed: boolean };
+  inspect(): { readonly editor: Editor; readonly draft: SourceSnapshot; readonly revision: number; readonly active: ForegroundGeneration | undefined; readonly previous: ForegroundGeneration | undefined; readonly disposed: boolean };
   edit(source: SourceSnapshot): number;
   /** Newer builds supersede older requests, even at the same revision. Signals
    * are cooperative; late values are owned and disposed, never promoted. */
   build(request: BuildRequest, options?: { readonly signal?: AbortSignal }): Promise<ForegroundBuildResult>;
+  /** Recreate the exact previous selection in a fresh generation, without compiling
+   * or changing the draft. Rejects if the selected owner-local generation is no longer
+   * previous. The host must still verify retained bytes and authorize current grants;
+   * this does not restore state or undo effects. */
+  restore(previousGeneration: number, options?: { readonly signal?: AbortSignal }): Promise<ForegroundBuildResult>;
   /** Closes admission/aborts synchronously, then joins builds and cleanup. Repeats
    * return the same completion. Uncooperative adapters can prevent completion.
    * Editor state remains caller-owned. Rejects AggregateError on cleanup faults. */
@@ -79,8 +84,9 @@ export function createForegroundDevelopment<Editor, Candidate>(options: {
 }): ForegroundDevelopment<Editor> {
   const { editor, buildProvider, ports } = options;
   let draft = options.source, revision = 0, sequence = 0, latest = 0, closed = false;
-  type Owned = { candidate: Candidate; identity: ForegroundGeneration; abort: () => void; cleanup: () => Promise<unknown[]> };
-  let active: Owned | undefined;
+  type Selection = { identity: ForegroundGeneration; request: BuildRequest };
+  type Owned = Selection & { candidate: Candidate; abort: () => void; cleanup: () => Promise<unknown[]> };
+  let active: Owned | undefined, previousSelection: Selection | undefined;
   let gate: Promise<unknown> = Promise.resolve();
   let disposal: Promise<void> | undefined;
   const controllers = new Set<AbortController>();
@@ -94,106 +100,116 @@ export function createForegroundDevelopment<Editor, Candidate>(options: {
   function invalidate() {
     for (const controller of controllers) controller.abort();
   }
+  function stage(source: SourceSnapshot, sourceRevision: number, request: BuildRequest,
+    retainedReceipt: BuildReceipt | undefined, signal: AbortSignal | undefined): Promise<ForegroundBuildResult> {
+    invalidate();
+    const generation = ++sequence;
+    latest = generation;
+    const controller = new AbortController();
+    controllers.add(controller);
+    const abort = () => controller.abort(signal?.reason);
+    signal?.addEventListener("abort", abort, { once: true });
+    if (signal?.aborted) abort();
+    const stale = (): "superseded" | "cancelled" | undefined =>
+      closed || signal?.aborted ? "cancelled" : latest !== generation ? "superseded" : undefined;
+    const cleanups: Array<() => void | Promise<void>> = [];
+    let cleanupStarted = false;
+    const resources: ForegroundResources = { defer(cleanup) {
+      if (cleanupStarted) throw new Error("Candidate cleanup already started");
+      cleanups.push(cleanup);
+    } };
+    const cleanup = async (): Promise<unknown[]> => {
+      cleanupStarted = true;
+      controller.abort();
+      const errors: unknown[] = [];
+      while (cleanups.length) {
+        try { await cleanups.pop()!(); } catch (error) { errors.push(error); }
+      }
+      if (closed) disposalErrors.push(...errors);
+      return errors;
+    };
+    const run = async (): Promise<ForegroundBuildResult> => {
+      let committed = false;
+      const cleanupErrors: unknown[] = [];
+      try {
+        if (stale()) return { status: stale()!, generation, cleanupErrors };
+        const verified = await verifySourceSnapshot(source);
+        if (request.source !== verified.digest) throw new Error("Build request source mismatch");
+        if (stale()) return { status: stale()!, generation, cleanupErrors };
+        const rawReceipt = retainedReceipt ?? await buildProvider.build(request, verified, controller.signal);
+        // Capture provider-owned mutable records before exposing them to candidates.
+        const receipt: BuildReceipt = Object.freeze({ ...rawReceipt, outputs: Object.freeze({ ...rawReceipt.outputs }) });
+        if (receipt.source !== request.source || receipt.recipe !== request.recipe || receipt.targetProfile !== request.targetProfile
+          || !receipt.toolchain || !Object.keys(receipt.outputs).length
+          || Object.values(receipt.outputs).some(value => !/^sha256:[a-f0-9]{64}$/.test(value))) throw new Error("Build receipt mismatch");
+        if (stale()) return { status: stale()!, generation, cleanupErrors };
+        const candidate = await ports.prepare(Object.freeze({ generation, revision: sourceRevision, source: verified, request, receipt, signal: controller.signal, effects: "read-only" }), resources);
+        cleanups.push(() => ports.dispose(candidate));
+        if (!stale()) await ports.health(candidate, controller.signal);
+        const identity = Object.freeze({ generation, revision: sourceRevision, source: verified, receipt });
+        await serialize(async () => {
+          if (stale()) return;
+          const previous = active;
+          if (previous) await ports.quiesce(previous.candidate);
+          if (stale()) {
+            if (previous && !closed) await ports.resume(previous.candidate);
+            return;
+          }
+          try {
+            ports.promote(candidate);
+          } catch (error) {
+            if (previous) {
+              try { await ports.resume(previous.candidate); }
+              catch (resumeError) { throw new AggregateError([error, resumeError], "Promotion and restoration failed"); }
+            }
+            throw error;
+          }
+          previousSelection = previous && { identity: previous.identity, request: previous.request };
+          active = { candidate, identity, request, abort: () => controller.abort(), cleanup };
+          committed = true;
+          // A committed generation has its own lifetime until replacement or
+          // owner disposal, not the lifetime of the caller's build request.
+          controllers.delete(controller);
+          signal?.removeEventListener("abort", abort);
+          if (previous) cleanupErrors.push(...await previous.cleanup());
+        });
+        if (!committed) cleanupErrors.push(...await cleanup());
+        return { status: committed ? "activated" : stale() ?? "failed", generation, cleanupErrors };
+      } catch (error) {
+        if (!committed) cleanupErrors.push(...await cleanup());
+        return { status: committed ? "activated" : stale() ?? "failed", generation, error, cleanupErrors };
+      } finally {
+        controllers.delete(controller);
+        signal?.removeEventListener("abort", abort);
+      }
+    };
+    const result = run();
+    pending.add(result);
+    void result.then(() => pending.delete(result));
+    return result;
+  }
   return {
-    inspect: () => Object.freeze({ editor, draft, revision, active: active?.identity, disposed: closed }),
+    inspect: () => Object.freeze({ editor, draft, revision, active: active?.identity, previous: previousSelection?.identity, disposed: closed }),
     edit(source) {
       if (closed) throw new Error("Foreground owner is disposed");
       draft = source; revision++; latest = ++sequence; invalidate();
       return revision;
     },
-    build(input, buildOptions = {}) {
+    build(input, { signal } = {}) {
       if (closed) return Promise.reject(new Error("Foreground owner is disposed"));
-      invalidate();
-      const generation = ++sequence;
-      latest = generation;
-      const source = draft, buildRevision = revision;
-      const request = Object.freeze({ ...input });
-      const controller = new AbortController();
-      controllers.add(controller);
-      const signal = buildOptions.signal;
-      const abort = () => controller.abort(signal?.reason);
-      signal?.addEventListener("abort", abort, { once: true });
-      if (signal?.aborted) abort();
-      const stale = (): "superseded" | "cancelled" | undefined =>
-        closed || signal?.aborted ? "cancelled" : latest !== generation ? "superseded" : undefined;
-      const cleanups: Array<() => void | Promise<void>> = [];
-      let cleanupStarted = false;
-      const resources: ForegroundResources = { defer(cleanup) {
-        if (cleanupStarted) throw new Error("Candidate cleanup already started");
-        cleanups.push(cleanup);
-      } };
-      const cleanup = async (): Promise<unknown[]> => {
-        cleanupStarted = true;
-        controller.abort();
-        const errors: unknown[] = [];
-        while (cleanups.length) {
-          try { await cleanups.pop()!(); } catch (error) { errors.push(error); }
-        }
-        if (closed) disposalErrors.push(...errors);
-        return errors;
-      };
-      const run = async (): Promise<ForegroundBuildResult> => {
-        let committed = false;
-        const cleanupErrors: unknown[] = [];
-        try {
-          if (stale()) return { status: stale()!, generation, cleanupErrors };
-          const verified = await verifySourceSnapshot(source);
-          if (request.source !== verified.digest) throw new Error("Build request source mismatch");
-          if (stale()) return { status: stale()!, generation, cleanupErrors };
-          const rawReceipt = await buildProvider.build(request, verified, controller.signal);
-          // Capture provider-owned mutable records before exposing them to candidates.
-          const receipt: BuildReceipt = Object.freeze({ ...rawReceipt, outputs: Object.freeze({ ...rawReceipt.outputs }) });
-          if (receipt.source !== request.source || receipt.recipe !== request.recipe || receipt.targetProfile !== request.targetProfile
-            || !receipt.toolchain || !Object.keys(receipt.outputs).length
-            || Object.values(receipt.outputs).some(value => !/^sha256:[a-f0-9]{64}$/.test(value))) throw new Error("Build receipt mismatch");
-          if (stale()) return { status: stale()!, generation, cleanupErrors };
-          const candidate = await ports.prepare(Object.freeze({ generation, revision: buildRevision, source: verified, request, receipt, signal: controller.signal, effects: "read-only" }), resources);
-          cleanups.push(() => ports.dispose(candidate));
-          if (!stale()) await ports.health(candidate, controller.signal);
-          const identity = Object.freeze({ generation, revision: buildRevision, source: verified, receipt });
-          await serialize(async () => {
-            if (stale()) return;
-            const previous = active;
-            if (previous) await ports.quiesce(previous.candidate);
-            if (stale()) {
-              if (previous && !closed) await ports.resume(previous.candidate);
-              return;
-            }
-            try {
-              ports.promote(candidate);
-            } catch (error) {
-              if (previous) {
-                try { await ports.resume(previous.candidate); }
-                catch (resumeError) { throw new AggregateError([error, resumeError], "Promotion and restoration failed"); }
-              }
-              throw error;
-            }
-            active = { candidate, identity, abort: () => controller.abort(), cleanup };
-            committed = true;
-            // A committed generation has its own lifetime until replacement or
-            // owner disposal, not the lifetime of the caller's build request.
-            controllers.delete(controller);
-            signal?.removeEventListener("abort", abort);
-            if (previous) cleanupErrors.push(...await previous.cleanup());
-          });
-          if (!committed) cleanupErrors.push(...await cleanup());
-          return { status: committed ? "activated" : stale() ?? "failed", generation, cleanupErrors };
-        } catch (error) {
-          if (!committed) cleanupErrors.push(...await cleanup());
-          return { status: committed ? "activated" : stale() ?? "failed", generation, error, cleanupErrors };
-        } finally {
-          controllers.delete(controller);
-          signal?.removeEventListener("abort", abort);
-        }
-      };
-      const result = run();
-      pending.add(result);
-      void result.then(() => pending.delete(result));
-      return result;
+      return stage(draft, revision, Object.freeze({ ...input }), undefined, signal);
+    },
+    restore(previousGeneration, { signal } = {}) {
+      if (closed) return Promise.reject(new Error("Foreground owner is disposed"));
+      if (!previousSelection || previousSelection.identity.generation !== previousGeneration) {
+        return Promise.reject(new Error("Selected generation is no longer the previous selection"));
+      }
+      const { identity, request } = previousSelection;
+      return stage(identity.source, identity.revision, request, identity.receipt, signal);
     },
     dispose() {
       if (disposal) return disposal;
-      closed = true; invalidate(); active?.abort();
+      closed = true; previousSelection = undefined; invalidate(); active?.abort();
       disposal = (async () => {
         await serialize(async () => {
           const previous = active;

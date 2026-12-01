@@ -29,6 +29,12 @@ resolved recipe and snapshot before calling a trusted executor and checks that
 its receipt matches the requested inputs and declared outputs. The executor still
 owns authorization, isolation, tool installation and verification of artifact bytes.
 
+The foreground owner retains the previous selection's source and receipt, not
+its process or grants. `restore(previous.generation)` prepares and verifies a
+fresh candidate from the retained artifact without compiling or editing the
+draft. The host owns artifact retention and current policy; restore does not
+undo external effects or migrate state.
+
 The initial substrate is text-only and bounded to 1 MiB / 512 files. It is not yet
 an asset database, distributed journal, workflow engine or general Git synchronizer.
 Verify with `bun run repo verify workspace` from the repository root.
