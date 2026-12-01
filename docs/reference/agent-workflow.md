@@ -87,6 +87,21 @@ supported promise or a passing unit test into installed-runtime evidence.
    account/repository settings require an explicit user request. Use closing
    keywords only when issue/PR closure is intended and authorized.
 
+## Planning records: link rather than mirror
+
+Use the DSH board for cross-issue work slices, ordering, and ownership. Use
+GitHub for public problems, review, and delivery evidence. Use repository docs
+for maintained contracts, decisions, and instructions. Do not require all three
+for every change or duplicate descriptions, status, or test logs. Link to the
+owning record; update the board at a handoff, dependency change, or verified
+completion, not on every commit. Keep unstarted slices in backlog rather than
+creating parallel claims for everything.
+
+If reconciliation becomes repetitive, start with an on-demand read-only report
+of stale links, merged PRs and overdue handoffs. Suggest actions rather than
+syncing statuses: one merged PR need not finish a multi-PR slice. Do not set up
+recurring jobs or automatic mutations without explicit approval.
+
 ## Git closeout and cleanup
 
 Before handing off, check `git status --short --untracked-files=all`,
