@@ -87,6 +87,24 @@ supported promise or a passing unit test into installed-runtime evidence.
    account/repository settings require an explicit user request. Use closing
    keywords only when issue/PR closure is intended and authorized.
 
+## Git closeout and cleanup
+
+Before handing off, check `git status --short --untracked-files=all`,
+`git worktree list`, and the PR state. Record the owning task, branch, commit,
+absolute worktree path, pending checks and any local-only evidence or changes.
+A clean status does not mean ignored artifacts can be discarded.
+
+After a merge, confirm the PR's merge commit is on the intended base. A
+squash-merged task branch may not be an ancestor; verify the exact PR head was
+merged and that no commits were added to the branch afterward. From outside the
+worktree, remove only your own clean, disposable checkout using `git worktree
+remove <verified-path>` without `--force`, after confirming no session or process
+uses it and no required untracked or ignored artifacts remain. Delete branch
+refs only when ownership and safe deletion are clear; keep a ref if normal
+safe deletion refuses it. Never use a broad `git clean`, hard reset, stash, or
+forced removal to tidy shared state. Report anything deliberately retained and
+why; do not clean historical worktrees you did not create or verify.
+
 ## Optional triage and verification recipes
 
 For a linked backlog, run the graph on demand with existing GitHub authentication:
