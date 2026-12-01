@@ -1,6 +1,7 @@
 /** Portable source/build and foreground APIs plus checked Git change requests. */
 export * from "./source.js";
 export * from "./foreground.js";
+export * from "./build-recipe.js";
 import { contentDigest, validateSourcePath, verifySourceSnapshot, type Digest, type SourceSnapshot } from "./source.js";
 
 const encoder = new TextEncoder();

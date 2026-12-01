@@ -22,6 +22,13 @@ port; its provider owns retry reconciliation and branch/PR creation, never mergi
 Deleting a file is explicit. Unmapped edits, case collisions and protected Git
 destinations reject. Source dependency changes require a separate lockfile design.
 
+`createBuildRecipe({ toolchain, task, outputs })` pins a toolchain manifest
+by digest, selects a named task and declares exact virtual output paths.
+Use its digest as `BuildRequest.recipe`. `createPinnedBuildProvider` verifies the
+resolved recipe and snapshot before calling a trusted executor and checks that
+its receipt matches the requested inputs and declared outputs. The executor still
+owns authorization, isolation, tool installation and verification of artifact bytes.
+
 The initial substrate is text-only and bounded to 1 MiB / 512 files. It is not yet
 an asset database, distributed journal, workflow engine or general Git synchronizer.
 Verify with `bun run repo verify workspace` from the repository root.
