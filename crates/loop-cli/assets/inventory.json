@@ -4,8 +4,8 @@
   "bunVersion": "1.3.14",
   "artifacts": {
     "host-tools/dist/worker.js": {
-      "bytes": 164578,
-      "sha256": "79cdc526756adb392047d71490521cbb8cffe3e7913bac7063126fad42e474ef"
+      "bytes": 169287,
+      "sha256": "be415975986ce138f0c57852a4c0c98ef03e893f7f7b0bccc321ddd81b5c9ea7"
     },
     "assets/skills.mjs": {
       "bytes": 27142,
@@ -59,8 +59,9 @@
   "sources": {
     "contracts/host-kit-protocol-golden.json": "e21161b431c9f25d8614cfbecdbee207bae5a3dba956abf333cd80cec137c359",
     "crates/loop-cli/host-tools/browser-assets.ts": "328330ef36f26b80924929929f24847692f149b42abd57c20a73912683662d1e",
+    "crates/loop-cli/host-tools/browser-live.ts": "9fb001af05d29ea4e3629157bbdea3bbf3b6294253f2532347a27e696828f2e1",
     "crates/loop-cli/host-tools/build.ts": "bd409691309421691e4c49bcf667117c4bdb961f1a0d6c80db46f77e2ef2c6d5",
-    "crates/loop-cli/host-tools/development.ts": "867f42b0d1ec5d705bf7190b03074c133975d03016f24cd445b3ce65e2b45d3d",
+    "crates/loop-cli/host-tools/development.ts": "89cb160880bd1d1ed44b2bbc26dc86bd5bcc96c4f791f7dbf14c772d0771a3c9",
     "crates/loop-cli/host-tools/diagnostic.ts": "d71c2c3ecfe15f8a3588fef3172cce26edc991b9442dfa82e80fe4c5b058e9f8",
     "crates/loop-cli/host-tools/evaluate.ts": "26a4f83421097378facc30fcbbf42a48ff8f6563a86b5082fc19b5af9f46f4ff",
     "crates/loop-cli/host-tools/launch-record.ts": "e475630c058c46bb9e01a73e9765f7675d59bea5a2da4f1e6611122a30e8bfcd",
@@ -71,7 +72,7 @@
     "crates/loop-cli/host-tools/skills/bundle.ts": "4ca87ff277b356363c85cdc5ba7c5d68b38fa5d694b909c433234126f9277434",
     "crates/loop-cli/host-tools/skills/cli.ts": "37cf1baa19cfd5feab917dc13210582296a9de505652b40a5e81a1f61d69515d",
     "crates/loop-cli/host-tools/skills/manager.ts": "f60745e39079ef5ac1bf7d2fcd6339f22f02dcb0e8a7ca9316584472c8c0f14d",
-    "crates/loop-cli/host-tools/supervise.ts": "e1da9d40b9fddd0bccb163129a3c833d1b69110009c55eb75d3d5cda8e4a9305",
+    "crates/loop-cli/host-tools/supervise.ts": "2f9ef50c8669f264e976ed75dc6a93c1b904e1fbc36bf51144fa9b76371dc36e",
     "crates/loop-cli/host-tools/worker.ts": "0cab4d7fc1e3f63655f4ac59cb7a75e0e17559f43bfe2bb27fac3cb71a8580ad",
     "crates/loop-cli/templates/kits/app.ts": "4528e66cd21535f3b332c102af45b170b755d7985192c75a34a601be1856907f",
     "crates/loop-cli/templates/kits/headless-app.ts": "356b48dd4a88cdec13bd8f080ef0d1ba2260ff9607bbb3dd76c2fef3701097b1",

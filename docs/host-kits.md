@@ -123,6 +123,22 @@ hook can prevent promotion indefinitely. An unrelated hook failure remains a fai
 rather than a successful readiness acknowledgement. A controlled headless replacement
 passed without browser errors (`../target/host-browser-replace-ready/4ce1d0b4-429c-43c9-89e8-425f2a10edd6/receipt.json`).
 
+Browser `dev` supplies a **Reload** button in the owning document. It uses the same
+serialized replacement as a same-import-graph source edit: old runtime disposal and
+pending readiness finish before another incarnation starts. The document retains its
+claim throughout; a second tab remains denied, including between incarnations. Stop
+wins over replacement and waits for the current or reserved incarnation's cleanup.
+This is not native browser refresh support. Ctrl+R/navigation loses the document;
+the replacement document displays an ownership denial and the selected epoch's launch
+record path. Return to the owning tab when it still exists. Otherwise explicitly stop
+the instance, inspect `.loop/instances/<target>/<instance>/<epoch>/launch.json`, and
+reconcile outstanding resources/effects if stop reports incomplete cleanup. Reservations
+remain held on incomplete cleanup: do not clear locks or treat document loss as disposal.
+Only after explicit recovery should a fresh launch be attempted. Stop during a reserved
+successor acknowledges the unused incarnation without starting it. If successor bootstrap
+has already begun and rejects after cancellation, the document cannot acknowledge runtime
+disposal; stop conservatively reports incomplete cleanup and retains the reservation.
+
 The local browser CLI smoke exercised a relocated executable: create, zero-write
 static inspect, trust refusal, evaluated plan, inert-plan verification, browser
 build, HTTP serving, stop/repeated stop and fresh-epoch restart. It recorded 18
