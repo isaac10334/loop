@@ -1,0 +1,13 @@
+{
+  "schemaVersion": 1,
+  "derived": [
+    { "source": "contracts/application/wit/application.wit", "copy": "crates/loop-host/wit/application.wit", "reason": "Cargo package must contain bindgen input within the crate" },
+    { "source": "contracts/application/wit/application.wit", "copy": "crates/loop-cli/assets/application.wit", "reason": "Cargo package embeds the starter WIT with include_str!" },
+    { "source": "contracts/ui/wit/surfaces.wit", "copy": "packages/ui/wit/surfaces.wit", "reason": "Published npm UI package supplies the scripting engine build input" },
+    { "source": "contracts/scripting/wit/services.wit", "copy": "packages/scripting/wit/services.wit", "reason": "Published npm scripting package supplies engine build inputs" },
+    { "source": "contracts/scripting/engine/world.wit", "copy": "packages/scripting/engine/world.wit", "reason": "Published npm scripting package supplies engine build inputs" },
+    { "source": "contracts/document-tool/wit/document.wit", "copy": "contracts/document-tool/lifecycle-guest/wit/deps/document.wit", "reason": "wit-bindgen guest dependency resolution" },
+    { "source": "contracts/document-tool/wit/document.wit", "copy": "contracts/document-tool/semantic-guest/wit/deps/document.wit", "reason": "wit-bindgen guest dependency resolution" },
+    { "source": "contracts/ui/wit/surfaces.wit", "copy": "contracts/document-tool/semantic-guest/wit/deps/ui/surfaces.wit", "reason": "wit-bindgen guest dependency resolution" }
+  ]
+}
