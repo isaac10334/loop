@@ -1,5 +1,5 @@
 import { test, expect } from "bun:test";
-import { createPureComponentSession } from "../src/pure-session.js";
+import { createPureComponentSession, createPureByteComponentSession } from "../src/pure-session.js";
 const opts = (extra: Record<string, unknown> = {}) => ({ workerUrl: "worker.js", componentBytes: new Uint8Array([1]), translation: { plan: {} as never, adapters: new Map() }, artifact: { sha256: "a".repeat(64), translationSha256: "b".repeat(64), worldDigest: `sha256:${"c".repeat(64)}` }, exports: ["run"], ...extra }) as never;
 class MockWorker {
   static items: MockWorker[] = []; static autoReady = true;
@@ -35,4 +35,27 @@ test("duplicate ready and mixed success/failure messages poison the session",asy
 });
 test("invalid hash shape and oversized arguments fail", async () => {
   const restore = useMock(); try { await expect(createPureComponentSession(opts({ artifact: { sha256: "bad", translationSha256: "b".repeat(64), worldDigest: `sha256:${"c".repeat(64)}` } }))).rejects.toThrow("identity"); const { session } = await setup({ maxPayloadBytes: 2 }); await expect(session.call("run", ["abc"])).rejects.toThrow("budget"); await session.dispose(); } finally { restore(); }
+});
+
+test("byte profile copies only the input view and keeps result types and budgets distinct", async () => {
+  const restore = useMock();
+  try {
+    await expect(createPureByteComponentSession(opts({ maxPayloadBytes: 16385 }))).rejects.toThrow("budget");
+    const session = await createPureByteComponentSession(opts({ maxPayloadBytes: 2 }));
+    const worker = MockWorker.items.at(-1)!;
+    expect(worker.sent[0].mode).toBe("bytes");
+    await expect(session.call("run", new Uint8Array(3))).rejects.toThrow("budget");
+    const bytes = new Uint8Array([40, 0, 255, 41]).subarray(1, 3);
+    const call = session.call("run", bytes);
+    bytes.fill(7);
+    const sent: Uint8Array = worker.sent.at(-1).args[0];
+    expect(sent).toEqual(new Uint8Array([0, 255]));
+    expect(sent.buffer.byteLength).toBe(2);
+    worker.onmessage!({ data: { type: "result", id: 1, value: new Uint8Array([255]) } });
+    expect(await call).toEqual(new Uint8Array([255]));
+    const stale = session.call("run", new Uint8Array());
+    worker.onmessage!({ data: { type: "result", id: 2, value: "not bytes" } });
+    await expect(stale).rejects.toThrow("malformed");
+    expect(worker.terminated).toBe(1);
+  } finally { restore(); }
 });

@@ -49,7 +49,7 @@ function componentSource(result: "first" | "second"): string {
         (memory $instance "memory") (realloc (func $instance "realloc")))))`;
 }
 
-export async function proveForegroundComponent(cli: string) {
+export async function proveForegroundComponent(cli: string, verifyBrowser?: (candidate: { digest: Digest; bytes: Uint8Array; result: string }) => Promise<void>) {
   const root = await mkdtemp(join(tmpdir(), "loop-foreground-proof-"));
   try {
     const tool = await compiler();
@@ -113,6 +113,11 @@ export async function proveForegroundComponent(cli: string) {
         assert.equal(released.sha256, candidate.digest.slice(7));
         assert.equal(typeof released.outputBase64, "string");
         candidate.result = Buffer.from(released.outputBase64!, "base64").toString("utf8");
+        if (verifyBrowser) {
+          const bytes = artifacts.get(candidate.digest);
+          if (!bytes || digest(bytes) !== candidate.digest) throw Error("Browser artifact bytes do not match receipt");
+          await verifyBrowser({ digest: candidate.digest, bytes: new Uint8Array(bytes), result: candidate.result });
+        }
       },
       // This profile is one-shot and import-free: it owns no shared writer to revoke or restore.
       quiesce() {}, resume() {},
