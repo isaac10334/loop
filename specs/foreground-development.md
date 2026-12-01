@@ -75,6 +75,15 @@ need separate local-network/mixed-content acceptance. Account login is not pairi
 
 ## Acceptance
 
+The [foreground Component proof](../tooling/foreground-component-proof.ts) runs
+with `bun tooling/foreground-component-proof.ts <built-loop-binary>` after a
+frozen dependency install and SDK build (Node is required for jco). It compiles
+two actual WAT drafts, checks the output digests at preview, calls each in
+Wasmtime through the import-free CLI profile, then checks that a failed parse
+preserves the draft, editor and last callable selection. The proof uses a
+trusted local compiler and one-shot guests. It does not prove interactive host
+parity, writer-grant transfer, persistent rollback, or cloud execution.
+
 Exercise source edit, failed build, cancelled build, two out-of-order builds,
 candidate failure, successful replacement and unsupported migration. Assert exact
 generation/source identity, preserved editor/draft and no late writes/promotions.
