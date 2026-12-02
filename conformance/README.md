@@ -35,5 +35,35 @@ Rust does **not** execute this profile yet: `loop-host`'s notes/document APIs ar
 not the same generic capability-host seam. A future Rust harness should load this
 same JSON with `serde_json`, map operations to a deliberately equivalent provider
 adapter and assert the same results before claiming parity. Existing document
-runtime checks remain adapter-local. Document-tool cross-runtime vectors and
-migration fixtures are deferred until their shared profile is specified.
+runtime checks are covered by a separate profile below. Migration fixtures remain
+out of scope.
+
+## Semantic document Component
+
+[`semantic-document@0.1.0/vectors.json`](semantic-document@0.1.0/vectors.json)
+replays one operation through the existing semantic guest: activate `replace`, read
+one host-issued document, and compare-and-swap `hello` to `semantic`. Each vector
+uses a fresh document and a host-selected button/text catalog. The same valid UI
+activation is used with write permission, read-only permission, a revoked grant,
+and a stale grant after advancing the generation. The last three leave the source
+and revision unchanged and do not present a result frame. Keys and catalog entries
+are data, not grants. Lifecycle checks also cover pending work and failed startup.
+
+With workspace dependencies installed, build the public packages and existing
+guests, then run the paired gate from the repository root:
+
+```sh
+bun run build
+bun tooling/document-component.ts
+bun tooling/host-browser/acceptance.ts --semantic-parity
+```
+
+The maintained [Chrome acceptance](../tooling/host-browser/README.md) uses the public
+worker session and DOM surface. The [Rust runner](../crates/loop-host/tests/semantic_document.rs)
+uses the public Wasmtime document runtime with the checked native surface, injecting
+an event at that port rather than automating a Wry window. The paired gate compares
+the verified artifact digests. Neither runner adds a WIT world or changes the
+versioned JSON frame/event payload in the [canonical surface WIT](../contracts/ui/wit/surfaces.wit).
+See [#26](https://github.com/isaac10334/loop/issues/26)
+and the browser's pre-lift limitation in [#19](https://github.com/isaac10334/loop/issues/19);
+this is reviewed-artifact conformance, not hostile-upload certification.

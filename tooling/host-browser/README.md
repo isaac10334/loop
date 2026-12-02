@@ -13,6 +13,11 @@ semantic validation and teardown, genuine async document/CAS/grant races, change
 source bytes/output, runaway worker termination, and actual rendered Component
 interaction. Resource/listener/read/worker counters are checked after real joins.
 These fixture plans are synthetic: they do **not** prove CLI config evaluation.
+Add `--semantic-parity` to run the [shared semantic vectors](../../conformance/README.md#semantic-document-component)
+through the public Wasmtime host as well. The gate fails if either replay fails or
+the digests differ; `semantic-parity.json` records the matched digest beside the
+Chrome receipt. Native input is injected at the checked surface port, not through
+WebView2 automation.
 
 The separate test-only worker runs the hostile lifecycle and budget worlds through
 the actual public engine. It does not widen the shipped application profile.
