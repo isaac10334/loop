@@ -21,10 +21,11 @@ new generations, retains the last good selection on failure, and restores the
 previous artifact without recompilation. This is a narrow first slice, not an
 in-app authoring UI or a general toolchain installer.
 
-Next, use the existing [semantic profiles](async-document-runtime.md) to preview a
-Component with explicit grants. The browser and native hosts must independently
-check the same requested provider operation and show denial after revocation or
-replacement. The [custom browser kit](../examples/host-kits/custom-provider/README.md)
+For preview with explicit grants, use the existing [semantic profiles](async-document-runtime.md).
+The [paired semantic conformance gate](../conformance/README.md#semantic-document-component)
+replays the same document operation with Chrome and the public Rust embedding API,
+including denial after revocation or replacement. It does not exercise a Windows
+CLI or a WebView2 window. The [custom browser kit](../examples/host-kits/custom-provider/README.md)
 exercises trusted coordinator and provider hooks separately; it does not use the
 Component sandbox. The [native CLI fixture](../tooling/host-config/cli.test.ts)
 runs real TypeScript providers against a test transport, not a visible native

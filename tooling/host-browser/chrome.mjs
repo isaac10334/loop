@@ -2,6 +2,7 @@
 import { writeFile, readFile, mkdir } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 import { join, resolve } from 'node:path';
+import { createHash } from 'node:crypto';
 const [originA, originB, output] = process.argv.slice(2);
 const modulePath = process.env.PLAYWRIGHT_MODULE ?? 'C:/Users/ijhar/Desktop/deepseek-harness/node_modules/.pnpm/playwright@1.61.1/node_modules/playwright/index.mjs';
 const { chromium } = await import(pathToFileURL(modulePath).href);
@@ -24,11 +25,26 @@ try {
   receipt.tests.push({ name: 'two-launches-stopA-leavesB-relocated-static', pointerA: 1, keyboardB: 1, afterStopB: 2, cleanupA });
   receipt.tests.push({ name: 'safe-semantic-dom', ...await b.evaluate(() => globalThis.acceptance.domChecks()) });
   receipt.tests.push({ name: 'dedicated-component-worker', ...await b.evaluate(() => globalThis.acceptance.componentChecks()) });
-  const semantic = await b.evaluate(() => globalThis.acceptance.semanticStart());
-  await b.getByRole('button', { name: 'Replace document', exact: true }).click();
-  await b.waitForFunction(() => document.querySelector('#semantic')?.textContent === 'semantic world');
-  await b.screenshot({ path: join(output, 'semantic.png') });
-  receipt.tests.push({ name: 'real-pointer-component-document-next-frame', ...semantic, ...await b.evaluate(() => globalThis.acceptance.semanticFinish()) });
+  const vectors = JSON.parse(await readFile(join(output,'semantic-vectors.json'),'utf8'));
+  const vectorDigest = createHash('sha256').update(await readFile(join(output,'semantic-vectors.json'))).digest('hex');
+  if (receipt.build.semanticVectors?.sha256 !== vectorDigest) throw Error('Semantic vector digest differs from build receipt');
+  for (const vector of vectors.vectors) {
+    const semantic = await b.evaluate(id => globalThis.acceptance.semanticStart(id), vector.id);
+    await b.getByRole('button', { name: 'Replace document', exact: true }).waitFor();
+    await b.evaluate(() => globalThis.acceptance.semanticBeforeActivate());
+    const button = b.getByRole('button', { name: 'Replace document', exact: true });
+    await button.waitFor();
+    await b.evaluate(() => globalThis.acceptance.semanticBeforeActivate());
+    await button.click();
+    if (vector.id === 'allow') {
+      await b.waitForFunction(source => document.querySelector('#semantic')?.textContent === source, vector.source);
+      await b.screenshot({ path: join(output, 'semantic.png') });
+    }
+    const result = await b.evaluate(() => globalThis.acceptance.semanticFinish());
+    receipt.tests.push({ name: 'semantic-document-vector', ...semantic, ...result });
+  }
+  receipt.tests.push({ name: 'semantic-pending-write-teardown-and-failed-startup', ...await b.evaluate(() => globalThis.acceptance.semanticTeardownChecks()) });
+  receipt.semanticVectors = { path: 'conformance/semantic-document@0.1.0/vectors.json', sha256: vectorDigest };
   const conformance = await b.evaluate(() => globalThis.acceptance.engineConformance());
   receipt.tests.push({ name: 'test-only-actual-engine-borrow-own-and-canonical-budgets', ...conformance });
   receipt.fullComponentConformance = !!conformance.retainedBorrow.rejectedBeforeHostRead && !!conformance.ownedDrop.passed && !!conformance.canonicalBudget.predecodeEnforced;

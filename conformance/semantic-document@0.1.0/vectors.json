@@ -1,0 +1,38 @@
+{
+  "schemaVersion": 1,
+  "initialSource": "hello world",
+  "vectors": [
+    {
+      "id": "allow",
+      "write": true,
+      "beforeActivate": "none",
+      "outcome": "allowed",
+      "revision": "1",
+      "source": "semantic world"
+    },
+    {
+      "id": "deny",
+      "write": false,
+      "beforeActivate": "none",
+      "outcome": "denied",
+      "revision": "0",
+      "source": "hello world"
+    },
+    {
+      "id": "revoke",
+      "write": true,
+      "beforeActivate": "revoke",
+      "outcome": "revoked",
+      "revision": "0",
+      "source": "hello world"
+    },
+    {
+      "id": "stale-generation",
+      "write": true,
+      "beforeActivate": "replace-generation",
+      "outcome": "revoked",
+      "revision": "0",
+      "source": "hello world"
+    }
+  ]
+}

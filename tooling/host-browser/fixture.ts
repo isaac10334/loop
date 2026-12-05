@@ -2,7 +2,7 @@
 import { browser, bootstrapBrowser, type BrowserRuntime } from "@loop-kit/host-browser";
 import { semanticDom, setup, createDomSurface } from "@loop-kit/renderer-dom";
 import { h, type Surface } from "@loop-kit/ui";
-import { createDocumentOwner, createPolyengineSession, type PolyengineSession, type ComponentArtifact } from "@loop-kit/component-polyengine";
+import { createDocumentOwner, createPolyengineSession, DocumentOperationError, type PolyengineSession, type ComponentArtifact, type DocumentGrant, type DocumentOwner } from "@loop-kit/component-polyengine";
 import type { ResolvedHostPlan } from "@loop-kit/host";
 const api = globalThis as unknown as { acceptance: Record<string, unknown> };
 let runtime: BrowserRuntime;
@@ -136,20 +136,151 @@ async function componentChecks() {
     return { componentSha256: data.document!.artifact.sha256, changedSha256: data.changed!.artifact.sha256, changedResult, result, events, genuineAsync: true, viewerDenied: denied, deniedIngress, cancellationSchedules, generationDenied: revoked, casOneWinner: true, workerBoundaryBudgets, invalidRevisionResults, invalidRevisionHostFrames, fullResultBytes, escapedJsonBytes, escapedConflictKind: failure?.kind, forcedStopMs, isolationB: bOwner.snapshot.source, cleanup };
   } finally { await Promise.all(sessions.map(s => s.dispose())); owners.forEach(o => o.dispose()); }
 }
-let semanticSession: PolyengineSession | undefined, semanticResult: Promise<string>;
-let semanticSurface: ReturnType<typeof createDomSurface>, semanticOwner: ReturnType<typeof createDocumentOwner>;
-async function semanticStart() {
-  const input = (await inputs()).semantic!, root = document.querySelector<HTMLElement>("#semantic")!;
-  const owner = createDocumentOwner({ source: "hello world", authorize: p => p === "author", beforeOperation: async () => sleep(35) }), grant = owner.issue({ principal: "author", read: true, write: true });
-  semanticOwner = owner; semanticSurface = createDomSurface({ root });
-  semanticSession = await createPolyengineSession({ workerUrl: new URL("./worker.js", location.href), componentBytes: decode(input.bytes), translation: { plan: input.translation.plan, adapters: new Map(input.translation.adapters.map(([k,v]) => [k, new Uint8Array(v)])) } as never, artifact: input.artifact, document: { owner, grant }, surface: semanticSurface });
-  semanticResult = semanticSession.run(); return { sha256: input.artifact.sha256 };
+interface SemanticVector {
+  id: string;
+  write: boolean;
+  beforeActivate: "none" | "revoke" | "replace-generation";
+  outcome: "allowed" | "denied" | "revoked";
+  revision: string;
+  source: string;
 }
-async function semanticFinish() { const result = await semanticResult; const text = document.querySelector("#semantic")?.textContent; assert(text === "semantic world", "semantic next frame"); await semanticSession!.dispose(); semanticOwner.dispose(); const cleanup = { session: semanticSession!.inspect(), surface: semanticSurface.inspect(), document: semanticOwner.inspect() }; assert(cleanup.session.workers === 0 && cleanup.session.pendingHostCalls === 0 && cleanup.surface.listeners === 0 && cleanup.surface.pendingEventReads === 0 && cleanup.document.liveGrants === 0, "Semantic counters drained"); return { result, text, cleanup }; }
+
+function semanticOptions(input: Awaited<ReturnType<typeof inputs>>[string], owner: DocumentOwner, grant: DocumentGrant, surface: Surface) {
+  return { workerUrl: new URL("./worker.js", location.href), componentBytes: decode(input.bytes),
+    translation: { plan: input.translation.plan, adapters: new Map(input.translation.adapters.map(([key, bytes]) => [key, new Uint8Array(bytes)])) } as never,
+    artifact: input.artifact, document: { owner, grant }, surface };
+}
+
+function semanticCatalog(root: HTMLElement) {
+  const dom = createDomSurface({ root });
+  const surface: Surface = {
+    render(frame) {
+      if (!['button', 'text'].includes(frame.root.type) || frame.root.children?.length) throw new TypeError("Outside reviewed button/text catalog");
+      return dom.render(frame);
+    },
+    nextEvent: () => dom.nextEvent(),
+    dispose: () => dom.dispose(),
+  };
+  return { dom, surface };
+}
+
+function semanticCleanup(owner: DocumentOwner, dom: ReturnType<typeof createDomSurface>, session?: PolyengineSession) {
+  const cleanup = { session: session?.inspect(), surface: dom.inspect(), document: owner.inspect() };
+  const s = cleanup.session, d = cleanup.surface, o = cleanup.document;
+  assert(!s || (s.closed && s.workers === 0 && s.pendingHostCalls === 0 && s.pendingGuestCalls === 0), "Semantic worker did not drain");
+  assert(d.closed && d.listeners === 0 && d.pendingEventReads === 0 && d.pendingFrames === 0, "Semantic surface did not drain");
+  assert(o.closed && o.liveGrants === 0 && o.pendingOperations === 0, "Semantic document owner did not drain");
+  return cleanup;
+}
+
+type EntryResult = { result: string } | { error: unknown };
+const semanticRun = (session: PolyengineSession): Promise<EntryResult> => session.run().then(result => ({ result }), error => ({ error }));
+let activeSemantic: { vector: SemanticVector; owner: DocumentOwner; grant: DocumentGrant; dom: ReturnType<typeof createDomSurface>; session: PolyengineSession; run: Promise<EntryResult> } | undefined;
+async function semanticStart(id: string) {
+  const input = (await inputs()).semantic!, root = document.querySelector<HTMLElement>("#semantic")!;
+  const vectors = await (await fetch("./semantic-vectors.json")).json() as { schemaVersion: number; initialSource: string; vectors: SemanticVector[] };
+  const vector = vectors.vectors.find(v => v.id === id);
+  if (vectors.schemaVersion !== 1 || !vector || activeSemantic) throw new Error(`Invalid semantic vector start: ${id}`);
+  const owner = createDocumentOwner({ source: vectors.initialSource, authorize: p => p === "author" });
+  const grant = owner.issue({ principal: "author", read: true, write: vector.write });
+  const { dom, surface } = semanticCatalog(root);
+  try {
+    let catalogRejected = false;
+    try { await surface.render({ revision: 0, root: h("input", { key: "not-reviewed" }) }); }
+    catch (error) { catalogRejected = error instanceof TypeError && error.message === "Outside reviewed button/text catalog"; }
+    assert(catalogRejected && root.childElementCount === 0 && dom.frame === undefined, "Unreviewed input reached presentation");
+    const session = await createPolyengineSession(semanticOptions(input, owner, grant, surface));
+    activeSemantic = { vector, owner, grant, dom, session, run: semanticRun(session) };
+    return { sha256: input.artifact.sha256, vectorId: id, unreviewedDomSupportedInputRejected: true };
+  } catch (error) { surface.dispose(); owner.dispose(); throw error; }
+}
+
+function semanticBeforeActivate() {
+  const { vector, owner, grant, dom } = activeSemantic!;
+  assert(dom.frame?.revision === 0, "Semantic activation requires the reviewed frame");
+  switch (vector.beforeActivate) {
+    case "none": break;
+    case "revoke": owner.revoke(grant); break;
+    case "replace-generation": owner.advanceGeneration(); break;
+    default: throw new Error(`Unknown semantic vector transition: ${vector.beforeActivate}`);
+  }
+}
+
+async function semanticFinish() {
+  const { vector, owner, dom, session, run } = activeSemantic!;
+  let observation;
+  try {
+    const call = await run;
+    if ("error" in call && !(call.error instanceof DocumentOperationError)) throw call.error;
+    const outcome = "result" in call ? "allowed" : (call.error as DocumentOperationError).failure.kind;
+    const { revision, source } = owner.snapshot;
+    assert(outcome === vector.outcome && revision === vector.revision && source === vector.source, `Semantic vector mismatch ${vector.id}: ${outcome}/${revision}/${source}`);
+    const text = document.querySelector("#semantic")?.textContent;
+    if ("result" in call) {
+      assert(call.result === `revision=${revision};source=${source}` && dom.frame?.revision === 1 && text === source, "Allowed operation did not present committed source");
+    } else {
+      assert(dom.frame?.revision === 0 && text === "Replace document", "Denied operation presented a result frame");
+    }
+    if (vector.beforeActivate === "replace-generation") {
+      const fresh = owner.issue({ principal: "author", read: true, write: true });
+      const updated = await owner.write(fresh, revision, "fresh generation", new AbortController().signal);
+      assert(updated.revision === "1", "Replacement grant could not write");
+    }
+    observation = { outcome, revision, source, text, result: "result" in call ? call.result : String(call.error) };
+  } finally {
+    activeSemantic = undefined;
+    try { await session.dispose(); } finally { owner.dispose(); }
+  }
+  return { ...observation, cleanup: semanticCleanup(owner, dom, session) };
+}
+
+async function semanticTeardownChecks() {
+  const input = (await inputs()).semantic!, root = document.querySelector<HTMLElement>("#semantic")!;
+  let entered!: () => void, release!: () => void;
+  const pendingWrite = new Promise<void>(resolve => { entered = resolve; });
+  const barrier = new Promise<void>(resolve => { release = resolve; });
+  const owner = createDocumentOwner({ source: "hello world", authorize: p => p === "author",
+    beforeOperation: async operation => { if (operation === "write") { entered(); await barrier; } } });
+  const { dom, surface } = semanticCatalog(root);
+  const session = await createPolyengineSession(semanticOptions(input, owner, owner.issue({ principal: "author", read: true, write: true }), surface));
+  const run = semanticRun(session);
+  try {
+    for (let n = 0; n < 200 && dom.frame?.revision !== 0; n++) await sleep(5);
+    assert(dom.frame?.revision === 0, "Pending-write fixture did not render");
+    dom.event({ revision: 0, sequence: 1, key: "replace", type: "activate" });
+    await Promise.race([pendingWrite, run.then(() => { throw new Error("Entry settled before pending write"); })]);
+    assert(owner.inspect().pendingOperations === 1, "Trusted write was not held");
+    let disposed = false;
+    const disposing = session.dispose().then(() => { disposed = true; });
+    await sleep(0);
+    assert(!disposed && dom.inspect().closed, "Disposal must close the surface before joining the write");
+    release();
+    await disposing;
+    assert("error" in await run, "Disposed entry succeeded");
+    assert(owner.snapshot.revision === "0" && owner.snapshot.source === "hello world" && root.childElementCount === 0, "Cancelled write or render had a late effect");
+  } finally {
+    release();
+    try { await session.dispose(); } finally { owner.dispose(); }
+  }
+  const cleanup = semanticCleanup(owner, dom, session);
+
+  const failedOwner = createDocumentOwner({ source: "hello world", authorize: p => p === "author" });
+  const failed = semanticCatalog(root);
+  const options = semanticOptions(input, failedOwner, failedOwner.issue({ principal: "author", read: true, write: true }), failed.surface);
+  let startupError: unknown;
+  try {
+    const unexpected = await createPolyengineSession({ ...options, artifact: { ...options.artifact, sha256: "0".repeat(64) } });
+    await unexpected.dispose();
+  } catch (error) { startupError = error; }
+  finally { failedOwner.dispose(); }
+  assert(startupError instanceof Error && startupError.message.includes("Component artifact hash mismatch"), "Startup did not reject the incorrect digest");
+  assert(failedOwner.snapshot.revision === "0" && root.childElementCount === 0, "Failed startup had an effect");
+  return { joinedPendingWrite: true, noLateMutation: true, cleanup, badDigestStartupFailed: true, failedStartup: semanticCleanup(failedOwner, failed.dom) };
+}
 async function engineConformance() {
   const data = await inputs(), worker = new Worker(new URL("./conformance-worker.js", location.href), { type: "module" });
   let timer: ReturnType<typeof setTimeout>;
   try { return await new Promise((resolve, reject) => { timer = setTimeout(() => reject(new Error("Test-only engine conformance timed out")), 5000); worker.onerror = e => { e.preventDefault(); reject(new Error(e.message)); }; worker.onmessage = e => e.data.fatal ? reject(new Error(e.data.fatal)) : resolve(e.data.results); worker.postMessage({ lifecycle: data.lifecycle, budget: data.budget }); }); }
   finally { clearTimeout(timer!); worker.terminate(); }
 }
-api.acceptance = { engineConformance, boot, count: () => count, stop: async () => { await runtime.dispose(); const snapshot = runtime.host.inspect(); return { state: snapshot.state, scopes: snapshot.scopes.length, providers: snapshot.providers.length, services: snapshot.services.length }; }, domChecks, componentChecks, semanticStart, semanticFinish };
+api.acceptance = { engineConformance, boot, count: () => count, stop: async () => { await runtime.dispose(); const snapshot = runtime.host.inspect(); return { state: snapshot.state, scopes: snapshot.scopes.length, providers: snapshot.providers.length, services: snapshot.services.length }; }, domChecks, componentChecks, semanticStart, semanticBeforeActivate, semanticFinish, semanticTeardownChecks };
