@@ -22,9 +22,9 @@ export function checkExpectedRevision(revision: unknown): asserts revision is st
 export function checkDocumentFailure(failure: unknown): asserts failure is DocumentFailure {
   const invalid = (): never => { throw new Error("Invalid Component failure payload"); };
   const record = (value: unknown, allowed: readonly string[]): Record<string, unknown> => {
-    if (!value || typeof value !== "object" || Array.isArray(value) || ![Object.prototype, null].includes(Object.getPrototypeOf(value))) return invalid();
+    if (!value || typeof value !== "object" || Array.isArray(value) || ![Object.prototype, null].includes(Object.getPrototypeOf(value))) invalid();
     const descriptors = Object.getOwnPropertyDescriptors(value), keys = Reflect.ownKeys(descriptors);
-    if (keys.some(key => typeof key !== "string" || !allowed.includes(key) || !descriptors[key]!.enumerable || !("value" in descriptors[key]!))) return invalid();
+    if (keys.some(key => typeof key !== "string" || !allowed.includes(key) || !descriptors[key]!.enumerable || !("value" in descriptors[key]!))) invalid();
     return Object.fromEntries(keys.map(key => [key, descriptors[key as string]!.value]));
   };
   try {
@@ -35,7 +35,7 @@ export function checkDocumentFailure(failure: unknown): asserts failure is Docum
     invalid();
   } catch { invalid(); }
 }
-const grants = new WeakMap<object, { owner: DocumentOwner; principal: string; read: boolean; write: boolean; generation: number; revoked: boolean }>();
+const grants = new WeakMap<object, { owner: DocumentOwner; principal: string; read: boolean; write: boolean; generation: number; revoked?: true }>();
 declare const nominal: unique symbol;
 /** Opaque host ticket, never serialized to a guest or reconstructed from JSON. */
 export interface DocumentGrant { readonly [nominal]: true }
@@ -75,7 +75,7 @@ export function createDocumentOwner(options: { readonly source: string; readonly
       const { principal, read, write } = rights;
       if (closed || typeof principal !== "string" || !principal || principal.length > 256 || typeof read !== "boolean" || typeof write !== "boolean") throw new TypeError("Invalid document grant");
       const grant = Object.freeze(Object.create(null)) as DocumentGrant;
-      grants.set(grant, { owner, principal, read, write, generation, revoked: false }); live.add(grant); return grant;
+      grants.set(grant, { owner, principal, read, write, generation }); live.add(grant); return grant;
     },
     revoke(grant) { const ticket = grants.get(grant); if (!ticket || ticket.owner !== owner) fail("denied"); ticket.revoked = true; live.delete(grant); },
     advanceGeneration() { generation++; live.clear(); },

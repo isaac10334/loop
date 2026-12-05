@@ -19,6 +19,7 @@ but is excluded from site pages, navigation, search, sitemaps and agent exports.
 | Understand source-build host kits, providers and acceptance limits | [System guide](host-kits.md), [Rust/Electrobun backends](reference/desktop-hosts.md), [contract](../specs/host-kits.md), [project/help proposals](../specs/host-kits-examples.md) |
 | Review host-kit evidence and agent skill delivery | [November audit](development-alpha/host-kits-evidence.md), [skill contract](../specs/host-kits.md#8-repo-skill-and-optional-data-driven-installation) |
 | Understand runtime terms and limits | [Runtime reference](reference/runtime.md) |
+| Run cheat-resistant oracle verification | [Oracle verification reference](reference/oracle-verification.md) |
 | Understand accounts and distribution | [Identity and distribution](reference/identity-and-distribution.md) |
 | Find and maintain repository knowledge | [Knowledge map](../knowledge/README.md), [generated catalog](../knowledge/_index.md), [maintenance operations](reference/knowledge.md) |
 | Develop with agents: knowledge owners, issues, worktrees, PRs and approvals | [Agent development workflow](reference/agent-workflow.md);  |
