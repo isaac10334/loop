@@ -31,12 +31,11 @@ Run `bun run conformance`. The [TypeScript runner](runners/ts/capability-host.te
 builds and consumes only public root exports of `@loop-kit/capabilities` and
 `@loop-kit/host`. It also runs in `bun run verify` and `bun run test`.
 
-Rust does **not** execute this profile yet: `loop-host`'s notes/document APIs are
-not the same generic capability-host seam. A future Rust harness should load this
-same JSON with `serde_json`, map operations to a deliberately equivalent provider
-adapter and assert the same results before claiming parity. Existing document
-runtime checks are covered by a separate profile below. Migration fixtures remain
-out of scope.
+Rust executes this exact same JSON vector suite in
+[`crates/loop-core/tests/capability_host_conformance.rs`](../crates/loop-core/tests/capability_host_conformance.rs)
+against `loop_core::capability::CapabilityHost` (`cargo test --locked -p loop-core`).
+Existing document runtime checks are covered by a separate profile below.
+Migration fixtures remain out of scope.
 
 ## Semantic document Component
 

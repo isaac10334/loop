@@ -10,17 +10,31 @@ use wasmtime::component::{
 use wasmtime::error::ensure;
 use wasmtime::{Config, Engine, Store, StoreLimits, StoreLimitsBuilder};
 
-pub const SOURCE_BYTE_BUDGET: usize = 1024 * 1024;
-/// Aggregate pre-lift guest-to-host transfer cap, allowing revision/result metadata
-/// beside a maximum-size document. Per-field budgets remain separately enforced.
-pub const HOSTCALL_BYTE_BUDGET: usize = 2 * (SOURCE_BYTE_BUDGET + 256);
-pub const DOCUMENT_INTERFACE: &str = "loop:document-tool/documents@0.1.0";
-pub const SURFACE_INTERFACE: &str = "loopkit:ui/surfaces@0.1.0";
+pub use loop_core::document::{
+    DOCUMENT_INTERFACE, DocumentRights, HOSTCALL_BYTE_BUDGET, Profile, SOURCE_BYTE_BUDGET,
+    SURFACE_INTERFACE,
+};
 #[derive(Clone, Debug, PartialEq, Eq, ComponentType, Lift, Lower)]
 #[component(record)]
 pub struct Snapshot {
     pub revision: String,
     pub source: String,
+}
+impl From<loop_core::document::Snapshot> for Snapshot {
+    fn from(value: loop_core::document::Snapshot) -> Self {
+        Self {
+            revision: value.revision,
+            source: value.source,
+        }
+    }
+}
+impl From<Snapshot> for loop_core::document::Snapshot {
+    fn from(value: Snapshot) -> Self {
+        Self {
+            revision: value.revision,
+            source: value.source,
+        }
+    }
 }
 #[derive(Clone, Debug, PartialEq, Eq, ComponentType, Lift, Lower)]
 #[component(variant)]
@@ -38,11 +52,17 @@ pub enum Failure {
     #[component(name = "unavailable")]
     Unavailable,
 }
-/// Separate profiles: semantic UI is never silently added to the document world.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Profile {
-    Document,
-    Semantic,
+impl From<loop_core::document::Failure> for Failure {
+    fn from(value: loop_core::document::Failure) -> Self {
+        match value {
+            loop_core::document::Failure::Denied => Self::Denied,
+            loop_core::document::Failure::Revoked => Self::Revoked,
+            loop_core::document::Failure::Conflict(s) => Self::Conflict(s.into()),
+            loop_core::document::Failure::InvalidSource(m) => Self::InvalidSource(m),
+            loop_core::document::Failure::Cancelled => Self::Cancelled,
+            loop_core::document::Failure::Unavailable => Self::Unavailable,
+        }
+    }
 }
 /// Bounded, trusted semantic surface port. Implementations validate frames/events,
 /// close event reads synchronously before joins, and expose no raw owner RPC.

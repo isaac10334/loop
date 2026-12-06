@@ -1725,8 +1725,16 @@ dependencies = [
  "tempfile",
  "tokio",
  "toml",
- "wasmtime",
  "wat",
+]
+
+[[package]]
+name = "loop-core"
+version = "0.1.1"
+dependencies = [
+ "serde",
+ "serde_json",
+ "thiserror 2.0.20",
 ]
 
 [[package]]
@@ -1734,6 +1742,7 @@ name = "loop-host"
 version = "0.1.1"
 dependencies = [
  "anyhow",
+ "loop-core",
  "serde",
  "serde_json",
  "sha2",
