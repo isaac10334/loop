@@ -30,14 +30,9 @@ Legacy short IDs and string icons remain compatible.
 
 `IconRef` describes a symbol, SVG asset identity/path or registered provider, with
 semantic size and decorative/image role. Hosts resolve validated resources; image
-icons require a label. `ActionDescriptor` separates serializable metadata from
-`invokeAction` ports. Conditions recheck on invocation; authority metadata never
-confers permissions. Hosts must authorize every command port invocation.
-
-`CollectionSource`/`collectionView`, `PropertyDescriptor`/`ValueReference`,
-`SemanticTokens`, normalized key/pointer input and `createUiController` support
-non-React consumers. Controllers expose cached deeply frozen snapshots, stable
-subscriptions and explicit disposal. Layout, focus and DOM measurement stay in hosts.
+icons require a label. Product-specific action palettes, shortcut maps, theme
+tokens, property editors, and state controllers stay downstream in host
+applications.
 
 ```ts
 import { defineElement, createElementRegistry, elementProperties } from '@loop-kit/ui';

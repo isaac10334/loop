@@ -7,7 +7,6 @@ import {
 import { validateIconRef, type IconRef } from "./descriptors.js";
 export * from "./descriptors.js";
 export * from "./elements.js";
-export * from "./theme.js";
 export * from "./nodes.js";
 import type { NodeType, UiNode, UiFrame, UiEvent } from "./nodes.js";
 const allowed = new Set([
