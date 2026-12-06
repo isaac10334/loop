@@ -1,316 +1,78 @@
 //! Checked frame/event owner shared by Component and trusted TS presentation.
+//!
+//! Pure strict JSON decoding and semantic frame/event validation live in
+//! `loop_core`; this adapter adds async waiting (`tokio::sync::Notify`) and
+//! trusted presentation dispatch.
+
 use crate::document_runtime::SurfacePort;
+use loop_core::json::decode_strict_json;
+use loop_core::surface::SurfaceState;
 use serde_json::Value;
-use std::{
-    collections::{BTreeMap, VecDeque},
-    sync::{
-        Arc, Mutex,
-        atomic::{AtomicUsize, Ordering},
-    },
+use std::sync::{
+    Arc, Mutex,
+    atomic::{AtomicUsize, Ordering},
 };
 use tokio::sync::Notify;
-use wasmtime::error::ensure;
+
 /// Strict bounded JSON rejects duplicate decoded keys instead of last-writer-wins.
 pub(crate) fn decode(bytes: &[u8]) -> wasmtime::Result<Value> {
-    use serde::de::{DeserializeSeed, Error, MapAccess, SeqAccess, Visitor};
-    struct Seed(usize);
-    impl<'de> DeserializeSeed<'de> for Seed {
-        type Value = Value;
-        fn deserialize<D: serde::Deserializer<'de>>(self, d: D) -> Result<Value, D::Error> {
-            if self.0 > 64 {
-                return Err(D::Error::custom("JSON depth"));
-            }
-            d.deserialize_any(self)
-        }
-    }
-    impl<'de> Visitor<'de> for Seed {
-        type Value = Value;
-        fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-            f.write_str("bounded finite JSON")
-        }
-        fn visit_bool<E: Error>(self, v: bool) -> Result<Value, E> {
-            Ok(Value::Bool(v))
-        }
-        fn visit_i64<E: Error>(self, v: i64) -> Result<Value, E> {
-            Ok(Value::from(v))
-        }
-        fn visit_u64<E: Error>(self, v: u64) -> Result<Value, E> {
-            Ok(Value::from(v))
-        }
-        fn visit_f64<E: Error>(self, v: f64) -> Result<Value, E> {
-            serde_json::Number::from_f64(v)
-                .map(Value::Number)
-                .ok_or_else(|| E::custom("finite JSON"))
-        }
-        fn visit_str<E: Error>(self, v: &str) -> Result<Value, E> {
-            Ok(Value::String(v.into()))
-        }
-        fn visit_string<E: Error>(self, v: String) -> Result<Value, E> {
-            Ok(Value::String(v))
-        }
-        fn visit_unit<E: Error>(self) -> Result<Value, E> {
-            Ok(Value::Null)
-        }
-        fn visit_none<E: Error>(self) -> Result<Value, E> {
-            Ok(Value::Null)
-        }
-        fn visit_seq<A: SeqAccess<'de>>(self, mut a: A) -> Result<Value, A::Error> {
-            let mut out = Vec::new();
-            while let Some(v) = a.next_element_seed(Seed(self.0 + 1))? {
-                out.push(v);
-            }
-            Ok(Value::Array(out))
-        }
-        fn visit_map<A: MapAccess<'de>>(self, mut a: A) -> Result<Value, A::Error> {
-            let mut out = serde_json::Map::new();
-            while let Some(key) = a.next_key::<String>()? {
-                if out.contains_key(&key) {
-                    return Err(A::Error::custom("duplicate JSON key"));
-                }
-                out.insert(key, a.next_value_seed(Seed(self.0 + 1))?);
-            }
-            Ok(Value::Object(out))
-        }
-    }
-    let mut d = serde_json::Deserializer::from_slice(bytes);
-    let v = Seed(0).deserialize(&mut d)?;
-    d.end()?;
-    Ok(v)
+    decode_strict_json(bytes).map_err(|e| wasmtime::Error::msg(e.to_string()))
 }
-struct State {
-    revision: Option<u64>,
-    sequence: u64,
-    controls: BTreeMap<String, Value>,
-    events: VecDeque<String>,
-    closed: bool,
-}
+
 /// Narrow surface owner. Render callback only sees validated bounded JSON; events
 /// are checked against the current rendered controls, revision and monotonic sequence.
 pub struct NativeSurface {
-    state: Mutex<State>,
+    state: Mutex<SurfaceState>,
     wake: Notify,
     pending: AtomicUsize,
     render: Box<dyn Fn(String) -> wasmtime::Result<()> + Send + Sync>,
 }
+
 impl NativeSurface {
     pub fn new(
         render: impl Fn(String) -> wasmtime::Result<()> + Send + Sync + 'static,
     ) -> Arc<Self> {
         Arc::new(Self {
-            state: Mutex::new(State {
-                revision: None,
-                sequence: 0,
-                controls: BTreeMap::new(),
-                events: VecDeque::new(),
-                closed: false,
-            }),
+            state: Mutex::new(SurfaceState::new()),
             wake: Notify::new(),
             pending: AtomicUsize::new(0),
             render: Box::new(render),
         })
     }
+
     pub fn pending(&self) -> usize {
         self.pending.load(Ordering::SeqCst)
     }
+
     pub(crate) fn take_queued_event(&self) -> Option<String> {
-        self.state.lock().unwrap().events.pop_front()
+        self.state.lock().unwrap().pop_event()
     }
+
     pub fn submit_event(&self, text: &str) -> wasmtime::Result<()> {
-        ensure!(text.len() <= 8192, "event byte budget");
-        let v: Value = decode(text.as_bytes())?;
-        let obj = v
-            .as_object()
-            .ok_or_else(|| wasmtime::Error::msg("event object"))?;
-        ensure!(
-            obj.keys()
-                .all(|k| ["revision", "sequence", "key", "type", "value"].contains(&k.as_str())),
-            "unknown event field"
-        );
-        let mut p = self.state.lock().unwrap();
-        ensure!(
-            !p.closed && p.events.len() < 16,
-            "closed or full event queue"
-        );
-        ensure!(v["revision"].as_u64() == p.revision, "stale event revision");
-        let seq = v["sequence"]
-            .as_u64()
-            .filter(|s| *s > p.sequence && *s <= 9_007_199_254_740_991)
-            .ok_or_else(|| wasmtime::Error::msg("stale event sequence"))?;
-        let key = v["key"]
-            .as_str()
-            .ok_or_else(|| wasmtime::Error::msg("event key"))?;
-        let kind = p
-            .controls
-            .get(key)
-            .ok_or_else(|| wasmtime::Error::msg("disabled or unknown event key"))?;
-        match (kind["type"].as_str(), v["type"].as_str()) {
-            (Some("button"), Some("activate")) => {
-                ensure!(v.get("value").is_none(), "activate value")
-            }
-            (Some("input" | "select"), Some("change")) => ensure!(
-                v["value"].as_str().is_some_and(|s| s.len() <= 4096),
-                "event value"
-            ),
-            (Some("toggle"), Some("change")) => ensure!(v["value"].is_boolean(), "toggle value"),
-            _ => wasmtime::error::bail!("event type mismatch"),
-        }
-        if kind["type"] == "select" {
-            ensure!(
-                kind["options"].as_array().is_some_and(|options| options
-                    .iter()
-                    .any(|option| option["value"] == v["value"])),
-                "unknown selection"
-            );
-        }
-        p.sequence = seq;
-        p.events.push_back(text.into());
-        drop(p);
+        let mut state = self.state.lock().unwrap();
+        state
+            .submit_event(text)
+            .map_err(|e| wasmtime::Error::msg(e.to_string()))?;
+        drop(state);
         self.wake.notify_one();
         Ok(())
     }
 }
-fn visit(
-    v: &Value,
-    depth: usize,
-    count: &mut usize,
-    keys: &mut BTreeMap<String, String>,
-    controls: &mut BTreeMap<String, Value>,
-) -> wasmtime::Result<()> {
-    *count += 1;
-    ensure!(*count <= 512 && depth <= 16, "node budget");
-    let obj = v
-        .as_object()
-        .ok_or_else(|| wasmtime::Error::msg("node object"))?;
-    ensure!(
-        obj.keys().all(|k| [
-            "key", "type", "label", "text", "value", "disabled", "loading", "tone", "children",
-            "options"
-        ]
-        .contains(&k.as_str())),
-        "unsupported node field"
-    );
-    let key = v["key"]
-        .as_str()
-        .filter(|s| {
-            !s.is_empty()
-                && s.len() <= 120
-                && s.bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b"_:./-".contains(&b))
-        })
-        .ok_or_else(|| wasmtime::Error::msg("node key"))?;
-    let kind = v["type"]
-        .as_str()
-        .ok_or_else(|| wasmtime::Error::msg("node type"))?;
-    ensure!(
-        [
-            "column", "row", "text", "button", "input", "toggle", "select"
-        ]
-        .contains(&kind),
-        "unsupported native semantic element"
-    );
-    ensure!(
-        keys.insert(key.into(), kind.into()).is_none(),
-        "duplicate node key"
-    );
-    for name in ["text", "label"] {
-        if let Some(t) = v.get(name) {
-            ensure!(
-                t.as_str().is_some_and(|s| s.len() <= 4096),
-                "node text budget"
-            );
-        }
-    }
-    for name in ["disabled", "loading"] {
-        if let Some(b) = v.get(name) {
-            ensure!(b.is_boolean(), "node boolean");
-        }
-    }
-    if let Some(t) = v.get("tone") {
-        ensure!(
-            t.as_str()
-                .is_some_and(|s| ["default", "muted", "danger", "accent"].contains(&s)),
-            "node tone"
-        );
-    }
-    if ["button", "input", "toggle", "select"].contains(&kind) {
-        ensure!(
-            v["label"].as_str().is_some_and(|s| !s.trim().is_empty()),
-            "accessible label required"
-        );
-        if v["disabled"] != true && v["loading"] != true {
-            controls.insert(key.into(), v.clone());
-        }
-    }
-    if let Some(value) = v.get("value") {
-        ensure!(
-            (kind == "toggle" && value.is_boolean())
-                || (["input", "select"].contains(&kind)
-                    && value.as_str().is_some_and(|s| s.len() <= 4096)),
-            "node value"
-        );
-    }
-    if let Some(options) = v.get("options") {
-        ensure!(kind == "select", "options only on select");
-        let options = options
-            .as_array()
-            .ok_or_else(|| wasmtime::Error::msg("options array"))?;
-        ensure!(options.len() <= 128, "options budget");
-        for option in options {
-            let o = option
-                .as_object()
-                .ok_or_else(|| wasmtime::Error::msg("option object"))?;
-            ensure!(
-                o.len() == 2
-                    && o.get("value")
-                        .and_then(Value::as_str)
-                        .is_some_and(|s| s.len() <= 256)
-                    && o.get("label")
-                        .and_then(Value::as_str)
-                        .is_some_and(|s| s.len() <= 256),
-                "option fields"
-            );
-        }
-    }
-    if let Some(children) = v.get("children") {
-        ensure!(["row", "column"].contains(&kind), "leaf children");
-        for child in children
-            .as_array()
-            .ok_or_else(|| wasmtime::Error::msg("children array"))?
-        {
-            visit(child, depth + 1, count, keys, controls)?;
-        }
-    }
-    Ok(())
-}
+
 struct Pending<'a>(&'a AtomicUsize);
 impl Drop for Pending<'_> {
     fn drop(&mut self) {
         self.0.fetch_sub(1, Ordering::SeqCst);
     }
 }
+
 impl SurfacePort for NativeSurface {
     fn render(&self, text: String) -> wasmtime::Result<()> {
-        ensure!(text.len() <= 65536, "frame byte budget");
-        let v: Value = decode(text.as_bytes())?;
-        let obj = v
-            .as_object()
-            .ok_or_else(|| wasmtime::Error::msg("frame object"))?;
-        ensure!(obj.len() == 2 && obj.contains_key("root"), "frame fields");
-        let revision = v["revision"]
-            .as_u64()
-            .filter(|r| *r <= 9_007_199_254_740_991)
-            .ok_or_else(|| wasmtime::Error::msg("frame revision"))?;
-        let mut controls = BTreeMap::new();
-        visit(&v["root"], 0, &mut 0, &mut BTreeMap::new(), &mut controls)?;
-        let mut p = self.state.lock().unwrap();
-        ensure!(
-            !p.closed && revision == p.revision.map_or(0, |r| r + 1),
-            "closed or stale frame"
-        );
-        p.revision = Some(revision);
-        p.controls = controls;
-        p.events.clear();
-        drop(p);
+        let mut state = self.state.lock().unwrap();
+        state
+            .commit_frame(&text)
+            .map_err(|e| wasmtime::Error::msg(e.to_string()))?;
+        drop(state);
         // Presentation is trusted but may reenter lifecycle APIs. Never call it
         // under the policy lock; a failed publication closes rather than retries.
         if let Err(error) = (self.render)(text) {
@@ -319,6 +81,7 @@ impl SurfacePort for NativeSurface {
         }
         Ok(())
     }
+
     fn next_event(
         &self,
     ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Option<String>> + Send + '_>> {
@@ -336,11 +99,11 @@ impl SurfacePort for NativeSurface {
                 tokio::pin!(wake);
                 wake.as_mut().enable();
                 {
-                    let mut p = self.state.lock().unwrap();
-                    if p.closed {
+                    let mut state = self.state.lock().unwrap();
+                    if state.is_closed() {
                         return None;
                     }
-                    if let Some(v) = p.events.pop_front() {
+                    if let Some(v) = state.pop_event() {
                         return Some(v);
                     }
                 }
@@ -348,14 +111,15 @@ impl SurfacePort for NativeSurface {
             }
         })
     }
+
     fn close(&self) {
-        let mut p = self.state.lock().unwrap();
-        p.closed = true;
-        p.events.clear();
-        drop(p);
+        let mut state = self.state.lock().unwrap();
+        state.close();
+        drop(state);
         self.wake.notify_waiters();
     }
 }
+
 #[cfg(test)]
 mod tests {
     use super::*;

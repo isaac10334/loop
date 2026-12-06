@@ -1,5 +1,5 @@
 //! Inward document ports and policy. Identity and ownership are not authorization.
-use super::{Failure, SOURCE_BYTE_BUDGET, Snapshot};
+use super::{DocumentRights, Failure, SOURCE_BYTE_BUDGET, Snapshot};
 use std::{
     future::Future,
     pin::Pin,
@@ -77,21 +77,6 @@ impl Cancellation {
             changed.await;
         }
     }
-}
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct DocumentRights {
-    pub read: bool,
-    pub write: bool,
-}
-impl DocumentRights {
-    pub const VIEWER: Self = Self {
-        read: true,
-        write: false,
-    };
-    pub const EDITOR: Self = Self {
-        read: true,
-        write: true,
-    };
 }
 struct GrantState {
     generation: u64,
@@ -218,11 +203,8 @@ impl DocumentLease {
         self.0.cancellation.cancelled().await;
     }
     async fn operation(&self, write: Option<(String, String)>) -> Result<Snapshot, Failure> {
-        if write
-            .as_ref()
-            .is_some_and(|(r, s)| s.len() > SOURCE_BYTE_BUDGET || r.len() > 128)
-        {
-            return Err(Failure::InvalidSource("source/revision budget".into()));
+        if let Some((expected, source)) = &write {
+            loop_core::document::validate_write_budget(expected, source)?;
         }
         let owner = &self.0.owner;
         let mut pending = owner.pending.load(Ordering::SeqCst);
@@ -261,23 +243,16 @@ impl DocumentLease {
             return Err(Failure::Denied);
         }
         owner.storage.transact(&mut |current| {
-            if current.source.len() > SOURCE_BYTE_BUDGET || current.revision.len() > 128 {
-                return Err(Failure::Unavailable);
-            }
-            if let Some((expected, source)) = &write {
-                if &current.revision != expected {
-                    return Err(Failure::Conflict(current.clone()));
-                }
-                let next = current
-                    .revision
-                    .parse::<u64>()
-                    .ok()
-                    .and_then(|n| n.checked_add(1))
-                    .ok_or(Failure::Unavailable)?;
-                current.revision = next.to_string();
-                current.source = source.clone();
-            }
-            Ok(current.clone())
+            let mut portable: loop_core::document::Snapshot = current.clone().into();
+            let result = loop_core::document::apply_document_cas(
+                &mut portable,
+                write
+                    .as_ref()
+                    .map(|(expected, source)| (expected.as_str(), source.as_str())),
+            )
+            .map_err(Failure::from)?;
+            *current = portable.into();
+            Ok(result.into())
         })
     }
 }

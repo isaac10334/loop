@@ -2,6 +2,7 @@
 use anyhow::{Context, Result, ensure};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use clap::{Args, Subcommand};
+use loop_host::pure_component::{INVOKE_V1_MAX_IO, PureComponent};
 use serde_json::json;
 use sha2::{Digest, Sha256};
 use std::{
@@ -9,15 +10,9 @@ use std::{
     io::{Read, Write},
     path::{Path, PathBuf},
 };
-use wasmtime::component::{
-    Component, Linker,
-    types::{ComponentItem, Type},
-};
-use wasmtime::{Config, Engine, Store, StoreLimitsBuilder};
 
-const EXPORT: &str = "invoke-v1";
 const MAX_ARTIFACT: usize = 4 * 1024 * 1024;
-const MAX_IO: usize = 16 * 1024;
+const MAX_IO: usize = INVOKE_V1_MAX_IO;
 
 #[derive(Args)]
 pub struct Options {
@@ -61,8 +56,9 @@ pub fn execute(options: Options) -> Result<()> {
                 input.len() <= MAX_IO,
                 "E_PLUGIN_INPUT: input exceeds {MAX_IO} bytes"
             );
-            let (engine, component) = installed(&options.store, &sha256)?;
-            let output = invoke(&engine, &component, input.as_bytes())
+            let component = installed(&options.store, &sha256)?;
+            let output = component
+                .invoke(input.as_bytes())
                 .context("E_PLUGIN_RUN: invocation failed")?;
             ("run", sha256, Some(STANDARD.encode(output)))
         }
@@ -156,7 +152,7 @@ fn pinned_bytes(path: &Path, digest: &str) -> Result<Vec<u8>> {
 fn install(store: &Path, source: &Path, digest: &str) -> Result<()> {
     let path = artifact_path(store, digest)?;
     let bytes = pinned_bytes(source, digest)?;
-    compile(&bytes)?;
+    PureComponent::compile(&bytes)?;
     fs::create_dir_all(store)?;
     let mut staging = tempfile::NamedTempFile::new_in(store)?;
     staging.write_all(&bytes)?;
@@ -171,74 +167,6 @@ fn install(store: &Path, source: &Path, digest: &str) -> Result<()> {
     }
 }
 
-fn installed(store: &Path, digest: &str) -> Result<(Engine, Component)> {
-    compile(&pinned_bytes(&artifact_path(store, digest)?, digest)?)
-}
-
-fn byte_list(ty: Type) -> bool {
-    matches!(ty, Type::List(list) if matches!(list.ty(), Type::U8))
-}
-
-fn compile(bytes: &[u8]) -> Result<(Engine, Component)> {
-    let mut config = Config::new();
-    config
-        .consume_fuel(true)
-        .wasm_component_model_async(false)
-        .cranelift_opt_level(wasmtime::OptLevel::None);
-    let engine = Engine::new(&config)?;
-    // Do not accept textual WAT or serialized native Wasmtime artifacts here.
-    let component = wasmtime::error::Context::context(
-        Component::from_binary(&engine, bytes),
-        "E_PLUGIN_COMPONENT: expected a valid binary Component",
-    )?;
-    validate_abi(&engine, &component)?;
-    Ok((engine, component))
-}
-
-fn validate_abi(engine: &Engine, component: &Component) -> Result<()> {
-    let ty = component.component_type();
-    ensure!(
-        ty.imports(engine).next().is_none(),
-        "E_PLUGIN_IMPORTS: CLI Components must not declare any imports"
-    );
-    let mut exports = ty.exports(engine);
-    let Some((name, export)) = exports.next() else {
-        anyhow::bail!("E_PLUGIN_ABI: missing {EXPORT}");
-    };
-    ensure!(
-        name == EXPORT && exports.next().is_none(),
-        "E_PLUGIN_ABI: expected only the {EXPORT} export"
-    );
-    let ComponentItem::ComponentFunc(func) = export.ty else {
-        anyhow::bail!("E_PLUGIN_ABI: {EXPORT} must be a function");
-    };
-    ensure!(
-        func.params().len() == 1
-            && func.params().all(|(_, ty)| byte_list(ty))
-            && func.results().len() == 1
-            && func.results().all(byte_list),
-        "E_PLUGIN_ABI: {EXPORT} must take and return list<u8>"
-    );
-    Ok(())
-}
-
-fn invoke(engine: &Engine, component: &Component, input: &[u8]) -> Result<Vec<u8>> {
-    // No WASI, inherited handles, provider registrations or host calls. Each call gets a new store.
-    let limits = StoreLimitsBuilder::new()
-        .memory_size(16 * 1024 * 1024)
-        .memories(2)
-        .instances(8)
-        .tables(4)
-        .table_elements(4096)
-        .build();
-    let mut store = Store::new(engine, limits);
-    store.limiter(|state| state);
-    store.set_fuel(5_000_000)?;
-    store.set_hostcall_fuel(128 * 1024);
-    let instance = Linker::new(engine).instantiate(&mut store, component)?;
-    // Lift into an owned buffer before the Component's post-return can change its memory.
-    let func = instance.get_typed_func::<(&[u8],), (Vec<u8>,)>(&mut store, EXPORT)?;
-    let (output,) = func.call(&mut store, (input,))?;
-    ensure!(output.len() <= MAX_IO, "output exceeds {MAX_IO} bytes");
-    Ok(output)
+fn installed(store: &Path, digest: &str) -> Result<PureComponent> {
+    PureComponent::compile(&pinned_bytes(&artifact_path(store, digest)?, digest)?)
 }

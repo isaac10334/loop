@@ -26,7 +26,6 @@ minijinja = "2"
 tempfile = "3"
 ctrlc = "3"
 base64 = "0.22"
-wasmtime = { version = "=48.0.0", default-features = false, features = ["anyhow", "std", "runtime", "cranelift", "component-model"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

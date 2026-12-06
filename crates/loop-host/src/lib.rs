@@ -314,12 +314,16 @@ pub async fn headless(
     }
     Ok(views)
 }
+/// Portable, I/O-free micro-kernel primitives shared with `wasm32` targets.
+pub use loop_core as core;
 #[cfg(feature = "desktop")]
 pub mod desktop;
 /// Async nominal document execution, separate from legacy application dispatch.
 pub mod document_runtime;
 /// Native lifecycle/presentation through bounded semantic surface ports.
 pub mod native_kit;
+/// Sandboxed, import-free `invoke-v1` Wasm Component plugin execution.
+pub mod pure_component;
 
 #[cfg(test)]
 mod tests {
