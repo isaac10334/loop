@@ -7,5 +7,7 @@
 
 pub mod capability;
 pub mod document;
+pub mod host_plan;
 pub mod json;
 pub mod surface;
+pub mod workspace;

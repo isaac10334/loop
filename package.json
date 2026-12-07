@@ -6,7 +6,7 @@
   ],
   "scripts": {
     "test": "bun run --filter \"@loop-kit/*\" test && bun test tooling && bun run conformance",
-    "conformance": "bun run --filter '@loop-kit/capabilities' build && bun run --filter '@loop-kit/host' build && bun test conformance/runners/ts",
+    "conformance": "bun run --filter '@loop-kit/capabilities' build && bun run --filter '@loop-kit/host' build && bun run --filter '@loop-kit/workspace' build && bun test conformance/runners/ts",
     "typecheck": "bun run --filter \"@loop-kit/*\" typecheck && bun run typecheck:tooling",
     "build": "bun run repo build",
     "check:packages": "bun scripts/check-typescript-packages.ts",

@@ -1,0 +1,163 @@
+{
+  "schemaVersion": 1,
+  "contract": "workspace-and-plan",
+  "version": "1.0.0",
+  "sourceSnapshots": [
+    {
+      "id": "sorted-files-and-deps",
+      "files": {
+        "src/b.ts": "export const b = 2;\n",
+        "src/a.ts": "export const a = 1;\n"
+      },
+      "dependencies": [
+        {
+          "repository": "isaac10334/loop",
+          "assetId": "tool:beta",
+          "revision": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        },
+        {
+          "repository": "isaac10334/loop",
+          "assetId": "tool:alpha",
+          "revision": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      ],
+      "invalidPaths": [
+        "../escape.ts",
+        "src/.git/config",
+        "src/CON.ts",
+        "src/trailing."
+      ],
+      "expectedDigest": "sha256:17458179012e1f63ba16fd792cdaecf6dd96c3466c8225acf89fb48ccf819abf"
+    }
+  ],
+  "buildRecipes": [
+    {
+      "id": "sorted-outputs",
+      "spec": {
+        "toolchain": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+        "task": "build-guest",
+        "outputs": ["dist/z.wasm", "dist/a.wasm"]
+      },
+      "expectedDigest": "sha256:a73bff6da2f536dcc740698885af486af74e905373a058066e91e96aa26535c4"
+    }
+  ],
+  "changeRequests": [
+    {
+      "id": "update-and-add",
+      "baseFiles": { "src/a.ts": "old\n" },
+      "nextFiles": { "src/a.ts": "new\n", "src/b.ts": "added\n" },
+      "projection": {
+        "repository": "isaac10334/loop",
+        "baseCommit": "0123456789abcdef0123456789abcdef01234567",
+        "files": {
+          "src/b.ts": "packages/app/b.ts",
+          "src/a.ts": "packages/app/a.ts"
+        }
+      },
+      "expectedId": "sha256:51b76b63fa89d929754d87e008d8ef35dcdbb8a44bbfcf74886f3f67ffd971c4"
+    }
+  ],
+  "hostPlans": [
+    {
+      "id": "ordered-two-plugins",
+      "config": {
+        "schemaVersion": 1,
+        "source": { "manifest": "./loop.package.json" },
+        "targets": [
+          {
+            "id": "web",
+            "kit": {
+              "apiVersion": 1,
+              "identity": { "id": "loop:kit/browser", "version": "0.1.0" },
+              "kind": "browser",
+              "profile": { "id": "loop:profile/browser-ts", "version": "0.1.0" },
+              "options": { "listen": { "port": 0, "hostname": "127.0.0.1" } },
+              "hosts": [
+                {
+                  "key": "application",
+                  "realm": "application",
+                  "profile": { "id": "loop:profile/browser-ts", "version": "0.1.0" }
+                }
+              ],
+              "coordinator": { "specifier": "@loop-kit/host-browser", "export": "bootstrapBrowser" },
+              "plugins": []
+            },
+            "application": { "specifier": "./src/app.ts", "export": "start" },
+            "plugins": [
+              {
+                "apiVersion": 1,
+                "identity": { "id": "example:plugin/consumer", "version": "1.0.0" },
+                "key": "consumer",
+                "targets": ["browser"],
+                "runtime": [
+                  {
+                    "key": "use",
+                    "host": "application",
+                    "requires": [
+                      { "kind": "provider", "host": "application", "id": "example:cap/clock", "version": "1.0.0" }
+                    ],
+                    "provides": [],
+                    "entry": { "specifier": "./src/consumer.ts", "export": "setup" },
+                    "options": { "b": 2, "a": 1 }
+                  }
+                ],
+                "hooks": []
+              },
+              {
+                "apiVersion": 1,
+                "identity": { "id": "example:plugin/clock", "version": "1.0.0" },
+                "key": "clock",
+                "targets": ["browser"],
+                "runtime": [
+                  {
+                    "key": "provide",
+                    "host": "application",
+                    "requires": [],
+                    "provides": [
+                      { "kind": "provider", "host": "application", "id": "example:cap/clock", "version": "1.0.0" }
+                    ],
+                    "entry": { "specifier": "./src/clock.ts", "export": "setup" },
+                    "options": {}
+                  }
+                ],
+                "hooks": []
+              }
+            ]
+          }
+        ]
+      },
+      "inputs": {
+        "target": "web",
+        "modules": [
+          {
+            "specifier": "@loop-kit/host-browser",
+            "export": "bootstrapBrowser",
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          {
+            "specifier": "./src/app.ts",
+            "export": "start",
+            "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+          },
+          {
+            "specifier": "./src/consumer.ts",
+            "export": "setup",
+            "sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+          },
+          {
+            "specifier": "./src/clock.ts",
+            "export": "setup",
+            "sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+          }
+        ],
+        "sourceSnapshotDigest": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+        "configDigest": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+        "lockDigests": [],
+        "toolchain": [],
+        "provenance": { "note": "excluded from planId" }
+      },
+      "expectedPluginOrder": ["clock", "consumer"],
+      "expectedPlanId": "a3f6508a3317f7d7b90d46a4df22aef48b091f4ce4eb25537e825786c4d44271"
+    }
+  ]
+}
