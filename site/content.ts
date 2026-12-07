@@ -18,7 +18,6 @@ import scripting from '../packages/scripting/README.md' with { type: 'text' };
 import workspace from '../packages/workspace/README.md' with { type: 'text' };
 import hostBrowser from '../packages/host-browser/README.md' with { type: 'text' };
 import hostNative from '../packages/host-native/README.md' with { type: 'text' };
-import rendererDom from '../packages/renderer-dom/README.md' with { type: 'text' };
 import componentPolyengine from '../packages/component-polyengine/README.md' with { type: 'text' };
 import { supportMarkdown } from './support';
 import supportIntro from '../docs/public/support.md' with { type: 'text' };
@@ -47,6 +46,6 @@ export const pages: readonly DocPage[] = [
   api('capabilities', 'Capability definitions', capabilities),
   api('host', 'Resource host', host), api('ui', 'Semantic UI', ui),
   api('host-browser', 'Browser host kit', hostBrowser), api('host-native', 'Native host kit', hostNative),
-  api('renderer-dom', 'DOM renderer', rendererDom), api('component-polyengine', 'Component worker adapter', componentPolyengine),
+  api('component-polyengine', 'Component worker adapter', componentPolyengine),
   api('scripting', 'Authored execution', scripting), api('workspace', 'Source/build contracts', workspace),
 ];

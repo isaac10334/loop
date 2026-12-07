@@ -1,7 +1,6 @@
 /** Official browser kit + explicit application-local capability provider. */
 import { defineConfig, defineHostPlugin } from '@loop-kit/host';
-import { browser } from '@loop-kit/host-browser';
-import { semanticDom } from '@loop-kit/renderer-dom';
+import { browser, semanticDom } from '@loop-kit/host-browser';
 import { counter, counterService } from './counter.ts';
 
 export default defineConfig({

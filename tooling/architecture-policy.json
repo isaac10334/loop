@@ -9,7 +9,6 @@
     "@loop-kit/scripting": {"path":"packages/scripting","owner":"Loop Kit runtime","role":"application","allows":["@loop-kit/capabilities","@loop-kit/ui"]},
     "@loop-kit/workspace": {"path":"packages/workspace","owner":"Loop Kit authoring","role":"application","allows":[]},
     "@loop-kit/host-browser": {"path":"packages/host-browser","owner":"Browser runtime","role":"composition","allows":["@loop-kit/host","@loop-kit/ui"]},
-    "@loop-kit/renderer-dom": {"path":"packages/renderer-dom","owner":"UI interaction","role":"presentation","allows":["@loop-kit/host","@loop-kit/ui"]},
     "@loop-kit/host-native": {"path":"packages/host-native","owner":"Native runtime","role":"composition","allows":["@loop-kit/host","@loop-kit/ui"]},
     "@loop-kit/component-polyengine": {"path":"packages/component-polyengine","owner":"Component runtime","role":"providers","allows":["@loop-kit/ui"]}
   },

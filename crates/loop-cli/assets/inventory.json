@@ -4,16 +4,16 @@
   "bunVersion": "1.3.14",
   "artifacts": {
     "host-tools/dist/worker.js": {
-      "bytes": 169846,
-      "sha256": "519540e6aa41196b4d188c90466594e96aba28f59e40fc63c0ef0e830a069002"
+      "bytes": 169912,
+      "sha256": "565caa17a902d22622f6c56046d4f441f6ff37709c656bee9bbb682bc961327c"
     },
     "assets/skills.mjs": {
       "bytes": 27142,
       "sha256": "7d2ee62d86efdf4cc8bcf9db74922aa6589799904d4e03ad9acd25eba9bff642"
     },
     "assets/protocol-golden.json": {
-      "bytes": 1147,
-      "sha256": "e21161b431c9f25d8614cfbecdbee207bae5a3dba956abf333cd80cec137c359"
+      "bytes": 1170,
+      "sha256": "1b3c10a202a03f0604be7490dc12110dd947f7ea4caa241641b4099aede16a41"
     },
     "assets/manage.ps1": {
       "bytes": 11210,
@@ -24,72 +24,72 @@
       "sha256": "498d50dad27f454981329cdb69cad665c74695fb1de5653557c36b7cd36ee028"
     },
     "assets/application.wit": {
-      "bytes": 1176,
-      "sha256": "bd183ce1377c0920c469744131895440c926303b2a8d53e9cc5c2a9fbf10ee39"
+      "bytes": 1216,
+      "sha256": "d36499d2e8a9bee51d53a09f69f676d3a114f7407cb6ec2ecc0521532f90e542"
     },
     "templates/typescript/app.ts": {
-      "bytes": 1537,
-      "sha256": "b8c957fd58dcd18be38b906eb46c00bdba7dded0b910fa5b43acd3e276f33011"
+      "bytes": 1568,
+      "sha256": "0bbd1191a591e92333b1dc55a7c85a975b5e842365bd3105e18a4873dbca4715"
     },
     "templates/typescript/build.mjs": {
-      "bytes": 400,
-      "sha256": "2db578ebdd951a4bcfcfb5e3fab0fcbec55eccad0202c30cc75aef5cc5779af6"
+      "bytes": 408,
+      "sha256": "6779ba7edfb996248da594457668c0c58bed806748a8138c123fb914fdfe913e"
     },
     "templates/rust/lib.rs": {
       "bytes": 2544,
       "sha256": "bfe3b657a4bd0d552cb10205d8612bfebd32d42eb1ca805d9f1058cf65ecafb9"
     },
     "templates/kits/app.ts": {
-      "bytes": 1098,
-      "sha256": "4528e66cd21535f3b332c102af45b170b755d7985192c75a34a601be1856907f"
+      "bytes": 1115,
+      "sha256": "5b554517efd1f616190bfe4e433374b4d58983d269e12ed433e0e6810fb5104d"
     },
     "templates/kits/headless-app.ts": {
-      "bytes": 474,
-      "sha256": "bb0fce3f665bbd9b1bc65932b2c84c4b7f164bd45c2f00e745d43190d1bbbe51"
+      "bytes": 483,
+      "sha256": "356b48dd4a88cdec13bd8f080ef0d1ba2260ff9607bbb3dd76c2fef3701097b1"
     },
     "templates/kits/status-provider.ts": {
-      "bytes": 465,
-      "sha256": "0c5c2753417e845451c35bf40d15040ebbfe57d218a77fa47feb4afeb85211d0"
+      "bytes": 472,
+      "sha256": "48533fed207832cda7d4a5069ee0262989cb2efb64a9a993849f63cfa6047c03"
     },
     "templates/kits/status.ts": {
-      "bytes": 703,
-      "sha256": "7e9b0bb94aec69c3cd5d2cbda2aa48359428faeb762043ad9bc5cb8138ad0349"
+      "bytes": 713,
+      "sha256": "b0f5da21c669f3187f4c1d13a918debcc07de00f91dd6800460b9e6d736f7fd8"
     }
   },
   "sources": {
-    "contracts/application/wit/application.wit": "bd183ce1377c0920c469744131895440c926303b2a8d53e9cc5c2a9fbf10ee39",
-    "contracts/host-kit-protocol-golden.json": "e21161b431c9f25d8614cfbecdbee207bae5a3dba956abf333cd80cec137c359",
-    "crates/loop-cli/host-tools/browser-assets.ts": "328330ef36f26b80924929929f24847692f149b42abd57c20a73912683662d1e",
-    "crates/loop-cli/host-tools/browser-live.ts": "9fb001af05d29ea4e3629157bbdea3bbf3b6294253f2532347a27e696828f2e1",
-    "crates/loop-cli/host-tools/build.ts": "bd409691309421691e4c49bcf667117c4bdb961f1a0d6c80db46f77e2ef2c6d5",
-    "crates/loop-cli/host-tools/development.ts": "89cb160880bd1d1ed44b2bbc26dc86bd5bcc96c4f791f7dbf14c772d0771a3c9",
-    "crates/loop-cli/host-tools/diagnostic.ts": "d71c2c3ecfe15f8a3588fef3172cce26edc991b9442dfa82e80fe4c5b058e9f8",
-    "crates/loop-cli/host-tools/evaluate.ts": "fc146d9f965d4b2be3d6fc34eb31406e65b7981e4e62f330c390a5604df1cc00",
-    "crates/loop-cli/host-tools/launch-record.ts": "e475630c058c46bb9e01a73e9765f7675d59bea5a2da4f1e6611122a30e8bfcd",
-    "crates/loop-cli/host-tools/native-process.ts": "be104fe451b39cb6433996812cb6fb171b4587a07329f843e960601c6d4c48db",
-    "crates/loop-cli/host-tools/native.ts": "68261f622246098fd86e03b796e76de29ab8f7c6b146a3966c8568e325588703",
-    "crates/loop-cli/host-tools/protocol.ts": "6d6bb1c4c0693b7054f9c7124855219c2e841e2d86be4bd097c2aa560e2b0f7b",
-    "crates/loop-cli/host-tools/reservation.ts": "d90d09ba7a969a7c16225cf8cfb312ddb61b092a5ffc7a029a4b5f8561a74576",
-    "crates/loop-cli/host-tools/skills/bundle.ts": "4ca87ff277b356363c85cdc5ba7c5d68b38fa5d694b909c433234126f9277434",
-    "crates/loop-cli/host-tools/skills/cli.ts": "37cf1baa19cfd5feab917dc13210582296a9de505652b40a5e81a1f61d69515d",
-    "crates/loop-cli/host-tools/skills/manager.ts": "f60745e39079ef5ac1bf7d2fcd6339f22f02dcb0e8a7ca9316584472c8c0f14d",
-    "crates/loop-cli/host-tools/supervise.ts": "2f9ef50c8669f264e976ed75dc6a93c1b904e1fbc36bf51144fa9b76371dc36e",
-    "crates/loop-cli/host-tools/worker.ts": "5b2b559927b6fc039bded0ef32752003b776d8e82fa896926b9c46f53d6e4ba0",
-    "crates/loop-cli/templates/kits/app.ts": "4528e66cd21535f3b332c102af45b170b755d7985192c75a34a601be1856907f",
-    "crates/loop-cli/templates/kits/headless-app.ts": "bb0fce3f665bbd9b1bc65932b2c84c4b7f164bd45c2f00e745d43190d1bbbe51",
-    "crates/loop-cli/templates/kits/status-provider.ts": "0c5c2753417e845451c35bf40d15040ebbfe57d218a77fa47feb4afeb85211d0",
-    "crates/loop-cli/templates/kits/status.ts": "7e9b0bb94aec69c3cd5d2cbda2aa48359428faeb762043ad9bc5cb8138ad0349",
+    "contracts/application/wit/application.wit": "d36499d2e8a9bee51d53a09f69f676d3a114f7407cb6ec2ecc0521532f90e542",
+    "contracts/host-kit-protocol-golden.json": "1b3c10a202a03f0604be7490dc12110dd947f7ea4caa241641b4099aede16a41",
+    "crates/loop-cli/host-tools/browser-assets.ts": "38a9d511c2720766458538758de6ad7890ebf285b1d9abaaee066a4992a368b0",
+    "crates/loop-cli/host-tools/browser-live.ts": "972187bec9e9c8bdffe368146874afa9b06ddc4b79891c1a1be58332ed55b857",
+    "crates/loop-cli/host-tools/build.ts": "1c5246d63aeb8fb7e310afe6afeb97909ba51eb64a39db81c615af32f55180d7",
+    "crates/loop-cli/host-tools/development.ts": "9b51428db7235d8e3f9c969f31325605189498ff92f98e1c0ee83ade8d9fd2d5",
+    "crates/loop-cli/host-tools/diagnostic.ts": "4ba5d50acef521081a702a47c9887d2838d0475fbb227137358127ccab0e3f82",
+    "crates/loop-cli/host-tools/evaluate.ts": "26a4f83421097378facc30fcbbf42a48ff8f6563a86b5082fc19b5af9f46f4ff",
+    "crates/loop-cli/host-tools/launch-record.ts": "63761f7536d399bc5995c26e6fba49d04576fe4f4f4864422c72bd8b27aa49e6",
+    "crates/loop-cli/host-tools/native-process.ts": "7f96d0913d90fc24e5e8061d9ef4ea756610a4328124f8132b81b03a962cb0e7",
+    "crates/loop-cli/host-tools/native.ts": "dcd91dd94bbca82e7948fdcb92de3daefeecc2ecf0f759b06c2ba01c2f5de5ba",
+    "crates/loop-cli/host-tools/protocol.ts": "133fb1ec0016968ecd9d421af0bb9cf7994f132b6dabf72abd03b9235f17aad9",
+    "crates/loop-cli/host-tools/reservation.ts": "d53dcfe241986d27bf6897761e89ab43bce75e60a0b8f380d0de9766f47e1582",
+    "crates/loop-cli/host-tools/skills/bundle.ts": "f22043673c9d025ba73ff86c7e3056a380c913b6c9d75f3440510df797945e1b",
+    "crates/loop-cli/host-tools/skills/cli.ts": "12ba235d6072b3feab144454f0cb1daa98fdbd2123fa95b8e502be865eb4606d",
+    "crates/loop-cli/host-tools/skills/manager.ts": "defb81c9ff1c4efe76acf20e560513615b4ba6b7585c2c57c7f30007ad8f5fa9",
+    "crates/loop-cli/host-tools/supervise.ts": "0246a36c110183d85b79db7e51c65dfd66b6594011ffc8cb91f32ed209cc10ac",
+    "crates/loop-cli/host-tools/worker.ts": "0cab4d7fc1e3f63655f4ac59cb7a75e0e17559f43bfe2bb27fac3cb71a8580ad",
+    "crates/loop-cli/templates/kits/app.ts": "5b554517efd1f616190bfe4e433374b4d58983d269e12ed433e0e6810fb5104d",
+    "crates/loop-cli/templates/kits/headless-app.ts": "356b48dd4a88cdec13bd8f080ef0d1ba2260ff9607bbb3dd76c2fef3701097b1",
+    "crates/loop-cli/templates/kits/status-provider.ts": "48533fed207832cda7d4a5069ee0262989cb2efb64a9a993849f63cfa6047c03",
+    "crates/loop-cli/templates/kits/status.ts": "b0f5da21c669f3187f4c1d13a918debcc07de00f91dd6800460b9e6d736f7fd8",
     "crates/loop-cli/templates/rust/lib.rs": "bfe3b657a4bd0d552cb10205d8612bfebd32d42eb1ca805d9f1058cf65ecafb9",
-    "crates/loop-cli/templates/typescript/app.ts": "b8c957fd58dcd18be38b906eb46c00bdba7dded0b910fa5b43acd3e276f33011",
-    "crates/loop-cli/templates/typescript/build.mjs": "2db578ebdd951a4bcfcfb5e3fab0fcbec55eccad0202c30cc75aef5cc5779af6",
+    "crates/loop-cli/templates/typescript/app.ts": "0bbd1191a591e92333b1dc55a7c85a975b5e842365bd3105e18a4873dbca4715",
+    "crates/loop-cli/templates/typescript/build.mjs": "6779ba7edfb996248da594457668c0c58bed806748a8138c123fb914fdfe913e",
     "packages/capabilities/dist/index.d.ts": "21f52b10591c9cfdd268e851bb3ba550e81b679087a8abc024f70481c0c85e44",
     "packages/capabilities/dist/index.d.ts.map": "0e8614316e0caaad3045c13e0de4ff75785859316968f6653bec949b7934d425",
     "packages/capabilities/dist/index.js": "26c479a3bc740b1fc765df51ccb1c4994dd1618a9c9181b2735f75e4ca472e59",
     "packages/capabilities/dist/index.js.map": "157295dca2eb52dbabf17c24f1f1baf1f11ec47b961d6352dba04461017a54b5",
     "packages/component-polyengine/dist/documents.d.ts": "f53625ffb5acbcaf27e0243cbea3b081c4e7b4f05f622c95aeb23fd70f19d6fa",
     "packages/component-polyengine/dist/documents.d.ts.map": "79c9a64addf87c63d7ee26232d746332284ac2f236ba5dbe526a40ca80bb1e05",
-    "packages/component-polyengine/dist/documents.js": "efb473a2af3d5f468105a5f74b376f7d1be18c9323ed518a19e924e9dbffb589",
-    "packages/component-polyengine/dist/documents.js.map": "f39887ef2a8bc405aa3ee05db099e9f30dedb49d575cbf4556b3272394714c04",
+    "packages/component-polyengine/dist/documents.js": "2ad49bd3cca0eb821fb463cc27d6ed9222c49a7f47082d879c12d682da41df38",
+    "packages/component-polyengine/dist/documents.js.map": "017271c5c065489a2aeff0a0a72839490b0b6a8b336ee47b84af3ae92748fc0a",
     "packages/component-polyengine/dist/index.d.ts": "cb7077b27683b6d569ca49b70147fb410e8d4341a5f6218917f3609701a4a6d8",
     "packages/component-polyengine/dist/index.d.ts.map": "91438f464d67e1dc87532eccd097325e2e407bba3b62dbc38a9df34f1543b766",
     "packages/component-polyengine/dist/index.js": "faaefcdc78d918ff37b24f53ade2c64319d8354d9128c8407c22a84af72d6720",
@@ -114,14 +114,18 @@
     "packages/component-polyengine/dist/worker.d.ts.map": "fa01d031f4f0db60684d1302c0984c4928f20dad3b4049b4b35eb4655357d589",
     "packages/component-polyengine/dist/worker.js": "e85be73b306338a8ea0138e221eaa3b4b0644bc50f4a3b514053cc3d412b2460",
     "packages/component-polyengine/dist/worker.js.map": "366dde492207ac7973f2c55f3476295e24c1fb585ec6641ce8d87a1abd309528",
+    "packages/host-browser/dist/dom.d.ts": "ecffaa9aa1e64c42b9531bdc5e6df81a9b8ee0430c214c8ba0e7bda6352d8485",
+    "packages/host-browser/dist/dom.d.ts.map": "b48ce932aafaee90bf3f564f4248e877847eace413fda4b8bf486bdf3be7d7da",
+    "packages/host-browser/dist/dom.js": "b48ad4a573f3513714681d47879c605892a1a15a07ae911ac5df620b0a88a043",
+    "packages/host-browser/dist/dom.js.map": "f9cd5e32d3ebd22495d6f04ec1a9dbcad842eb53634189d9abe7fb14aa754af7",
     "packages/host-browser/dist/gpu.d.ts": "036561f26bc8a2f100e053d2cf5c2861e4de7ceae557a465449c38da1a2cf04d",
     "packages/host-browser/dist/gpu.d.ts.map": "08730f22cae97f8db63e54ae431d92fab41d17bc8e54fd669229d9a9d067eebd",
     "packages/host-browser/dist/gpu.js": "cbd1cc6f71d4dbe73447f628a8c2f022da801f93868d7b719cf034586498d574",
     "packages/host-browser/dist/gpu.js.map": "9ce90cd17addb744fe2c1905c5a0c3a3e031b85dd2060fa765f9a49b497d36ac",
-    "packages/host-browser/dist/index.d.ts": "0040140229736c95e95a0909f05e2e188652431096f74065d07d9215b0e0c634",
-    "packages/host-browser/dist/index.d.ts.map": "a6237e506cb9ac37b2d9295c8482a19c9a87975825d5e1ea7d16762b048fef63",
-    "packages/host-browser/dist/index.js": "a9782673009a5a69491a5c32e975889180ec83aa1da270e4170d0e951cf71b54",
-    "packages/host-browser/dist/index.js.map": "7a2602e1f52cefb9e794ec94ca6a8a41fcbb6dbb7b7bf01c320fa6865377d743",
+    "packages/host-browser/dist/index.d.ts": "818b48ac0d3c6cd6d8c67c1b1841a8e929374090e9e3b7f07bcb32fdcac44907",
+    "packages/host-browser/dist/index.d.ts.map": "2ef58b7ee4682eb0cfc1ec86498728e4c5239247f1233fa4650c403ba4230e61",
+    "packages/host-browser/dist/index.js": "90a05de4722695a8b196e25eaa44a309620ee6e583c276f94f85e8640469e144",
+    "packages/host-browser/dist/index.js.map": "acd915565837f3613879608360de05295a0309dd37d82e544ae6b7e71e236ad3",
     "packages/host-native/dist/index.d.ts": "748ca14b91d99a8617b03e7d83718d56042fa94391b15541c046db53e0cbed1c",
     "packages/host-native/dist/index.d.ts.map": "438660492014747489f2f2bd01d404516f63e976a7cadd77a4e8dd9b28c45216",
     "packages/host-native/dist/index.js": "c76829b051448fee5928c813027660296d00ed32c9e849f3a22aeef90fc354bf",
@@ -150,34 +154,26 @@
     "packages/host/dist/runtime.d.ts.map": "e55f6a015ffed804a91b48a1cacd0e9d8d3eb974f4b82fb54cf6761bd0540a84",
     "packages/host/dist/runtime.js": "90ae35f1451b015da8dda907873aa34da4d566edfc626e065af637feb34c6f5e",
     "packages/host/dist/runtime.js.map": "ac3295794a655d581a43b8f2e9f7d48d797fa7e587bbb57e70c073f735e06b6d",
-    "packages/renderer-dom/dist/index.d.ts": "3e00eebb4586fdaf605e35b993e10ee13d3ab753e6691a7136907b96fe4e1066",
-    "packages/renderer-dom/dist/index.d.ts.map": "35fa97ff59524aba1d70a48ffb4e06b39b78daf282614f5ffcb7f63007428221",
-    "packages/renderer-dom/dist/index.js": "66d8ccb88fa299618e47fd7123017602e61ff808ee9f7c01e5db0275563f6c9b",
-    "packages/renderer-dom/dist/index.js.map": "dbe24682e801953f70a43227460a99c1d6fed14c1febd3342b6dee2fe0fe42be",
     "packages/scripting/dist/index.d.ts": "f7ab42e194c556f7dc32f65d73dac1760b052476c90db9317d1fad80f1f616c3",
     "packages/scripting/dist/index.d.ts.map": "e7d3d8a45a763b9d5f879e8158fff89d76363a7dcc488695d8fbd452d945f648",
     "packages/scripting/dist/index.js": "8d20f03620c071d873631bf6e309aac2749740bbb033a5b725c22a305a8e016c",
     "packages/scripting/dist/index.js.map": "ee4378e0009383515264d00b32f2eedbf438c66c4df11989e4369780c4d3e204",
-    "packages/ui/dist/descriptors.d.ts": "a4ff2104d1fad1f7e0260ca936b334eff70e288a976eed5c6d12ef154fa5ba7b",
-    "packages/ui/dist/descriptors.d.ts.map": "f199d4767df234bd5418382643e7cf3e6334677270a581c9c692a64b2a07f404",
-    "packages/ui/dist/descriptors.js": "170f478d43e21726207e78526ba327045dbb910dc6d089e58911effe3e29597f",
-    "packages/ui/dist/descriptors.js.map": "3020271bcb215d054d044c4e478fd8882e83e392a1e71a4a18357785ff597103",
+    "packages/ui/dist/descriptors.d.ts": "b809800851825d615d31251530521b36890c3fc9f137a8a3cf07d54c1b0e1341",
+    "packages/ui/dist/descriptors.d.ts.map": "2e65f97451d9715c6f5d1775529f10a646245642f5b45bdd19f3e59fb4c00c3f",
+    "packages/ui/dist/descriptors.js": "53889c290d7a62fe5b5ed91c470698e3e4795619d4ea7d41691c61f82de06f1f",
+    "packages/ui/dist/descriptors.js.map": "32893b132907dfca24e285af22ac4f1539be71ee407fdbfd1cc6822b186b21be",
     "packages/ui/dist/elements.d.ts": "6b00a7d78b8b5c19ad3202a038d4bda7e543f6084eafb74929e064de1c5767ed",
     "packages/ui/dist/elements.d.ts.map": "c665a52468539c20825d45d08be1c9767773d6ffde80a75235b06fc26fd67e47",
     "packages/ui/dist/elements.js": "02a4a4c454210580c48fef8da3948951828a26bb324d43ce284008c720704f55",
     "packages/ui/dist/elements.js.map": "071372f0fd48b182e0da4e9077936d03b783b880b0404d6224819a5cb30b3776",
-    "packages/ui/dist/index.d.ts": "e30741fc59acb339443885bb5f8bb7c17cee1795535f77af3eb9b313cc604064",
-    "packages/ui/dist/index.d.ts.map": "b750d15b689f2d81cf9c990b8863655a106280d62c297459fedd87156cc6f261",
-    "packages/ui/dist/index.js": "97cd0b12353355e66902094a63e157ab0b9f2c0753feaba34239d6b5ef90e7b7",
-    "packages/ui/dist/index.js.map": "23df8b4fff35ba181f5c9291d1c1b3abb16deb4268c6f48663e7c62eeff7f1f2",
+    "packages/ui/dist/index.d.ts": "2663a031c3c66a9455f68506cece27b857a25786cbb19582ae86c9b4f7e4ea51",
+    "packages/ui/dist/index.d.ts.map": "bf23d23e89d4e756fd48961e4dcbf20da9367e7519a7781d02c03c436bea53bb",
+    "packages/ui/dist/index.js": "cddf296eb554a6fed916ee49b011402e2a7daa9e3f2cf84d4e3e21e90d5b1b57",
+    "packages/ui/dist/index.js.map": "92d4647b9fe5a1c8741b1e3ef2b66568bbfdd80111e1081f8d28394a41c3180d",
     "packages/ui/dist/nodes.d.ts": "b8f6b3b0952dbdbbb1f89f2869742b9525e983716bbdbf146f43a555cdffd0f7",
     "packages/ui/dist/nodes.d.ts.map": "eb42973a3761173b5d289e8911545d2a835b232801cc19bfa10d403765804dc4",
     "packages/ui/dist/nodes.js": "35c8d71bc3be0f6ecbad6d9e3dee905894f6b9b1d5e5500fb17c94aa4c8f53e3",
     "packages/ui/dist/nodes.js.map": "c0e79e08a3d475f5e7c229f416aa705d466c1c1c60920d735455951da56d7ba1",
-    "packages/ui/dist/theme.d.ts": "dd1d2df3256878a2b3522e46201b716f009062bc3c14b263de5948305578e7ec",
-    "packages/ui/dist/theme.d.ts.map": "30ebb41017c9a12269c4e842733ec44aad7b7ac23b1f3e7b4bf080db538c85d9",
-    "packages/ui/dist/theme.js": "a07a778c8ddbb0b7181fb9696e4b965b3d0231bab23fe745b2eac368551bfdd9",
-    "packages/ui/dist/theme.js.map": "5aa74946393747b7e7b8d8f95641c4dc3f780f10ee5de7ecae4b0a7c4d051166",
     "packages/workspace/dist/build-recipe.d.ts": "bc7d4cbb31d41471079d76f06e3cb6c739ae12f48590288206e1c593ea34714c",
     "packages/workspace/dist/build-recipe.d.ts.map": "f65a0f487bf30524d4e50cc5a5398264c1fb9b981f9dcf780a20a64eb84e18e7",
     "packages/workspace/dist/build-recipe.js": "4b9caf2cc3e26c50c5fd515437fd5eddf0cbc7921fa084dabf0ea9853d35e485",
@@ -196,7 +192,7 @@
     "packages/workspace/dist/source.js.map": "c5acc3a147372e11c5f395ac77345736b14635d8173d778b0e2330f0897e2a75",
     "rust-toolchain.toml": "498d50dad27f454981329cdb69cad665c74695fb1de5653557c36b7cd36ee028",
     "scripts/manage.ps1": "8df41831420b8d9524754f18bc070203dbb52283b8d13162d39465b7657e6044",
-    "skills/catalog.json": "4b582285e323bcd0a1ee0895d34c205a63ae85ad314025c33d962893daf53876",
+    "skills/catalog.json": "39a41a4ef426eb658f01ee60473d31d49326b5f770f02b4952dd2e00aa3e17cc",
     "skills/knowledge-wiki/capture/SKILL.md": "d845bfc6e6e40901f3aaec2b0fad557c9f5fab7dd76ee3cbebaf1fb4a5329c13",
     "skills/knowledge-wiki/gap/SKILL.md": "829f146f4a8cc4f0c2dc7de3b2f196be1c1b2481873d273ea9f81dab1e6a5d30",
     "skills/knowledge-wiki/gaps-review/SKILL.md": "58d1f79f8501681d791ad65dfe14aa486de170e8e74611c966c8f5afad404681",

@@ -24,7 +24,7 @@ Loop Kit approaches this from a few narrow, composable primitives:
 - **Typed capability contracts** (`@loop-kit/capabilities`) — stable contract identities paired with TypeScript service shapes, independent of package versions.
 - **Explicit resource ownership and scopes** (`@loop-kit/host`) — capabilities are acquired as handles inside a scope; revoking a scope or disposing a host deterministically tears down everything it owns.
 - **Host-controlled authority** — guests and scripts only get the bindings a host explicitly grants them. Plain metadata objects never grant authority on their own.
-- **Renderer-independent UI** (`@loop-kit/ui`, `@loop-kit/renderer-dom`) — portable semantic surface trees and interaction events, with concrete renderers plugged in at the host layer.
+- **Renderer-independent UI** (`@loop-kit/ui`, `@loop-kit/host-browser`) — portable semantic surface trees and interaction events, with concrete renderers plugged in at the host layer.
 - **Bounded authored execution and portable workspaces** (`@loop-kit/scripting`, `@loop-kit/workspace`) — explicit guest bindings, immutable source snapshots, build receipts, and checked change requests.
 - **Optional WebAssembly Component Model path** (`crates/loop-host`, `crates/loop-cli`) — a Rust Wasmtime host and Windows authoring CLI for native/component apps, currently maintained alongside the TypeScript-first SDK.
 
@@ -91,9 +91,8 @@ See [workspace contracts](packages/workspace/README.md), the [WIT/content mapper
 | `@loop-kit/ui` | [`packages/ui`](packages/ui/README.md) | Portable semantic surfaces and guest interaction contracts |
 | `@loop-kit/scripting` | [`packages/scripting`](packages/scripting/README.md) | Bounded scripting execution contracts and guest SDK |
 | `@loop-kit/workspace` | [`packages/workspace`](packages/workspace/README.md) | Immutable source snapshots, build receipts, and checked change requests |
-| `@loop-kit/host-browser` | [`packages/host-browser`](packages/host-browser/README.md) | Browser host adapter |
+| `@loop-kit/host-browser` | [`packages/host-browser`](packages/host-browser/README.md) | Browser host adapter, semantic DOM renderer (`semanticDom`), and WebGPU session helper |
 | `@loop-kit/host-native` | [`packages/host-native`](packages/host-native/README.md) | Native host adapter |
-| `@loop-kit/renderer-dom` | [`packages/renderer-dom`](packages/renderer-dom/README.md) | DOM renderer adapter for `@loop-kit/ui` surfaces |
 | `@loop-kit/component-polyengine` | [`packages/component-polyengine`](packages/component-polyengine/README.md) | Polyengine component adapter |
 
 ### Rust crates, tooling, and docs
