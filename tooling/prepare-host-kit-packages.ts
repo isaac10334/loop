@@ -2,8 +2,7 @@
 import { mkdir, copyFile } from 'node:fs/promises';
 const deps: Record<string, Record<string,string>> = {
  'host-browser': {'@loop-kit/host':'workspace:^','@loop-kit/ui':'workspace:^'},
- 'renderer-dom': {'@loop-kit/host':'workspace:^','@loop-kit/ui':'workspace:^'},
- 'host-native': {'@loop-kit/host':'workspace:^','@loop-kit/ui':'workspace:^','@loop-kit/renderer-dom':'workspace:^'},
+ 'host-native': {'@loop-kit/host':'workspace:^','@loop-kit/ui':'workspace:^'},
  'component-polyengine': {'@loop-kit/host':'workspace:^','@loop-kit/scripting':'workspace:^','@loop-kit/ui':'workspace:^','@polyengine/runtime':'0.6.7','@polyengine/protocol':'0.3.1'},
 };
 for (const [name, dependencies] of Object.entries(deps)) {

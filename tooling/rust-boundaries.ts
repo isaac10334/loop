@@ -18,8 +18,9 @@ export interface RustPolicy {
 }
 export const defaultRustPolicy: RustPolicy = {
   crates: {
-    'loop-cli': { path: 'crates/loop-cli', allows: ['loop-host', 'loop-host-plan'], allowNativeDefaults: true },
-    'loop-host': { path: 'crates/loop-host', allows: [] },
+    'loop-cli': { path: 'crates/loop-cli', allows: ['loop-host', 'loop-core', 'loop-host-plan'], allowNativeDefaults: true },
+    'loop-host': { path: 'crates/loop-host', allows: ['loop-core'] },
+    'loop-core': { path: 'crates/loop-core', allows: [], portable: true },
     'loop-host-plan': { path: 'crates/loop-host-plan', allows: [], portable: true },
   },
   nativePackages: ['wasmtime', 'wasmtime-wasi', 'wry', 'tao'],

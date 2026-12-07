@@ -2,7 +2,7 @@ import { test, expect } from "bun:test";
 import { semanticDom, validateDomFrame } from "../src/index.js";
 test("data-only plugin uses public runtime export", () => {
   const plugin = semanticDom({ key: "dom", root: "#app" });
-  expect(plugin.runtime[0]?.entry).toEqual({ specifier: "@loop-kit/renderer-dom", export: "setup" });
+  expect(plugin.runtime[0]?.entry).toEqual({ specifier: "@loop-kit/host-browser", export: "setup" });
   expect(() => semanticDom({ key: "bad", root: "body > script" })).toThrow();
 });
 test("safe data validation rejects accessor/prototype/unknown properties before reading", () => {

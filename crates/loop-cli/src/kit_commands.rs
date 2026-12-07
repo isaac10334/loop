@@ -703,14 +703,14 @@ fn scaffold(r: &KitRequest) -> Result<Value, KitError> {
     };
     let target = if kit == "browser" { "web" } else { "desktop" };
     let factory = if kit == "browser" {
-        "browser"
+        "browser,semanticDom"
     } else {
         "native"
     };
-    let dom_import = if kit == "browser" {
-        "import {semanticDom} from '@loop-kit/renderer-dom';\n"
+    let kit_call = if kit == "browser" {
+        "browser"
     } else {
-        ""
+        "native"
     };
     let dom_plugin = if kit == "browser" {
         ",semanticDom({key:'dom',root:'#app'})"
@@ -718,7 +718,7 @@ fn scaffold(r: &KitRequest) -> Result<Value, KitError> {
         ""
     };
     let config = format!(
-        "import {{defineConfig}} from '@loop-kit/host';\nimport {{{factory}}} from '{package}';\nimport {{statusPlugin}} from './src/status';\n{dom_import}export default defineConfig({{schemaVersion:1,source:{{manifest:'./loop.package.json'}},targets:[{{id:'{target}',kit:{factory}({{}}),application:{{specifier:'./src/app.ts',export:'start'}},plugins:[statusPlugin(){dom_plugin}]}}]}});\n"
+        "import {{defineConfig}} from '@loop-kit/host';\nimport {{{factory}}} from '{package}';\nimport {{statusPlugin}} from './src/status';\nexport default defineConfig({{schemaVersion:1,source:{{manifest:'./loop.package.json'}},targets:[{{id:'{target}',kit:{kit_call}({{}}),application:{{specifier:'./src/app.ts',export:'start'}},plugins:[statusPlugin(){dom_plugin}]}}]}});\n"
     );
     std::fs::write(r.root.join("loop.config.ts"), config)?;
     std::fs::write(
@@ -741,9 +741,6 @@ fn scaffold(r: &KitRequest) -> Result<Value, KitError> {
         package,
     ] {
         dependencies.insert(name.into(), json!("0.1.0"));
-    }
-    if kit == "browser" {
-        dependencies.insert("@loop-kit/renderer-dom".into(), json!("0.1.0"));
     }
     std::fs::write(
         r.root.join("package.json"),

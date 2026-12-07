@@ -9,7 +9,7 @@ import { llmsText, markdownExport, siteBase } from './exports';
 const page = (id: string) => pages.find(p => p.id === id)!;
 const internal = /(?:ENGINEERING_PLAN|development-alpha|agent-workflow|execution-plan|agent-prompts|C:\/Users|C:\/src|TickTick)/;
 test('publication is a finite public allowlist, never internal repository discovery', () => {
-  expect(pages.length).toBe(21);
+  expect(pages.length).toBe(20);
   expect(new Set(pages.map(p => p.id)).size).toBe(pages.length);
   expect(new Set(pages.map(p => p.sourcePath)).size).toBe(pages.length);
   for (const item of pages) {

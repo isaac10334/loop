@@ -15,7 +15,7 @@ packages or open a native window.
 
 Obtain reviewed package tarballs and their checksum inventory using the
 [release preparation instructions](../../RELEASING.md). The example needs
-`@loop-kit/capabilities`, `host`, `host-browser`, `renderer-dom` and `ui`, all at
+`@loop-kit/capabilities`, `host`, `host-browser` and `ui`, all at
 0.1.0. Do not substitute workspace links or assume these versions are on npm.
 
 ## Prepare a standalone application

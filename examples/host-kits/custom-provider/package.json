@@ -10,7 +10,6 @@
     "@loop-kit/capabilities": "0.1.0",
     "@loop-kit/host": "0.1.0",
     "@loop-kit/host-browser": "0.1.0",
-    "@loop-kit/renderer-dom": "0.1.0",
     "@loop-kit/ui": "0.1.0"
   }
 }

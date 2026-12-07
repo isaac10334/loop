@@ -41,9 +41,8 @@ frozen-lock dependencies before evaluation:
 
 ```ts
 import { defineConfig } from '@loop-kit/host';
-import { browser } from '@loop-kit/host-browser';
+import { browser, semanticDom } from '@loop-kit/host-browser';
 import { native } from '@loop-kit/host-native';
-import { semanticDom } from '@loop-kit/renderer-dom';
 
 export default defineConfig({
   schemaVersion: 1,

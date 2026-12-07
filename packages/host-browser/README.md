@@ -11,8 +11,9 @@ console.log(kit.identity.id);
 
 `browser` supports `loop:profile/browser-ts@0.1.0` and explicitly selected
 `loop:profile/browser-components@0.1.0`; selecting the latter does not itself load
-or authorize a Component. Add `semanticDom({key:'dom', root:'#app'})` from the
-public renderer package to the target. Runtime modules export
+or authorize a Component. Add `semanticDom({key:'dom', root:'#app'})` from this
+package to the target when you want trusted semantic DOM rendering (opt-in so
+non-DOM/WebGPU browser apps get no implicit DOM side effects). Runtime modules export
 `setup({host, scope, signal, options, ports})`; application modules export
 `start({host, scope, surface, signal})`, receiving the **already composed** objects.
 Do not create/discover a second host or independently dispose the borrowed surface.

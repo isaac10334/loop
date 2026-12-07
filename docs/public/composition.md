@@ -6,8 +6,7 @@ Start by configuring an existing kit. Create a custom kit only when you need dif
 
 ```ts
 import { defineConfig } from '@loop-kit/host';
-import { browser } from '@loop-kit/host-browser';
-import { semanticDom } from '@loop-kit/renderer-dom';
+import { browser, semanticDom } from '@loop-kit/host-browser';
 
 export default defineConfig({
   schemaVersion: 1,
@@ -62,4 +61,4 @@ A kit adapter must declare supported profiles and runtime modules; construct fre
 
 Portable contracts belong in existing packages. Native process supervision stays in the native integration, DOM mapping in the renderer, and CLI trust/build/endpoint orchestration in the CLI. Ordinary TypeScript APIs do not need matching Rust crates. Introduce WIT only for a real language-neutral guest/host ABI.
 
-Consult the public [browser kit](../../packages/host-browser/README.md), [native kit](../../packages/host-native/README.md) and [DOM renderer](../../packages/renderer-dom/README.md) APIs before adding a new adapter. The [support catalog](support.md) separates implementation status from authority.
+Consult the public [browser kit](../../packages/host-browser/README.md) (including `semanticDom`) and [native kit](../../packages/host-native/README.md) APIs before adding a new adapter. The [support catalog](support.md) separates implementation status from authority.

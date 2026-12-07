@@ -14,4 +14,4 @@ path: ../packages/ui/README.md
 # Semantic UI and renderer contracts
 
 Read [the authoritative document](../../packages/ui/README.md); this pointer does not replace it.
-Adapter owners: [DOM](../../packages/renderer-dom/README.md), [browser](../../packages/host-browser/README.md), [native](../../packages/host-native/README.md).
+Adapter owners: [browser (including semantic DOM)](../../packages/host-browser/README.md), [native](../../packages/host-native/README.md).
