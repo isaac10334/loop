@@ -1,14 +1,14 @@
 # Using and releasing Loop Kit
 
 Install public packages with `bun add @loop-kit/host @loop-kit/capabilities` once
-the first npm release is published. The nine prepared packages currently have version
-0.1.0: capabilities, host, ui, scripting, workspace, host-browser, host-native,
-renderer-dom and component-polyengine. This is a source inventory, not publication evidence.
+the first npm release is published. The eight prepared packages currently have version
+0.1.0: capabilities, host, ui, scripting, workspace, host-browser, host-native
+and component-polyengine. This is a source inventory, not publication evidence.
 Source capability IDs and WIT versions are independent of npm versions and must remain compatible.
 
 Build and publish order comes from the manifests via `tooling/packages.ts`:
-capabilities precedes host; host and ui precede host-browser, host-native and
-renderer-dom; capabilities and ui precede scripting; ui precedes component-polyengine.
+capabilities precedes host; host and ui precede host-browser and host-native;
+capabilities and ui precede scripting; ui precedes component-polyengine.
 Workspace is independent. UI has no React dependency or peer.
 All public packages ship ESM JavaScript, declarations and maps with referenced
 source, README, dual licenses and repository metadata. Scripting also ships its

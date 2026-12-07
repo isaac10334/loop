@@ -3,6 +3,8 @@ import { createHost, type HostKit, type Host, type Scope, type ResolvedHostPlan,
 import type { Surface } from "@loop-kit/ui";
 export { createGpuSession } from "./gpu.js";
 export type { GpuAdapterResource, GpuBufferResource, GpuCanvasResource, GpuDeviceResource, GpuPlatform, GpuSession } from "./gpu.js";
+export { semanticDom, validateDomFrame, createDomSurface, setup } from "./dom.js";
+export type { DomSurface, SemanticDomPorts } from "./dom.js";
 
 export interface BrowserAsset {
   /** Project-relative regular file, captured and pinned by the CLI evaluator. */

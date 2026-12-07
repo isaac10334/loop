@@ -23,9 +23,9 @@ test('host publication is explicit and OIDC is isolated behind the protected env
   for(const job of [verify,publish])expect(job.steps[0].with.ref).toBe('${{ github.sha }}');
   expect(text).not.toContain('secrets.');
 });
-test('initial release inventory includes all nine public packages in dependency order',()=>{
+test('initial release inventory includes all eight public packages in dependency order',()=>{
   const inventory=ordered();
-  expect(inventory.map(pkg=>pkg.name).sort()).toEqual(['@loop-kit/capabilities','@loop-kit/component-polyengine','@loop-kit/host','@loop-kit/host-browser','@loop-kit/host-native','@loop-kit/renderer-dom','@loop-kit/scripting','@loop-kit/ui','@loop-kit/workspace']);
+  expect(inventory.map(pkg=>pkg.name).sort()).toEqual(['@loop-kit/capabilities','@loop-kit/component-polyengine','@loop-kit/host','@loop-kit/host-browser','@loop-kit/host-native','@loop-kit/scripting','@loop-kit/ui','@loop-kit/workspace']);
   expect(releaseRequirements(inventory.map(pkg=>pkg.name)).map(pkg=>pkg.name)).toEqual(inventory.map(pkg=>pkg.name));
   for(const pkg of inventory)for(const name of Object.keys(pkg.dependencies??{})) {
     const dependency=inventory.findIndex(item=>item.name===name);
@@ -37,13 +37,13 @@ test('dry runs cannot publish and use the same explicit public registry as the p
 });
 test('capability changes propagate through real host adapters, never unrelated ui or Component engine',()=>{
   const names=releaseRequirements(['@loop-kit/capabilities']).map(pkg=>pkg.name);
-  expect([...names].sort()).toEqual(['@loop-kit/capabilities','@loop-kit/host','@loop-kit/host-browser','@loop-kit/host-native','@loop-kit/renderer-dom','@loop-kit/scripting']);
+  expect([...names].sort()).toEqual(['@loop-kit/capabilities','@loop-kit/host','@loop-kit/host-browser','@loop-kit/host-native','@loop-kit/scripting']);
   expect(names.indexOf('@loop-kit/host')).toBeLessThan(names.indexOf('@loop-kit/host-browser'));
   expect(names.indexOf('@loop-kit/host')).toBeLessThan(names.indexOf('@loop-kit/host-native'));
 });
 test('ui changes propagate through every consuming renderer/runtime, never unrelated workspace',()=>{
   const names=releaseRequirements(['@loop-kit/ui']).map(pkg=>pkg.name);
-  expect([...names].sort()).toEqual(['@loop-kit/component-polyengine','@loop-kit/host-browser','@loop-kit/host-native','@loop-kit/renderer-dom','@loop-kit/scripting','@loop-kit/ui']);
+  expect([...names].sort()).toEqual(['@loop-kit/component-polyengine','@loop-kit/host-browser','@loop-kit/host-native','@loop-kit/scripting','@loop-kit/ui']);
   for(const dependent of names.filter(name=>name!=='@loop-kit/ui'))expect(names.indexOf('@loop-kit/ui')).toBeLessThan(names.indexOf(dependent));
 });
 test('a previously released dependent needs a new version before publication',()=>{

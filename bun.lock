@@ -11,7 +11,6 @@
         "@loop-kit/host": "workspace:*",
         "@loop-kit/host-browser": "workspace:*",
         "@loop-kit/host-native": "workspace:*",
-        "@loop-kit/renderer-dom": "workspace:*",
         "@loop-kit/scripting": "workspace:*",
         "@loop-kit/ui": "workspace:*",
         "@loop-kit/workspace": "workspace:*",
@@ -62,14 +61,6 @@
     },
     "packages/host-native": {
       "name": "@loop-kit/host-native",
-      "version": "0.1.0",
-      "dependencies": {
-        "@loop-kit/host": "workspace:^",
-        "@loop-kit/ui": "workspace:^",
-      },
-    },
-    "packages/renderer-dom": {
-      "name": "@loop-kit/renderer-dom",
       "version": "0.1.0",
       "dependencies": {
         "@loop-kit/host": "workspace:^",
@@ -197,8 +188,6 @@
     "@loop-kit/host-browser": ["@loop-kit/host-browser@workspace:packages/host-browser"],
 
     "@loop-kit/host-native": ["@loop-kit/host-native@workspace:packages/host-native"],
-
-    "@loop-kit/renderer-dom": ["@loop-kit/renderer-dom@workspace:packages/renderer-dom"],
 
     "@loop-kit/scripting": ["@loop-kit/scripting@workspace:packages/scripting"],
 

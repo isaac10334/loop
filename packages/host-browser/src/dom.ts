@@ -7,7 +7,7 @@ const supported = new Set(["column", "row", "text", "icon", "button", "popover",
 /** A renderer registration is metadata, not a grant. DOM access stays in setup's injected ports. */
 export function semanticDom(options: { readonly key: string; readonly root: string }): HostPlugin<"browser"> {
   if (!/^[a-z][a-z0-9.-]{0,63}$/.test(options.key) || !/^#[A-Za-z][\w-]{0,119}$/.test(options.root)) throw new TypeError("Expected plugin key and simple #root selector");
-  return { apiVersion: 1, identity: { id: "loop:renderer/dom", version: "0.1.0" }, key: options.key, targets: ["browser"], runtime: [{ key: "renderer", host: "application", requires: [], provides: [{ kind: "renderer", host: "application", id: "loop:renderer/dom", version: "0.1.0", surfaceProfile: profile }], entry: { specifier: "@loop-kit/renderer-dom", export: "setup" }, options: { root: options.root } }] };
+  return { apiVersion: 1, identity: { id: "loop:renderer/dom", version: "0.1.0" }, key: options.key, targets: ["browser"], runtime: [{ key: "renderer", host: "application", requires: [], provides: [{ kind: "renderer", host: "application", id: "loop:renderer/dom", version: "0.1.0", surfaceProfile: profile }], entry: { specifier: "@loop-kit/host-browser", export: "setup" }, options: { root: options.root } }] };
 }
 
 /** Reject accessors, exotic prototypes and cycles before portable validation reads any field. */

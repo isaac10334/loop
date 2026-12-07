@@ -1,6 +1,5 @@
 /** Actual browser acceptance fixture; all adapters consumed through public package roots. */
-import { browser, bootstrapBrowser, type BrowserRuntime } from "@loop-kit/host-browser";
-import { semanticDom, setup, createDomSurface } from "@loop-kit/renderer-dom";
+import { browser, bootstrapBrowser, semanticDom, setup, createDomSurface, type BrowserRuntime } from "@loop-kit/host-browser";
 import { h, type Surface } from "@loop-kit/ui";
 import { createDocumentOwner, createPolyengineSession, DocumentOperationError, type PolyengineSession, type ComponentArtifact, type DocumentGrant, type DocumentOwner } from "@loop-kit/component-polyengine";
 import type { ResolvedHostPlan } from "@loop-kit/host";
@@ -16,7 +15,7 @@ function plan(): ResolvedHostPlan {
 }
 async function boot() {
   runtime = await bootstrapBrowser({ plan: plan(), modules: {
-    "@loop-kit/renderer-dom": { setup },
+    "@loop-kit/host-browser": { setup },
     application: { async start(ctx: { surface: Surface; scope: BrowserRuntime["scope"]; signal: AbortSignal }) {
       let revision = 0;
       const render = () => ctx.surface.render({ revision, root: h("column", { key: "root" }, h("text", { key: "count", text: String(count) }), h("button", { key: "increment", label: "Increment", text: "Increment" })) });

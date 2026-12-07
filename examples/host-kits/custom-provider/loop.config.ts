@@ -1,6 +1,6 @@
 /** Trusted config executes in Bun; these callbacks never enter the browser bundle. */
 import { defineConfig, defineHostPlugin, type PluginContext } from '@loop-kit/host';
-import { semanticDom } from '@loop-kit/renderer-dom';
+import { semanticDom } from '@loop-kit/host-browser';
 import { counterBrowser } from './counter-kit.ts';
 import { counter, counterService } from './counter.ts';
 
