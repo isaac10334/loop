@@ -2,7 +2,7 @@
 import { createHost, type HostKit, type Host, type Scope, type ResolvedHostPlan, type Json, type RegistrationKey } from "@loop-kit/host";
 import type { Surface } from "@loop-kit/ui";
 export { createGpuSession } from "./gpu.js";
-export type { GpuAdapterResource, GpuBufferResource, GpuCanvasResource, GpuDeviceResource, GpuPlatform, GpuSession } from "./gpu.js";
+export type { GpuAdapterResource, GpuBufferResource, GpuCanvasResource, GpuDeviceResource, GpuPlatform, GpuQuerySetResource, GpuSession, GpuSessionOptions, GpuTextureResource } from "./gpu.js";
 export { semanticDom, validateDomFrame, createDomSurface, setup } from "./dom.js";
 export type { DomSurface, SemanticDomPorts } from "./dom.js";
 

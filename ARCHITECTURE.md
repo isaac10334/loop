@@ -56,10 +56,12 @@ standalone build rejects explicitly. This is same-user TypeScript execution, not
 a Component engine, a Discord adapter, a GPU backend or a guest permission grant.
 
 The browser kit also exports injected `createGpuSession` ownership for one device,
-tracked buffers and exclusive canvas configuration. Abort destroys late-arriving
-devices; loss/disposal attempts owned cleanup. Application shaders and other GPU
-objects remain application-owned. This helper is not native wgpu or wasi:webgpu
-support; its fake-platform tests do not establish GPU conformance.
+tracked buffers, textures and query sets, and exclusive canvas configuration.
+It requests only optional features advertised by the adapter. Abort destroys
+late-arriving devices; loss/disposal attempts owned cleanup. Shaders, pipelines
+and untracked resources remain application-owned. This helper is not native wgpu
+or wasi:webgpu support; see the [browser package](packages/host-browser/README.md)
+for the scope of its browser and fake-platform checks.
 
 ## Proposed CLI host-kit composition
 
