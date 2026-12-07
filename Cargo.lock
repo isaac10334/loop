@@ -1717,6 +1717,7 @@ dependencies = [
  "ctrlc",
  "dialoguer",
  "libc",
+ "loop-core",
  "loop-host",
  "minijinja",
  "serde",

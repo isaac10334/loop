@@ -6,20 +6,33 @@ These host-kit commands describe the **source-built preview**. The latest public
 
 | Task | Command |
 | --- | --- |
-| Scaffold | `loop create <path> --kit browser\|native\|headless --yes` |
+| Scaffold | `loop create <path> --kit browser\|native\|headless\|literal --yes` |
 | Static inspection | `loop inspect <root> --json` |
+| Verify saved plan / snapshot | `loop inspect --plan <plan.json> --json` / `loop inspect --snapshot <snapshot.json> --json` |
 | Trusted evaluation | `loop inspect <root> --config loop.config.ts --evaluate-config --trust-local-config --target <id> --json` |
 | Run | `loop run <root> --config loop.config.ts --trust-local-config --target <id> --instance <name>` |
 | Develop | `loop dev <root> --config loop.config.ts --trust-local-config --target <id> --instance <name>` |
 | Build | `loop build <root> --config loop.config.ts --trust-local-config --target <id>` |
 | Stop | `loop stop <instance> --root <root> --json` |
 | Restart | `loop restart <instance> --root <root> --trust-local-config --json` |
+| Pinned CLI plugins | `loop plugin --store <dir> install\|list\|inspect\|verify\|enable\|disable\|remove\|run ...` |
 
 Create does not install dependencies. Review the generated project and prepare a frozen lock before evaluation. A project with several targets requires explicit target selection. Run/dev stay in the foreground; stop from another terminal or use the normal termination signal. JSON success is emitted after shutdown; startup information appears on stderr.
 
+The `literal` starter (`loop create <path> --kit literal --yes`) requires no Bun and generates no executable `loop.config.ts`. It writes `loop.package.json` and `loop.lock.json`, verified natively by `loop-core` during `loop inspect <root> --json` (failing closed with `E_STALE_LOCK` when declared sources drift from the lock).
+
 The renderer-free `headless()` kit is configured through `@loop-kit/host`, not the legacy `--headless` flag. It supports run/dev/stop/restart; `dev` does not yet watch sources, and standalone build returns `E_BUILD_UNSUPPORTED`. `loop create <path> --kit headless --yes` creates a renderer-free service starter; it does not install dependencies. See [headless composition](composition.md#run-without-a-window).
 
-Static inspect reads literal metadata without importing config. Evaluation, run, dev and config-mode build execute same-user trusted code. There is no durable blanket trust grant. `--port` and `--profile` select resources; they do not authorize guest operations.
+Static inspect reads literal metadata (`loop.package.json`, `loop.lock.json`, `--plan`, `--snapshot`) natively in Rust without Bun and without importing config. Evaluation, run, dev and config-mode build execute same-user trusted code. There is no durable blanket trust grant. `--port` and `--profile` select resources; they do not authorize guest operations.
+
+## Pinned import-free CLI plugins
+
+`loop plugin --store <dir>` manages content-addressed, import-free `invoke-v1` Wasm Components without Bun:
+
+- `install <component.wasm> --sha256 <64-hex> [--name <alias>] [--enable]` verifies bytes and ABI, stores the artifact, and records it without activating it unless `--enable` is passed. Duplicate aliases for different digests fail closed (`E_PLUGIN_CONFLICT`).
+- `list` and `inspect <sha256|name>` report stored metadata, activation state, and integrity without executing guest code.
+- `enable <sha256|name>` and `disable <sha256|name>` explicitly control activation; named `run <name>` requires activation, and `disable` blocks both name and digest execution (`E_PLUGIN_DISABLED`).
+- `remove <sha256|name>` deletes the artifact and registry entry.
 
 ## Configuration files
 
@@ -27,6 +40,7 @@ Static inspect reads literal metadata without importing config. Evaluation, run,
 | --- | --- |
 | `loop.config.ts` | Trusted versioned kit/plugin/target composition. One default export from `defineConfig`. |
 | `loop.package.json` | Literal source inventory and pinned source dependencies. Does not execute code or issue grants. |
+| `loop.lock.json` | Literal project lock pinning `sourceSnapshotDigest` and optional plugin pins for no-Bun static verification. |
 | `package.json` and dependency lock | Installed package versions/tool inputs; installation is explicit. |
 | `loop.toml` | Existing legacy Component application format; not silently merged with typed config. |
 

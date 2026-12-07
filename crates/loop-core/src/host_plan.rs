@@ -802,3 +802,144 @@ pub fn resolve_host_plan(
     plan.plan_id = format!("{:x}", Sha256::digest(canonical.as_bytes()));
     Ok(plan)
 }
+
+/// Validate a serialized HK1 `ResolvedHostPlan` (schema, identities, module
+/// digests, and content-addressed `planId`) without executing any config or
+/// spawning Bun.
+pub fn verify_resolved_host_plan(value: &Value) -> Result<ResolvedHostPlan, HostPlanError> {
+    let invalid = || HostPlanError::new("E_PLAN_SCHEMA", "invalid inert HK1 plan");
+    let plan: ResolvedHostPlan = serde_json::from_value(value.clone()).map_err(|_| invalid())?;
+    if plan.schema_version != 1
+        || plan.protocol_version != 1
+        || plan.cache != "disabled"
+        || !matches!(plan.kind.as_str(), "browser" | "desktop" | "headless")
+        || !is_hex64(&plan.plan_id)
+        || plan.target_id.is_empty()
+    {
+        return Err(invalid());
+    }
+    validate_versioned_id(&plan.kit).map_err(|_| invalid())?;
+    validate_versioned_id(&plan.profile).map_err(|_| invalid())?;
+    let valid_module = |m: &ResolvedModuleRef| {
+        !m.specifier.is_empty() && !m.export.is_empty() && is_hex64(&m.sha256)
+    };
+    if !valid_module(&plan.coordinator) || !valid_module(&plan.application) {
+        return Err(invalid());
+    }
+    for host in &plan.hosts {
+        if host.key.is_empty()
+            || !matches!(
+                host.realm.as_str(),
+                "application" | "coordinator" | "guest-worker"
+            )
+        {
+            return Err(invalid());
+        }
+        validate_versioned_id(&host.profile).map_err(|_| invalid())?;
+    }
+    if !is_hex64(&plan.inputs.config_digest)
+        || !crate::workspace::is_valid_digest(&plan.inputs.source_snapshot_digest)
+        || !plan.inputs.modules.iter().all(valid_module)
+    {
+        return Err(invalid());
+    }
+    for plugin in &plan.plugins {
+        if plugin.key.is_empty() {
+            return Err(invalid());
+        }
+        validate_versioned_id(&plugin.identity).map_err(|_| invalid())?;
+        for hook in &plugin.hooks {
+            if !matches!(hook.as_str(), "prepare" | "ready" | "quiesce") {
+                return Err(invalid());
+            }
+        }
+        for contrib in &plugin.contributions {
+            if contrib.key.is_empty() || contrib.host.is_empty() || !valid_module(&contrib.entry) {
+                return Err(invalid());
+            }
+        }
+    }
+    let mut projection = value.as_object().ok_or_else(invalid)?.clone();
+    projection.remove("planId");
+    projection.remove("provenance");
+    let canonical = canonical_host_json(&Value::Object(projection))?;
+    let actual = format!("{:x}", Sha256::digest(canonical.as_bytes()));
+    if plan.plan_id != actual {
+        return Err(HostPlanError::new(
+            "E_PLAN_DIGEST",
+            "stored plan content differs from planId",
+        ));
+    }
+    Ok(plan)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn verify_resolved_host_plan_accepts_resolved_plan_and_rejects_tampering() {
+        let digest = "a".repeat(64);
+        let config: InertConfig = serde_json::from_value(json!({
+            "schemaVersion": 1,
+            "source": { "manifest": "./loop.package.json" },
+            "targets": [{
+                "id": "service",
+                "kit": {
+                    "apiVersion": 1,
+                    "identity": { "id": "loop:kit/headless", "version": "0.1.0" },
+                    "kind": "headless",
+                    "profile": { "id": "loop:profile/headless-ts", "version": "0.1.0" },
+                    "options": {},
+                    "hosts": [{
+                        "key": "application",
+                        "realm": "application",
+                        "profile": { "id": "loop:profile/headless-ts", "version": "0.1.0" }
+                    }],
+                    "coordinator": { "specifier": "@loop-kit/host", "export": "bootstrapHeadless" },
+                    "plugins": []
+                },
+                "application": { "specifier": "./src/app.ts", "export": "start" }
+            }]
+        }))
+        .unwrap();
+        let inputs = ResolutionInputs {
+            target: Some("service".into()),
+            modules: vec![
+                ResolvedModuleRef {
+                    specifier: "@loop-kit/host".into(),
+                    export: "bootstrapHeadless".into(),
+                    sha256: digest.clone(),
+                },
+                ResolvedModuleRef {
+                    specifier: "./src/app.ts".into(),
+                    export: "start".into(),
+                    sha256: digest.clone(),
+                },
+            ],
+            source_snapshot_digest: format!("sha256:{digest}"),
+            config_digest: digest,
+            lock_digests: vec![],
+            toolchain: vec![],
+            provenance: json!({"executedConfig": false}),
+            build_recipes: None,
+            descriptors: None,
+        };
+        let plan = resolve_host_plan(&config, &inputs).unwrap();
+        let mut value = serde_json::to_value(&plan).unwrap();
+        assert_eq!(verify_resolved_host_plan(&value).unwrap(), plan);
+
+        value["targetId"] = json!("tampered");
+        assert_eq!(
+            verify_resolved_host_plan(&value).unwrap_err().code,
+            "E_PLAN_DIGEST"
+        );
+
+        value["extraField"] = json!(true);
+        assert_eq!(
+            verify_resolved_host_plan(&value).unwrap_err().code,
+            "E_PLAN_SCHEMA"
+        );
+    }
+}
