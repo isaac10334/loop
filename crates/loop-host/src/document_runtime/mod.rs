@@ -195,9 +195,11 @@ impl DocumentRuntime {
             document,
             surface,
             poisoned: false,
+            last_fuel_consumed: 0,
         })
     }
 }
+const CALL_FUEL_BUDGET: u64 = 100_000_000;
 /// Exclusive mutable entry serializes guest calls. Dropped/cancelled/trapped entry
 /// poisons this instance; create a fresh store to restart. No write is retried.
 pub struct DocumentProgram {
@@ -209,8 +211,13 @@ pub struct DocumentProgram {
     document: DocumentLease,
     surface: Option<Arc<dyn SurfacePort>>,
     poisoned: bool,
+    last_fuel_consumed: u64,
 }
 impl DocumentProgram {
+    /// Wasmtime fuel consumed by the most recent completed guest entry call.
+    pub fn last_fuel_consumed(&self) -> u64 {
+        self.last_fuel_consumed
+    }
     pub async fn replace_text(
         &mut self,
         from: String,
@@ -229,7 +236,8 @@ impl DocumentProgram {
             .replace
             .ok_or_else(|| wasmtime::Error::msg("not document profile"))?;
         self.poisoned = true;
-        self.store.set_fuel(100_000_000)?;
+        self.last_fuel_consumed = 0;
+        self.store.set_fuel(CALL_FUEL_BUDGET)?;
         let rep = self.document_rep;
         let result = tokio::time::timeout(
             Duration::from_secs(5),
@@ -243,6 +251,8 @@ impl DocumentProgram {
         .map_err(uncertain_entry)?
         .map_err(uncertain_entry)?
         .0;
+        self.last_fuel_consumed =
+            CALL_FUEL_BUDGET.saturating_sub(self.store.get_fuel().unwrap_or(0));
         validate_result(&result).map_err(uncertain_entry)?;
         self.poisoned = false;
         Ok(result)
@@ -257,7 +267,8 @@ impl DocumentProgram {
             .run
             .ok_or_else(|| wasmtime::Error::msg("not semantic profile"))?;
         self.poisoned = true;
-        self.store.set_fuel(100_000_000)?;
+        self.last_fuel_consumed = 0;
+        self.store.set_fuel(CALL_FUEL_BUDGET)?;
         let dr = self.document_rep;
         let sr = self.surface_rep.unwrap();
         // Human event wait may be long. Fuel bounds non-yielding execution; the
@@ -272,6 +283,8 @@ impl DocumentProgram {
             .map_err(uncertain_entry)?
             .map_err(uncertain_entry)?
             .0;
+        self.last_fuel_consumed =
+            CALL_FUEL_BUDGET.saturating_sub(self.store.get_fuel().unwrap_or(0));
         validate_result(&result).map_err(uncertain_entry)?;
         self.poisoned = false;
         Ok(result)
