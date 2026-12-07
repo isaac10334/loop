@@ -108,32 +108,66 @@ Key lessons to carry into Rust suites:
    `tests/` integration modules so they can only call public crate APIs and
    cannot import internal helper logic.
 
-## Black-box WIT-boundary oracle design (`LK-51` lessons)
+## Black-box WIT-boundary oracle runner (`LK-51`)
 
-`LK-51` extends this pattern to **any Wasm Component** (TypeScript, Rust,
-Python, or other guest languages) tested solely across its WIT capability
-boundary:
+`LK-51` implements a prototype language-agnostic black-box oracle runner for
+`loop:document-tool@0.1.0` (`world tool`, `replace-text`) across both native
+Wasmtime and browser Web Worker hosts:
+
+- **Native Wasmtime library and integration suite:**
+  [crates/loop-host/src/wit_oracle.rs](../../crates/loop-host/src/wit_oracle.rs)
+  and [crates/loop-host/tests/wit_oracle.rs](../../crates/loop-host/tests/wit_oracle.rs).
+- **CLI subcommand:** `loop oracle <component.wasm>`
+  ([crates/loop-cli/src/oracle.rs](../../crates/loop-cli/src/oracle.rs)) with
+  `--seed`, `--sequences`, `--steps`, `--max-fuel`, repeatable
+  `--calibration-guest <id>=<path>`, `--out <receipt.json>`, and `--json`.
+- **Browser Web Worker + cross-host parity runner:**
+  [tooling/wit-oracle-browser/run.ts](../../tooling/wit-oracle-browser/run.ts)
+  drives the same compiled `.wasm` Component bytes and the same SplitMix64 seed
+  in a Chrome dedicated Worker via `@loop-kit/component-polyengine`, with
+  `--parity` to verify matching artifact SHA-256 and seed against native
+  Wasmtime.
+
+### Properties enforced across the WIT boundary
 
 1. **Zero guest-internal visibility:** The runner observes only WIT import
-   invocations, export return values/errors, host-observed state transitions,
-   and trap/cancellation containment. An agent cannot weaken assertions or mock
-   internal helpers inside the guest.
-2. **Deterministic host barriers for async/CAS races:** Just as
-   `documents.oracle.ts` uses a deterministic `beforeOperation` barrier instead
-   of `setTimeout`, the WIT runner should provide controllable host-import
-   barriers so mid-flight revocation, generation advance, and two-writer CAS
-   races replay identically from a single seed.
-3. **Fault-injection calibrations before judging guests:** Every WIT oracle
-   suite should include at least one bound calibration (either a known-broken
-   fixture component or a corrupted observation trace) proving the law rejects
-   violations before testing candidate components.
-4. **Deterministic work budgets via Wasmtime fuel and host-call counts:** Map
-   `@tanstack/oracles`'s `work: { ratio }` site-count law to Wasmtime fuel and
-   host-import call ceilings so performance regressions and missing fast paths
-   fail deterministically without wall-clock flakiness.
-5. **Structured JSON receipts:** Emit a versioned JSON receipt containing
-   `seed`, `laws`, declared-state `reach` counts, calibration verdicts, and
-   pass/fail counts so CI and taskboard gates can verify runs mechanically.
+   invocations (`document.read` / `document.write`), export return
+   values/failures, host-observed storage snapshots, deterministic Wasmtime fuel
+   consumption (`DocumentProgram::last_fuel_consumed`), and post-drop handle /
+   worker accounting.
+2. **Deterministic seeded sequence generation & independent reference model:**
+   Both hosts share the same 64-bit SplitMix64 PRNG and independent state model
+   covering ASCII/Unicode/no-op replacements, rights attenuation (`EDITOR` /
+   `VIEWER` / zero-rights), stale-generation leases, deterministic mid-flight
+   CAS conflicts, mid-flight revocation and generation replacement,
+   pre-cancelled leases, 1 MiB output byte-budget overflow, and permanent
+   revocation across 11 declared reach states.
+3. **Injected-fault & broken-component calibrations:** Every run executes
+   built-in fault-injection calibrations (`corrupt-return-format`,
+   `swallow-conflict-as-denied`, `drop-write-mutation`, `extra-host-call`,
+   `exceed-fuel-budget` on native, and `leaked-resource-handle` /
+   `leaked-worker-resource`) plus optional real broken Wasm Components
+   (`loop_document_guest_v2.wasm`, `loop_document_runaway_guest.wasm`,
+   `loop_document_budget_guest.wasm`) proving the oracle rejects broken guests
+   and contains traps with zero leaked handles/workers.
+4. **Structured deterministic JSON receipts (`schemaVersion: 1`):** Both hosts
+   emit `OracleReceipt` JSON (`schemaVersion`, `runner`, `host`, `profile`,
+   `seed`, `artifact`, `config`, `passed`, `summary`, `laws`, `reach`,
+   `missingReachStates`, `calibrations`, `failures`) suitable for CI and
+   Taskboard gates.
+
+### Example commands
+
+```powershell
+bun tooling/document-component.ts
+cargo run --locked -p loop-cli -- oracle target/document-tool/loop_document_guest.wasm `
+  --seed 20261207 --sequences 2 --steps 14 `
+  --calibration-guest guest-v2=target/document-tool/loop_document_guest_v2.wasm `
+  --calibration-guest runaway=target/document-tool/loop_document_runaway_guest.wasm `
+  --calibration-guest budget=target/document-tool/loop_document_budget_guest.wasm `
+  --json
+bun tooling/wit-oracle-browser/run.ts --seed 20261207 --sequences 2 --steps 14 --parity
+```
 
 ## Go / no-go: CLI and SDK integration
 

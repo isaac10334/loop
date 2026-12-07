@@ -5,6 +5,7 @@ mod config_process;
 mod dev;
 mod kit_commands;
 mod manage;
+mod oracle;
 mod plugin;
 use anyhow::{Context, Result, bail};
 use clap::{Args, Parser, Subcommand};
@@ -156,6 +157,8 @@ enum Command {
         #[arg(long)]
         writable: bool,
     },
+    /// Run the language-agnostic black-box WIT-boundary oracle against a Wasm Component.
+    Oracle(oracle::Options),
     /// Install, verify, or run a pinned import-free CLI Component.
     Plugin(plugin::Options),
     /// Offline bundled skills. Mutations plan unless --write is explicit.
@@ -449,6 +452,7 @@ fn execute() -> Result<()> {
             source,
             writable,
         }),
+        Command::Oracle(options) => oracle::execute(options),
         Command::Plugin(options) => plugin::execute(options),
         Command::Skills { args } => run_skills(args),
     }
