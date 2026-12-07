@@ -1,9 +1,17 @@
 //! Explicit config-mode commands; legacy parsing and execution remain in main/dev.
 use crate::config_process::{ConfigProcess, strict_value};
+use loop_core::{
+    host_plan::verify_resolved_host_plan,
+    workspace::{
+        PinnedAssetReference, SourceSnapshot, create_source_snapshot, is_valid_digest,
+        validate_source_path, verify_source_snapshot,
+    },
+};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
-    path::PathBuf,
+    collections::{BTreeMap, BTreeSet},
+    path::{Path, PathBuf},
     time::{Duration, Instant},
 };
 
@@ -30,6 +38,7 @@ pub struct KitRequest {
     pub instance: Option<String>,
     pub trust_local_config: bool,
     pub plan: Option<PathBuf>,
+    pub snapshot: Option<PathBuf>,
     pub json: bool,
     pub kit: Option<String>,
     pub port: Option<u16>,
@@ -267,226 +276,238 @@ fn find_launch(r: &KitRequest) -> Result<(PathBuf, Value), KitError> {
     candidates.sort_by_key(|(path, _)| std::fs::metadata(path).and_then(|m| m.modified()).ok());
     Ok(candidates.pop().unwrap())
 }
-fn canonical_plan_json(value: &Value) -> String {
-    match value {
-        Value::Object(map) => {
-            let mut entries: Vec<_> = map.iter().collect();
-            entries.sort_by(|(a, _), (b, _)| a.encode_utf16().cmp(b.encode_utf16()));
-            format!(
-                "{{{}}}",
-                entries
-                    .into_iter()
-                    .map(|(k, v)| format!(
-                        "{}:{}",
-                        serde_json::to_string(k).unwrap(),
-                        canonical_plan_json(v)
-                    ))
-                    .collect::<Vec<_>>()
-                    .join(",")
-            )
-        }
-        Value::Array(values) => format!(
-            "[{}]",
-            values
-                .iter()
-                .map(canonical_plan_json)
-                .collect::<Vec<_>>()
-                .join(",")
-        ),
-        Value::Number(number) => {
-            let raw = number.to_string();
-            let f = number.as_f64().unwrap_or(0.0);
-            if f == 0.0 {
-                return "0".into();
-            }
-            let (mantissa, exponent) = raw
-                .split_once(['e', 'E'])
-                .map(|(m, e)| (m, e.parse::<i32>().unwrap_or(0)))
-                .unwrap_or((&raw, 0));
-            let negative = mantissa.starts_with('-');
-            let unsigned = mantissa.trim_start_matches('-');
-            let before = unsigned.find('.').unwrap_or(unsigned.len()) as i32;
-            let mut digits = unsigned.replace('.', "");
-            while digits.ends_with('0') && digits.len() > 1 {
-                digits.pop();
-            }
-            let point = before + exponent;
-            let sign = if negative { "-" } else { "" };
-            if f.abs() >= 1e-6 && f.abs() < 1e21 {
-                if point <= 0 {
-                    format!("{sign}0.{}{digits}", "0".repeat((-point) as usize))
-                } else if point as usize >= digits.len() {
-                    format!(
-                        "{sign}{digits}{}",
-                        "0".repeat(point as usize - digits.len())
-                    )
-                } else {
-                    format!(
-                        "{sign}{}.{}",
-                        &digits[..point as usize],
-                        &digits[point as usize..]
-                    )
-                }
-            } else {
-                let exp = point - 1;
-                let rest = if digits.len() > 1 {
-                    format!(".{}", &digits[1..])
-                } else {
-                    String::new()
-                };
-                format!(
-                    "{sign}{}{rest}e{}{exp}",
-                    &digits[..1],
-                    if exp >= 0 { "+" } else { "" }
-                )
-            }
-        }
-        _ => serde_json::to_string(value).unwrap(),
-    }
-}
 fn verify_plan(plan: &Value) -> Result<(), KitError> {
-    let invalid = || KitError::from("E_PLAN_SCHEMA: invalid inert HK1 plan".to_string());
-    let fields = [
-        "schemaVersion",
-        "protocolVersion",
-        "planId",
-        "features",
-        "targetId",
-        "kind",
-        "kit",
-        "profile",
-        "coordinator",
-        "kitOptions",
-        "hosts",
-        "toolchain",
-        "inputs",
-        "plugins",
-        "application",
-        "dependencyEdges",
-        "buildRecipes",
-        "descriptors",
-        "cache",
-        "provenance",
-    ];
-    let object = plan.as_object().ok_or_else(invalid)?;
-    if object.len() != fields.len()
-        || fields.iter().any(|k| !object.contains_key(*k))
-        || plan["schemaVersion"] != 1
-        || plan["protocolVersion"] != 1
-        || plan["cache"] != "disabled"
-        || !matches!(
-            plan["kind"].as_str(),
-            Some("browser" | "desktop" | "headless")
-        )
-    {
-        return Err(invalid());
-    }
-    fn hex(v: &Value) -> bool {
-        v.as_str().is_some_and(|s| {
-            s.len() == 64
-                && s.bytes()
-                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    verify_resolved_host_plan(plan)
+        .map(|_| ())
+        .map_err(|error| KitError {
+            code: error.code.to_owned(),
+            message: error.to_string(),
         })
-    }
-    fn identity(v: &Value) -> bool {
-        v.as_object().is_some_and(|o| o.len() == 2)
-            && v["id"].as_str().is_some_and(|s| s.contains(':'))
-            && v["version"]
-                .as_str()
-                .is_some_and(|s| s.split('.').count() >= 3)
-    }
-    fn module(v: &Value) -> bool {
-        v.as_object().is_some_and(|o| o.len() == 3)
-            && v["specifier"].as_str().is_some_and(|s| !s.is_empty())
-            && v["export"].as_str().is_some_and(|s| !s.is_empty())
-            && hex(&v["sha256"])
-    }
-    if !hex(&plan["planId"])
-        || !identity(&plan["kit"])
-        || !identity(&plan["profile"])
-        || !module(&plan["coordinator"])
-        || !module(&plan["application"])
-        || plan["targetId"].as_str().is_none()
-    {
-        return Err(invalid());
-    }
-    for name in [
-        "features",
-        "hosts",
-        "toolchain",
-        "plugins",
-        "dependencyEdges",
-        "buildRecipes",
-    ] {
-        if !plan[name].is_array() {
-            return Err(invalid());
-        }
-    }
-    for host in plan["hosts"].as_array().unwrap() {
-        if host.as_object().is_none_or(|o| o.len() != 3)
-            || host["key"].as_str().is_none()
-            || !identity(&host["profile"])
-            || !matches!(
-                host["realm"].as_str(),
-                Some("application" | "coordinator" | "guest-worker")
-            )
-        {
-            return Err(invalid());
-        }
-    }
-    let inputs = &plan["inputs"];
-    if inputs.as_object().is_none_or(|o| o.len() != 4)
-        || !hex(&inputs["configDigest"])
-        || inputs["sourceSnapshotDigest"]
-            .as_str()
-            .is_none_or(|s| !s.starts_with("sha256:"))
-        || !inputs["lockDigests"].is_array()
-        || !inputs["modules"].is_array()
-    {
-        return Err(invalid());
-    }
-    for m in inputs["modules"].as_array().unwrap() {
-        if !module(m) {
-            return Err(invalid());
-        }
-    }
-    for p in plan["plugins"].as_array().unwrap() {
-        if p.as_object().is_none_or(|o| o.len() != 4)
-            || !identity(&p["identity"])
-            || p["key"].as_str().is_none()
-            || !p["hooks"].is_array()
-            || !p["contributions"].is_array()
-        {
-            return Err(invalid());
-        }
-        for h in p["hooks"].as_array().unwrap() {
-            if !matches!(h.as_str(), Some("prepare" | "ready" | "quiesce")) {
-                return Err(invalid());
-            }
-        }
-        for c in p["contributions"].as_array().unwrap() {
-            if c.as_object().is_none_or(|o| o.len() != 6)
-                || !module(&c["entry"])
-                || !c["requires"].is_array()
-                || !c["provides"].is_array()
-                || c["host"].as_str().is_none()
-                || c["key"].as_str().is_none()
-            {
-                return Err(invalid());
-            }
-        }
-    }
-    let mut projection = object.clone();
-    projection.remove("planId");
-    projection.remove("provenance");
-    let canonical = canonical_plan_json(&Value::Object(projection));
-    let actual = format!("{:x}", Sha256::digest(canonical));
-    if plan["planId"] != actual {
-        return Err("E_PLAN_DIGEST: stored plan content differs from planId"
+}
+
+fn verify_snapshot_file(path: &Path) -> Result<SourceSnapshot, KitError> {
+    let bytes = std::fs::read(path)?;
+    if bytes.len() > 1_048_576 {
+        return Err("E_SNAPSHOT_BUDGET: snapshot exceeds 1 MiB"
             .to_string()
             .into());
     }
-    Ok(())
+    let value = strict_value(&bytes).map_err(KitError::from)?;
+    let snapshot: SourceSnapshot = serde_json::from_value(value).map_err(|error| {
+        KitError::from(format!(
+            "E_SNAPSHOT_SCHEMA: invalid loop-source-v1 snapshot: {error}"
+        ))
+    })?;
+    verify_source_snapshot(&snapshot)
+        .map_err(|error| KitError::from(format!("E_SNAPSHOT_DIGEST: {error}")))
+}
+
+fn reject_symlink_chain(root: &Path, relative: &str) -> Result<PathBuf, KitError> {
+    let mut current = root.to_path_buf();
+    for segment in relative.split('/') {
+        current.push(segment);
+        let meta = std::fs::symlink_metadata(&current).map_err(|_| {
+            KitError::from(format!(
+                "E_SOURCE_MANIFEST: missing declared source file {relative}"
+            ))
+        })?;
+        if meta.file_type().is_symlink() {
+            return Err(format!("E_CONFIG_ROOT: symlink input rejected: {relative}").into());
+        }
+    }
+    if !current.is_file() {
+        return Err(format!("E_SOURCE_MANIFEST: expected regular file {relative}").into());
+    }
+    Ok(current)
+}
+
+fn inspect_project_static(root: &Path, config_rel: Option<&Path>) -> Result<Value, KitError> {
+    let config_path = root.join(config_rel.unwrap_or(Path::new("loop.config.ts")));
+    let config = std::fs::symlink_metadata(&config_path).ok();
+    if config.as_ref().is_some_and(|m| m.file_type().is_symlink()) {
+        return Err("E_CONFIG_ROOT: symlink config rejected".to_string().into());
+    }
+
+    let manifest_path = root.join("loop.package.json");
+    let manifest_meta = std::fs::symlink_metadata(&manifest_path).ok();
+    if manifest_meta
+        .as_ref()
+        .is_some_and(|m| m.file_type().is_symlink())
+    {
+        return Err("E_CONFIG_ROOT: symlink loop.package.json rejected"
+            .to_string()
+            .into());
+    }
+
+    let mut source_snapshot: Option<Value> = None;
+    let mut computed_digest: Option<String> = None;
+    if manifest_meta.as_ref().is_some_and(|m| m.is_file()) {
+        let bytes = std::fs::read(&manifest_path)?;
+        if bytes.len() > 1_048_576 {
+            return Err("E_SOURCE_MANIFEST: loop.package.json exceeds 1 MiB"
+                .to_string()
+                .into());
+        }
+        let manifest = strict_value(&bytes).map_err(KitError::from)?;
+        if manifest["version"] != 1 || manifest["id"].as_str().is_none_or(str::is_empty) {
+            return Err("E_SOURCE_MANIFEST: expected version 1 and non-empty id"
+                .to_string()
+                .into());
+        }
+        let paths = manifest["sourcePaths"].as_array().ok_or_else(|| {
+            KitError::from("E_SOURCE_MANIFEST: expected sourcePaths array".to_string())
+        })?;
+        let mut files = BTreeMap::new();
+        for entry in paths {
+            let rel = entry.as_str().ok_or_else(|| {
+                KitError::from("E_SOURCE_MANIFEST: sourcePaths entries must be strings".to_string())
+            })?;
+            validate_source_path(rel)
+                .map_err(|e| KitError::from(format!("E_SOURCE_MANIFEST: {e}")))?;
+            let full = reject_symlink_chain(root, rel)?;
+            let text = std::fs::read_to_string(&full).map_err(|_| {
+                KitError::from(format!(
+                    "E_SOURCE_MANIFEST: declared source {rel} must be valid UTF-8"
+                ))
+            })?;
+            files.insert(rel.to_owned(), text);
+        }
+        let dependencies: Vec<PinnedAssetReference> = match manifest.get("dependencies") {
+            None | Some(Value::Null) => Vec::new(),
+            Some(value) => serde_json::from_value(value.clone()).map_err(|error| {
+                KitError::from(format!(
+                    "E_SOURCE_MANIFEST: invalid dependencies list: {error}"
+                ))
+            })?,
+        };
+        let snapshot = create_source_snapshot(files, dependencies)
+            .map_err(|error| KitError::from(format!("E_SOURCE_MANIFEST: {error}")))?;
+        computed_digest = Some(snapshot.digest.clone());
+        source_snapshot = Some(json!({
+            "format": snapshot.format,
+            "id": manifest["id"],
+            "fileCount": snapshot.files.len(),
+            "dependencyCount": snapshot.dependencies.len(),
+            "digest": snapshot.digest,
+        }));
+    }
+
+    let mut lock_digests = Vec::new();
+    for lock_name in [
+        "loop.lock.json",
+        "bun.lock",
+        "package-lock.json",
+        "Cargo.lock",
+    ] {
+        let lock_path = root.join(lock_name);
+        if let Ok(meta) = std::fs::symlink_metadata(&lock_path) {
+            if meta.file_type().is_symlink() {
+                return Err(format!("E_CONFIG_ROOT: symlink {lock_name} rejected").into());
+            }
+            if meta.is_file() {
+                let bytes = std::fs::read(&lock_path)?;
+                lock_digests.push(json!({
+                    "path": lock_name,
+                    "sha256": format!("{:x}", Sha256::digest(&bytes)),
+                }));
+            }
+        }
+    }
+
+    let lock_path = root.join("loop.lock.json");
+    let lock_report = if lock_path.is_file() {
+        let bytes = std::fs::read(&lock_path)?;
+        if bytes.len() > 1_048_576 {
+            return Err("E_LOCK_SCHEMA: loop.lock.json exceeds 1 MiB"
+                .to_string()
+                .into());
+        }
+        let lock = strict_value(&bytes).map_err(KitError::from)?;
+        let object = lock.as_object().ok_or_else(|| {
+            KitError::from("E_LOCK_SCHEMA: loop.lock.json must be an object".to_string())
+        })?;
+        if lock["schemaVersion"] != 1
+            || !object.keys().all(|k| {
+                matches!(
+                    k.as_str(),
+                    "schemaVersion" | "sourceSnapshotDigest" | "plugins"
+                )
+            })
+        {
+            return Err(
+                "E_LOCK_SCHEMA: invalid literal lock schemaVersion or fields"
+                    .to_string()
+                    .into(),
+            );
+        }
+        let locked_digest = lock["sourceSnapshotDigest"].as_str().ok_or_else(|| {
+            KitError::from("E_LOCK_SCHEMA: missing sourceSnapshotDigest".to_string())
+        })?;
+        if !is_valid_digest(locked_digest) {
+            return Err("E_LOCK_SCHEMA: invalid sourceSnapshotDigest"
+                .to_string()
+                .into());
+        }
+        let Some(actual_digest) = computed_digest.as_deref() else {
+            return Err(
+                "E_STALE_LOCK: loop.lock.json requires loop.package.json to verify sourceSnapshotDigest"
+                    .to_string()
+                    .into(),
+            );
+        };
+        if locked_digest != actual_digest {
+            return Err(format!(
+                "E_STALE_LOCK: loop.lock.json sourceSnapshotDigest ({locked_digest}) differs from current sources ({actual_digest})"
+            )
+            .into());
+        }
+        let plugins = lock
+            .get("plugins")
+            .and_then(Value::as_array)
+            .ok_or_else(|| KitError::from("E_LOCK_SCHEMA: plugins must be an array".to_string()))?;
+        let mut seen_names = BTreeSet::new();
+        for entry in plugins {
+            let name = entry["name"].as_str().ok_or_else(|| {
+                KitError::from("E_LOCK_SCHEMA: plugin pin requires name".to_string())
+            })?;
+            let sha = entry["sha256"].as_str().ok_or_else(|| {
+                KitError::from("E_LOCK_SCHEMA: plugin pin requires sha256".to_string())
+            })?;
+            if name.is_empty()
+                || sha.len() != 64
+                || !sha
+                    .bytes()
+                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+            {
+                return Err("E_LOCK_SCHEMA: invalid plugin pin in loop.lock.json"
+                    .to_string()
+                    .into());
+            }
+            if !seen_names.insert(name.to_owned()) {
+                return Err(
+                    format!("E_CONFLICT: duplicate plugin name {name} in loop.lock.json").into(),
+                );
+            }
+        }
+        json!({
+            "present": true,
+            "verified": true,
+            "sourceSnapshotDigest": locked_digest,
+            "pluginCount": plugins.len(),
+        })
+    } else {
+        json!({"present": false, "verified": false})
+    };
+
+    Ok(json!({
+        "projectRoot": root,
+        "config": {"present": config.is_some(), "evaluated": false},
+        "legacyManifest": root.join("loop.toml").is_file(),
+        "sourceManifest": manifest_meta.as_ref().is_some_and(|m| m.is_file()),
+        "sourceSnapshot": source_snapshot,
+        "lock": lock_report,
+        "lockDigests": lock_digests,
+    }))
 }
 pub fn execute(r: KitRequest) -> Result<Value, KitError> {
     if r.operation == "create" {
@@ -510,20 +531,16 @@ pub fn execute(r: KitRequest) -> Result<Value, KitError> {
                 json!({"plan":value,"verified":"schema-and-content-digest"}),
             ));
         }
-        let path = root.join(
-            r.config
-                .as_deref()
-                .unwrap_or(std::path::Path::new("loop.config.ts")),
-        );
-        let config = std::fs::symlink_metadata(&path).ok();
-        if config.as_ref().is_some_and(|m| m.file_type().is_symlink()) {
-            return Err("E_CONFIG_ROOT: symlink config rejected".to_string().into());
+        if let Some(snapshot_path) = &r.snapshot {
+            let verified = verify_snapshot_file(snapshot_path)?;
+            return Ok(envelope(
+                &r,
+                false,
+                json!({"snapshot":verified,"verified":"loop-source-v1-digest"}),
+            ));
         }
-        return Ok(envelope(
-            &r,
-            false,
-            json!({"projectRoot":root,"config":{"present":config.is_some(),"evaluated":false},"legacyManifest":root.join("loop.toml").is_file(),"sourceManifest":root.join("loop.package.json").is_file()}),
-        ));
+        let report = inspect_project_static(&root, r.config.as_deref())?;
+        return Ok(envelope(&r, false, report));
     }
     if r.operation == "restart" && !r.trust_local_config {
         return Err(
@@ -659,12 +676,11 @@ pub fn execute(r: KitRequest) -> Result<Value, KitError> {
     ))
 }
 fn scaffold(r: &KitRequest) -> Result<Value, KitError> {
-    let kit = r
-        .kit
-        .as_deref()
-        .ok_or_else(|| KitError::from("E_KIT: choose browser, native or headless".to_string()))?;
-    if kit != "browser" && kit != "native" && kit != "headless" {
-        return Err("E_KIT: choose browser, native or headless"
+    let kit = r.kit.as_deref().ok_or_else(|| {
+        KitError::from("E_KIT: choose browser, native, headless, or literal".to_string())
+    })?;
+    if !matches!(kit, "browser" | "native" | "headless" | "literal") {
+        return Err("E_KIT: choose browser, native, headless, or literal"
             .to_string()
             .into());
     }
@@ -674,6 +690,55 @@ fn scaffold(r: &KitRequest) -> Result<Value, KitError> {
             .into());
     }
     std::fs::create_dir_all(r.root.join("src"))?;
+    if kit == "literal" {
+        let readme = "# Literal Loop Project (No-Bun Starter)\n\nThis project uses static literal manifests (`loop.package.json` and `loop.lock.json`) verified natively by `loop-core` without Bun or executable `loop.config.ts`.\n\nInspect statically:\n\n```sh\nloop inspect . --json\n```\n\nManage pinned import-free CLI Components explicitly:\n\n```sh\nloop plugin --store ./.loop/plugins install <component.wasm> --sha256 <64-hex> --name <name>\nloop plugin --store ./.loop/plugins enable <name>\nloop plugin --store ./.loop/plugins list\nloop plugin --store ./.loop/plugins inspect <name>\nloop plugin --store ./.loop/plugins run <name> --input hello\nloop plugin --store ./.loop/plugins disable <name>\nloop plugin --store ./.loop/plugins remove <name>\n```\n";
+        let manifest_json = format!(
+            "{}\n",
+            serde_json::to_string_pretty(&json!({
+                "schemaVersion": 1,
+                "name": "loop-literal-app",
+                "profile": "literal-no-bun-v1"
+            }))
+            .unwrap()
+        );
+        std::fs::write(r.root.join("README.md"), readme)?;
+        std::fs::write(r.root.join("src/manifest.json"), &manifest_json)?;
+        std::fs::write(
+            r.root.join("loop.package.json"),
+            serde_json::to_vec_pretty(&json!({
+                "version": 1,
+                "id": "example:literal-app",
+                "sourcePaths": ["README.md", "src/manifest.json"],
+                "dependencies": []
+            }))
+            .unwrap(),
+        )?;
+        let mut files = BTreeMap::new();
+        files.insert("README.md".to_owned(), readme.to_owned());
+        files.insert("src/manifest.json".to_owned(), manifest_json);
+        let snapshot = create_source_snapshot(files, Vec::new())
+            .map_err(|error| KitError::from(format!("E_SOURCE_MANIFEST: {error}")))?;
+        std::fs::write(
+            r.root.join("loop.lock.json"),
+            serde_json::to_vec_pretty(&json!({
+                "schemaVersion": 1,
+                "sourceSnapshotDigest": snapshot.digest,
+                "plugins": []
+            }))
+            .unwrap(),
+        )?;
+        std::fs::write(r.root.join(".gitignore"), ".loop/\n")?;
+        return Ok(envelope(
+            r,
+            false,
+            json!({
+                "path": r.root,
+                "kit": kit,
+                "sourceSnapshotDigest": snapshot.digest,
+                "next": format!("Inspect statically without Bun: loop inspect {} --json", r.root.display())
+            }),
+        ));
+    }
     if kit == "headless" {
         std::fs::write(
             r.root.join("loop.config.ts"),
@@ -938,5 +1003,79 @@ mod tests {
             &mut since,
             start + Duration::from_secs(7)
         ));
+    }
+
+    #[test]
+    fn literal_starter_inspects_natively_without_bun_and_fails_closed_on_stale_lock() {
+        let root = tempfile::tempdir().unwrap();
+        let create_req = KitRequest {
+            operation: "create".into(),
+            root: root.path().to_path_buf(),
+            kit: Some("literal".into()),
+            ..Default::default()
+        };
+        let created = execute(create_req).unwrap();
+        assert_eq!(created["executedConfig"], false);
+        assert_eq!(created["result"]["kit"], "literal");
+        assert!(!root.path().join("loop.config.ts").exists());
+        assert!(!root.path().join("package.json").exists());
+        assert!(root.path().join("loop.package.json").is_file());
+        assert!(root.path().join("loop.lock.json").is_file());
+
+        let inspect_req = KitRequest {
+            operation: "inspect".into(),
+            root: root.path().to_path_buf(),
+            ..Default::default()
+        };
+        let inspected = execute(inspect_req).unwrap();
+        assert_eq!(inspected["executedConfig"], false);
+        assert_eq!(inspected["result"]["lock"]["verified"], true);
+        assert_eq!(
+            inspected["result"]["sourceSnapshot"]["digest"],
+            created["result"]["sourceSnapshotDigest"]
+        );
+
+        // Mutate a source file without updating loop.lock.json -> fails closed with E_STALE_LOCK.
+        std::fs::write(root.path().join("README.md"), "# modified\n").unwrap();
+        let stale = execute(KitRequest {
+            operation: "inspect".into(),
+            root: root.path().to_path_buf(),
+            ..Default::default()
+        })
+        .unwrap_err();
+        assert_eq!(stale.code, "E_STALE_LOCK");
+        assert_eq!(stale.exit_code(), 5);
+    }
+
+    #[test]
+    fn inspect_snapshot_validates_loop_source_v1_natively() {
+        let root = tempfile::tempdir().unwrap();
+        let mut files = BTreeMap::new();
+        files.insert("src/app.txt".into(), "hello\n".into());
+        let snap = create_source_snapshot(files, Vec::new()).unwrap();
+        let snap_path = root.path().join("snapshot.json");
+        std::fs::write(&snap_path, serde_json::to_vec(&snap).unwrap()).unwrap();
+
+        let ok = execute(KitRequest {
+            operation: "inspect".into(),
+            root: root.path().to_path_buf(),
+            snapshot: Some(snap_path.clone()),
+            ..Default::default()
+        })
+        .unwrap();
+        assert_eq!(ok["result"]["verified"], "loop-source-v1-digest");
+        assert_eq!(ok["result"]["snapshot"]["digest"], snap.digest);
+
+        let mut tampered = serde_json::to_value(&snap).unwrap();
+        tampered["files"]["src/app.txt"] = json!("mutated\n");
+        std::fs::write(&snap_path, serde_json::to_vec(&tampered).unwrap()).unwrap();
+        let err = execute(KitRequest {
+            operation: "inspect".into(),
+            root: root.path().to_path_buf(),
+            snapshot: Some(snap_path),
+            ..Default::default()
+        })
+        .unwrap_err();
+        assert_eq!(err.code, "E_SNAPSHOT_DIGEST");
     }
 }

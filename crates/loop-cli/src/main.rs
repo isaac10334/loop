@@ -43,8 +43,8 @@ struct KitSelectors {
 struct CreateOptions {
     #[command(flatten)]
     legacy: dev::Create,
-    /// Select an official typed-config starter; absent preserves legacy create.
-    #[arg(long, value_parser = ["browser", "native", "headless"])]
+    /// Select an official starter (browser, native, headless, or no-Bun literal); absent preserves legacy create.
+    #[arg(long, value_parser = ["browser", "native", "headless", "literal"])]
     kit: Option<String>,
     #[arg(long)]
     json: bool,
@@ -98,12 +98,14 @@ enum Command {
         #[command(flatten)]
         kit: KitSelectors,
     },
-    /// Inspect literal files without executing configuration unless explicitly requested.
+    /// Inspect literal files, plans, or snapshots without executing configuration unless explicitly requested.
     Inspect {
         #[arg(default_value = ".")]
         root: PathBuf,
-        #[arg(long, conflicts_with_all = ["evaluate_config", "config", "trust_local_config", "target", "instance", "port", "profile"])]
+        #[arg(long, conflicts_with_all = ["snapshot", "evaluate_config", "config", "trust_local_config", "target", "instance", "port", "profile"])]
         plan: Option<PathBuf>,
+        #[arg(long, conflicts_with_all = ["plan", "evaluate_config", "config", "trust_local_config", "target", "instance", "port", "profile"])]
+        snapshot: Option<PathBuf>,
         #[arg(long)]
         evaluate_config: bool,
         #[command(flatten)]
@@ -159,7 +161,7 @@ enum Command {
     },
     /// Run the language-agnostic black-box WIT-boundary oracle against a Wasm Component.
     Oracle(oracle::Options),
-    /// Install, verify, or run a pinned import-free CLI Component.
+    /// Install, list, inspect, verify, enable, disable, remove, or run pinned import-free CLI Components.
     Plugin(plugin::Options),
     /// Offline bundled skills. Mutations plan unless --write is explicit.
     Skills {
@@ -220,6 +222,7 @@ fn request(operation: &str, root: PathBuf, kit: KitSelectors) -> kit_commands::K
         instance: kit.instance,
         trust_local_config: kit.trust_local_config,
         plan: None,
+        snapshot: None,
         json: kit.json,
         kit: None,
         port: kit.port,
@@ -386,11 +389,13 @@ fn execute() -> Result<()> {
         Command::Inspect {
             root,
             plan,
+            snapshot,
             evaluate_config,
             kit,
         } => {
             let mut req = request("inspect", root, kit);
             req.plan = plan;
+            req.snapshot = snapshot;
             req.evaluate_config = evaluate_config;
             execute_kit(req)
         }

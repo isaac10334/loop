@@ -15,6 +15,7 @@ path = "src/main.rs"
 [dependencies]
 anyhow = "1"
 clap = { version = "4", features = ["derive"] }
+loop-core = { path = "../loop-core", version = "=0.1.1" }
 loop-host = { path = "../loop-host", version = "=0.1.1", features = ["desktop"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
 serde = { version = "1", features = ["derive"] }

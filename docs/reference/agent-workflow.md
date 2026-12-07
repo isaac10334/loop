@@ -52,7 +52,10 @@ supported promise or a passing unit test into installed-runtime evidence.
    sibling of the primary checkout; never nest worktrees. Do not automatically switch
    `HEAD` in a shared checkout at turn end. Record branch, baseline revision and path.
    A worktree excludes dirty changes: if those changes are needed, stop and agree on
-   integration rather than copying or committing them silently. Keep one coherent
+   integration rather than copying or committing them silently. In a fresh worktree
+   that touches `crates/loop-cli`, run `bun install --frozen-lockfile && bun run build && bun tooling/host-kit-assets.ts`
+   (or `scripts/build-cli.ps1`) before `cargo test`/`cargo clippy` so the gitignored
+   embedded `crates/loop-cli/host-tools/dist/worker.js` bundle exists. Keep one coherent
    scope per branch/PR. A session may run independent streams in separate
    worktrees/branches with separate commits or draft PRs; use one integration owner
    for shared contracts and review the composed diff. Never remove another task's
