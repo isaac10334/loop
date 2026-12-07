@@ -46,15 +46,46 @@ total. Assets are copied into static and live output and served only by their
 declared names. This is artifact delivery, not permission for a guest to read files.
 Changing an asset requires regenerating its explicit pin before a fresh build.
 
-`createGpuSession({gpu, signal?, onLost?})` acquires an **owned** WebGPU device
-from an injected platform; it never reads `navigator`. Track created buffers with
-`trackBuffer`, and register exclusive canvas ownership with `configure(context, fn)`
-before configuring. Wrap later initialization in `try`/`catch` and dispose on failure;
-call `assertActive()` after asynchronous work. Disposal is synchronous, idempotent,
-cleans tracked buffers, unconfigures the canvas and destroys the device. Abort rejects
-pending acquisition and destroys a late device; device loss disposes and calls `onLost`.
-Pending platform operations cannot be forcibly stopped. Extracted GPU objects are not
-revoked, and the caller must not independently dispose or share owned resources.
+`createGpuSession({gpu, optionalFeatures?, signal?, onLost?})` acquires an **owned**
+WebGPU device from an injected platform; it never reads `navigator`. It requests
+only the optional features advertised by the adapter and reports that subset in
+`enabledFeatures`. When none match or the adapter has no feature list, it calls
+`requestDevice()` without a descriptor. A device request failure still rejects.
+
+In a browser module:
+
+```js
+import { createGpuSession } from '@loop-kit/host-browser';
+
+const session = await createGpuSession({ gpu: navigator.gpu, optionalFeatures: ['timestamp-query'] });
+try {
+  if (session.enabledFeatures.includes('timestamp-query')) {
+    session.trackQuerySet(session.device.createQuerySet({ type: 'timestamp', count: 2 }));
+  }
+  // Core WebGPU work can run even when timestamps are unavailable.
+} finally {
+  session.dispose();
+}
+```
+
+Use `trackBuffer`, `trackTexture` and `trackQuerySet` to adopt resources, and
+`configure(context, fn)` to register exclusive canvas ownership before configuring.
+Dispose if later initialization fails, and call `assertActive()` after asynchronous
+work. Dispose, abort and device loss share synchronous, idempotent teardown: attempt
+one destruction per tracked object identity, unconfigure the canvas and destroy
+the device. Adopting after teardown throws and immediately destroys only resources
+not already adopted. Abort rejects pending acquisition and destroys any late device;
+device loss closes an active session and calls `onLost`. Pending platform operations
+cannot be forcibly stopped. Extracted objects are not revoked. Do not share or
+independently destroy adopted resources; untracked objects remain caller-managed.
+This is trusted browser access, not a guest or native GPU grant.
+
+After `bun run build`, run the [trusted GPU smoke](../../tooling/host-browser/gpu-smoke.ts)
+with `bun tooling/host-browser/gpu-smoke.ts`. It uses existing Node Playwright and
+Chrome installs (`PLAYWRIGHT_MODULE` and `CHROME_EXECUTABLE` can select them) and
+requires a usable WebGPU adapter. It checks GPU readback, optional query-set creation,
+shutdown and reopen. Unit tests cover unsupported adapters and device loss without
+relying on a particular browser or GPU.
 
 Verify: `bun run repo verify host-browser`; actual two-launch/stop-A-leaves-B,
 relocated static output and real Component interaction:
