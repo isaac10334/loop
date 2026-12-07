@@ -24,6 +24,30 @@ try {
   if (await a.locator('#app').textContent() !== '') throw Error('A surface retained after stop');
   receipt.tests.push({ name: 'two-launches-stopA-leavesB-relocated-static', pointerA: 1, keyboardB: 1, afterStopB: 2, cleanupA });
   receipt.tests.push({ name: 'safe-semantic-dom', ...await b.evaluate(() => globalThis.acceptance.domChecks()) });
+  await b.evaluate(() => globalThis.acceptance.rangeStart());
+  const slider = b.getByRole('slider', { name: 'Hours', exact: true });
+  const nextRangeEvent = () => b.evaluate(() => Promise.race([
+    globalThis.acceptance.rangeEvent(),
+    new Promise((_, reject) => setTimeout(() => reject(new Error('Missing range change event')), 3000)),
+  ]));
+  await slider.press('ArrowRight');
+  const keyboard = await nextRangeEvent();
+  const { width, height } = await slider.boundingBox();
+  await slider.click({ position: { x: Math.floor(width * 0.8), y: Math.floor(height / 2) } });
+  const pointer = await nextRangeEvent();
+  for (const [event, sequence] of [[keyboard, 1], [pointer, 2]]) {
+    if (event.key !== 'hours' || event.type !== 'change' || event.revision !== 1 ||
+        event.sequence !== sequence || !Number.isInteger(event.value) || event.value < 0 || event.value > 24) {
+      throw new Error('Invalid native range change: ' + JSON.stringify(event));
+    }
+  }
+  if (keyboard.value !== 7 || pointer.value <= keyboard.value) throw new Error('Keyboard or pointer did not move the slider');
+  await b.locator('[data-loop-key="hours-panel"]').screenshot({
+    path: join(output, 'semantic-range.png'),
+    style: '[data-loop-key="hours-panel"] { width: fit-content; padding: 8px; }',
+  });
+  await b.evaluate(() => globalThis.acceptance.rangeStop());
+  receipt.tests.push({ name: 'semantic-range-pointer-keyboard', keyboard, pointer, disposed: true });
   receipt.tests.push({ name: 'dedicated-component-worker', ...await b.evaluate(() => globalThis.acceptance.componentChecks()) });
   const vectors = JSON.parse(await readFile(join(output,'semantic-vectors.json'),'utf8'));
   const vectorDigest = createHash('sha256').update(await readFile(join(output,'semantic-vectors.json'))).digest('hex');

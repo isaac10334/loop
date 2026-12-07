@@ -47,6 +47,27 @@ async function domChecks() {
   const cleanup = surface.inspect(); assert(cleanup.listeners === 0 && cleanup.pendingEventReads === 0 && cleanup.pendingFrames === 0, "DOM ownership counters drained");
   return { escapedHtml: true, focusRestored: true, invalidEventsDenied: errors.length, pendingReadClosed: true, nextFrame: true, cleanup };
 }
+let rangeSurface: ReturnType<typeof createDomSurface>;
+async function rangeStart() {
+  const root = document.querySelector<HTMLElement>("#dom-checks")!;
+  const surface = createDomSurface({ root });
+  const slider = h("range", { key: "hours", label: "Hours", value: 6, min: 0, max: 24, step: 1 });
+  await surface.render({ revision: 0, root: h("input", { key: "hours", label: "Hours", value: "6" }) });
+  root.querySelector("input")!.focus();
+  await surface.render({ revision: 1, root: h("column", { key: "hours-panel" },
+    h("text", { key: "hours-caption", text: "Hours (0–24)" }), slider,
+  ) });
+  const input = root.querySelector("input")!;
+  assert(document.activeElement === input, "focus retained when text input becomes a range");
+  assert(input.type === "range" && input.min === "0" && input.max === "24" && input.step === "1" && input.valueAsNumber === 6, "native range attributes and initial value");
+  rangeSurface = surface;
+}
+function rangeEvent() { return rangeSurface.nextEvent(); }
+async function rangeStop() {
+  const pending = rangeSurface.nextEvent();
+  rangeSurface.dispose();
+  assert(await pending === undefined && rangeSurface.inspect().listeners === 0, "range disposal closes reads and listeners");
+}
 async function inputs() {
   const artifacts = await (await fetch("./components.json")).json();
   return artifacts as Record<string, { artifact: ComponentArtifact; bytes: string; translation: { plan: unknown; adapters: [string, number[]][] } }>;
@@ -282,4 +303,4 @@ async function engineConformance() {
   try { return await new Promise((resolve, reject) => { timer = setTimeout(() => reject(new Error("Test-only engine conformance timed out")), 5000); worker.onerror = e => { e.preventDefault(); reject(new Error(e.message)); }; worker.onmessage = e => e.data.fatal ? reject(new Error(e.data.fatal)) : resolve(e.data.results); worker.postMessage({ lifecycle: data.lifecycle, budget: data.budget }); }); }
   finally { clearTimeout(timer!); worker.terminate(); }
 }
-api.acceptance = { engineConformance, boot, count: () => count, stop: async () => { await runtime.dispose(); const snapshot = runtime.host.inspect(); return { state: snapshot.state, scopes: snapshot.scopes.length, providers: snapshot.providers.length, services: snapshot.services.length }; }, domChecks, componentChecks, semanticStart, semanticBeforeActivate, semanticFinish, semanticTeardownChecks };
+api.acceptance = { engineConformance, boot, count: () => count, stop: async () => { await runtime.dispose(); const snapshot = runtime.host.inspect(); return { state: snapshot.state, scopes: snapshot.scopes.length, providers: snapshot.providers.length, services: snapshot.services.length }; }, domChecks, rangeStart, rangeEvent, rangeStop, componentChecks, semanticStart, semanticBeforeActivate, semanticFinish, semanticTeardownChecks };

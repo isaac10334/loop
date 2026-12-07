@@ -8,6 +8,7 @@ export type NodeType =
   | "button"
   | "popover"
   | "input"
+  | "range"
   | "toggle"
   | "select"
   | "list"
@@ -22,7 +23,12 @@ export interface UiNode {
   readonly text?: string;
   readonly icon?: string | IconRef;
   readonly properties?: Readonly<Record<string, string | boolean>>;
-  readonly value?: string | boolean;
+  /** Numbers are reserved for range nodes. */
+  readonly value?: string | boolean | number;
+  /** Range-only bounds and positive step; all three are required for a range. */
+  readonly min?: number;
+  readonly max?: number;
+  readonly step?: number;
   readonly disabled?: boolean;
   readonly loading?: boolean;
   readonly tone?: "default" | "muted" | "danger" | "accent";
@@ -42,7 +48,8 @@ export interface UiEvent {
   readonly sequence: number;
   readonly key: string;
   readonly type: "activate" | "change" | "select";
-  readonly value?: string | boolean;
+  /** Only a range change carries a number. */
+  readonly value?: string | boolean | number;
 }
 export interface Surface {
   render(frame: UiFrame): void | Promise<void>;

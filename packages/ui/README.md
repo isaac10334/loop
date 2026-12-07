@@ -28,6 +28,18 @@ validated defaults. Hosts register trusted renderers independently. Unknown type
 fail in `validateFrame`; RecordingSurface accepts the same explicit registry.
 Legacy short IDs and string icons remain compatible.
 
+A `range` is a labeled numeric control. Supply finite `min < max`, a positive
+finite `step`, and a `value` between the bounds on the decimal step grid rooted
+at `min`. The maximum is selectable only if it lies on that grid. Valid `change`
+events carry a number and are checked against the current frame's grid; no
+coercion is performed. The browser DOM adapter maps this to a native slider
+and emits changes on commit, not on every drag movement. This does not add a
+native renderer mapping.
+
+```ts
+const hours = h('range', { key: 'hours', label: 'Hours', min: 0, max: 24, step: 1, value: 6 });
+```
+
 `IconRef` describes a symbol, SVG asset identity/path or registered provider, with
 semantic size and decorative/image role. Hosts resolve validated resources; image
 icons require a label. Product-specific action palettes, shortcut maps, theme
