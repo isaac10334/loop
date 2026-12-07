@@ -1,5 +1,6 @@
 /** Element definitions are data. Hosts register trusted renderers separately by stable type ID. */
 import type { UiNode, UiEvent } from "./nodes.js";
+import { isRangeValue } from "./range.js";
 export interface ElementDefinition {
   readonly id: string;
   readonly properties: Readonly<
@@ -32,7 +33,7 @@ const containers = [
   "table",
   "grid",
 ];
-const controls = ["button", "popover", "input", "toggle", "select", "menu"];
+const controls = ["button", "popover", "input", "toggle", "select", "menu", "range"];
 /** Legacy short IDs are stable public type IDs; registrations cannot replace them. */
 export function createElementRegistry(
   extensions: readonly ElementDefinition[] = [],
@@ -45,6 +46,7 @@ export function createElementRegistry(
     "button",
     "popover",
     "input",
+    "range",
     "toggle",
     "select",
     "list",
@@ -84,7 +86,7 @@ export function createElementRegistry(
             : { max: 0 },
     events: ["button", "popover"].includes(id)
       ? ["activate"]
-      : ["input", "toggle", "select"].includes(id)
+      : ["input", "toggle", "select", "range"].includes(id)
         ? ["change"]
         : ["list", "tree", "table"].includes(id)
           ? ["select"]
@@ -96,6 +98,7 @@ export function createElementRegistry(
           {
             toggle: "checkbox",
             input: "textbox",
+            range: "slider",
             list: "listbox",
             row: "group",
             column: "group",
@@ -143,6 +146,12 @@ export function validateElement(node: UiNode, registry: ElementRegistry): void {
   if (!definition) throw new TypeError(`Missing element: ${node.type}`);
   if (definition.accessibility.labelRequired && !node.label?.trim())
     throw new TypeError("Interactive controls need accessible labels");
+  if (node.type === "range") {
+    if (!isRangeValue(node.value, node.min, node.max, node.step))
+      throw new TypeError("Invalid range bounds, step or value");
+  } else if (node.min !== undefined || node.max !== undefined || node.step !== undefined) {
+    throw new TypeError("Range bounds and step are only allowed on range controls");
+  }
   if (
     (node.children?.length ?? 0) > definition.children.max ||
     node.children?.some(

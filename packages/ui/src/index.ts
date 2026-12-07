@@ -5,6 +5,7 @@ import {
   type ElementRegistry,
 } from "./elements.js";
 import { validateIconRef, type IconRef } from "./descriptors.js";
+import { isRangeValue } from "./range.js";
 export * from "./descriptors.js";
 export * from "./elements.js";
 export * from "./nodes.js";
@@ -16,6 +17,9 @@ const allowed = new Set([
   "text",
   "icon",
   "value",
+  "min",
+  "max",
+  "step",
   "disabled",
   "loading",
   "tone",
@@ -74,6 +78,7 @@ export function validateFrame(
     )
       throw new TypeError("Interactive controls need accessible labels");
     if (
+      node.type !== "range" &&
       node.value !== undefined &&
       typeof node.value !== "string" &&
       typeof node.value !== "boolean"
@@ -163,7 +168,10 @@ export class RecordingSurface {
       !this.registry.get(node.type)?.events.includes(event.type)
     )
       throw new Error("Invalid UI event target");
-    if (
+    if (node.type === "range") {
+      if (!isRangeValue(event.value, node.min, node.max, node.step))
+        throw new Error("Invalid range event value");
+    } else if (
       event.value !== undefined &&
       typeof event.value !== "string" &&
       typeof event.value !== "boolean"

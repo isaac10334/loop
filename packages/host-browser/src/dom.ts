@@ -3,7 +3,7 @@ import type { HostPlugin, Host, Scope } from "@loop-kit/host";
 import { RecordingSurface, validateFrame, type Surface, type UiFrame, type UiEvent, type UiNode } from "@loop-kit/ui";
 
 const profile = { id: "loop:surface/semantic", version: "0.1.0" } as const;
-const supported = new Set(["column", "row", "text", "icon", "button", "popover", "input", "toggle", "select", "list", "tree", "table", "metric"]);
+const supported = new Set(["column", "row", "text", "icon", "button", "popover", "input", "range", "toggle", "select", "list", "tree", "table", "metric"]);
 /** A renderer registration is metadata, not a grant. DOM access stays in setup's injected ports. */
 export function semanticDom(options: { readonly key: string; readonly root: string }): HostPlugin<"browser"> {
   if (!/^[a-z][a-z0-9.-]{0,63}$/.test(options.key) || !/^#[A-Za-z][\w-]{0,119}$/.test(options.root)) throw new TypeError("Expected plugin key and simple #root selector");
@@ -63,7 +63,7 @@ export function createDomSurface(options: { readonly root: HTMLElement; readonly
     element.addEventListener(type, fn); listeners.push(() => element.removeEventListener(type, fn));
   }
   function build(node: UiNode, revision: number): HTMLElement {
-    const tags: Record<string, string> = { text: "span", metric: "output", button: "button", popover: "button", input: "input", toggle: "input", select: "select", list: "ul", tree: "ul", table: "div" };
+    const tags: Record<string, string> = { text: "span", metric: "output", button: "button", popover: "button", input: "input", range: "input", toggle: "input", select: "select", list: "ul", tree: "ul", table: "div" };
     const element = doc.createElement(tags[node.type] ?? "div");
     element.dataset.loopKey = node.key;
     if (node.label) element.setAttribute("aria-label", node.label);
@@ -72,7 +72,7 @@ export function createDomSurface(options: { readonly root: HTMLElement; readonly
     if (node.type === "tree") element.setAttribute("role", "tree");
     if (node.type === "table") element.setAttribute("role", "table");
     const disabled = !!(node.disabled || node.loading);
-    const emit = (type: UiEvent["type"], value?: string | boolean) => {
+    const emit = (type: UiEvent["type"], value?: UiEvent["value"]) => {
       // Detached old nodes cannot synthesize events into a new frame; errors are denials, not DOM exceptions.
       try { event({ revision, sequence: sequence + 1, key: node.key, type, ...(value === undefined ? {} : { value }) }); } catch { /* stale/disabled/full */ }
     };
@@ -85,13 +85,23 @@ export function createDomSurface(options: { readonly root: HTMLElement; readonly
       if (node.type === "toggle") input.checked = node.value === true; else { input.value = typeof node.value === "string" ? node.value : ""; input.maxLength = 4096; }
       listen(input, "change", () => emit("change", node.type === "toggle" ? input.checked : input.value));
     }
+    if (node.type === "range") {
+      const input = element as HTMLInputElement;
+      input.type = "range";
+      input.min = String(node.min);
+      input.max = String(node.max);
+      input.step = String(node.step);
+      input.value = String(node.value);
+      input.disabled = disabled;
+      listen(input, "change", () => emit("change", input.valueAsNumber));
+    }
     if (node.type === "select") {
       const select = element as HTMLSelectElement; select.disabled = disabled;
       for (const option of node.options ?? []) { const el = doc.createElement("option"); el.value = option.value; el.textContent = option.label; select.append(el); }
       if (typeof node.value === "string") select.value = node.value;
       listen(select, "change", () => emit("change", select.value));
     }
-    if (!["input", "toggle", "select"].includes(node.type)) element.append(doc.createTextNode(node.text ?? (typeof node.icon === "string" ? node.icon : "")));
+    if (!["input", "range", "toggle", "select"].includes(node.type)) element.append(doc.createTextNode(node.text ?? (typeof node.icon === "string" ? node.icon : "")));
     for (const child of node.children ?? []) {
       const item = build(child, revision);
       if (["list", "tree", "table"].includes(node.type)) {
@@ -124,7 +134,7 @@ export function createDomSurface(options: { readonly root: HTMLElement; readonly
       if (key) {
         const next = Array.from(root.querySelectorAll<HTMLElement>("[data-loop-key]")).find(el => el.dataset.loopKey === key);
         next?.focus();
-        if (next?.tagName === "INPUT" && selection) (next as HTMLInputElement).setSelectionRange(selection[0] ?? 0, selection[1] ?? 0);
+        if (next?.tagName === "INPUT" && (next as HTMLInputElement).type === "text" && selection) (next as HTMLInputElement).setSelectionRange(selection[0] ?? 0, selection[1] ?? 0);
       }
       return new Promise<void>(resolve => { const id = view.requestAnimationFrame(() => { frames.delete(id); resolve(); }); frames.set(id, resolve); });
     },

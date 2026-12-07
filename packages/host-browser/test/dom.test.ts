@@ -14,6 +14,13 @@ test("safe data validation rejects accessor/prototype/unknown properties before 
   const valid = validateDomFrame({ revision: 0, root: { key: "a", type: "text", text: "<script>not HTML</script>" } });
   expect(valid.root.text).toContain("<script>");
 });
+test("DOM frames accept a labeled numeric range but reject bounds a browser would sanitize", () => {
+  const root = { key: "hours", type: "range", label: "Hours", min: 0, max: 24, step: 1, value: 6 };
+  expect(validateDomFrame({ revision: 0, root }).root).toEqual(root);
+  for (const patch of [{ max: -1 }, { step: 0 }, { value: 25 }, { value: 6.5 }]) {
+    expect(() => validateDomFrame({ revision: 0, root: { ...root, ...patch } })).toThrow("Invalid range");
+  }
+});
 test("frame UTF8 bounds and duplicate keys", () => {
   expect(() => validateDomFrame({ revision: 0, root: { key: "r", type: "column", children: [{ key: "same", type: "text" }, { key: "same", type: "text" }] } })).toThrow();
   expect(() => validateDomFrame({ revision: 0, root: { key: "r", type: "column", children: Array.from({ length: 10 }, (_, n) => ({ key: `t${n}`, type: "text", text: "€".repeat(4000) })) } })).toThrow();

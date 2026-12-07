@@ -12,7 +12,10 @@ The printed output directory contains the receipt, build inventory and screensho
 semantic validation and teardown, genuine async document/CAS/grant races, changed
 source bytes/output, runaway worker termination, and actual rendered Component
 interaction. Resource/listener/read/worker counters are checked after real joins.
-These fixture plans are synthetic: they do **not** prove CLI config evaluation.
+The `semantic-range-pointer-keyboard` case also captures the
+[labeled range control](semantic-range.png) in `semantic-range.png` after real
+keyboard and pointer changes. These fixture plans are synthetic: they do **not**
+prove CLI config evaluation.
 Add `--semantic-parity` to run the [shared semantic vectors](../../conformance/README.md#semantic-document-component)
 through the public Wasmtime host as well. The gate fails if either replay fails or
 the digests differ; `semantic-parity.json` records the matched digest beside the

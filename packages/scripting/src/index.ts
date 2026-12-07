@@ -13,14 +13,16 @@ export const scripting = defineCapability<ScriptExecutor>({ id: "loop:scripting/
 export interface GuestNode extends Omit<UiNode, "children"> {
   children?: GuestNode[];
   onActivate?: (value?: string | boolean) => unknown;
-  onChange?: (value?: string | boolean) => unknown;
+  /** Range changes carry a number; other controls keep their existing value types. */
+  onChange?: (value?: UiEvent["value"]) => unknown;
   onSelect?: (value?: string | boolean) => unknown;
 }
 /** SDK instances belong to one guest session. Event callbacks never cross WIT. */
 export function createGuestSdk(bindings: ScriptBindings) {
   let surface: Awaited<ReturnType<ScriptBindings["openSurface"]>> | undefined;
   let revision = -1;
-  let callbacks = new Map<string, (value?: string | boolean) => unknown>();
+  type Callback = NonNullable<GuestNode["onChange"]>;
+  let callbacks = new Map<string, Callback>();
   const ui = {
     h(type: NodeType | ((props:Record<string,unknown>)=>GuestNode), props: Omit<GuestNode,"type" | "children">, ...children: (GuestNode | string | number | null | undefined | boolean | (GuestNode|string|number|null|undefined|boolean)[])[]): GuestNode {
       if(typeof type==='function')return type({...props,children});
@@ -28,12 +30,12 @@ export function createGuestSdk(bindings: ScriptBindings) {
       return { ...h(type, data, ...children as UiNode[]), ...(onActivate ? { onActivate } : {}), ...(onChange ? { onChange } : {}), ...(onSelect ? { onSelect } : {}) } as GuestNode;
     },
     async render(root: GuestNode) {
-      const next = new Map<string, (value?: string | boolean) => unknown>();
+      const next = new Map<string, Callback>();
       function encode(node: GuestNode): UiNode {
         const { onActivate, onChange, onSelect, children, ...data } = node;
-        if (onActivate) next.set(`${node.key}:activate`, onActivate);
+        if (onActivate) next.set(`${node.key}:activate`, value => typeof value !== "number" && onActivate(value));
         if (onChange) next.set(`${node.key}:change`, onChange);
-        if (onSelect) next.set(`${node.key}:select`, onSelect);
+        if (onSelect) next.set(`${node.key}:select`, value => typeof value !== "number" && onSelect(value));
         return { ...data, ...(children ? { children: children.map(encode) } : {}) };
       }
       const frame = validateFrame({ revision: revision + 1, root: encode(root) });
