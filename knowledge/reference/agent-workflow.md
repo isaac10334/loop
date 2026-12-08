@@ -1,14 +1,14 @@
 ---
-title: "Agent procedures and GitHub engineering record"
+title: Agent procedures and GitHub engineering record
 type: reference
 status: stable
 created: 2026-11-19
-last_updated: 2026-11-19
-summary: "Scope, claims, issue/PR authorization, worktrees and validation; GitHub holds shared engineering work."
+last_updated: 2026-12-05
+summary: Scope, claims, issue/PR authorization, worktrees and validation; GitHub holds shared engineering work.
+tickets: [https://github.com/isaac10334/loop/issues/1, https://github.com/isaac10334/loop/pull/2]
 repos: [loop]
-tickets: ["https://github.com/isaac10334/loop/issues/1", "https://github.com/isaac10334/loop/pull/2"]
-systems: ["agent-workflow"]
-related: ["[[reference/workspace|Portable authored workspaces and Git changes]]","[[reference/release|Release operations and distribution authority]]","[[reference/knowledge-system|Living knowledge operations and DSH skills]]"]
+systems: [agent-workflow]
+related: ["[[reference/workspace|Portable authored workspaces and Git changes]]", "[[reference/release|Release operations and distribution authority]]", "[[reference/knowledge-system|Living knowledge operations and DSH skills]]", "[[reference/vision|Loop Kit vision and long-term architectural north star]]"]
 path: ../docs/reference/agent-workflow.md
 ---
 

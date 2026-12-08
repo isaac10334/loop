@@ -1,13 +1,13 @@
 ---
-title: "Decisions and unresolved authority questions"
+title: Decisions and unresolved authority questions
 type: reference
 status: stable
 created: 2026-11-19
-last_updated: 2026-11-19
-summary: "Settled architectural rationale; open choices are routed to QUESTIONS rather than duplicated."
+last_updated: 2026-12-05
+summary: Settled architectural rationale; open choices are routed to QUESTIONS rather than duplicated.
 repos: [loop]
-systems: ["decisions"]
-related: ["[[reference/architecture|Implemented architecture and package ownership]]","[[reference/host|Host lifecycle and capability ownership]]","[[reference/specifications|Proposed specifications and acceptance gates]]"]
+systems: [decisions]
+related: ["[[reference/architecture|Implemented architecture and package ownership]]", "[[reference/host|Host lifecycle and capability ownership]]", "[[reference/specifications|Proposed specifications and acceptance gates]]", "[[reference/vision|Loop Kit vision and long-term architectural north star]]"]
 path: ../DECISIONS.md
 ---
 
