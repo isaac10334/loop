@@ -29,6 +29,25 @@ resolved recipe and snapshot before calling a trusted executor and checks that
 its receipt matches the requested inputs and declared outputs. The executor still
 owns authorization, isolation, tool installation and verification of artifact bytes.
 
+The [local recipe proof](../../tooling/local-build-recipes-proof.ts) runs two
+fixed, dependency-free fixtures through that provider: Rust to LLVM IR and
+TypeScript to JavaScript. Build this package first (`bun run --filter
+@loop-kit/workspace build`), then use the proof runner from the repository root:
+
+```sh
+bun tooling/local-build-recipes-proof.ts pin "$RUSTC" "$BUN" > pins.json
+bun tooling/local-build-recipes-proof.ts inspect pins.json
+bun tooling/local-build-recipes-proof.ts prove pins.json "$RUSTC" "$BUN"
+```
+
+Supply absolute paths to trusted, pre-provisioned executables. For Rust use the
+actual compiler from `rustup which rustc`, not the rustup shim. Keep the reviewed
+pin file outside the checkout for reuse; do not regenerate it to bypass a mismatch.
+`inspect` needs only the pins and does not probe or start either compiler. The
+proof checks offline rejection, joined cancellation, and exact output and receipt
+digests. It does not install tools, run arbitrary project sources, provide an OS
+sandbox, or fall back to a remote build.
+
 The foreground owner retains the previous selection's source and receipt, not
 its process or grants. `restore(previous.generation)` prepares and verifies a
 fresh candidate from the retained artifact without compiling or editing the
