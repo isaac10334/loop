@@ -48,6 +48,9 @@ try {
   });
   await b.evaluate(() => globalThis.acceptance.rangeStop());
   receipt.tests.push({ name: 'semantic-range-pointer-keyboard', keyboard, pointer, disposed: true });
+  receipt.tests.push({ name: 'focus-safe-120hz-live-readout', ...await b.evaluate(() => globalThis.acceptance.liveReadoutChecks()) });
+  receipt.tests.push({ name: 'scope-bound-viewport-input', ...await b.evaluate(() => globalThis.acceptance.viewportInputChecks()) });
+  receipt.tests.push({ name: 'awaited-browser-entry-restart', ...await b.evaluate(() => globalThis.acceptance.awaitedRestartChecks()) });
   receipt.tests.push({ name: 'dedicated-component-worker', ...await b.evaluate(() => globalThis.acceptance.componentChecks()) });
   const vectors = JSON.parse(await readFile(join(output,'semantic-vectors.json'),'utf8'));
   const vectorDigest = createHash('sha256').update(await readFile(join(output,'semantic-vectors.json'))).digest('hex');

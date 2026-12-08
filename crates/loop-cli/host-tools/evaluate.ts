@@ -3,7 +3,7 @@ import { realpath, lstat, readFile } from 'node:fs/promises';
 import { resolve, dirname, relative, isAbsolute } from 'node:path';
 import { createRequire } from 'node:module';
 import { extractHostConfig, resolveHostPlan, canonicalHostJson, type LoopConfig, type ResolvedHostPlan, type HostPlugin } from '@loop-kit/host';
-import { createSourceSnapshot, type SourceSnapshot } from '@loop-kit/workspace';
+import { createSourceSnapshot, validateSourcePath, type SourceSnapshot } from '@loop-kit/workspace';
 import { pinBrowserAssets, type PinnedBrowserAsset } from './browser-assets';
 export const sha=(text:string|Uint8Array)=>new Bun.CryptoHasher('sha256').update(text).digest('hex');
 export interface Evaluation { plan:ResolvedHostPlan; config:LoopConfig; hooks:Map<string,HostPlugin>; files:Map<string,string>; root:string; source:SourceSnapshot; configFiles:Set<string>; browserAssets:PinnedBrowserAsset[] }
@@ -30,7 +30,7 @@ export async function evaluate(request:any):Promise<Evaluation>{
  await scan(configPath);const configFiles=new Set(files.keys());
  const imported=await import(configPath);const config=imported.default as LoopConfig;const inert=extractHostConfig(config);const target=request.target?inert.targets.find(t=>t.id===request.target):inert.targets.length===1?inert.targets[0]:error('E_TARGET_REQUIRED',`Choose: ${inert.targets.map(t=>t.id).join(', ')}`);if(!target)error('E_TARGET','Unknown target');
  const manifestPath=await localFile(root,inert.source.manifest);const manifest=JSON.parse(new TextDecoder().decode(await capture(manifestPath)));if(manifest.version!==1||!Array.isArray(manifest.sourcePaths))error('E_SOURCE_MANIFEST','Expected workspace source manifest v1');
- const sourceFiles:Record<string,string>={};for(const path of manifest.sourcePaths){const abs=await localFile(root,path);sourceFiles[path]=new TextDecoder().decode(await capture(abs));}
+ const sourceFiles:Record<string,string>={};for(const path of manifest.sourcePaths){if(typeof path!=='string')error('E_SOURCE_MANIFEST','Source manifest paths must be strings');try{validateSourcePath(path);}catch(e:any){error('E_SOURCE_MANIFEST',e?.message??`Invalid source path: ${path}`);}const abs=await localFile(root,path);sourceFiles[path]=new TextDecoder().decode(await capture(abs));}
  const refs=[target.kit.coordinator,target.application,...[...target.kit.plugins,...(target.plugins??[])].flatMap(p=>p.runtime.map(r=>r.entry))];const pinned=[];for(const ref of refs){const path=await modulePath(ref.specifier);if(ref.specifier.startsWith('./')&&!manifest.sourcePaths.includes(relative(root,path).replaceAll('\\','/')))error('E_CONFIG_CONFLICT',`Runtime source absent from manifest: ${ref.specifier}`);await scan(path);modules.set(ref.specifier,path);pinned.push({...ref,sha256:sha(await readFile(path))});}
  for(const path of seen){const rel=relative(root,path).replaceAll('\\','/');if(!rel.startsWith('node_modules/')&&!manifest.sourcePaths.includes(rel))error('E_CONFIG_CONFLICT',`Authored import outside source manifest: ${rel}`);}
  const component=(target.kit.options as any)?.component;if(component){if(typeof component.path!=='string'||!/^[a-f0-9]{64}$/.test(component.sha256))error('E_COMPONENT_ARTIFACT','Explicit component path and SHA-256 required');const artifact=await localFile(root,component.path);if(sha(await capture(artifact))!==component.sha256)error('E_STALE_INPUT','Component bytes differ from configured digest');}

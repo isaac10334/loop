@@ -15,7 +15,9 @@ console.log(request.changes);
 ```
 
 `createSourceSnapshot` sorts and freezes bounded UTF-8 source and pinned dependency
-identities. Digests are content identity, not signatures or authorization.
+identities. `validateSourceManifest` validates literal `loop.package.json` / `loop.sources.json`
+manifests supporting clean nested relative paths (e.g. `src/scene/camera.ts`) while
+rejecting traversal (`..`), escapes, `.git`, and case collisions. Digests are content identity, not signatures or authorization.
 `createChangeRequest` requires exact path mappings and a full Git base commit.
 `submitChangeRequest` verifies identity/base bytes through an injected authenticated
 port; its provider owns retry reconciliation and branch/PR creation, never merging.

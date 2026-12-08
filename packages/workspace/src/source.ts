@@ -26,7 +26,9 @@ function assertDigest(value: string): asserts value is Digest {
   if (!digestPattern.test(value)) throw new TypeError("Invalid SHA-256 digest");
 }
 
-/** Virtual project paths never address the OS, Git internals or parent paths. */
+/** Virtual project paths never address the OS, Git internals or parent paths.
+ * Clean nested relative paths (e.g. `src/scene/camera.ts`) are supported;
+ * traversal (`..`), leading `/`, backslashes, drive prefixes and `.git` are rejected. */
 export function validateSourcePath(path: string): string {
   if (path.length > 240 || !/^[a-zA-Z0-9_.-]+(?:\/[a-zA-Z0-9_.-]+)*$/.test(path)
     || path.split("/").some(part => part === "." || part === ".." || part.endsWith(".")
@@ -34,6 +36,55 @@ export function validateSourcePath(path: string): string {
     throw new TypeError(`Invalid source path: ${path}`);
   }
   return path;
+}
+
+/** Portable version-1 source manifest (`loop.package.json` or `loop.sources.json`). */
+export interface SourceManifest {
+  readonly version: 1;
+  readonly id: string;
+  readonly sourcePaths: readonly string[];
+  readonly dependencies?: readonly PinnedAssetReference[];
+}
+
+/**
+ * Validate a literal source manifest supporting nested relative paths while
+ * rejecting traversal, escapes, duplicates and Windows/Unix case collisions.
+ */
+export function validateSourceManifest(value: unknown): SourceManifest {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    throw new TypeError("Expected source manifest object");
+  }
+  const manifest = value as Record<string, unknown>;
+  if (
+    manifest.version !== 1 ||
+    typeof manifest.id !== "string" ||
+    !manifest.id.trim() ||
+    manifest.id.length > 200 ||
+    !Array.isArray(manifest.sourcePaths) ||
+    manifest.sourcePaths.length > 512
+  ) {
+    throw new TypeError("Expected source manifest v1 with valid id and sourcePaths");
+  }
+  const seenLower = new Set<string>();
+  const sourcePaths: string[] = [];
+  for (const raw of manifest.sourcePaths) {
+    if (typeof raw !== "string") throw new TypeError("Source manifest paths must be strings");
+    validateSourcePath(raw);
+    const lower = raw.toLowerCase();
+    if (seenLower.has(lower)) throw new TypeError(`Duplicate or case-colliding source path: ${raw}`);
+    seenLower.add(lower);
+    sourcePaths.push(raw);
+  }
+  const dependencies = manifest.dependencies === undefined ? undefined : (manifest.dependencies as readonly PinnedAssetReference[]);
+  if (dependencies !== undefined && !Array.isArray(dependencies)) {
+    throw new TypeError("Source manifest dependencies must be an array");
+  }
+  return Object.freeze({
+    version: 1 as const,
+    id: manifest.id,
+    sourcePaths: Object.freeze(sourcePaths),
+    ...(dependencies ? { dependencies: Object.freeze(structuredClone(dependencies)) } : {}),
+  });
 }
 
 /** Hash exact UTF-8 bytes, available in browsers and Node without a platform adapter. */

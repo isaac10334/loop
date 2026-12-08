@@ -18,6 +18,20 @@ export async function runBrowserLive(load:()=>Promise<{activate(signal:AbortSign
   catch(error){if(generation!==next)return;controller.abort();try{if(runtime)await dispose();}catch(cleanupError){await fail(cleanupError);return;}await fail(error);}
  };
  const initial=await admitted.json();
+ let restartQueue:Promise<void>=Promise.resolve();
+ const restart=(reason?:unknown)=>{
+  const next=restartQueue.then(async()=>{
+   if(closed)throw new Error('Browser lifecycle closed');
+   controller?.abort(reason);
+   await boot;
+   await runtime?.dispose();
+   runtime=undefined;
+   await start(generation);
+  });
+  restartQueue=next.then(()=>{},()=>{});
+  return next;
+ };
+ (globalThis as Record<string,unknown>).__loopLifecycle={restart,dispose,getGeneration:()=>generation};
  if(initial.dev){const reload=document.createElement('button');reload.type='button';reload.textContent='Reload';reload.addEventListener('click',()=>{reload.disabled=true;void post('reload').then(async response=>{if(!response.ok)throw new Error(await response.text());}).catch(error=>show('Reload unavailable: '+String(error)+'. '+recovery)).finally(()=>{reload.disabled=false;});});document.body.prepend(reload);}
  void start(initial.generation);
  const poll=setInterval(()=>{if(busy||closed)return;busy=true;void(async()=>{
