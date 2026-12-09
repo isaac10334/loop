@@ -14,6 +14,7 @@ service have not passed their gates. Existing behavior belongs to
 | Supporting boundary | [Machine access and references](machine-access-and-references.md) | Scoped roots and reference resolution preserve identity, visibility and revocation. Implement only the operations the selected slice consumes. |
 | Architecture RFC | [Multilingual architecture and layout](multilingual-architecture-and-layout.md) | Option C: retain nine TypeScript packages, separate proposed `loop-core` and `loop-host-native`, and use root `contracts/` and `conformance/`; WIT relocation and first TypeScript vectors are implemented, Rust extraction remains unimplemented. |
 | Inclusion & audit (`LK-50`) | [Rust-first micro-kernel inclusion criteria and audit](micro-kernel-inclusion-and-audit.md) | Proposed (awaiting owner sign-off): four-gate inclusion criteria and keep/merge/port-to-Rust/move-downstream audit of all 9 TS packages and 2 Rust crates; no cuts performed. |
+| Runtime OCap RPC (`LK-1`) | [WIT-first CapTP over `polymorph:iroh/endpoint`](runtime/captp-iroh.md) | Proposed RFC + verified `wasm32`-clean Rust spike (`crates/loop-captp`) proving 4-table routing, refcounted GC, 1-RTT promise pipelining, embargoed E-order short-circuiting, zero-trust 3rd-party handoffs, and fail-closed security tests over loopback transport; live `iroh` binding pending. |
 
 Each implementation starts with a reviewed baseline and assigns exact files after
 `repo context`. Keep public WIT under `contracts/`, generated bindings under their
