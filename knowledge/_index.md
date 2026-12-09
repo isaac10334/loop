@@ -54,6 +54,7 @@ The rules this vault follows: run `kb schema`.
 | [[reference/release\|Release operations and distribution authority]] | stable | release | Release preparation, verification and explicit publication authorization; not a task tracker. |
 | [[reference/specifications\|Proposed specifications and acceptance gates]] | stable | specifications | Proposed obligations, gate ordering and owner specifications; not proof of current support. |
 | [[reference/ui\|Semantic UI and renderer contracts]] | stable | ui | Portable surfaces and events; concrete renderer support stays with each adapter. |
+| [[reference/vision\|Loop Kit vision and long-term architectural north star]] | **active** | architecture, vision, cloud, harness, runtime | Directional four-layer vision covering distributed OCap over polymorph:iroh, unified Wasm/VM execution environments, Loop Cloud semantic registry graph, and Loop Harness multi-repo agentic automation. |
 | [[reference/workspace\|Portable authored workspaces and Git changes]] | stable | workspace | Immutable snapshots, build receipts and checked change-request contracts, without product persistence. |
 
 ---

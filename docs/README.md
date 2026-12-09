@@ -24,6 +24,7 @@ but is excluded from site pages, navigation, search, sitemaps and agent exports.
 | Find and maintain repository knowledge | [Knowledge map](../knowledge/README.md), [generated catalog](../knowledge/_index.md), [maintenance operations](reference/knowledge.md) |
 | Develop with agents: knowledge owners, issues, worktrees, PRs and approvals | [Agent development workflow](reference/agent-workflow.md);  |
 | Check package/layer ownership | [Architecture](../ARCHITECTURE.md), [local evidence ledger](../ENGINEERING_PLAN.md) |
+| Understand long-term direction (distributed OCap, compute, Loop Cloud, Loop Harness) | [Vision and north star](../VISION.md) (directional intent, not current support claims) |
 | Prepare releases | [Release workflow](../RELEASING.md) |
 
 Dates on evidence pages identify those runs. They do not establish acceptance of

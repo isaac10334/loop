@@ -7,5 +7,9 @@ explain identity matching and authorization apart from structural type checks.
 
 Mark proposed/implemented/verified status with scope and evidence. Keep design
 questions in root `QUESTIONS.md`; keep execution progress in existing engineering
-ledgers. One integrator owns shared WIT/schema edits. A spec is not a package stub
+ledgers and lean, actionable taskboard cards that link back here. Prefer dense,
+well-sliced domain specs (grouped into domain subdirectories as `specs/` grows
+and indexed in `specs/README.md`) over scattering thousands of tiny fragmented
+notes—sharpen specs iteratively through active architectural interrogation.
+One integrator owns shared WIT/schema edits. A spec is not a package stub
 or permission to implement its follow-ups. Cut superseded prose in the same change.

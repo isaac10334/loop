@@ -2,6 +2,7 @@
   "reference/agent-workflow": [
     "reference/knowledge-system",
     "reference/release",
+    "reference/vision",
     "reference/workspace"
   ],
   "reference/architecture": [
@@ -12,6 +13,7 @@
     "reference/host",
     "reference/specifications",
     "reference/ui",
+    "reference/vision",
     "reference/workspace"
   ],
   "reference/component-runtime": [
@@ -31,7 +33,8 @@
   "reference/decisions": [
     "reference/architecture",
     "reference/host",
-    "reference/specifications"
+    "reference/specifications",
+    "reference/vision"
   ],
   "reference/evidence": [
     "reference/architecture",
@@ -57,11 +60,18 @@
     "reference/component-runtime",
     "reference/contracts",
     "reference/decisions",
-    "reference/evidence"
+    "reference/evidence",
+    "reference/vision"
   ],
   "reference/ui": [
     "reference/architecture",
     "reference/component-runtime"
+  ],
+  "reference/vision": [
+    "reference/agent-workflow",
+    "reference/architecture",
+    "reference/decisions",
+    "reference/specifications"
   ],
   "reference/workspace": [
     "reference/agent-workflow",

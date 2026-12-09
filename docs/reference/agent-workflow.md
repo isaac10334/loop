@@ -14,6 +14,7 @@ owners needed for the paths being changed:
 | Question | Owner |
 | --- | --- |
 | What exists and where does it belong? | [Architecture](../../ARCHITECTURE.md), package README and implementation/tests |
+| Why does Loop pursue distributed OCap, compute environments, Loop Cloud or Loop Harness? | [Vision and north star](../../VISION.md) (directional intent; read before architecture/design work, skip for routine edits) |
 | Which architectural choices are settled? | [Decisions](../../DECISIONS.md); lifecycle details stay in their linked contracts |
 | Which imports and boundaries are enforced? | [Architecture policy](../../tooling/architecture-policy.json), checked by `bun run repo check` |
 | What is proposed or still undecided? | [Spec index](../../specs/README.md), [questions](../../QUESTIONS.md) |
@@ -228,11 +229,17 @@ leave a reviewable handoff rather than trying another route around the boundary.
 
 Update the owner of a changed fact in the same task: API behavior beside the API,
 usage in its guide, architectural rationale in [DECISIONS](../../DECISIONS.md),
-proposed obligations in the owning spec, unresolved product/trust choices in
-[QUESTIONS](../../QUESTIONS.md). Add evidence to an existing ledger only when its
-gate is affected; do not create a second task ledger or rewrite historical receipts.
-Link facts instead of duplicating them. New documents need a route from the
-[docs index](../README.md) or their owning page.
+directional product/architecture pillars in [VISION](../../VISION.md) (with a
+dated Vision changelog line), proposed obligations in the owning spec,
+unresolved product/trust choices in [QUESTIONS](../../QUESTIONS.md). Add evidence
+to an existing ledger only when its gate is affected; do not create a second task
+ledger or rewrite historical receipts. Link facts instead of duplicating them.
+New documents need a route from the [docs index](../README.md) or their owning page.
+
+Keep reference material and architectural design in repository documents rather
+than bloated taskboard cards. When updating taskboard items, front-load concise
+labels, explicit `blocks`/`parent`/`related` relations, concrete next actions
+and links back to the owning repository doc or spec.
 
 Use [knowledge discovery/capture](../../.agents/skills/loop-knowledge/SKILL.md)
 before creating documentation and at implementation completion; use
