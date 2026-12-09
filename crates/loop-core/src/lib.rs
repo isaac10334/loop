@@ -10,5 +10,6 @@ pub mod document;
 pub mod host_plan;
 pub mod json;
 pub mod surface;
+pub mod task_dag;
 pub mod toolchain;
 pub mod workspace;
