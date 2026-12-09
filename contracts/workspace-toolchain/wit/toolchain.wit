@@ -1,0 +1,95 @@
+package loop:workspace-toolchain@0.1.0;
+
+/// Portable, capability-safe toolchain pinning, approval, leasing, and
+/// execution contracts. Native OS tools (proto, Cargo, Bun, Node/pnpm) and
+/// remote runners live strictly behind these interfaces; portable workspace
+/// kernels never assume ambient PATH or OS process access.
+interface toolchain {
+  /// Exact pinned tool specification. Never allows `"latest"`, version ranges,
+  /// or unverified downloads.
+  record tool-pin {
+    tool-id: string,
+    version: string,
+    platform: string,
+    provider-id: string,
+    archive-sha256: string,
+    binary-sha256: string,
+    source-uri: option<string>,
+  }
+
+  /// Explicit host approval for one exact `tool-pin` digest.
+  record approval-grant {
+    grant-id: string,
+    pin-digest: string,
+    tool-id: string,
+    version: string,
+    approved-by: string,
+  }
+
+  /// Explicit execution mode; `offline` forbids all network acquisition and
+  /// fails closed when a tool is not already verified in the local cache.
+  enum execution-mode {
+    online,
+    offline,
+  }
+
+  /// Typed, shell-free tool invocation request.
+  record exec-request {
+    tool-id: string,
+    args: list<string>,
+    working-dir: string,
+    env: list<tuple<string, string>>,
+    timeout-ms: u64,
+    network-allowed: bool,
+  }
+
+  /// Verifiable result of a single leased tool execution.
+  record exec-result {
+    exit-code: s32,
+    stdout-sha256: string,
+    stderr-sha256: string,
+    duration-ms: u64,
+    cache-hit: bool,
+    cancelled: bool,
+  }
+
+  /// Distinguishable fail-closed errors for toolchain resolution and execution.
+  variant toolchain-error {
+    invalid-pin(string),
+    unapproved(string),
+    digest-mismatch(string),
+    offline-missing(string),
+    grant-revoked(string),
+    provider-unavailable(string),
+    policy-violation(string),
+    execution-failed(string),
+    cancelled(string),
+  }
+
+  /// Host-owned lease handle proving a pinned tool was approved, verified by
+  /// SHA-256, and placed in the local content-addressed cache.
+  resource toolchain-lease {
+    lease-id: func() -> string;
+    pin-digest: func() -> string;
+    tool-id: func() -> string;
+    version: func() -> string;
+    provider-id: func() -> string;
+    binary-sha256: func() -> string;
+    cache-key: func() -> string;
+    offline-verified: func() -> bool;
+  }
+
+  /// Capability-gated execution context provided by a native, browser, or
+  /// remote host. Revoking the underlying grant invalidates all leases and
+  /// blocks subsequent execution immediately.
+  resource execution-context {
+    mode: func() -> execution-mode;
+    lease-tool: func(pin: tool-pin) -> result<toolchain-lease, toolchain-error>;
+    execute: func(lease: borrow<toolchain-lease>, request: exec-request) -> result<exec-result, toolchain-error>;
+    revoke: func();
+  }
+}
+
+world toolchain-host {
+  import toolchain;
+}
