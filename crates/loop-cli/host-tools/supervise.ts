@@ -19,9 +19,22 @@ async function bundle(root:string,source:string,output:string,name:string,target
 export async function buildBrowser(ev:Evaluation,output:string,live=false):Promise<{path:string;digest:string}>{
  await assertCurrent(ev);if(!live&&ev.plan.plugins.some(p=>p.hooks.length))error('E_NONPORTABLE_CALLBACK','Static browser build cannot drop coordinator hooks; move work to runtime module exports');await mkdir(output,{recursive:true});const modules=moduleSource(ev);
  const runtimePlan={...ev.plan,provenance:live?ev.plan.provenance:{executedConfig:true,artifact:true}};const coordinator=ev.plan.coordinator;const coordinatorPath=coordinator.specifier.startsWith('.')?resolve(ev.root,coordinator.specifier):Bun.resolveSync(coordinator.specifier,ev.root);
-   const source=`import * as coordinator from ${JSON.stringify(coordinatorPath)};
+ const source=live
+  ? `import * as coordinator from ${JSON.stringify(coordinatorPath)};
 const bootstrapBrowser=coordinator[${JSON.stringify(coordinator.export)}];\n${modules.imports}
-${live?'export async function activate(signal){return await bootstrapBrowser({':'const controller=new AbortController();const runtime=await bootstrapBrowser({'}plan:${JSON.stringify(runtimePlan)},modules:${modules.map},root:document.querySelector('#app'),workerUrl:'./component-worker.js',signal:${live?'signal':'controller.signal'}});${live?'}':`window.addEventListener('pagehide',()=>{controller.abort();void runtime.dispose();});`}`;
+export async function activate(signal){return await bootstrapBrowser({plan:${JSON.stringify(runtimePlan)},modules:${modules.map},root:document.querySelector('#app'),workerUrl:'./component-worker.js',signal});}`
+  : `import * as coordinator from ${JSON.stringify(coordinatorPath)};
+const bootstrapBrowser=coordinator[${JSON.stringify(coordinator.export)}];\n${modules.imports}
+let __runtime,__controller,__generation=0,__queue=Promise.resolve();
+const __run=(fn)=>{const next=__queue.then(fn,fn);__queue=next.then(()=>{},()=>{});return next;};
+const __stop=async(reason)=>{const rt=__runtime,ctrl=__controller;__runtime=undefined;__controller=undefined;ctrl?.abort(reason);if(rt)await rt.dispose(reason);};
+const __start=async()=>{const ctrl=new AbortController();__controller=ctrl;try{const rt=await bootstrapBrowser({plan:${JSON.stringify(runtimePlan)},modules:${modules.map},root:document.querySelector('#app'),workerUrl:'./component-worker.js',signal:ctrl.signal});__runtime=rt;__generation++;return rt;}catch(e){if(__controller===ctrl)__controller=undefined;throw e;}};
+export const dispose=(reason)=>__run(()=>__stop(reason));
+export const restart=(reason)=>__run(async()=>{await __stop(reason);return await __start();});
+export const getGeneration=()=>__generation;
+globalThis.__loopLifecycle={restart,dispose,getGeneration};
+await __run(()=>__start());
+window.addEventListener('pagehide',()=>{void dispose('pagehide');});`;
 await bundle(ev.root,source,output,'app.js','browser');
  const liveScript=live?new Bun.Transpiler({loader:'ts'}).transformSync(browserLiveSource)+`\nrunBrowserLive(()=>import('./app.js?incarnation='+crypto.randomUUID()));`:'';
   if(ev.plan.profile.id.includes('components'))await bundle(ev.root,`import {installPolyengineWorker} from ${JSON.stringify(Bun.resolveSync('@loop-kit/component-polyengine',ev.root))};installPolyengineWorker();`,output,'component-worker.js','browser');

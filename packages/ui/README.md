@@ -40,6 +40,12 @@ native renderer mapping.
 const hours = h('range', { key: 'hours', label: 'Hours', min: 0, max: 24, step: 1, value: 6 });
 ```
 
+`LiveReadoutPatch`, `LiveReadoutOptions`, `LiveReadoutChannel`, `validateLiveReadoutPatch`
+and `validateLiveReadoutOptions` define a portable, focus-safe high-frequency readout
+contract (1–240 Hz, capped under `prefers-reduced-motion`). Hosts patch existing leaf
+`metric` or `text` nodes in-place without rebuilding sibling controls or moving focus;
+interactive control targets are rejected.
+
 `IconRef` describes a symbol, SVG asset identity/path or registered provider, with
 semantic size and decorative/image role. Hosts resolve validated resources; image
 icons require a label. Product-specific action palettes, shortcut maps, theme

@@ -1,5 +1,12 @@
 import { expect, test } from "bun:test";
-import { h, RecordingSurface, semanticElements, validateFrame } from "../src/index.js";
+import {
+  h,
+  RecordingSurface,
+  semanticElements,
+  validateFrame,
+  validateLiveReadoutOptions,
+  validateLiveReadoutPatch,
+} from "../src/index.js";
 
 const hours = h("range", { key: "hours", label: "Hours", min: 0, max: 24, step: 0.1, value: 6 });
 
@@ -43,4 +50,58 @@ test("keyed updates and events are validated independently of a renderer", async
   expect(() => surface.render({ revision: 2, root: h("text", { key: "text" }) })).toThrow("Stale");
   expect(() => surface.render({ revision: 1, root: h("column", { key: "root" }, h("text", { key: "same" }), h("text", { key: "same" })) })).toThrow("unique");
   const pending = surface.nextEvent(); surface.dispose(); expect(await pending).toBeUndefined();
+});
+
+test("live readout patches and options enforce plain data, bounds and rate limits", () => {
+  expect(validateLiveReadoutPatch({ key: "fps", text: "120.0", label: "Frames per second" })).toEqual({
+    key: "fps",
+    text: "120.0",
+    label: "Frames per second",
+  });
+  let getterTouched = false;
+  expect(() =>
+    validateLiveReadoutPatch({
+      key: "fps",
+      get text() {
+        getterTouched = true;
+        return "60";
+      },
+    }),
+  ).toThrow();
+  expect(getterTouched).toBe(false);
+  for (const bad of [
+    null,
+    [],
+    { key: "bad key!", text: "1" },
+    { key: "fps", text: "x".repeat(1025) },
+    { key: "fps", text: "1", label: "l".repeat(257) },
+    { key: "fps", text: "1", html: "<b>nope</b>" },
+  ]) {
+    expect(() => validateLiveReadoutPatch(bad)).toThrow();
+  }
+  expect(validateLiveReadoutOptions()).toEqual({
+    maxHz: 60,
+    reducedMotionMaxHz: 4,
+    live: "off",
+    maxKeys: 64,
+  });
+  expect(validateLiveReadoutOptions({ maxHz: 240, reducedMotionMaxHz: 10, live: "polite", maxKeys: 128 })).toEqual({
+    maxHz: 240,
+    reducedMotionMaxHz: 10,
+    live: "polite",
+    maxKeys: 128,
+  });
+  for (const bad of [
+    { maxHz: 0 },
+    { maxHz: 241 },
+    { maxHz: Number.NaN },
+    { reducedMotionMaxHz: 0 },
+    { reducedMotionMaxHz: 31 },
+    { live: "assertive" as "polite" },
+    { maxKeys: 0 },
+    { maxKeys: 257 },
+    { unknown: true } as Record<string, unknown>,
+  ]) {
+    expect(() => validateLiveReadoutOptions(bad)).toThrow();
+  }
 });

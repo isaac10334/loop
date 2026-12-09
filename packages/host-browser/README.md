@@ -44,7 +44,28 @@ checks each digest during evaluation and again during copying, and includes the
 binary input in source-currentness checks. Limits: 16 assets, 32 MiB each, 64 MiB
 total. Assets are copied into static and live output and served only by their
 declared names. This is artifact delivery, not permission for a guest to read files.
-Changing an asset requires regenerating its explicit pin before a fresh build.
+Use `validateBrowserAssetManifest`, `syncBrowserAssetDigests`, `verifyBrowserAssetDigests`
+(or `bun tooling/browser-assets.ts check|sync`) to keep pinned asset manifests current
+without relaxing byte-level SHA-256 verification, and `composeBrowserPlugins({shell, renderer, plugins})`
+to share shell-before-renderer plugin ordering across CLI and dev configs.
+
+`createDomSurface(...).createLiveReadout({maxHz?, reducedMotionMaxHz?, live?, maxKeys?, signal?})`
+provides a focus-safe high-frequency (1–240 Hz) telemetry seam that patches existing leaf
+`metric` and `text` nodes in-place via `Text.data`, coalesces bursts, respects
+`prefers-reduced-motion`, rejects interactive control targets, and disposes cleanly with
+its scope or surface.
+
+`createViewportInputOwner({target, document?, window?, signal?})` and the `viewportInput()`
+host-kit plugin provide a scope-bound interactive viewport input capability (`loop:browser/viewport-input@0.1.0`)
+for pointer lock and scoped keyboard capture. Authority resides strictly in unforgeable
+host-issued grants (`owner.grant(...)`); forged, foreign, ungranted, revoked, or disposed
+grants are denied with `ViewportInputError`. Pointer lock and listeners release
+deterministically on scope disposal, mode switch, Escape, window blur, visibility hidden,
+or host revocation. Physics, camera math, and movement policy stay downstream.
+
+`createBrowserEntryLifecycle(boot)` provides serialized, awaited `restart(reason?)` and
+`dispose(reason?)` lifecycle hooks so generated CLI browser entries await full teardown
+before relaunching a fresh generation.
 
 `createGpuSession({gpu, optionalFeatures?, signal?, onLost?})` acquires an **owned**
 WebGPU device from an injected platform; it never reads `navigator`. It requests
