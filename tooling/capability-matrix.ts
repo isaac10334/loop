@@ -72,7 +72,7 @@ if (import.meta.main) {
   const target = join(root, 'site', 'generated-evidence.json');
   const serialized = JSON.stringify(payload, null, 2) + '\n';
   if (checkOnly) {
-    if (!existsSync(target) || readFileSync(target, 'utf8') !== serialized) {
+    if (!existsSync(target) || readFileSync(target, 'utf8').replaceAll('\r\n', '\n') !== serialized) {
       console.error('Evidence matrix drift detected! Run `bun tooling/capability-matrix.ts` to regenerate.');
       process.exit(1);
     }

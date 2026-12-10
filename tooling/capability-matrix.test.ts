@@ -27,6 +27,6 @@ test('stale receipt cannot yield supported status (LK-12 fail-closed invariant)'
 
 test('checked-in site/generated-evidence.json matches receipts/capability-matrix with zero drift', () => {
   const expected = JSON.stringify(generateEvidencePayload(root), null, 2) + '\n';
-  const actual = readFileSync(resolve(root, 'site/generated-evidence.json'), 'utf8');
+  const actual = readFileSync(resolve(root, 'site/generated-evidence.json'), 'utf8').replaceAll('\r\n', '\n');
   expect(actual).toBe(expected);
 });
