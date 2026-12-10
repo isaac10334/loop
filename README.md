@@ -26,7 +26,7 @@ Loop Kit approaches this from a few narrow, composable primitives:
 - **Host-controlled authority** — guests and scripts only get the bindings a host explicitly grants them. Plain metadata objects never grant authority on their own.
 - **Renderer-independent UI** (`@loop-kit/ui`, `@loop-kit/host-browser`) — portable semantic surface trees and interaction events, with concrete renderers plugged in at the host layer.
 - **Bounded authored execution and portable workspaces** (`@loop-kit/scripting`, `@loop-kit/workspace`) — explicit guest bindings, immutable source snapshots, build receipts, and checked change requests.
-- **Optional WebAssembly Component Model path** (`crates/loop-host`, `crates/loop-cli`) — a Rust Wasmtime host and Windows authoring CLI for native/component apps, currently maintained alongside the TypeScript-first SDK.
+- **Rust-first micro-kernel & WebAssembly Component Model path** (`crates/loop-core`, `crates/loop-host`, `crates/loop-captp`, `crates/loop-cli`) — a `wasm32`-clean portable Rust core (capability-host, workspace/HK1 contracts, multi-plugin toolchain context, code-defined Wasm Task DAG, and append-only meta-graph/derived views), a Wasmtime/Wry native host, a `wasm32`-clean WIT-first CapTP capability-RPC state machine, and the native `loop` CLI.
 
 ## A quick look at the API
 
@@ -95,15 +95,18 @@ See [workspace contracts](packages/workspace/README.md), the [WIT/content mapper
 | `@loop-kit/host-native` | [`packages/host-native`](packages/host-native/README.md) | Native host adapter |
 | `@loop-kit/component-polyengine` | [`packages/component-polyengine`](packages/component-polyengine/README.md) | Polyengine component adapter |
 
-### Rust crates, tooling, and docs
+### Rust crates, contracts, tooling, and docs
 
 | Path | Purpose |
 | --- | --- |
-| [`crates/loop-host`](crates/loop-host) | Wasmtime Component Model and desktop/headless host |
-| [`crates/loop-cli`](crates/loop-cli) | Windows component application authoring CLI |
+| [`crates/loop-core`](crates/loop-core) | Portable `wasm32`-clean micro-kernel core: capability-host conformance, workspace/HK1 plan resolution, toolchain execution context, Wasm Task DAG engine, and append-only meta-graph / derived workspace views |
+| [`crates/loop-host`](crates/loop-host) | Native Wasmtime Component Model, sandboxed Wasm Task DAG planner host, and desktop/headless host |
+| [`crates/loop-captp`](crates/loop-captp/README.md) | `wasm32`-clean WIT-first CapTP Level-3 capability-RPC state machine (4-table routing, refcounted GC, 1-RTT promise pipelining, embargoes, zero-trust 3rd-party handoffs) |
+| [`crates/loop-cli`](crates/loop-cli) | Native authoring CLI (`plugin`, `toolchain`, `plan`, `dag`, `workspace`, and host-kit scaffolding) |
+| [`contracts/`](contracts) | Canonical WIT contracts (`ui`, `document-tool`, `captp`, `workspace-toolchain`, `workspace-dag`, `application`, `scripting`) |
 | [`experiments/wasip3`](experiments/wasip3) | Isolated async Component Model probe and current JS limitations |
 | [`docs/`](docs/README.md) | Public guides, reference docs, and alpha execution notes |
-| [`specs/`](specs/README.md) | Proposed specifications and design gates (not promises of current support) |
+| [`specs/`](specs/README.md) | Proposed and implemented specifications and design gates |
 | [`skills/`](skills) | Repo-local skills for writing, host kits, and GitHub workflows |
 | [`site/`](site) | Static landing page and generated SDK documentation builder |
 
@@ -111,6 +114,7 @@ See [workspace contracts](packages/workspace/README.md), the [WIT/content mapper
 
 If you are reading the repo to see how the pieces fit together (or deciding whether the model makes sense for what you build), these are the best starting points:
 
+- [VISION.md](VISION.md) — directional north star across the distributed micro-kernel, meta-graph, Loop Cloud, and Loop Harness
 - [Public overview](docs/public/overview.md) and [core concepts](docs/public/concepts.md) — high-level mental model and vocabulary
 - [Capability support matrix](docs/public/support.md) — honest breakdown of what is implemented, tested, or still planned
 - [ARCHITECTURE.md](ARCHITECTURE.md) — dual TypeScript/Rust paths, authority boundaries, and host vs. downstream ownership
