@@ -126,6 +126,13 @@ itself aims to be a Vite+-style runtime/package-manager-agnostic multitool with
 an `npx`-style registry executor (`loop ez`) and portable command-palette/TUI
 capabilities.
 
+The official site should demonstrate this SDK as a product: browse curated
+marketplace items, inspect their contracts and requested grants, preview an
+alternative theme or visual, then apply or revert it from a readable change log.
+Extract reusable UI patterns from the site and a second consumer before growing
+a component library. Keep trusted design primitives separate from sandboxed
+widgets; qualify each guest language against the same WIT boundary.
+
 ### 1. Minimal runtime and distributed OCap substrate
 
 Today Loop focuses on local leases, scopes, explicit provider grants,
@@ -166,7 +173,10 @@ Loop plans capabilities for describing, leasing and driving heterogeneous
   Nitric, or Alchemy/Effect) so anyone can clone and self-host on their
   preferred cloud. Loop is *not* building a general IaC replacement from scratch
   right now; migrating Loop Cloud's own backend onto Loop capabilities happens
-  later, once Loop's official provider ecosystem earns it.
+  later, once Loop's official provider ecosystem earns it. SQLite and local CAS
+  suit single-node self-hosting. Managed deployments must use their configured
+  shared backends and fail closed if unavailable. Prove fresh-instance recovery
+  of metadata and artifacts, and fence stale workers before enabling replicas.
 - **Deferred optimization—local cloud simulation:** Emulated or staging cloud
   topologies (for agent-driven cost/latency/scale optimization without real
   cloud spend) remain a valuable later-stage capability, explicitly deferred
@@ -209,6 +219,14 @@ issues and metrics layer rather than writing giant interactive prompts:
   runners triggered automatically by dependency updates, contract changes, build
   failures, scheduled GTD/hygiene reviews, security audits or cross-project
   requests—starting on a local home machine and scaling to cloud VMs.
+- **A work surface across machines:** Resume the same workspace and run history
+  from another authorized host. Make presence, ownership and offline conflicts
+  visible; keep workspace data and execution permissions separate.
+- **Local models and opt-in compute pools:** Start with a local model provider
+  and explicit resource budgets. A short-lived invite can enroll a friend's host
+  only after the host owner approves. Enrollment grants no ambient repository,
+  credential or shell access; hosts choose eligible workloads and can leave or
+  revoke participation.
 - **Cross-project dependency orchestration:** When Project B depends on a missing
   capability in Project A, the harness files a typed upstream contract request,
   chooses an explicit unblocking strategy (implementing a tracked
@@ -288,3 +306,6 @@ problem. These guardrails keep the codebase from decaying into spaghetti:
   antifragile live presence/multiplayer/codegen workspace daemon, Application
   Framework + Game Engine (~85% shared) & TUI/`npx`-style CLI pillar, and
   TextFold-style multi-level cached official summaries + local-model steering.
+- **2026-12-10:** Clarified managed storage and replica gates, marketplace
+  composition on the official site, and Loop Harness's portable work surface,
+  local inference and opt-in compute pools.
