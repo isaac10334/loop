@@ -1,0 +1,44 @@
+package loopkit:workspace-dag@0.1.0;
+
+/// Portable, code-defined task DAG contracts. Build and verification graphs
+/// are authored in a supported real language compiled to a sandboxed Wasm
+/// Component (`world task-planner`) rather than YAML or a bespoke DSL.
+interface task-dag {
+  /// Read-only workspace context passed to a sandboxed task planner component.
+  record workspace-context {
+    workspace-name: string,
+    root-digest: string,
+    platform: string,
+    /// Selected JS runtime/package-manager profile (e.g. `"bun"` or `"node-pnpm"`).
+    js-runtime: string,
+  }
+
+  /// One deterministic, shell-free node in a code-defined task DAG.
+  record task-node {
+    id: string,
+    description: string,
+    tool-id: string,
+    args: list<string>,
+    working-dir: string,
+    deps: list<string>,
+    inputs: list<string>,
+    outputs: list<string>,
+    network-allowed: bool,
+  }
+
+  /// Complete code-defined task graph emitted by a planner component.
+  record task-graph {
+    format: string,
+    graph-id: string,
+    tasks: list<task-node>,
+  }
+}
+
+/// Pure, sandboxed Wasm Component world for code-defined task DAG planners.
+/// Planners receive only `workspace-context` and return a typed `task-graph`;
+/// they hold zero filesystem, process, or network authority.
+world task-planner {
+  use task-dag.{workspace-context, task-graph};
+
+  export plan: func(ctx: workspace-context) -> result<task-graph, string>;
+}

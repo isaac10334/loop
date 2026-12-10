@@ -6,6 +6,9 @@ license.workspace = true
 rust-version.workspace = true
 description = "Portable, I/O-free micro-kernel primitives for Loop (identities, OCap host state, document CAS policy, strict JSON and semantic surface validation)"
 repository.workspace = true
+homepage = "https://isaac10334.github.io/loop/"
+keywords = ["wasm", "capabilities", "ocap", "microkernel", "wit"]
+categories = ["wasm", "data-structures"]
 readme = "README.md"
 include = ["src/**", "README.md", "LICENSE-MIT", "LICENSE-APACHE"]
 

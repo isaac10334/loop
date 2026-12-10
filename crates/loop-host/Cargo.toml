@@ -4,8 +4,11 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
-description = "An experimental WebAssembly component host for Loop applications"
+description = "Capability-safe WebAssembly Component host for Loop applications (Wasmtime + WASI P2/P3 + optional desktop)"
 repository.workspace = true
+homepage = "https://isaac10334.github.io/loop/"
+keywords = ["wasm", "wasmtime", "component-model", "capabilities", "sandbox"]
+categories = ["wasm", "virtualization"]
 readme = "README.md"
 include = ["src/**", "wit/**", "examples/**", "README.md", "LICENSE-MIT", "LICENSE-APACHE"]
 

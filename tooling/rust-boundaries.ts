@@ -21,6 +21,7 @@ export const defaultRustPolicy: RustPolicy = {
     'loop-cli': { path: 'crates/loop-cli', allows: ['loop-host', 'loop-core', 'loop-host-plan'], allowNativeDefaults: true },
     'loop-host': { path: 'crates/loop-host', allows: ['loop-core'] },
     'loop-core': { path: 'crates/loop-core', allows: [], portable: true },
+    'loop-captp': { path: 'crates/loop-captp', allows: [], portable: true },
     'loop-host-plan': { path: 'crates/loop-host-plan', allows: [], portable: true },
   },
   nativePackages: ['wasmtime', 'wasmtime-wasi', 'wry', 'tao'],

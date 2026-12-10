@@ -184,16 +184,16 @@ passed. No skill manager or installation was implemented.
 
 ## Feasibility and final validation
 
-The [disposable probe receipt](../../experiments/host-kits-2026-11-03/README.md)
-owns replay commands, source/tool inventories, full imports/exports, timings,
+The archived disposable probe receipt (`experiments/host-kits-2026-11-03`, pruned in v0.1 cleanup after promotion into `loop-host` and `@loop-kit/host-browser`)
+recorded replay commands, source/tool inventories, full imports/exports, timings,
 failed attempts and cleanup details. The integrator also read the retained native
 logs, browser JSON receipts, source worlds and semantic screenshot.
 
 | Actual artifact | SHA-256 | Observed result |
 | --- | --- | --- |
-| [Document v1](../../experiments/host-kits-2026-11-03/artifacts/document-v1.wasm) | `9b459aba2977774a5c119898bee6a82884f61e9299ca44d43141468aeaffe88b` | Same bytes in Wasmtime crate 48 and actual Chrome 156. Delayed async read/CAS write, viewer/wrong-principal or forged-resource rejection, retained revoke, one-winner CAS and cancel/revoke commit schedules. |
-| [Changed-source v2](../../experiments/host-kits-2026-11-03/artifacts/document-v2.wasm) | `4f93cbd53f2303634b1fdd62f8d1d2bad50c0bac7a5226bc89b4810a4458c9a1` | Fresh changed bytes produce the `fresh-v2` marker in both native and browser runs; preserved independently of mutable Cargo output. |
-| [Separate semantic extension](../../experiments/host-kits-2026-11-03/artifacts/document-semantic.wasm) | `e8a5aa7730b6060d6b00cbbffade98e68588b76619365ba220567ae048b3af3d` | Same bytes in Wasmtime/Chrome and an isolated Tao/Wry/WebView2 desktop. Actual rendered button clicks resume guest event reads, mutate only the granted document and render frame 1. Desktop uses Wasmtime, not Polyengine/Electrobun. |
+| Document v1 (`document-v1.wasm`) | `9b459aba2977774a5c119898bee6a82884f61e9299ca44d43141468aeaffe88b` | Same bytes in Wasmtime crate 48 and actual Chrome 156. Delayed async read/CAS write, viewer/wrong-principal or forged-resource rejection, retained revoke, one-winner CAS and cancel/revoke commit schedules. |
+| Changed-source v2 (`document-v2.wasm`) | `4f93cbd53f2303634b1fdd62f8d1d2bad50c0bac7a5226bc89b4810a4458c9a1` | Fresh changed bytes produce the `fresh-v2` marker in both native and browser runs; preserved independently of mutable Cargo output. |
+| Separate semantic extension (`document-semantic.wasm`) | `e8a5aa7730b6060d6b00cbbffade98e68588b76619365ba220567ae048b3af3d` | Same bytes in Wasmtime/Chrome and an isolated Tao/Wry/WebView2 desktop. Actual rendered button clicks resume guest event reads, mutate only the granted document and render frame 1. Desktop uses Wasmtime, not Polyengine/Electrobun. |
 
 The Rust bootstrap uses Rust 1.98, wasm32-wasip2 and wit-bindgen 0.61.1.
 Polyengine runtime/translator 0.6.7 executes the browser path; the pinned translator
@@ -201,14 +201,14 @@ hash is `ddb2e0144a9c5a1d65ff6ba05c45f913cc4111bc92a11624a44ae49486260e13`.
 The document profile's actual generated WASI interfaces use `0.2.9`; the hosts
 provide explicit deny functions/inert nominal resource types, with no successful
 path calling those denied functions. Linking imports does not grant filesystem,
-network or environment access. [Actual profile](../../experiments/host-kits-2026-11-03/profile.json)
-and [semantic profile](../../experiments/host-kits-2026-11-03/semantic-profile.json)
+network or environment access. The archived actual profile (`profile.json`)
+and semantic profile (`semantic-profile.json`)
 record the complete generated import/export shapes, distinct from source hashes.
 
 The semantic extension keeps the document interface identity and separately imports
 public `loopkit:ui/surfaces@0.1.0`. It passes borrowed document/surface resources and
 uses bounded JSON frames/events; it does not widen G1's world or serialize callbacks.
-[The browser receipt](../../experiments/host-kits-2026-11-03/semantic-browser-receipt.json)
+The archived browser receipt (`semantic-browser-receipt.json`)
 records stale/unknown/disabled/late events, close-pending cancellation and zero host
 document/surface/event/listener counters. Its surface-render denial traps because
 the existing WIT render import has no result error; do not mislabel that as a typed
@@ -225,9 +225,9 @@ Electrobun's public npm import was attempted and returned an explicit Hutch SDK
 projection requirement. A cached SDK is not evidence of a working standalone kit;
 no prepare/install/global-cache mutation was performed. A separate **actual native
 window** using Tao 0.37/Wry 0.56, WebView2 `156.0.4314.58` and Wasmtime 48 then
-ran the identical semantic artifact. [The desktop receipt](../../experiments/host-kits-2026-11-03/desktop-ui-receipt.json)
+ran the identical semantic artifact. The archived desktop receipt (`desktop-ui-receipt.json`)
 records an actual Playwright pointer click and rendered `semantic world`;
-[the screenshot](../../experiments/host-kits-2026-11-03/desktop-result.png)
+the archived screenshot (`desktop-result.png`)
 is the WebView output. The owned unique profile/ephemeral CDP port served only
 this probe. Closing its own button joined the worker, closed the store/resources
 and exited the native process. This proves Rust desktop feasibility, **not** an
@@ -236,7 +236,7 @@ Electrobun kit, desktop Polyengine, installed package or updater transaction.
 A complete TypeScript guest compiled to JavaScript, then actual pinned
 ComponentizeJS `0.22.0` async-document generation failed at
 `spidermonkey-embedding-splicer/src/bindgen.rs:720:47` (`not yet implemented`):
-retained failure (`../../experiments/host-kits-2026-11-03/js-guest-componentize-pinned.log`).
+archived failure (`js-guest-componentize-pinned.log`).
 No Component resulted. An initial accidentally resolved cached `0.23` missing-
 binding error is recorded separately and is not the pinned failure. The working
 bootstrap is Rust; host composition/tooling remains TS/Bun. The cached wasm-rquickjs

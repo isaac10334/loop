@@ -105,7 +105,7 @@ those dependencies into Loop's portable resolution/contracts.
 
 1. Freeze one port/protocol/profile contract before splitting native and Electrobun
    writers. Preserve public host/UI/workspace APIs and the old application WIT.
-2. Promote the [real same-byte probe](../../experiments/host-kits-2026-11-03/README.md)
+2. Promote the archived November 3 same-byte probe (`experiments/host-kits-2026-11-03`, pruned in v0.1 cleanup after promotion into `loop-host` and `@loop-kit/host-browser`)
    into reusable production adapters: fresh source/byte/import receipts, granted
    async document CAS, semantic event/frame, denial/revoke/races/borrow/drop, quotas
    and measured runaway stop. The probe did not complete those production gates.

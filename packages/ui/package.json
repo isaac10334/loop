@@ -4,6 +4,7 @@
   "type": "module",
   "license": "MIT OR Apache-2.0",
   "description": "Portable semantic surfaces and guest interaction contracts",
+  "keywords": ["loop-kit", "ui", "semantic-ui", "wasm", "renderer-independent"],
   "files": [
     "dist",
     "src",

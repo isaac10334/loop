@@ -2,7 +2,8 @@
   "name": "@loop-kit/component-polyengine",
   "version": "0.1.0",
   "type": "module",
-  "description": "Loop component-polyengine adapter",
+  "description": "Browser Wasm Component execution adapter for Loop Kit powered by Polyengine",
+  "keywords": ["loop-kit", "wasm", "component-model", "polyengine", "sandbox"],
   "license": "MIT OR Apache-2.0",
   "files": [
     "dist",

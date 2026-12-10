@@ -16,7 +16,7 @@ use wasmtime_wasi::{WasiCtx, WasiCtxBuilder, WasiCtxView, WasiView};
 #[allow(missing_docs)]
 mod bindings {
     wasmtime::component::bindgen!({
-        path: "../../contracts/workspace-dag/wit",
+        path: "wit/workspace-dag",
         world: "task-planner",
     });
 }

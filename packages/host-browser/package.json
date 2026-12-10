@@ -2,7 +2,8 @@
   "name": "@loop-kit/host-browser",
   "version": "0.1.0",
   "type": "module",
-  "description": "Loop host-browser adapter",
+  "description": "Browser host adapter for Loop Kit (semantic DOM, WebGPU sessions, viewport input)",
+  "keywords": ["loop-kit", "browser", "webgpu", "semantic-dom", "host"],
   "license": "MIT OR Apache-2.0",
   "files": [
     "dist",
