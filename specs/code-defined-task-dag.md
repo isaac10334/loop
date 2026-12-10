@@ -1,0 +1,29 @@
+# Code-Defined Programmable Task DAG & Loop Repo Dogfood
+
+Status: **Implemented & Verified (PR 2 vertical slice)** — aligns with `VISION.md`, `LK-40`, `LK-49`, and `LK-66`.
+
+## Observable Outcome
+
+Build and verification task graphs are authored in a real language (Rust compiled to a sandboxed Wasm Component implementing `loopkit:workspace-dag@0.1.0/task-planner`) rather than YAML or a bespoke DSL. `loop plan` produces a deterministic, topologically ordered `TaskPlan` with zero tool execution; `loop dag run` leases every tool through `ExecutionContext` + `ToolchainProvider`, caches task outputs content-addressed, supports cooperative cancellation with joined cleanup, and emits verifiable `DagReceipt`s checked byte-for-byte by `loop dag verify`.
+
+## Contracts & Boundaries
+
+1. **WIT Contract (`contracts/workspace-dag/wit/task-dag.wit`):**
+   - `world task-planner` exports `plan(workspace-context) -> result<task-graph, string>`.
+   - Hosted in `crates/loop-host/src/task_dag.rs` (`TaskPlannerComponent`) with Wasmtime fuel limits (`10_000_000`), memory limits (`16 MiB`), and an empty `WasiCtx` (zero preopened directories, zero env, zero network, zero process authority).
+2. **Portable Core DAG Engine (`crates/loop-core/src/task_dag.rs`, `wasm32`-clean):**
+   - Validates task IDs, tool IDs, input/output paths, missing dependencies, and cycles; computes deterministic Kahn topological order and canonical `graph_digest`.
+   - Computes content-addressed task cache keys from `(task_id, tool_id, tool_pin_digest, args, working_dir, input_file_digests, dep_output_digests)`.
+   - Constructs and verifies `DagReceipt` (`loop-dag-receipt-v1`) with fail-closed digest and output completeness checks.
+3. **Real Loop Repo Dogfood (`contracts/workspace-dag/repo-dag-planner/` + `scripts/test-repo-dogfood.ps1`):**
+   - Two-target dependent DAG: `rust-core-wasm-check` (`cargo check --locked -p loop-core --target wasm32-wasip2`) -> `ts-workspace-conformance` (runtime/PM-agnostic across `bun` and `node-pnpm`).
+   - Direct `cargo test --locked` and `bun run verify` commands remain completely intact as the repository's baseline and recovery path.
+
+## Executable Acceptance
+
+- `wasm-tools component wit contracts/workspace-dag/wit`
+- `cargo build --manifest-path contracts/workspace-dag/repo-dag-planner/Cargo.toml --target wasm32-wasip2 --release`
+- `cargo check --locked -p loop-core --target wasm32-wasip2`
+- `cargo test --locked -p loop-core task_dag`
+- `cargo test --locked -p loop-cli dag_host`
+- `pwsh -File scripts/test-repo-dogfood.ps1 -Binary target/debug/loop.exe`

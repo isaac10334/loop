@@ -324,6 +324,8 @@ pub mod document_runtime;
 pub mod native_kit;
 /// Sandboxed, import-free `invoke-v1` Wasm Component plugin execution.
 pub mod pure_component;
+/// Sandboxed Wasm Component host for code-defined `task-planner` DAGs.
+pub mod task_dag;
 /// Language-agnostic black-box WIT-boundary oracle runner for Wasm Components.
 pub mod wit_oracle;
 
