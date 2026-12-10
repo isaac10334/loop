@@ -40,7 +40,7 @@ world tool {
 ```
 
 November 3 disposable feasibility compiled this candidate with `%from` (WIT's
-escaped spelling of the keyword identifier). The [probe receipt](../experiments/host-kits-2026-11-03/README.md)
+escaped spelling of the keyword identifier). The archived probe receipt (`experiments/host-kits-2026-11-03`, pruned in v0.1 cleanup; summary in [host-kits evidence](../docs/development-alpha/host-kits-evidence.md))
 records same-byte native/browser results and remaining limits; it does not complete
 this production gate. [Host-kit composition](host-kits.md#7-component-profile-and-runtime-gap-matrix)
 uses a separately identified semantic-surface extension rather than widening this

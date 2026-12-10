@@ -1,6 +1,7 @@
 {
   "name": "@loop-kit/host-native",
   "version": "0.1.0",
+  "private": true,
   "type": "module",
   "description": "Loop host-native adapter",
   "license": "MIT OR Apache-2.0",
@@ -41,8 +42,5 @@
   },
   "engines": {
     "node": ">=22"
-  },
-  "publishConfig": {
-    "access": "public"
   }
 }

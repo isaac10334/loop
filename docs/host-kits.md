@@ -246,5 +246,5 @@ owns the broader acceptance requirements.
 
 - [Canonical host-kit contract](../specs/host-kits.md): typed identities/keys, lifecycle, protocol, boundaries and compatibility.
 - [Existing implementation lane and cards](development-alpha/execution-plan.md#host-kit-implementation-lane): required integrated mission, not completion after HK-01.
-- [Disposable feasibility receipt](../experiments/host-kits-2026-11-03/README.md): actual same-byte Chrome and Rust desktop tests, compiler gap and production limits.
+- Archived disposable feasibility receipt (`experiments/host-kits-2026-11-03`, pruned in v0.1 cleanup; summary retained in [host-kits evidence](development-alpha/host-kits-evidence.md)): actual same-byte Chrome and Rust desktop tests, compiler gap and production limits.
 - host application adoption remains product-owned: preserve product policy, saved identities, React UI and packaging; a working kit does not authorize migration.

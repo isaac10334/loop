@@ -672,8 +672,8 @@ only after compiler/runtime feasibility; it is not implemented by naming it here
 | Optional Electrobun compatibility | Existing host application packaging is independent; SDK projection is version-specific | No official kit is planned. If a cheap example is selected, test only its claimed public-port interaction; otherwise defer it without blocking release. |
 | Wasmtime document bootstrap | Disposable same-byte document and semantic profiles invoked with delayed methods, denial/CAS/cancel/resource checks | Production nominal facade, complete malformed-input/borrow/runaway/isolation conformance and reviewed package/API; probe success does not close G1. |
 
-The dated [probe receipt](../experiments/host-kits-2026-11-03/README.md) is the sole
-owner of this run's actual versions, hashes, commands, imports/exports, grants,
+The archived November 3 probe receipt (`experiments/host-kits-2026-11-03`, pruned in v0.1 cleanup; summary in [host-kits evidence](../docs/development-alpha/host-kits-evidence.md)) recorded
+this run's actual versions, hashes, commands, imports/exports, grants,
 results and disposal. Keep each outcome distinct: generated, compiled, translated,
 instantiated, invoked, rendered, disposed. If TS guest compilation cannot emit this
 world, use an **explicit Rust guest bootstrap** while TS/Bun still owns host config,

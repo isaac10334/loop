@@ -3,6 +3,7 @@
   "version": "0.1.0",
   "type": "module",
   "description": "In-process capability provider host",
+  "keywords": ["loop-kit", "capabilities", "ocap", "host", "lifecycle"],
   "license": "MIT OR Apache-2.0",
   "files": [
     "dist",

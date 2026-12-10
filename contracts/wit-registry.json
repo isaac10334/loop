@@ -2,6 +2,7 @@
   "schemaVersion": 1,
   "derived": [
     { "source": "contracts/application/wit/application.wit", "copy": "crates/loop-host/wit/application.wit", "reason": "Cargo package must contain bindgen input within the crate" },
+    { "source": "contracts/workspace-dag/wit/task-dag.wit", "copy": "crates/loop-host/wit/workspace-dag/task-dag.wit", "reason": "Cargo package must contain task-planner bindgen input within the crate" },
     { "source": "contracts/application/wit/application.wit", "copy": "crates/loop-cli/assets/application.wit", "reason": "Cargo package embeds the starter WIT with include_str!" },
     { "source": "contracts/ui/wit/surfaces.wit", "copy": "packages/ui/wit/surfaces.wit", "reason": "Published npm UI package supplies the scripting engine build input" },
     { "source": "contracts/scripting/wit/services.wit", "copy": "packages/scripting/wit/services.wit", "reason": "Published npm scripting package supplies engine build inputs" },

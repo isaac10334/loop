@@ -1,6 +1,7 @@
 {
   "name": "@loop-kit/scripting",
   "version": "0.1.0",
+  "private": true,
   "type": "module",
   "license": "MIT OR Apache-2.0",
   "description": "Bounded scripting execution contracts and guest SDK",
@@ -42,9 +43,6 @@
   "homepage": "https://isaac10334.github.io/loop/docs/",
   "bugs": {
     "url": "https://github.com/isaac10334/loop/issues"
-  },
-  "publishConfig": {
-    "access": "public"
   },
   "engines": {
     "node": ">=22"
