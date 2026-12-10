@@ -1,6 +1,7 @@
 mod cli_requirement;
 #[cfg(test)]
 mod cli_tests;
+mod cloud;
 mod config_process;
 mod dag_host;
 mod dev;
@@ -174,6 +175,11 @@ enum Command {
     Dag(dag_host::DagOptions),
     /// Ingest, partially materialize, reconcile, and inspect the append-only Workspace Meta-Graph.
     Workspace(meta_graph_host::Options),
+    /// Managed & self-hostable Loop Cloud server and registry CLI.
+    Cloud {
+        #[command(subcommand)]
+        command: cloud::CloudCommand,
+    },
     /// Offline bundled skills. Mutations plan unless --write is explicit.
     Skills {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
@@ -474,6 +480,7 @@ fn execute() -> Result<()> {
         Command::Plan(options) => dag_host::execute_plan(options),
         Command::Dag(options) => dag_host::execute_dag(options),
         Command::Workspace(options) => meta_graph_host::execute(options),
+        Command::Cloud { command } => cloud::run(command),
         Command::Skills { args } => run_skills(args),
     }
 }

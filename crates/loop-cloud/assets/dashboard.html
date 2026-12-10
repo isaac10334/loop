@@ -1,0 +1,330 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Loop Cloud Dashboard</title>
+  <style>:root {
+  color-scheme: dark;
+  --bg: #0a0d12;
+  --surface: #11161f;
+  --surface-2: #171e2b;
+  --border: #253042;
+  --border-bright: #34445d;
+  --text: #e4eaf3;
+  --muted: #8b9bb4;
+  --accent: #38bdf8;
+  --accent-dim: rgba(56, 189, 248, 0.14);
+  --ok: #34d399;
+  --danger: #f87171;
+  --danger-dim: rgba(248, 113, 113, 0.14);
+  --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+  --sans: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html, body {
+  margin: 0;
+  padding: 0;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--sans);
+  font-size: 14px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+}
+
+#loop-cloud-root {
+  min-height: 100vh;
+  background:
+    radial-gradient(circle at 12% 0%, rgba(56, 189, 248, 0.08), transparent 42%),
+    linear-gradient(180deg, #0a0d12 0%, #0d1118 100%);
+}
+
+[data-layout="column"] {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+[data-layout="row"] {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+[data-loop-key="app:root"] {
+  max-width: 1240px;
+  margin: 0 auto;
+  padding: 20px 24px 48px;
+  gap: 16px;
+}
+
+[data-loop-key="header:bar"] {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 16px 18px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+}
+
+[data-loop-key="header:top"] {
+  justify-content: space-between;
+  border-bottom: 1px solid var(--border);
+  padding-bottom: 12px;
+}
+
+[data-loop-key="header:title"] {
+  font-family: var(--mono);
+  font-weight: 700;
+  font-size: 15px;
+  letter-spacing: 0.12em;
+  color: var(--accent);
+}
+
+[data-loop-key="header:subtitle"] {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+[data-loop-key^="status:ok:"] {
+  font-family: var(--mono);
+  font-size: 12px;
+  padding: 4px 10px;
+  border-radius: 4px;
+  background: rgba(52, 211, 153, 0.12);
+  border: 1px solid rgba(52, 211, 153, 0.38);
+  color: var(--ok);
+}
+
+[data-loop-key^="status:err:"] {
+  font-family: var(--mono);
+  font-size: 12px;
+  padding: 4px 10px;
+  border-radius: 4px;
+  background: var(--danger-dim);
+  border: 1px solid rgba(248, 113, 113, 0.42);
+  color: var(--danger);
+}
+
+[data-loop-key="header:controls"] {
+  justify-content: space-between;
+  padding-top: 4px;
+}
+
+[data-loop-key^="lbl:"] {
+  font-family: var(--mono);
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  color: var(--muted);
+}
+
+input, select {
+  background: var(--bg);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  padding: 6px 10px;
+  font-family: var(--mono);
+  font-size: 12px;
+  outline: none;
+  transition: border-color 0.15s ease;
+}
+
+input:focus, select:focus {
+  border-color: var(--accent);
+}
+
+[data-loop-key="input:token"] {
+  min-width: 240px;
+}
+
+[data-loop-key="input:project"] {
+  width: 120px;
+}
+
+button {
+  background: var(--surface-2);
+  color: var(--text);
+  border: 1px solid var(--border-bright);
+  border-radius: 5px;
+  padding: 6px 12px;
+  font-family: var(--mono);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+button:hover:not(:disabled) {
+  background: #1f293b;
+  border-color: var(--accent);
+}
+
+button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+[data-loop-key="btn:connect"],
+[data-loop-key="btn:preview-component"],
+[data-loop-key="btn:export-bundle"] {
+  background: var(--accent-dim);
+  border-color: rgba(56, 189, 248, 0.45);
+  color: var(--accent);
+}
+
+[data-loop-key^="btn:cancel-build:"] {
+  background: var(--danger-dim);
+  border-color: rgba(248, 113, 113, 0.45);
+  color: var(--danger);
+  padding: 4px 9px;
+}
+
+[data-loop-key="banner:error"] {
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--danger);
+  background: var(--danger-dim);
+  border: 1px solid rgba(248, 113, 113, 0.35);
+  border-radius: 5px;
+  padding: 8px 12px;
+}
+
+[data-loop-key="banner:notice"] {
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--ok);
+  background: rgba(52, 211, 153, 0.1);
+  border: 1px solid rgba(52, 211, 153, 0.3);
+  border-radius: 5px;
+  padding: 8px 12px;
+}
+
+[data-loop-key="tabs:bar"] {
+  border-bottom: 1px solid var(--border);
+  padding-bottom: 10px;
+  gap: 8px;
+}
+
+[data-loop-key^="tabs:btn:"] {
+  background: transparent;
+  border: 1px solid transparent;
+  color: var(--muted);
+  padding: 7px 14px;
+}
+
+[data-loop-key^="tabs:btn:"]:hover:not(:disabled) {
+  color: var(--text);
+  background: var(--surface);
+  border-color: var(--border);
+}
+
+[data-loop-key^="tabs:btn:"][data-loop-key$=":active"] {
+  background: var(--surface-2);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+[data-loop-key="app:main"] {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 18px;
+  min-height: 420px;
+}
+
+[role="table"] {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  overflow: hidden;
+  background: var(--bg);
+}
+
+[role="row"] {
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--border);
+  justify-content: space-between;
+  cursor: pointer;
+  transition: background 0.12s ease;
+}
+
+[role="row"]:last-child {
+  border-bottom: none;
+}
+
+[role="row"]:hover,
+[role="row"]:focus-visible {
+  background: var(--surface-2);
+  outline: none;
+}
+
+[data-loop-key^="panel:"] {
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 14px;
+  margin-top: 6px;
+}
+
+[data-loop-key$=":title"],
+[data-loop-key$=":count"],
+[data-loop-key="grants:header"] {
+  font-family: var(--mono);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: var(--text);
+}
+
+[data-loop-key="preview:output"],
+[data-loop-key="build-logs:body"],
+[data-loop-key="export:json-preview"] {
+  font-family: var(--mono);
+  font-size: 12px;
+  white-space: pre-wrap;
+  word-break: break-word;
+  background: #07090d;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 10px 12px;
+  color: #cbd5e1;
+  max-height: 320px;
+  overflow-y: auto;
+}
+
+output {
+  font-family: var(--mono);
+  font-size: 12px;
+}
+
+[data-loop-key="comp:toolbar"],
+[data-loop-key="builds:toolbar"],
+[data-loop-key="lineage:header"],
+[data-loop-key="comp-detail:header"] {
+  justify-content: space-between;
+}
+
+[data-loop-key^="grant:row:"] {
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--surface);
+  justify-content: space-between;
+}</style>
+</head>
+<body>
+  <div id="loop-cloud-root"></div>
+  <script type="module">function UW(W){if(!/^[a-z][a-z0-9-]*:[a-z][a-z0-9-]*(?:\/[a-z][a-z0-9-]*)+$/.test(W.id))throw TypeError(`Invalid capability ID: ${W.id}`);if(!W.version.trim())throw TypeError("Capability version must be nonempty");let X=(_)=>{if(_&&typeof _==="object")Object.values(_).forEach(X),Object.freeze(_);return _},Z=W.methods&&structuredClone(W.methods),$=W.contract&&structuredClone(W.contract);if($&&($.format!=="wit"||!/^[a-z][a-z0-9-]*:[a-z][a-z0-9-]*@\d+\.\d+\.\d+(?:-[a-zA-Z0-9.-]+)?$/.test($.package)||!/^[a-z][a-z0-9-]*$/.test($.world)||!/^sha256:[a-f0-9]{64}$/.test($.sourceSha256)||!["jco","polyengine"].includes($.bindings)))throw TypeError("Invalid WIT contract source");if(Z&&(Z.length>64||new Set(Z.map((_)=>_.name)).size!==Z.length||Z.some((_)=>!/^[a-zA-Z][\w-]{0,79}$/.test(_.name))))throw TypeError("Invalid method descriptors");return Object.freeze({id:W.id,version:W.version,...Z?{methods:X(Z)}:{},...$?{contract:X($)}:{}})}function p(){let W,X,Z=new Promise(($,_)=>{W=$,X=_});return Z.catch(()=>{}),{promise:Z,resolve:W,reject:X}}async function m(W,X){try{await X()}catch(Z){W.push(Z)}}function a(W,X){if(W.length)throw AggregateError(W,X)}function NW(W){if(W&&typeof W==="object")Object.values(W).forEach(NW),Object.freeze(W);return W}function ZW(W){return typeof W==="string"&&/^[\w:./-]{1,160}$/.test(W)}function $W(W){return W instanceof Error?W:Error("Acquisition cancelled",{cause:W})}function LW(W,X){if(X.aborted)return Promise.reject(Error("Acquisition cancelled"));return new Promise((Z,$)=>{let _=()=>$(Error("Acquisition cancelled"));X.addEventListener("abort",_,{once:!0}),W.then(Z,$).finally(()=>X.removeEventListener("abort",_))})}function qW(W){if(W==null)return;let X=W;if(typeof X[Symbol.asyncDispose]==="function")return Promise.resolve(X[Symbol.asyncDispose]());if(typeof X[Symbol.dispose]==="function")X[Symbol.dispose]()}function GW(){let W=[],X,Z={use($){return Z.defer(()=>qW($)),$},adopt($,_){return Z.defer(()=>_($)),$},defer($){if(X)throw Error("Resource owner is disposed");W.push($)},[Symbol.asyncDispose](){if(X)return X;let $=p();return X=$.promise,(async()=>{let _=[];while(W.length)await m(_,W.pop());a(_,"Resource cleanup failed")})().then(()=>$.resolve(),$.reject),X}};return Z}function WW(){let W=new Map,X=new Map,Z=new Set,$=new Map,_=new Map,G=new Set,N=0,Y=!1,P=!1,M,L,I=(Q)=>`${Q}:${++N}`,g=(Q,q)=>JSON.stringify([Q.id,q??null]);function H(){if(L=void 0,Y||!G.size)return;Y=!0,queueMicrotask(()=>{Y=!1;for(let Q of[...G])if(G.has(Q))try{Q()}catch{}})}function d(){if(M)throw Error("Host is disposed")}function b(Q){d();let q=_.get(Q);if(!q||q.closing)throw Error("Scope is revoked or does not belong to this host");return q}function k(Q,q={}){d();let z=Q.id.indexOf(":"),V=Q.id.indexOf("/",z+1),B=Object.freeze({id:Q.id,version:Q.version,name:q.name?.trim()||Q.id.slice(V+1),description:q.description??"",namespace:Q.id.slice(0,z),package:Q.id.slice(z+1,V),...Q.methods?{methods:NW(structuredClone(Q.methods))}:{},...Q.contract?{contract:NW(structuredClone(Q.contract))}:{}}),D=JSON.stringify([Q.id,Q.version]);if(JSON.stringify(B)!==JSON.stringify(W.get(D)))W.set(D,B),H()}function r(Q){let q=Q.cell.registration;return Object.freeze({id:Q.id,capabilityId:q.capability.id,version:q.capability.version,state:Q.state,...q.options.serviceId?{serviceId:q.options.serviceId}:{}})}function T(){if(L)return L;return L=Object.freeze({state:P?"disposed":M?"disposing":"active",definitions:Object.freeze([...W.values()]),services:Object.freeze([...$.values()].map((Q)=>Object.freeze({...Q}))),scopes:Object.freeze([..._.values()].map((Q)=>Object.freeze({id:Q.api.id,name:Q.api.name,parentId:Q.parent?.api.id??null,state:Q.closing?"revoking":"active",acquisitions:Object.freeze([...Q.tickets].filter((q)=>q.cell.registration).map(r)),resources:Object.freeze([...Q.tickets].map((q)=>Object.freeze({id:q.id,state:q.state,references:q.cell.tickets.size}))),tasks:Object.freeze([...Q.tasks.values()].map((q)=>Object.freeze({...q}))),bindings:Object.freeze(Q.bindings.map((q)=>Object.freeze({...q})))}))),providers:Object.freeze([...Z].map((Q)=>Object.freeze({registrationId:Q.id,capabilityId:Q.capability.id,version:Q.capability.version,name:Q.options.name?.trim()||Q.capability.id,description:Q.options.description??"",...Q.options.serviceId?{serviceId:Q.options.serviceId}:{},state:Q.closing?"unregistering":"registered",activation:Q.activation,lifetime:Q.options.lifetime??"acquisition",acquisitions:Object.freeze([...Q.cells].flatMap((q)=>[...q.tickets].map((z)=>Object.freeze({...r(z),scopeId:z.owner.api.id}))))})))}),L}function C(Q,q){let z={id:I("resource"),registration:Q,controller:new AbortController,resources:GW(),tickets:new Set,ready:p(),value:void 0,initialized:!1,begin(V){if(!Q.provider.activate&&!Q.activationTask)Q.activation="active",Q.activationTask=Promise.resolve(),H();let B=()=>{if(z.controller.signal.aborted)throw $W();return Q.provider.create({scope:V,signal:z.controller.signal,resources:z.resources,...Q.options.serviceId?{serviceId:Q.options.serviceId}:{}})},D;try{D=Q.provider.activate?Q.api.activate().then(B):B()}catch(K){D=Promise.reject(K)}Promise.resolve(D).then((K)=>{z.value=K,z.initialized=!0,z.ready.resolve(K)},async(K)=>{try{await z.resources[Symbol.asyncDispose]()}catch(U){z.initializationCleanup=U}z.ready.reject(z.initializationCleanup?AggregateError([K,z.initializationCleanup],"Provider initialization failed"):K)})},close(){if(z.closing)return z.closing;let V=p();if(z.closing=V.promise,Q?.shared===z)Q.shared=void 0;return z.controller.abort(Error("Resource released")),H(),(async()=>{let B=[];try{await z.ready.promise}catch{}if(z.initialized)await m(B,()=>q?.cleanup?q.cleanup(z.value):Q?.provider.dispose?Q.provider.dispose(z.value):qW(z.value));if(await m(B,()=>z.resources[Symbol.asyncDispose]()),Q?.cells.delete(z),H(),B.length===1)throw B[0];a(B,"Resource disposal failed")})().then(()=>V.resolve(),V.reject),z.closing}};if(Q?.cells.add(z),q)z.value=q.value,z.initialized=!0,z.ready.resolve(q.value);return z}function x(Q,q){let z={id:I("acquisition"),cell:Q,owner:q,controller:new AbortController,state:Q.initialized?"active":"pending",api:void 0,cancel(B){if(z.controller.signal.aborted)return;if(z.state="releasing",z.controller.abort(B),[...Q.tickets].every((D)=>D.controller.signal.aborted)){if(Q.registration?.shared===Q)Q.registration.shared=void 0;Q.controller.abort(B)}H()},close(){if(z.closing)return z.closing;let B=p();return z.closing=B.promise,z.cancel(Error("Handle released")),(async()=>{try{if([...Q.tickets].every((D)=>D.closing))await Q.close()}finally{Q.tickets.delete(z),z.owner.entries.delete(z),z.owner.tickets.delete(z),H()}})().then(()=>B.resolve(),B.reject),z.closing}},V=()=>{if(z.controller.signal.aborted||Q.controller.signal.aborted)throw Error("Resource lease is released or revoked");if(!Q.initialized)throw Error("Resource is not initialized")};return z.api={get value(){return V(),Q.value},get signal(){return z.controller.signal},get resourceSignal(){return Q.controller.signal},retain(B){return V(),x(Q,b(B)).api},transferTo(B){V();let D=x(Q,b(B)).api;return z.close(),D},borrow(){return V(),Object.freeze({get value(){return z.api.value},signal:z.controller.signal})},release:()=>z.close(),[Symbol.asyncDispose]:()=>z.close()},Q.tickets.add(z),q.entries.add(z),q.tickets.add(z),H(),z}function F(Q,q,z={}){if(d(),z.serviceId!==void 0&&!ZW(z.serviceId))throw TypeError("Invalid service identity");if(z.lifetime!==void 0&&z.lifetime!=="shared"&&z.lifetime!=="acquisition")throw TypeError("Invalid provider lifetime");let V=g(Q,z.serviceId);if(X.has(V))throw Error(`Capability already provided: ${Q.id}`);if(!W.has(JSON.stringify([Q.id,Q.version])))k(Q);let B={id:I("registration"),capability:Q,provider:q,options:{...z},key:V,controller:new AbortController,resources:GW(),activation:"idle",cells:new Set,api:void 0};return B.api={activate(){if(B.closing)return Promise.reject(Error("Provider is unregistered"));if(B.activationTask)return B.activationTask;let D=p();return B.activationTask=D.promise,B.activation="activating",H(),(async()=>{try{if(await q.activate?.({signal:B.controller.signal,resources:B.resources}),B.controller.signal.aborted)throw $W();B.activation="active"}catch(K){B.activation="failed",B.controller.abort(K);let U=[K];await m(U,()=>B.resources[Symbol.asyncDispose]()),a(U,"Provider activation failed")}finally{H()}})().then(()=>D.resolve(),D.reject),B.activationTask},unregister(D){if(B.closing)return B.closing;let K=p();if(B.closing=K.promise,X.get(V)===B)X.delete(V);B.controller.abort(D);for(let U of B.cells){U.controller.abort(D);for(let A of U.tickets)A.cancel(D)}return H(),(async()=>{let U=[];for(let A of[...B.cells].reverse()){for(let E of[...A.tickets].reverse())await m(U,()=>E.close());await m(U,()=>A.close())}try{await B.activationTask}catch{}await m(U,()=>B.resources[Symbol.asyncDispose]()),Z.delete(B),H(),a(U,"Provider removal failed")})().then(()=>K.resolve(),K.reject),B.closing},[Symbol.asyncDispose]:()=>B.api.unregister()},X.set(V,B),Z.add(B),H(),B.api}function O(Q={}){d();let q=Q.parent&&_.get(Q.parent);if(Q.parent&&(!q||q.closing))throw Error("Parent scope must be active and belong to this host");let z=I("scope"),V=Q.name?.trim()||z,B={api:void 0,parent:q,controller:new AbortController,entries:new Set,tickets:new Set,children:new Set,joins:new Set,tasks:new Map,bindings:[]},D={id:z,get name(){return V},get signal(){return B.controller.signal},rename(K){if(b(D),!K.trim())throw TypeError("Scope name must be nonempty");if(V!==K.trim())V=K.trim(),H()},scope(K){return b(D),O({...K,parent:D})},own(K,U){return b(D),x(C(void 0,{value:K,cleanup:U}),B).api},defer(K){D.own(void 0,K)},bind(K,U){if(b(D),!ZW(U))throw TypeError("Invalid service identity");return B.bindings.push({capabilityId:K.id,version:K.version,serviceId:U}),H(),Object.freeze({capability:K,serviceId:U,acquire:()=>D.acquire(K,{serviceId:U})})},acquire(K,U={}){try{b(D)}catch(h){return Promise.reject(h)}if(U.serviceId!==void 0&&!ZW(U.serviceId))return Promise.reject(TypeError("Invalid service identity"));let A=X.get(g(K,U.serviceId));if(!A||A.closing)return Promise.reject(Error(`No provider for ${K.id}`));if(A.capability.version!==K.version)return Promise.reject(Error(`Version mismatch for ${K.id}: expected ${A.capability.version}, got ${K.version}`));let E=A.options.lifetime==="shared"?A.shared:void 0,f=!E;if(E??=C(A),A.options.lifetime==="shared")A.shared=E;let S=x(E,B);if(f)E.begin(D);let v=(async()=>{try{if(await LW(E.ready.promise,S.controller.signal),S.controller.signal.aborted||E.controller.signal.aborted)throw await S.close(),Error("Acquisition cancelled");return S.state="active",H(),S.api}catch(h){if(S.controller.signal.aborted&&S.owner.closing)throw h;if(E.initializationCleanup){try{await S.close()}catch{}throw h}throw await S.close(),h}})();return v.catch(()=>{}),v},task(K,U={}){if(b(D),U.timeout!==void 0&&(!Number.isFinite(U.timeout)||U.timeout<0))throw TypeError("Invalid task timeout");if(U.deadline!==void 0&&!Number.isFinite(U.deadline))throw TypeError("Invalid task deadline");let A=I("task"),E=D.scope({name:U.name??A}),f=_.get(E),S=p(),v=p();f.joins.add(S.promise);let h={id:A,name:U.name??A,state:"running"};B.tasks.set(A,h),H();let l,o=(c)=>{E.revoke(c).catch(()=>{})},n=()=>o(U.signal.reason),t=()=>{B.tasks.set(A,{...h,state:"cancelling"}),H()};if(E.signal.addEventListener("abort",t,{once:!0}),U.signal?.aborted)n();else U.signal?.addEventListener("abort",n,{once:!0});let w=Math.min(U.deadline??1/0,U.timeout===void 0?1/0:Date.now()+U.timeout);if(w<=Date.now())o(Error("Task deadline exceeded"));else if(w!==1/0){let c=()=>{let u=w-Date.now();if(u<=0)o(Error("Task deadline exceeded"));else l=setTimeout(c,Math.min(u,2147483647))};c()}let j;try{if(E.signal.aborted)throw $W(E.signal.reason);j=K({signal:E.signal,scope:E})}catch(c){j=Promise.reject(c)}Promise.resolve(j).then(S.resolve,S.reject),(async()=>{let c,u=[];try{c=await S.promise}catch(RW){u.push(RW)}f.joins.delete(S.promise);let KW=E.signal.aborted,OW=E.signal.reason;if(await m(u,()=>E.revoke()),KW&&!u.length)u.push($W(OW));if(l!==void 0)clearTimeout(l);return U.signal?.removeEventListener("abort",n),E.signal.removeEventListener("abort",t),B.tasks.delete(A),H(),a(u,"Task failed or cancelled"),c})().then(v.resolve,v.reject);let y,i={id:A,signal:E.signal,result:v.promise,cancel(c){if(y)return y;let u=p();return y=u.promise,E.revoke(c).then(async()=>{try{await v.promise}catch{}}).then(()=>u.resolve(),u.reject),y},[Symbol.asyncDispose]:()=>i.cancel()};return i},revoke(K){if(B.closing)return B.closing;let U=p();B.closing=U.promise,B.controller.abort(K);let A=[...B.children].reverse().map((E)=>E.api.revoke(K));for(let E of B.entries)E.cancel(K);return H(),(async()=>{let E=[];for(let f of A)await m(E,()=>f);await Promise.allSettled([...B.joins]);for(let f of[...B.entries].reverse())await m(E,()=>f.close());_.delete(D),q?.children.delete(B),H(),a(E,"Scope revocation failed")})().then(()=>U.resolve(),U.reject),B.closing},[Symbol.asyncDispose]:()=>D.revoke()};return B.api=D,_.set(D,B),q?.children.add(B),H(),D}let R={define:k,provide:F,scope:O,inspect:T,subscribe(Q){return G.add(Q),()=>{G.delete(Q)}},async start(Q,q,z){if(!ZW(z.serviceId))throw TypeError("Invalid service identity");let V=O({name:z.name??z.serviceId,parent:z.owner}),B=I("service"),D={id:B,scopeId:V.id,capabilityId:Q.id,version:Q.version,serviceId:z.serviceId,state:"starting"},K;try{K=F(Q,q,{...z,lifetime:"shared"});let U=K;$.set(B,D),H(),V.signal.addEventListener("abort",()=>{$.set(B,{...D,state:"stopping"}),H()},{once:!0}),V.defer(async()=>{try{await U.unregister()}finally{$.delete(B),H()}});let A=await V.acquire(Q,{serviceId:z.serviceId});if(A.signal.aborted||V.signal.aborted)throw Error("Service startup cancelled");$.set(B,{...D,state:"running"}),H();let E;return Object.freeze({serviceId:z.serviceId,get value(){return A.value},signal:A.signal,stop(f){if(E)return E;let S=p();E=S.promise;let v=U.unregister(f);return Promise.allSettled([v,V.revoke(f)]).then((h)=>a(h.filter((l)=>l.status==="rejected").map((l)=>l.reason),"Service stop failed")).then(()=>S.resolve(),S.reject),E},[Symbol.asyncDispose](){return this.stop()}})}catch(U){let A=[U];throw await m(A,()=>K?.unregister()),await m(A,()=>V.revoke()),a(A,"Service startup failed"),U}},dispose(Q){if(M)return M;let q=p();M=q.promise,H();for(let V of Z)V.controller.abort(Q);let z=[..._.values()].filter((V)=>!V.parent).map((V)=>V.api.revoke(Q));return(async()=>{let V=[];for(let B of z)await m(V,()=>B);for(let B of[...Z].reverse())await m(V,()=>B.api.unregister(Q));W.clear(),P=!0,H(),a(V,"Host disposal failed")})().then(()=>q.resolve(),q.reject),M},[Symbol.asyncDispose]:()=>R.dispose()};return R}function _W(W,X,Z,$){if(!YW(W)||!YW(X)||!YW(Z)||!YW($)||X>=Z||$<=0||W<X||W>Z)return!1;let _=[W,X,$].map(CW),G=Math.min(..._.map(({exponent:Y})=>Y)),N=({digits:Y,exponent:P})=>Y*10n**BigInt(P-G);return(N(_[0])-N(_[1]))%N(_[2])===0n}function YW(W){return typeof W==="number"&&Number.isFinite(W)}function CW(W){let[X,Z="0"]=String(W).split("e"),[$,_=""]=X.split(".");return{digits:BigInt($+_),exponent:Number(Z)-_.length}}var jW=["column","row","popover","list","tree","table","grid"],wW=["button","popover","input","toggle","select","menu","range"];function xW(W=[]){let X=["column","row","text","icon","button","popover","input","range","toggle","select","list","tree","table","metric","grid","menu"].map(($)=>({id:$,properties:$==="grid"?{columns:{type:"string",default:"2",enum:["1","2","3","4"]}}:{label:{type:"string"},text:{type:"string"},disabled:{type:"boolean",default:!1},tone:{type:"string",default:"default",enum:["default","muted","danger","accent"]}},children:$==="menu"?{max:128,allowed:["button"]}:jW.includes($)?{max:512}:["button","text"].includes($)?{max:128,allowed:["text","icon"]}:{max:0},events:["button","popover"].includes($)?["activate"]:["input","toggle","select","range"].includes($)?["change"]:["list","tree","table"].includes($)?["select"]:[],accessibility:{labelRequired:wW.includes($),role:{toggle:"checkbox",input:"textbox",range:"slider",list:"listbox",row:"group",column:"group",grid:"group",text:"text",icon:"img",metric:"status",popover:"button",select:"combobox"}[$]??$}})),Z=new Map;for(let $ of[...X,...W]){if(!/^[\w:./-]{1,120}$/.test($.id)||Z.has($.id)||!Number.isSafeInteger($.children.max)||$.children.max<0)throw TypeError("Invalid or duplicate element registration");Z.set($.id,structuredClone($))}return Z}var JW=xW();function VW(W,X){let Z=X.get(W.type);if(!Z)throw TypeError(`Missing element: ${W.type}`);if(Z.accessibility.labelRequired&&!W.label?.trim())throw TypeError("Interactive controls need accessible labels");if(W.type==="range"){if(!_W(W.value,W.min,W.max,W.step))throw TypeError("Invalid range bounds, step or value")}else if(W.min!==void 0||W.max!==void 0||W.step!==void 0)throw TypeError("Range bounds and step are only allowed on range controls");if((W.children?.length??0)>Z.children.max||W.children?.some(($)=>Z.children.allowed&&!Z.children.allowed.includes($.type)))throw TypeError(`Invalid children for ${W.type}`);for(let[$,_]of Object.entries(W.properties??{})){let G=Z.properties[$];if(!G||typeof _!==G.type||G.enum&&!G.enum.includes(String(_)))throw TypeError(`Invalid property: ${$}`)}}function PW(W){if(!W||typeof W!=="object")throw TypeError("Invalid icon reference");let X=W,Z=X.kind==="symbol"?["name"]:X.kind==="svg"?["assetId","path"]:X.kind==="provider"?["provider","name"]:[];if(!Z.length||Object.keys(X).some(($)=>!["kind","size","role","label",...Z].includes($))||Z.some(($)=>typeof X[$]!=="string"||!String(X[$]).trim()||String(X[$]).length>256))throw TypeError("Invalid icon identity");if(X.kind==="svg"&&(!X.path.endsWith(".svg")||X.path.startsWith("/")||X.path.includes("..")||X.path.includes("\\")||X.path.includes(":")))throw TypeError("Invalid SVG asset path");if(X.size!==void 0&&!["small","medium","large"].includes(X.size))throw TypeError("Invalid icon size");if(X.role!==void 0&&!["decorative","image"].includes(X.role))throw TypeError("Invalid icon role");if(X.label!==void 0&&(typeof X.label!=="string"||X.label.length>256))throw TypeError("Invalid icon label");if(X.role==="image"&&!X.label?.trim())throw TypeError("Image icons need accessible labels");return structuredClone(X)}var HW=new TextEncoder,bW=/^[\w:./-]{1,120}$/,MX=Object.freeze(["metric","text"]);function zW(W){if(!W||typeof W!=="object"||Array.isArray(W))throw TypeError("Expected a live readout patch object");let X=Object.getPrototypeOf(W);if(X!==Object.prototype&&X!==null)throw TypeError("Live readout patch must be a plain object");if(Object.getOwnPropertySymbols(W).length)throw TypeError("Live readout patch cannot have symbol properties");let Z=Object.getOwnPropertyDescriptors(W);for(let[N,Y]of Object.entries(Z)){if(!["key","text","label"].includes(N))throw TypeError(`Unknown live readout patch property: ${N}`);if(!Y.enumerable||!("value"in Y))throw TypeError("Live readout patch accessors are forbidden")}let $=Z.key?.value,_=Z.text?.value,G=Z.label?.value;if(typeof $!=="string"||!bW.test($))throw TypeError("Invalid live readout key");if(typeof _!=="string"||HW.encode(_).byteLength>1024)throw TypeError("Live readout text must be a string <= 1024 UTF-8 bytes");if(G!==void 0&&(typeof G!=="string"||HW.encode(G).byteLength>256))throw TypeError("Live readout label must be a string <= 256 UTF-8 bytes");return G===void 0?{key:$,text:_}:{key:$,text:_,label:G}}function MW(W={}){if(!W||typeof W!=="object"||Array.isArray(W))throw TypeError("Expected live readout options object");let X=new Set(["maxHz","reducedMotionMaxHz","live","maxKeys","signal"]);for(let N of Object.keys(W))if(!X.has(N))throw TypeError(`Unknown live readout option: ${N}`);let Z=W.maxHz??60;if(typeof Z!=="number"||!Number.isFinite(Z)||Z<1||Z>240)throw TypeError("maxHz must be a finite number in 1..240");let $=W.reducedMotionMaxHz??4;if(typeof $!=="number"||!Number.isFinite($)||$<1||$>30)throw TypeError("reducedMotionMaxHz must be a finite number in 1..30");let _=W.live??"off";if(_!=="off"&&_!=="polite")throw TypeError('live must be "off" or "polite"');let G=W.maxKeys??64;if(!Number.isSafeInteger(G)||G<1||G>256)throw TypeError("maxKeys must be an integer in 1..256");return{maxHz:Z,reducedMotionMaxHz:$,live:_,maxKeys:G}}var yW=new Set(["key","type","label","text","icon","value","min","max","step","disabled","loading","tone","options","children","properties"]);function FW(W,X=JW){if(!W||typeof W!=="object")throw TypeError("Expected a UI frame");let Z=W;if(Object.keys(Z).some((N)=>!["revision","root"].includes(N))||!Number.isSafeInteger(Z.revision)||Z.revision<0)throw TypeError("Invalid UI revision");let $=new Set,_=0;function G(N,Y){if(!N||typeof N!=="object"||++_>512||Y>16||Object.keys(N).some((P)=>!yW.has(P)))throw TypeError("Invalid UI node or budget");if(typeof N.key!=="string"||!/^[\w:./-]{1,120}$/.test(N.key)||$.has(N.key)||!X.has(N.type))throw TypeError("UI keys must be valid and unique; missing element");$.add(N.key);for(let P of["label","text"])if(N[P]!==void 0&&(typeof N[P]!=="string"||N[P].length>4096))throw TypeError("Invalid UI text");if(N.icon!==void 0)if(typeof N.icon==="string"){if(N.icon.length>256)throw TypeError("Invalid icon")}else PW(N.icon);if(VW(N,X),["button","popover","input","toggle","select"].includes(N.type)&&!N.label?.trim())throw TypeError("Interactive controls need accessible labels");if(N.type!=="range"&&N.value!==void 0&&typeof N.value!=="string"&&typeof N.value!=="boolean")throw TypeError("Invalid UI value");if(N.disabled!==void 0&&typeof N.disabled!=="boolean")throw TypeError("Invalid disabled state");if(N.loading!==void 0&&typeof N.loading!=="boolean")throw TypeError("Invalid loading state");if(N.tone!==void 0&&!["default","muted","danger","accent"].includes(N.tone))throw TypeError("Invalid semantic tone");if(N.options&&(!Array.isArray(N.options)||N.options.length>128||N.options.some((P)=>typeof P.value!=="string"||typeof P.label!=="string"||P.value.length>256||P.label.length>256||Object.keys(P).some((M)=>!["value","label"].includes(M)))))throw TypeError("Invalid selection options");if(N.children&&!Array.isArray(N.children))throw TypeError("Invalid UI children");N.children?.forEach((P)=>G(P,Y+1))}if(G(Z.root,0),JSON.stringify(Z).length>65536)throw TypeError("UI frame exceeds budget");return structuredClone(Z)}class BW{registry;constructor(W=JW){this.registry=W}current;sequence=0;closed=!1;queue=[];waiter;get frame(){return this.current&&structuredClone(this.current)}render(W){if(this.closed)throw Error("Surface disposed");let X=FW(W,this.registry);if(X.revision!==(this.current?this.current.revision+1:0))throw Error("Stale UI update");this.current=X,this.queue=[]}event(W){if(!W||Object.keys(W).some((_)=>!["revision","sequence","key","type","value"].includes(_))||!["activate","change","select"].includes(W.type))throw Error("Invalid UI event");if(this.closed||!this.current||W.revision!==this.current.revision||!Number.isSafeInteger(W.sequence)||W.sequence<=this.sequence)throw Error("Stale UI event");let X,Z=(_)=>{if(_.key===W.key)X=_;_.children?.forEach(Z)};if(Z(this.current.root),!X||X.disabled||X.loading||!this.registry.get(X.type)?.events.includes(W.type))throw Error("Invalid UI event target");if(X.type==="range"){if(!_W(W.value,X.min,X.max,X.step))throw Error("Invalid range event value")}else if(W.value!==void 0&&typeof W.value!=="string"&&typeof W.value!=="boolean")throw Error("Invalid UI event value");if(typeof W.value==="string"&&W.value.length>4096)throw Error("UI event exceeds budget");if(X.type==="toggle"&&typeof W.value!=="boolean")throw Error("Toggle events need a boolean");if(X.type==="input"&&typeof W.value!=="string")throw Error("Input events need text");if(["list","tree","table"].includes(X.type)&&!X.children?.some((_)=>_.key===W.value&&!_.disabled&&!_.loading))throw Error("Unknown or disabled row selection");if(X.type==="select"&&!X.options?.some((_)=>_.value===W.value))throw Error("Unknown selection");if(this.queue.length>=32)throw Error("UI event queue is full");this.sequence=W.sequence;let $=structuredClone(W);if(this.waiter){let _=this.waiter;this.waiter=void 0,_($)}else this.queue.push($)}nextEvent(){if(this.closed)return Promise.resolve(void 0);if(this.queue.length)return Promise.resolve(this.queue.shift());if(this.waiter)return Promise.reject(Error("An event read is already pending"));return new Promise((W)=>{this.waiter=W})}dispose(){if(this.closed)return;this.closed=!0,this.queue=[],this.waiter?.(void 0),this.waiter=void 0}}function J(W,X,...Z){if(!X?.key)throw TypeError("Every UI node needs an explicit stable key");let $=Z.flat(16);return{...X,type:W,...$.length?{children:$.filter((_)=>_!==null&&_!==void 0&&typeof _!=="boolean").map((_,G)=>typeof _==="string"||typeof _==="number"?{key:`${X.key}:text:${G}`,type:"text",text:String(_)}:_)}:{}}}var fW=new Set(["column","row","text","icon","button","popover","input","range","toggle","select","list","tree","table","metric"]);function AW(W){let X=0,Z=new Set;function $(N,Y){if(++X>1e4||Y>40)throw TypeError("Frame data budget exceeded");if(N===null||typeof N==="string"||typeof N==="boolean"||typeof N==="number"&&Number.isFinite(N))return;if(typeof N!=="object"||Z.has(N))throw TypeError("Frame must be finite plain data");Z.add(N);let P=Object.getPrototypeOf(N);if(P!==Object.prototype&&P!==null&&!(Array.isArray(N)&&P===Array.prototype))throw TypeError("Exotic frame object");if(Object.getOwnPropertySymbols(N).length)throw TypeError("Symbol frame property");for(let[M,L]of Object.entries(Object.getOwnPropertyDescriptors(N))){if(Array.isArray(N)&&M==="length")continue;if(!L.enumerable||!("value"in L))throw TypeError("Frame accessors forbidden");$(L.value,Y+1)}Z.delete(N)}if($(W,0),new TextEncoder().encode(JSON.stringify(W)).byteLength>65536)throw TypeError("Frame exceeds 64KiB");let _=FW(W);function G(N){if(!fW.has(N.type))throw TypeError("Unsupported DOM element");if(N.icon&&typeof N.icon!=="string")throw TypeError("Resource icons need an explicit reviewed resolver");N.children?.forEach(G)}return G(_.root),_}function DW(W){let{root:X,signal:Z}=W,$=X.ownerDocument,_=$.defaultView;if(!_)throw Error("Root has no browsing context");let G=new BW,N=!1,Y=0,P=0,M=[],L=new Map,I=new Set,g=new Map,H=new Map,d=()=>{for(let F of M.splice(0))F()};function b(F){G.event(F),Y=F.sequence}function k(F,O,R){F.addEventListener(O,R),M.push(()=>F.removeEventListener(O,R))}function r(F,O,R,Q){let q={text:"span",metric:"output",button:"button",popover:"button",input:"input",range:"input",toggle:"input",select:"select",list:"ul",tree:"ul",table:"div"},z=$.createElement(q[F.type]??"div");if(z.dataset.loopKey=F.key,Q.set(F.key,F.type),F.label)z.setAttribute("aria-label",F.label);if(F.loading)z.setAttribute("aria-busy","true");if(F.type==="row"||F.type==="column")z.dataset.layout=F.type;if(F.type==="tree")z.setAttribute("role","tree");if(F.type==="table")z.setAttribute("role","table");let V=!!(F.disabled||F.loading),B=(D,K)=>{try{b({revision:O,sequence:Y+1,key:F.key,type:D,...K===void 0?{}:{value:K}})}catch{}};if(["button","popover"].includes(F.type))z.type="button",z.disabled=V,k(z,"click",()=>B("activate"));if(F.type==="input"||F.type==="toggle"){let D=z;if(D.type=F.type==="toggle"?"checkbox":"text",D.disabled=V,F.type==="toggle")D.checked=F.value===!0;else D.value=typeof F.value==="string"?F.value:"",D.maxLength=4096;k(D,"change",()=>B("change",F.type==="toggle"?D.checked:D.value))}if(F.type==="range"){let D=z;D.type="range",D.min=String(F.min),D.max=String(F.max),D.step=String(F.step),D.value=String(F.value),D.disabled=V,k(D,"change",()=>B("change",D.valueAsNumber))}if(F.type==="select"){let D=z;D.disabled=V;for(let K of F.options??[]){let U=$.createElement("option");U.value=K.value,U.textContent=K.label,D.append(U)}if(typeof F.value==="string")D.value=F.value;k(D,"change",()=>B("change",D.value))}if(!["input","range","toggle","select"].includes(F.type)){let D=$.createTextNode(F.text??(typeof F.icon==="string"?F.icon:""));if(z.append(D),(F.type==="metric"||F.type==="text")&&!F.children?.length)R.set(F.key,{element:z,textNode:D})}for(let D of F.children??[]){let K=r(D,O,R,Q);if(["list","tree","table"].includes(F.type)){K.tabIndex=D.disabled||D.loading?-1:0,K.setAttribute("role",F.type==="tree"?"treeitem":F.type==="table"?"row":"listitem");let U=()=>B("select",D.key);k(K,"click",U),k(K,"keydown",(A)=>{let E=A.key;if(E==="Enter"||E===" ")A.preventDefault(),U()})}z.append(K)}return z}function T(F){if(N)throw Error("Surface disposed");let O=MW(F),R=F?.signal,Q=typeof _.matchMedia==="function"?_.matchMedia("(prefers-reduced-motion: reduce)"):void 0,q=!!Q?.matches,z=(w)=>{q=!!w.matches};Q?.addEventListener?.("change",z);let V=()=>q?Math.min(O.maxHz,O.reducedMotionMaxHz):O.maxHz,B=()=>typeof _.performance?.now==="function"?_.performance.now():Date.now(),D=new Map,K=!1,U,A,E=-1/0,f=0,S=0,v=0,h=()=>{if(K||D.size===0)return;E=B();let w=[...D.values()];D.clear();for(let j of w){let y=g.get(j.key);if(!y){v++;continue}if(y.element.getAttribute("aria-live")!==O.live)y.element.setAttribute("aria-live",O.live);if(y.textNode.data!==j.text)y.textNode.data=j.text;if(j.label!==void 0&&y.element.getAttribute("aria-label")!==j.label)y.element.setAttribute("aria-label",j.label);f++}},l=()=>{if(K||U!==void 0||A!==void 0||D.size===0)return;let w=1000/V(),j=B()-E;if(j>=w-0.5)U=_.requestAnimationFrame(()=>{U=void 0,h()});else{let y=Math.max(1,Math.ceil(w-j));A=_.setTimeout(()=>{if(A=void 0,!K&&D.size>0)U=_.requestAnimationFrame(()=>{U=void 0,h()})},y)}},o=(w)=>{if(H.has(w)&&!g.has(w))throw TypeError(`Live readout target must be a leaf metric or text node: ${w}`)},n=()=>{if(K)return;if(K=!0,R?.removeEventListener("abort",n),Q?.removeEventListener?.("change",z),U!==void 0)_.cancelAnimationFrame(U),U=void 0;if(A!==void 0)_.clearTimeout(A),A=void 0;D.clear(),I.delete(t)},t={update(w){if(K)throw Error("Live readout disposed");let j=zW(w);if(o(j.key),D.has(j.key))S++;else if(D.size>=O.maxKeys)throw TypeError("Live readout key buffer budget exceeded");D.set(j.key,j),l()},updateMany(w){if(K)throw Error("Live readout disposed");if(!Array.isArray(w)||w.length>O.maxKeys*4)throw TypeError("Invalid live readout patch batch");let j=w.map(zW),y=new Set(D.keys());for(let i of j)o(i.key),y.add(i.key);if(y.size>O.maxKeys)throw TypeError("Live readout key buffer budget exceeded");for(let i of j){if(D.has(i.key))S++;D.set(i.key,i)}l()},inspect:()=>({closed:K,bufferedKeys:D.size,scheduled:U!==void 0||A!==void 0,appliedUpdates:f,coalescedUpdates:S,droppedUpdates:v,effectiveMaxHz:V(),reducedMotion:q}),dispose:n};if(I.add(t),R?.addEventListener("abort",n,{once:!0}),R?.aborted)n();return t}let C={get frame(){return G.frame},event:b,createLiveReadout:T,inspect:()=>({closed:N,listeners:M.length,pendingEventReads:P,pendingFrames:L.size,liveChannels:I.size}),render(F){if(N)throw Error("Surface disposed");let O=AW(F),R=M;M=[];let Q=new Map,q=new Map,z;try{z=r(O.root,O.revision,Q,q),G.render(O)}catch(K){throw d(),M=R,K}for(let K of R)K();g=Q,H=q;let V=$.activeElement,B=V&&X.contains(V)?V.dataset.loopKey:void 0,D=V?.tagName==="INPUT"&&V.type==="text"?[V.selectionStart,V.selectionEnd]:void 0;if(X.replaceChildren(z),B){let K=Array.from(X.querySelectorAll("[data-loop-key]")).find((U)=>U.dataset.loopKey===B);if(K?.focus(),K?.tagName==="INPUT"&&K.type==="text"&&D)K.setSelectionRange(D[0]??0,D[1]??0)}return new Promise((K)=>{let U=_.requestAnimationFrame(()=>{L.delete(U),K()});L.set(U,K)})},nextEvent:()=>{return P++,G.nextEvent().finally(()=>{P--})},dispose(){if(N)return;N=!0,Z?.removeEventListener("abort",x),G.dispose(),d();for(let F of[...I])F.dispose();I.clear(),g.clear(),H.clear();for(let[F,O]of L)_.cancelAnimationFrame(F),O();L.clear(),X.replaceChildren()}},x=()=>C.dispose();if(Z?.addEventListener("abort",x,{once:!0}),Z?.aborted)x();return C}var mW=Object.freeze({id:"loop:browser/viewport-input",version:"0.1.0"});var EW=UW({id:"loop:cloud/client",version:"0.1.0",methods:[{name:"getHealth",input:{type:"object",additionalProperties:!1},output:{type:"object"},effects:[{operation:"net.fetch",resource:"/healthz"}]},{name:"bootstrapLocalOrg",input:{type:"object"},output:{type:"object"},effects:[{operation:"net.fetch",resource:"/api/v1/orgs"}]},{name:"listComponents",input:{type:"object"},output:{type:"array"},effects:[{operation:"net.fetch",resource:"/api/v1/components"}]},{name:"getComponent",input:{type:"object"},output:{type:"object"},effects:[{operation:"net.fetch",resource:"/api/v1/components/:digest"}]},{name:"previewComponent",input:{type:"object"},output:{type:"object"},effects:[{operation:"net.fetch",resource:"/api/v1/preview"}]},{name:"listBuilds",input:{type:"object"},output:{type:"array"},effects:[{operation:"net.fetch",resource:"/api/v1/builds"}]},{name:"cancelBuild",input:{type:"object"},output:{type:"object"},effects:[{operation:"net.fetch",resource:"/api/v1/builds/:id/cancel"}]},{name:"exportOrgBundle",input:{type:"object"},output:{type:"object"},effects:[{operation:"net.fetch",resource:"/api/v1/export"}]}]});function s(W,X=3600){let Z=typeof W==="string"?W:JSON.stringify(W,null,2)??"";if(Z.length<=X)return Z;return`${Z.slice(0,X-24)}
+... [truncated ${Z.length-X+24} chars]`}function e(W,X=40){return W.replace(/[^\w:./-]/g,"_").slice(0,X)||"item"}function XW(W){if(!W)return"unknown";return`sha256:${(W.startsWith("sha256:")?W.slice(7):W).slice(0,12)}…`}async function hW(W){if(typeof crypto<"u"&&crypto.subtle){let X=new TextEncoder().encode(W),Z=await crypto.subtle.digest("SHA-256",X);return Array.from(new Uint8Array(Z)).map(($)=>$.toString(16).padStart(2,"0")).join("")}return"unavailable-in-insecure-context"}function gW(W){async function X(Z,$,_={}){let G=new Headers(_.headers);if(!G.has("Accept"))G.set("Accept","application/json");if(_.body&&!G.has("Content-Type"))G.set("Content-Type","application/json");if(Z.token.trim())G.set("Authorization",`Bearer ${Z.token.trim()}`);if(Z.org.trim())G.set("X-Loop-Org",Z.org.trim());if(Z.project.trim())G.set("X-Loop-Project",Z.project.trim());let N=`${Z.baseUrl.replace(/\/$/,"")}${$}`,Y=await fetch(N,{..._,headers:G,signal:W}),P=await Y.text(),M=void 0;if(P)try{M=JSON.parse(P)}catch{M=P}if(!Y.ok){let L=M&&typeof M==="object"&&"error"in M?String(M.error):M&&typeof M==="object"&&("message"in M)?String(M.message):P||`HTTP ${Y.status} ${Y.statusText}`;throw Error(`${Y.status}: ${L}`)}return M}return{async getHealth(){let Z=await fetch("/healthz",{headers:{Accept:"application/json"},signal:W});if(!Z.ok)throw Error(`Health check failed: HTTP ${Z.status}`);return await Z.json()},async bootstrapLocalOrg(Z,$,_){return X(Z,"/api/v1/orgs",{method:"POST",body:JSON.stringify({name:$,slug:$.toLowerCase().replace(/[^a-z0-9-]+/g,"-"),project:_,project_slug:_.toLowerCase().replace(/[^a-z0-9-]+/g,"-")})})},async listComponents(Z){let $=new URLSearchParams;if(Z.org.trim())$.set("org",Z.org.trim());if(Z.project.trim())$.set("project",Z.project.trim());let _=$.toString(),G=await X(Z,`/api/v1/components${_?`?${_}`:""}`);if(Array.isArray(G))return G;return G?.components??G?.items??[]},async getComponent(Z,$){return X(Z,`/api/v1/components/${encodeURIComponent($)}`)},async previewComponent(Z,$){return X(Z,"/api/v1/preview",{method:"POST",body:JSON.stringify({digest:$,component_digest:$,org:Z.org.trim()||void 0,project:Z.project.trim()||void 0})})},async listBuilds(Z){let $=new URLSearchParams;if(Z.org.trim())$.set("org",Z.org.trim());if(Z.project.trim())$.set("project",Z.project.trim());let _=$.toString(),G=await X(Z,`/api/v1/builds${_?`?${_}`:""}`);if(Array.isArray(G))return G;return G?.builds??G?.jobs??G?.items??[]},async cancelBuild(Z,$){return X(Z,`/api/v1/builds/${encodeURIComponent($)}/cancel`,{method:"POST",body:JSON.stringify({})})},async exportOrgBundle(Z){let $=await X(Z,"/api/v1/export",{method:"POST",body:JSON.stringify({org:Z.org.trim()||void 0,project:Z.project.trim()||void 0})}),_=$&&typeof $==="object"&&"bundle"in $?$.bundle:$,G=JSON.stringify(_??$,null,2),Y=($?.checksum??$?.sha256)||`sha256:${await hW(G)}`,P=Array.isArray(_?.components)?_.components.length:void 0,M=Array.isArray(_?.truth_events)?_.truth_events.length:Array.isArray(_?.events)?_.events.length:void 0;return{checksum:Y,exported_at:$?.exported_at??new Date().toISOString(),org:$?.org??Z.org,component_count:P,event_count:M,bundle:_??$,rawJson:G}},triggerDownload(Z,$){let _=new Blob([$],{type:"application/json"}),G=URL.createObjectURL(_),N=document.createElement("a");N.href=G,N.download=Z,N.style.display="none",document.body.append(N),N.click(),N.remove(),setTimeout(()=>URL.revokeObjectURL(G),1000)}}}var TW="loop.cloud.dashboard.v1";function vW(){try{let W=localStorage.getItem(TW);if(W){let X=JSON.parse(W);return{token:typeof X.token==="string"?X.token:"",org:typeof X.org==="string"?X.org:"local",project:typeof X.project==="string"?X.project:"default"}}}catch{}return{token:"",org:"local",project:"default"}}function QW(W,X,Z){try{localStorage.setItem(TW,JSON.stringify({token:W,org:X,project:Z}))}catch{}}function uW(W){let X=W.health?.db??W.health?.metadata_db??"sqlite",Z=W.health?.blob??W.health?.blob_store??"local-cas",$=W.health&&!W.healthError,_=W.healthError?`OFFLINE (${s(W.healthError,60)})`:W.health?`${String(W.health.status??"OK").toUpperCase()} · DB:${X} · BLOB:${Z}`:"CHECKING /healthz…",G=Array.from(new Set([W.org||"local",...W.knownOrgs])).map((N)=>({value:N,label:N}));return J("column",{key:"header:bar"},J("row",{key:"header:top"},J("row",{key:"header:brand"},J("text",{key:"header:title",text:"LOOP CLOUD"}),J("text",{key:"header:subtitle",text:"Capability-Safe Wasm Registry & Meta-Graph Control Plane",tone:"muted"})),J("metric",{key:$?"status:ok:health":"status:err:health",label:"Loop Cloud Health Status",text:_,tone:$?"accent":"danger"})),J("row",{key:"header:controls"},J("row",{key:"header:org-group"},J("text",{key:"lbl:org",text:"ORG",tone:"muted"}),J("select",{key:"input:org-select",label:"Organization",value:W.org||"local",options:G,disabled:W.busy}),J("text",{key:"lbl:project",text:"PROJECT",tone:"muted"}),J("input",{key:"input:project",label:"Project Slug",value:W.project,disabled:W.busy})),J("row",{key:"header:auth-group"},J("text",{key:"lbl:token",text:"BEARER",tone:"muted"}),J("input",{key:"input:token",label:"Bearer Token",value:W.token,disabled:W.busy}),J("button",{key:"btn:connect",label:"Connect / Refresh",loading:W.busy,tone:"accent"},W.busy?"Syncing…":"Connect / Refresh"),J("button",{key:"btn:bootstrap-org",label:"Bootstrap Local Org",disabled:W.busy},"Bootstrap Local Org"))),...W.error?[J("text",{key:"banner:error",text:`ERROR: ${s(W.error,400)}`,tone:"danger"})]:[],...W.notice?[J("text",{key:"banner:notice",text:s(W.notice,400),tone:"accent"})]:[])}function pW(W){return J("row",{key:"tabs:bar"},...[{id:"components",label:"Components & WIT"},{id:"grants",label:"Capability Grants"},{id:"lineage",label:"Fork Lineage"},{id:"builds",label:"Build Jobs"},{id:"export",label:"Self-Host & Export"}].map((Z)=>J("button",{key:`tabs:btn:${Z.id}${W===Z.id?":active":""}`,label:Z.label,tone:W===Z.id?"accent":"default"},Z.label)))}function cW(W){let X=W.components.find((_)=>_.digest===W.selectedDigest)??W.selectedDetail??W.components[0]??null,Z=W.components.slice(0,32).map((_,G)=>{let N=`comp:row:${G}:${e(_.digest,20)}`,Y=X?.digest===_.digest,P=_.wit_world??_.world??"default-world",M=_.visibility??"private",L=_.requested_capabilities??_.capabilities??[];return J("row",{key:N,label:`${_.name}@${_.version}`,tone:Y?"accent":"default"},J("text",{key:`${N}:name`,text:`${Y?"▶ ":""}${_.name}@${_.version}`}),J("text",{key:`${N}:world`,text:`WIT: ${P}`,tone:"muted"}),J("text",{key:`${N}:digest`,text:XW(_.digest),tone:"muted"}),J("text",{key:`${N}:vis`,text:M.toUpperCase()}),J("text",{key:`${N}:caps`,text:`${L.length} cap(s)`,tone:"muted"}))}),$=X?J("column",{key:"panel:comp-detail"},J("row",{key:"comp-detail:header"},J("text",{key:"comp-detail:title",text:`${X.name}@${X.version}`}),J("button",{key:"btn:preview-component",label:"Sandbox Preview",disabled:W.busy,tone:"accent"},"Sandbox Preview"),J("button",{key:"btn:inspect-lineage",label:"Inspect Lineage",disabled:W.busy},"Inspect Lineage")),J("text",{key:"comp-detail:digest",text:`SHA-256: ${X.digest}`,tone:"muted"}),J("text",{key:"comp-detail:world",text:`WIT World: ${X.wit_world??X.world??"unspecified"} · Visibility: ${X.visibility??"private"}`}),J("text",{key:"comp-detail:caps",text:`Requested Capabilities: ${(X.requested_capabilities??X.capabilities??[]).length?(X.requested_capabilities??X.capabilities??[]).join(", "):"none (pure computation)"}`}),...W.previewResult?[J("column",{key:"panel:preview-result"},J("text",{key:"preview:title",text:`SANDBOX PREVIEW RESULT (${W.previewResult.status??(W.previewResult.error?"ERROR":"OK")})`,tone:W.previewResult.error?"danger":"accent"}),...W.previewResult.fuel_used!==void 0||W.previewResult.duration_ms!==void 0?[J("metric",{key:"preview:metrics",label:"Sandbox Metrics",text:`Fuel: ${W.previewResult.fuel_used??"n/a"} · Mem: ${W.previewResult.memory_bytes??"n/a"} B · Time: ${W.previewResult.duration_ms??"n/a"} ms`})]:[],J("text",{key:"preview:output",text:s(W.previewResult.error??W.previewResult.output??W.previewResult.stdout??W.previewResult,2400)}))]:[]):J("column",{key:"panel:comp-empty"},J("text",{key:"comp-empty:msg",text:"No component selected. Connect with a Bearer token or bootstrap a local org to list components.",tone:"muted"}));return J("column",{key:"tab:components"},J("row",{key:"comp:toolbar"},J("text",{key:"comp:count",text:`REGISTRY COMPONENTS (${W.components.length})`}),J("button",{key:"btn:refresh-components",label:"Refresh Components",disabled:W.busy},"Refresh")),...Z.length?[J("table",{key:"list:components",label:"Components"},...Z)]:[J("text",{key:"comp:none",text:"No components found in this org/project.",tone:"muted"})],$)}function lW(W){let X=W.selectedDetail??W.components.find((Y)=>Y.digest===W.selectedDigest)??W.components[0]??null;if(!X)return J("column",{key:"tab:grants"},J("text",{key:"grants:empty",text:"Select a component in the Components & WIT tab to inspect its requested vs granted capabilities.",tone:"muted"}));let Z=X.requested_capabilities??X.capabilities??[],$=new Set(X.granted_capabilities??[]),_=new Map;for(let Y of X.grants??[])_.set(Y.capability,Y);let N=Array.from(new Set([...Z,...$,..._.keys()])).slice(0,64).map((Y,P)=>{let M=_.get(Y),L=Z.includes(Y),I=M?.granted??(M?.status==="granted"||$.has(Y)),g=I?"GRANTED":M?.status?.toUpperCase()??"DENIED / UNGRANTED";return J("row",{key:`grant:row:${P}:${e(Y,24)}`,tone:I?"accent":"danger"},J("text",{key:`grant:cap:${P}`,text:Y}),J("text",{key:`grant:req:${P}`,text:L?"REQUESTED":"HOST-INJECTED",tone:"muted"}),J("text",{key:`grant:status:${P}`,text:g,tone:I?"accent":"danger"}),...M?.reason?[J("text",{key:`grant:reason:${P}`,text:s(M.reason,120),tone:"muted"})]:[])});return J("column",{key:"tab:grants"},J("text",{key:"grants:header",text:`CAPABILITY GRANTS · ${X.name}@${X.version} (${XW(X.digest)})`}),J("text",{key:"grants:policy-note",text:"Zero ambient authority: guests receive only explicitly granted WIT imports.",tone:"muted"}),...N.length?[J("column",{key:"panel:grants-list"},...N)]:[J("text",{key:"grants:none",text:"Component declares zero capability imports (pure Wasm component).",tone:"accent"})])}function dW(W){let X=W.selectedDetail??W.components.find((G)=>G.digest===W.selectedDigest)??W.components[0]??null;if(!X)return J("column",{key:"tab:lineage"},J("text",{key:"lineage:empty",text:"Select a component to inspect its Meta-Graph fork lineage.",tone:"muted"}));let Z=X.parent_digest??X.forked_from??null,$=X.lineage??X.ancestors??[],_=X.truth_events??[];return J("column",{key:"tab:lineage"},J("row",{key:"lineage:header"},J("text",{key:"lineage:title",text:`FORK LINEAGE · ${X.name}@${X.version}`}),J("button",{key:"btn:fetch-lineage",label:"Fetch Component Lineage",disabled:W.busy},"Refresh Lineage")),J("text",{key:"lineage:head",text:`Head Digest: ${X.digest}`}),J("row",{key:"lineage:parent-row"},J("text",{key:"lineage:parent",text:Z?`Forked From: ${Z}`:"Root Component (no parent fork)",tone:Z?"accent":"muted"}),...Z?[J("button",{key:"btn:jump-parent",label:"Inspect Parent Digest",disabled:W.busy},"Inspect Parent")]:[]),...$.length?[J("column",{key:"panel:lineage-chain"},J("text",{key:"lineage-chain:title",text:`ANCESTRY CHAIN (${$.length})`}),...$.slice(0,24).map((G,N)=>J("row",{key:`lineage:node:${N}:${e(G.digest,16)}`},J("text",{key:`lineage:node:idx:${N}`,text:`#${N+1}`,tone:"muted"}),J("text",{key:`lineage:node:name:${N}`,text:G.name?`${G.name}${G.version?`@${G.version}`:""}`:XW(G.digest)}),J("text",{key:`lineage:node:digest:${N}`,text:XW(G.digest),tone:"muted"}))))]:[],..._.length?[J("column",{key:"panel:truth-events"},J("text",{key:"truth-events:title",text:`META-GRAPH TRUTH LEDGER (${_.length})`}),..._.slice(0,20).map((G,N)=>J("row",{key:`truth:ev:${N}`},J("text",{key:`truth:kind:${N}`,text:(G.kind??G.event_type??"EVENT").toUpperCase(),tone:"accent"}),J("text",{key:`truth:digest:${N}`,text:G.digest?XW(G.digest):"-"}),J("text",{key:`truth:ts:${N}`,text:G.timestamp??"",tone:"muted"}))))]:[])}function iW(W){let X=new Set(["succeeded","failed","cancelled","canceled"]),Z=W.builds.find((G)=>G.id===W.selectedBuildId)??W.builds[0]??null,$=W.builds.slice(0,32).map((G,N)=>{let Y=`build:row:${N}:${e(G.id,24)}`,P=G.lease_generation??G.leaseGeneration??0,M=G.idempotency_key??G.idempotencyKey??"-",L=Z?.id===G.id,I=X.has(G.status.toLowerCase());return J("row",{key:Y,label:`Build ${G.id} (${G.status})`,tone:G.status==="failed"?"danger":G.status==="succeeded"?"accent":"default"},J("text",{key:`${Y}:id`,text:`${L?"▶ ":""}${G.id}`}),J("text",{key:`${Y}:status`,text:G.status.toUpperCase(),tone:G.status==="failed"?"danger":"accent"}),J("text",{key:`${Y}:lease`,text:`Lease #${P}`,tone:"muted"}),J("text",{key:`${Y}:idem`,text:`Idem: ${s(M,28)}`,tone:"muted"}),...!I?[J("button",{key:`btn:cancel-build:${e(G.id,40)}`,label:`Cancel Build ${G.id}`,tone:"danger",disabled:W.busy},"Cancel")]:[])}),_=Z?Array.isArray(Z.logs)?Z.logs.join(`
+`):Z.logs??Z.error??"(no build logs recorded)":"";return J("column",{key:"tab:builds"},J("row",{key:"builds:toolbar"},J("text",{key:"builds:count",text:`CLOUD BUILD JOBS (${W.builds.length})`}),J("button",{key:"btn:refresh-builds",label:"Refresh Builds",disabled:W.busy},"Refresh")),...$.length?[J("table",{key:"list:builds",label:"Build Jobs"},...$)]:[J("text",{key:"builds:none",text:"No build jobs found.",tone:"muted"})],...Z?[J("column",{key:"panel:build-logs"},J("text",{key:"build-logs:title",text:`LOGS · ${Z.id} (${Z.status.toUpperCase()})`}),J("text",{key:"build-logs:body",text:s(_,3200)}))]:[])}function aW(W){return J("column",{key:"tab:export"},J("text",{key:"export:title",text:"SELF-HOSTING & PORTABLE ORG BUNDLE EXPORT"}),J("text",{key:"export:desc",text:"Export all org components, Meta-Graph truth events, and capability metadata as a verifiable JSON bundle for migration to any self-hosted Loop Cloud instance.",tone:"muted"}),J("row",{key:"export:actions"},J("button",{key:"btn:export-bundle",label:"Export Org Bundle",loading:W.busy,tone:"accent"},W.busy?"Exporting…":"Export Org Bundle"),...W.exportResult?[J("button",{key:"btn:download-bundle",label:"Download JSON Bundle"},"Download JSON")]:[]),...W.exportResult?[J("column",{key:"panel:export-result"},J("metric",{key:"export:checksum",label:"Bundle Checksum",text:`Checksum: ${W.exportResult.checksum??"n/a"}`,tone:"accent"}),J("text",{key:"export:meta",text:`Org: ${W.exportResult.org??W.org} · Exported: ${W.exportResult.exported_at??"now"}${W.exportResult.component_count!==void 0?` · Components: ${W.exportResult.component_count}`:""}${W.exportResult.event_count!==void 0?` · Truth Events: ${W.exportResult.event_count}`:""}`}),J("text",{key:"export:json-preview",text:s(W.exportResult.rawJson,3200)}))]:[])}function nW(W){let X;switch(W.tab){case"components":X=cW(W);break;case"grants":X=lW(W);break;case"lineage":X=dW(W);break;case"builds":X=iW(W);break;case"export":X=aW(W);break}return J("column",{key:"app:root"},uW(W),pW(W.tab),J("column",{key:"app:main"},X))}async function sW(){let W=document.getElementById("loop-cloud-root");if(!W)throw Error("Missing #loop-cloud-root mount element");let X=WW();X.provide(EW,{create(T){return gW(T.signal)}});let Z=X.scope({name:"loop-cloud-dashboard"}),$=DW({root:W,signal:Z.signal}),G=(await Z.acquire(EW)).value,N=vW(),Y={tab:"components",token:N.token,org:N.org||"local",project:N.project||"default",knownOrgs:["local"],busy:!1,notice:null,error:null,health:null,healthError:null,components:[],selectedDigest:null,selectedDetail:null,previewResult:null,builds:[],selectedBuildId:null,exportResult:null},P=()=>({baseUrl:"",token:Y.token,org:Y.org,project:Y.project}),M=0,L=!1,I=!1;async function g(){if(I){L=!0;return}I=!0;try{do{L=!1;let T={revision:M,root:nW(Y)};await $.render(T),M++}while(L&&!Z.signal.aborted)}finally{I=!1}}function H(){if(L)return;L=!0,queueMicrotask(()=>{g()})}async function d(){try{Y.health=await G.getHealth(),Y.healthError=null}catch(T){Y.healthError=T instanceof Error?T.message:String(T)}}async function b(){Y.busy=!0,Y.error=null,H();try{await d();let T=P(),[C,x]=await Promise.allSettled([G.listComponents(T),G.listBuilds(T)]);if(C.status==="fulfilled"){if(Y.components=C.value,Y.components.length&&!Y.components.some((F)=>F.digest===Y.selectedDigest))Y.selectedDigest=Y.components[0].digest}else if(Y.token.trim())Y.error=C.reason instanceof Error?C.reason.message:String(C.reason);if(x.status==="fulfilled"){if(Y.builds=x.value,Y.builds.length&&!Y.builds.some((F)=>F.id===Y.selectedBuildId))Y.selectedBuildId=Y.builds[0].id}}finally{Y.busy=!1,H()}}async function k(T){Y.selectedDigest=T,Y.busy=!0,Y.error=null,H();try{Y.selectedDetail=await G.getComponent(P(),T)}catch(C){Y.error=C instanceof Error?C.message:String(C)}finally{Y.busy=!1,H()}}async function r(T,C,x){if(T==="input:token"&&C==="change"){Y.token=String(x??""),QW(Y.token,Y.org,Y.project),H();return}if(T==="input:org-select"&&C==="change"){Y.org=String(x??"local"),QW(Y.token,Y.org,Y.project),await b();return}if(T==="input:project"&&C==="change"){Y.project=String(x??"default"),QW(Y.token,Y.org,Y.project),H();return}if(T.startsWith("tabs:btn:")){let F=T.split(":")[2];if(Y.tab=F,Y.error=null,Y.notice=null,H(),F==="lineage"&&Y.selectedDigest&&!Y.selectedDetail)await k(Y.selectedDigest);return}if(T==="btn:connect"||T==="btn:refresh-components"||T==="btn:refresh-builds"){Y.notice=null,await b();return}if(T==="btn:bootstrap-org"){Y.busy=!0,Y.error=null,Y.notice=null,H();try{let F=await G.bootstrapLocalOrg(P(),Y.org||"local",Y.project||"default"),O=F.token??F.api_token??F.bearer_token;if(O)Y.token=O;let R=F.org?.slug??F.org?.name;if(R){if(Y.org=R,!Y.knownOrgs.includes(R))Y.knownOrgs.push(R)}QW(Y.token,Y.org,Y.project),Y.notice=`Bootstrapped org "${Y.org}"${O?" and captured Bearer token.":"."}`}catch(F){Y.error=F instanceof Error?F.message:String(F)}finally{Y.busy=!1}await b();return}if(T==="list:components"&&C==="select"&&typeof x==="string"){let F=x.split(":")[2],O=Number(F),R=Number.isInteger(O)?Y.components[O]:void 0;if(R)Y.selectedDigest=R.digest,Y.selectedDetail=null,Y.previewResult=null,H();return}if(T==="btn:preview-component"){let F=Y.selectedDigest??Y.components[0]?.digest;if(!F)return;Y.busy=!0,Y.error=null,H();try{Y.previewResult=await G.previewComponent(P(),F)}catch(O){Y.error=O instanceof Error?O.message:String(O)}finally{Y.busy=!1,H()}return}if(T==="btn:inspect-lineage"||T==="btn:fetch-lineage"){let F=Y.selectedDigest??Y.components[0]?.digest;if(!F)return;Y.tab="lineage",await k(F);return}if(T==="btn:jump-parent"){let F=Y.selectedDetail?.parent_digest??Y.selectedDetail?.forked_from;if(F)await k(F);return}if(T==="list:builds"&&C==="select"&&typeof x==="string"){let F=x.split(":")[2],O=Number(F),R=Number.isInteger(O)?Y.builds[O]:void 0;if(R)Y.selectedBuildId=R.id,H();return}if(T.startsWith("btn:cancel-build:")){let F=T.slice(17),O=Y.builds.find((R)=>e(R.id,40)===F);if(!O)return;Y.busy=!0,Y.error=null,H();try{await G.cancelBuild(P(),O.id),Y.notice=`Cancellation requested for build ${O.id}.`}catch(R){Y.error=R instanceof Error?R.message:String(R)}finally{Y.busy=!1}await b();return}if(T==="btn:export-bundle"){Y.busy=!0,Y.error=null,Y.notice=null,H();try{let F=await G.exportOrgBundle(P());Y.exportResult=F,G.triggerDownload(`loop-cloud-${Y.org||"org"}-bundle.json`,F.rawJson),Y.notice=`Exported bundle (${F.checksum}).`}catch(F){Y.error=F instanceof Error?F.message:String(F)}finally{Y.busy=!1,H()}return}if(T==="btn:download-bundle"&&Y.exportResult)G.triggerDownload(`loop-cloud-${Y.org||"org"}-bundle.json`,Y.exportResult.rawJson)}window.addEventListener("pagehide",()=>{X.dispose("pagehide")},{once:!0}),await g(),b();while(!Z.signal.aborted){let T=await $.nextEvent();if(!T)break;await r(T.key,T.type,T.value)}}sW().catch((W)=>{let X=document.getElementById("loop-cloud-root");if(X)X.textContent=`Loop Cloud Dashboard failed to initialize: ${W instanceof Error?W.message:String(W)}`;console.error(W)});export{EW as LoopCloudClientCapability};
+</script>
+</body>
+</html>

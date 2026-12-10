@@ -1,0 +1,893 @@
+//! SQLite-backed metadata & Meta-Graph truth ledger store for Loop Cloud v1.
+//!
+//! Reversible PostgreSQL migrations live in `migrations/postgres/` with identical schema.
+
+use crate::blob::sha256_hex;
+use crate::types::{
+    AuthPrincipal, BuildJobRecord, CloudError, ComponentRecord, ForkEdge, OrgRecord, ProjectRecord,
+    TruthEventRecord,
+};
+use rusqlite::{Connection, OptionalExtension, params};
+use std::path::Path;
+use std::sync::Mutex;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+const SQLITE_SCHEMA: &str = include_str!("../migrations/sqlite/001_initial.sql");
+
+fn now_secs() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
+}
+
+fn make_id(prefix: &str, seed: &str) -> String {
+    let ts = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let hash = sha256_hex(format!("{prefix}:{seed}:{ts}").as_bytes());
+    format!("{prefix}_{}", &hash[..16])
+}
+
+pub struct PublishInput<'a> {
+    pub org_id: &'a str,
+    pub project_id: &'a str,
+    pub digest: &'a str,
+    pub name: &'a str,
+    pub version: &'a str,
+    pub wit_world: &'a str,
+    pub wit_source: &'a str,
+    pub requested_capabilities: &'a [String],
+    pub visibility: &'a str,
+    pub size_bytes: u64,
+    pub forked_from_digest: Option<&'a str>,
+    pub provenance: &'a serde_json::Value,
+}
+
+pub struct BuildJobInput<'a> {
+    pub org_id: &'a str,
+    pub project_id: &'a str,
+    pub idempotency_key: &'a str,
+    pub source_name: &'a str,
+    pub wit_world: &'a str,
+    pub fuel_limit: u64,
+    pub memory_limit_bytes: u64,
+}
+
+/// Thread-safe SQLite metadata & Meta-Graph truth store.
+pub struct MetadataDb {
+    conn: Mutex<Connection>,
+    backend_label: &'static str,
+}
+
+impl MetadataDb {
+    pub fn open_sqlite(path: &Path) -> Result<Self, CloudError> {
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| CloudError::Internal(e.to_string()))?;
+        }
+        let conn = Connection::open(path).map_err(|e| CloudError::Internal(e.to_string()))?;
+        conn.execute_batch(SQLITE_SCHEMA)
+            .map_err(|e| CloudError::Internal(e.to_string()))?;
+        Ok(Self {
+            conn: Mutex::new(conn),
+            backend_label: "sqlite",
+        })
+    }
+
+    pub fn backend_name(&self) -> &'static str {
+        self.backend_label
+    }
+
+    /// Recover any in-flight build jobs left in `running` state after a crash/restart
+    /// by incrementing their lease generation and marking them `queued` for reconciliation.
+    pub fn recover_in_flight_jobs(&self) -> Result<usize, CloudError> {
+        let conn = self.conn.lock().unwrap();
+        let now = now_secs();
+        let count = conn
+            .execute(
+                "UPDATE build_jobs
+                 SET status = 'queued',
+                     lease_generation = lease_generation + 1,
+                     logs = logs || '\n[recovery] lease reclaimed after server restart',
+                     updated_at = ?1
+                 WHERE status = 'running'",
+                params![now],
+            )
+            .map_err(|e| CloudError::Internal(e.to_string()))?;
+        Ok(count)
+    }
+
+    pub fn create_org(
+        &self,
+        slug: &str,
+        display_name: &str,
+    ) -> Result<(OrgRecord, String, String), CloudError> {
+        validate_slug(slug)?;
+        let conn = self.conn.lock().unwrap();
+        let now = now_secs();
+        let id = make_id("org", slug);
+        conn.execute(
+            "INSERT INTO orgs (id, slug, display_name, created_at) VALUES (?1, ?2, ?3, ?4)",
+            params![id, slug, display_name, now],
+        )
+        .map_err(|e| {
+            if e.to_string().contains("UNIQUE") {
+                CloudError::Conflict(format!("org '{slug}' already exists"))
+            } else {
+                CloudError::Internal(e.to_string())
+            }
+        })?;
+
+        let raw_token = format!(
+            "lc_{}",
+            sha256_hex(format!("tok:{id}:{now}:{slug}").as_bytes())
+        );
+        let token_hash = sha256_hex(raw_token.as_bytes());
+        let token_id = make_id("tok", &token_hash);
+        let scopes = vec![
+            "read".to_string(),
+            "write".to_string(),
+            "build".to_string(),
+            "export".to_string(),
+            "admin".to_string(),
+        ];
+        conn.execute(
+            "INSERT INTO api_tokens (id, org_id, label, token_hash, scopes_json, revoked, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, 0, ?6)",
+            params![
+                token_id,
+                id,
+                "bootstrap-admin",
+                token_hash,
+                serde_json::to_string(&scopes).unwrap(),
+                now
+            ],
+        )
+        .map_err(|e| CloudError::Internal(e.to_string()))?;
+
+        // Create default project so org is immediately usable.
+        let proj_id = make_id("prj", &format!("{slug}/default"));
+        conn.execute(
+            "INSERT INTO projects (id, org_id, slug, visibility, description, created_at)
+             VALUES (?1, ?2, 'default', 'private', 'Default project', ?3)",
+            params![proj_id, id, now],
+        )
+        .map_err(|e| CloudError::Internal(e.to_string()))?;
+
+        Ok((
+            OrgRecord {
+                id,
+                slug: slug.to_string(),
+                display_name: display_name.to_string(),
+                created_at: now,
+            },
+            token_id,
+            raw_token,
+        ))
+    }
+
+    pub fn authenticate_token(&self, raw_token: &str) -> Result<AuthPrincipal, CloudError> {
+        let token_hash = sha256_hex(raw_token.as_bytes());
+        let conn = self.conn.lock().unwrap();
+        let row = conn
+            .query_row(
+                "SELECT t.id, t.org_id, o.slug, t.scopes_json, t.revoked
+                 FROM api_tokens t
+                 JOIN orgs o ON o.id = t.org_id
+                 WHERE t.token_hash = ?1",
+                params![token_hash],
+                |r| {
+                    Ok((
+                        r.get::<_, String>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, String>(2)?,
+                        r.get::<_, String>(3)?,
+                        r.get::<_, i64>(4)?,
+                    ))
+                },
+            )
+            .optional()
+            .map_err(|e| CloudError::Internal(e.to_string()))?;
+
+        let Some((token_id, org_id, org_slug, scopes_json, revoked)) = row else {
+            return Err(CloudError::Unauthorized("invalid API token".into()));
+        };
+        if revoked != 0 {
+            return Err(CloudError::Unauthorized(
+                "API token has been revoked".into(),
+            ));
+        }
+        let scopes: Vec<String> = serde_json::from_str(&scopes_json).unwrap_or_default();
+        Ok(AuthPrincipal {
+            org_id,
+            org_slug,
+            token_id,
+            scopes,
+        })
+    }
+
+    pub fn create_token(
+        &self,
+        org_id: &str,
+        label: &str,
+        scopes: &[String],
+    ) -> Result<(String, String), CloudError> {
+        let conn = self.conn.lock().unwrap();
+        let now = now_secs();
+        let raw_token = format!(
+            "lc_{}",
+            sha256_hex(format!("tok:{org_id}:{label}:{now}").as_bytes())
+        );
+        let token_hash = sha256_hex(raw_token.as_bytes());
+        let token_id = make_id("tok", &token_hash);
+        conn.execute(
+            "INSERT INTO api_tokens (id, org_id, label, token_hash, scopes_json, revoked, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, 0, ?6)",
+            params![
+                token_id,
+                org_id,
+                label,
+                token_hash,
+                serde_json::to_string(scopes).unwrap(),
+                now
+            ],
+        )
+        .map_err(|e| CloudError::Internal(e.to_string()))?;
+        Ok((token_id, raw_token))
+    }
+
+    pub fn revoke_token(&self, org_id: &str, token_id: &str) -> Result<bool, CloudError> {
+        let conn = self.conn.lock().unwrap();
+        let changed = conn
+            .execute(
+                "UPDATE api_tokens SET revoked = 1 WHERE id = ?1 AND org_id = ?2",
+                params![token_id, org_id],
+            )
+            .map_err(|e| CloudError::Internal(e.to_string()))?;
+        Ok(changed > 0)
+    }
+
+    pub fn get_org_by_id(&self, org_id: &str) -> Result<OrgRecord, CloudError> {
+        let conn = self.conn.lock().unwrap();
+        conn.query_row(
+            "SELECT id, slug, display_name, created_at FROM orgs WHERE id = ?1",
+            params![org_id],
+            |r| {
+                Ok(OrgRecord {
+                    id: r.get(0)?,
+                    slug: r.get(1)?,
+                    display_name: r.get(2)?,
+                    created_at: r.get(3)?,
+                })
+            },
+        )
+        .optional()
+        .map_err(|e| CloudError::Internal(e.to_string()))?
+        .ok_or_else(|| CloudError::NotFound(format!("org {org_id} not found")))
+    }
+
+    pub fn list_projects(&self, org_id: &str) -> Result<Vec<ProjectRecord>, CloudError> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn
+            .prepare(
+                "SELECT p.id, p.org_id, o.slug, p.slug, p.visibility, p.description, p.created_at
+                 FROM projects p JOIN orgs o ON o.id = p.org_id
+                 WHERE p.org_id = ?1 ORDER BY p.created_at ASC",
+            )
+            .map_err(|e| CloudError::Internal(e.to_string()))?;
+        let rows = stmt
+            .query_map(params![org_id], |r| {
+                Ok(ProjectRecord {
+                    id: r.get(0)?,
+                    org_id: r.get(1)?,
+                    org_slug: r.get(2)?,
+                    slug: r.get(3)?,
+                    visibility: r.get(4)?,
+                    description: r.get(5)?,
+                    created_at: r.get(6)?,
+                })
+            })
+            .map_err(|e| CloudError::Internal(e.to_string()))?;
+        rows.collect::<Result<Vec<_>, _>>()
+            .map_err(|e| CloudError::Internal(e.to_string()))
+    }
+
+    pub fn create_project(
+        &self,
+        org_id: &str,
+        org_slug: &str,
+        slug: &str,
+        visibility: &str,
+        description: &str,
+    ) -> Result<ProjectRecord, CloudError> {
+        validate_slug(slug)?;
+        if visibility != "private" && visibility != "public" {
+            return Err(CloudError::BadRequest(
+                "visibility must be 'private' or 'public'".into(),
+            ));
+        }
+        let conn = self.conn.lock().unwrap();
+        let now = now_secs();
+        let id = make_id("prj", &format!("{org_slug}/{slug}"));
+        conn.execute(
+            "INSERT INTO projects (id, org_id, slug, visibility, description, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![id, org_id, slug, visibility, description, now],
+        )
+        .map_err(|e| {
+            if e.to_string().contains("UNIQUE") {
+                CloudError::Conflict(format!("project '{slug}' already exists"))
+            } else {
+                CloudError::Internal(e.to_string())
+            }
+        })?;
+        Ok(ProjectRecord {
+            id,
+            org_id: org_id.to_string(),
+            org_slug: org_slug.to_string(),
+            slug: slug.to_string(),
+            visibility: visibility.to_string(),
+            description: description.to_string(),
+            created_at: now,
+        })
+    }
+
+    pub fn get_project_by_slug(
+        &self,
+        org_id: &str,
+        project_slug: &str,
+    ) -> Result<ProjectRecord, CloudError> {
+        let conn = self.conn.lock().unwrap();
+        conn.query_row(
+            "SELECT p.id, p.org_id, o.slug, p.slug, p.visibility, p.description, p.created_at
+             FROM projects p JOIN orgs o ON o.id = p.org_id
+             WHERE p.org_id = ?1 AND p.slug = ?2",
+            params![org_id, project_slug],
+            |r| {
+                Ok(ProjectRecord {
+                    id: r.get(0)?,
+                    org_id: r.get(1)?,
+                    org_slug: r.get(2)?,
+                    slug: r.get(3)?,
+                    visibility: r.get(4)?,
+                    description: r.get(5)?,
+                    created_at: r.get(6)?,
+                })
+            },
+        )
+        .optional()
+        .map_err(|e| CloudError::Internal(e.to_string()))?
+        .ok_or_else(|| CloudError::NotFound(format!("project '{project_slug}' not found")))
+    }
+
+    pub fn publish_component(
+        &self,
+        input: PublishInput<'_>,
+    ) -> Result<(ComponentRecord, i64), CloudError> {
+        let conn = self.conn.lock().unwrap();
+        let now = now_secs();
+        let caps_json = serde_json::to_string(input.requested_capabilities).unwrap();
+        let prov_json = serde_json::to_string(input.provenance).unwrap();
+        conn.execute(
+            "INSERT OR REPLACE INTO components
+             (digest, org_id, project_id, name, version, wit_world, wit_source,
+              requested_capabilities_json, visibility, size_bytes, forked_from_digest, provenance_json, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+            params![
+                input.digest,
+                input.org_id,
+                input.project_id,
+                input.name,
+                input.version,
+                input.wit_world,
+                input.wit_source,
+                caps_json,
+                input.visibility,
+                input.size_bytes as i64,
+                input.forked_from_digest,
+                prov_json,
+                now
+            ],
+        )
+        .map_err(|e| CloudError::Internal(e.to_string()))?;
+
+        // Append Meta-Graph TruthEvent.
+        let event_payload = serde_json::json!({
+            "digest": input.digest,
+            "name": input.name,
+            "version": input.version,
+            "wit_world": input.wit_world,
+            "forked_from_digest": input.forked_from_digest,
+        });
+        let payload_str = serde_json::to_string(&event_payload).unwrap();
+        let event_hash = sha256_hex(
+            format!("{}:{}:{}:{}", input.org_id, input.digest, now, payload_str).as_bytes(),
+        );
+        let kind = if input.forked_from_digest.is_some() {
+            "component.forked"
+        } else {
+            "component.published"
+        };
+        conn.execute(
+            "INSERT INTO truth_events (org_id, kind, payload_json, event_hash, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![input.org_id, kind, payload_str, event_hash, now],
+        )
+        .map_err(|e| CloudError::Internal(e.to_string()))?;
+        let seq = conn.last_insert_rowid();
+
+        let rec = query_component_inner(&conn, input.org_id, input.digest)?
+            .ok_or_else(|| CloudError::Internal("published component missing".into()))?;
+        Ok((rec, seq))
+    }
+
+    /// List components visible to caller (`caller_org_id` sees its own private + all public).
+    pub fn list_components(
+        &self,
+        caller_org_id: Option<&str>,
+        query: Option<&str>,
+        org_filter: Option<&str>,
+        project_filter: Option<&str>,
+    ) -> Result<Vec<ComponentRecord>, CloudError> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn
+            .prepare(
+                "SELECT c.digest, c.org_id, o.slug, c.project_id, p.slug, c.name, c.version,
+                        c.wit_world, c.wit_source, c.requested_capabilities_json, c.visibility,
+                        c.size_bytes, c.forked_from_digest, c.provenance_json, c.created_at
+                 FROM components c
+                 JOIN orgs o ON o.id = c.org_id
+                 JOIN projects p ON p.id = c.project_id
+                 WHERE (c.visibility = 'public' OR c.org_id = COALESCE(?1, ''))
+                 ORDER BY c.created_at DESC",
+            )
+            .map_err(|e| CloudError::Internal(e.to_string()))?;
+        let rows = stmt
+            .query_map(params![caller_org_id], row_to_component)
+            .map_err(|e| CloudError::Internal(e.to_string()))?;
+        let mut results = Vec::new();
+        let q_lower = query.map(|s| s.to_lowercase());
+        for r in rows {
+            let rec = r.map_err(|e| CloudError::Internal(e.to_string()))?;
+            if let Some(of) = org_filter
+                && rec.org_slug != of
+            {
+                continue;
+            }
+            if let Some(pf) = project_filter
+                && rec.project_slug != pf
+            {
+                continue;
+            }
+            if let Some(ref q) = q_lower
+                && !rec.name.to_lowercase().contains(q)
+                && !rec.wit_world.to_lowercase().contains(q)
+                && !rec.digest.to_lowercase().contains(q)
+            {
+                continue;
+            }
+            results.push(rec);
+        }
+        Ok(results)
+    }
+
+    /// Fetch a component by digest with STRICT tenant authorization even for known digests.
+    pub fn get_component_authorized(
+        &self,
+        caller_org_id: Option<&str>,
+        digest: &str,
+    ) -> Result<ComponentRecord, CloudError> {
+        let conn = self.conn.lock().unwrap();
+        // First check if caller's own org owns it.
+        if let Some(org_id) = caller_org_id
+            && let Some(rec) = query_component_inner(&conn, org_id, digest)?
+        {
+            return Ok(rec);
+        }
+        // Next check if a public copy exists.
+        let public_rec = conn
+            .query_row(
+                "SELECT c.digest, c.org_id, o.slug, c.project_id, p.slug, c.name, c.version,
+                        c.wit_world, c.wit_source, c.requested_capabilities_json, c.visibility,
+                        c.size_bytes, c.forked_from_digest, c.provenance_json, c.created_at
+                 FROM components c
+                 JOIN orgs o ON o.id = c.org_id
+                 JOIN projects p ON p.id = c.project_id
+                 WHERE c.digest = ?1 AND c.visibility = 'public'
+                 LIMIT 1",
+                params![digest],
+                row_to_component,
+            )
+            .optional()
+            .map_err(|e| CloudError::Internal(e.to_string()))?;
+        if let Some(rec) = public_rec {
+            return Ok(rec);
+        }
+        // Check if it exists privately under another tenant -> return Forbidden (never leak metadata!).
+        let exists_privately: bool = conn
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM components WHERE digest = ?1)",
+                params![digest],
+                |r| r.get(0),
+            )
+            .map_err(|e| CloudError::Internal(e.to_string()))?;
+        if exists_privately {
+            return Err(CloudError::Forbidden(
+                "access denied: digest belongs to another tenant".into(),
+            ));
+        }
+        Err(CloudError::NotFound(format!(
+            "component {digest} not found"
+        )))
+    }
+
+    pub fn fork_lineage(
+        &self,
+        caller_org_id: Option<&str>,
+        start_digest: &str,
+    ) -> Result<Vec<ForkEdge>, CloudError> {
+        let mut edges = Vec::new();
+        let mut current = Some(start_digest.to_string());
+        let mut depth = 0;
+        while let Some(d) = current {
+            if depth >= 32 {
+                break;
+            }
+            match self.get_component_authorized(caller_org_id, &d) {
+                Ok(rec) => {
+                    let next = rec.forked_from_digest.clone();
+                    edges.push(ForkEdge {
+                        digest: rec.digest,
+                        name: rec.name,
+                        version: rec.version,
+                        org_slug: rec.org_slug,
+                        forked_from_digest: next.clone(),
+                    });
+                    current = next;
+                }
+                Err(_) => break,
+            }
+            depth += 1;
+        }
+        Ok(edges)
+    }
+
+    pub fn list_truth_events(&self, org_id: &str) -> Result<Vec<TruthEventRecord>, CloudError> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn
+            .prepare(
+                "SELECT seq, org_id, kind, payload_json, event_hash, created_at
+                 FROM truth_events WHERE org_id = ?1 ORDER BY seq ASC",
+            )
+            .map_err(|e| CloudError::Internal(e.to_string()))?;
+        let rows = stmt
+            .query_map(params![org_id], |r| {
+                let payload_str: String = r.get(3)?;
+                Ok(TruthEventRecord {
+                    seq: r.get(0)?,
+                    org_id: r.get(1)?,
+                    kind: r.get(2)?,
+                    payload: serde_json::from_str(&payload_str).unwrap_or(serde_json::Value::Null),
+                    event_hash: r.get(4)?,
+                    created_at: r.get(5)?,
+                })
+            })
+            .map_err(|e| CloudError::Internal(e.to_string()))?;
+        rows.collect::<Result<Vec<_>, _>>()
+            .map_err(|e| CloudError::Internal(e.to_string()))
+    }
+
+    pub fn list_org_components(&self, org_id: &str) -> Result<Vec<ComponentRecord>, CloudError> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn
+            .prepare(
+                "SELECT c.digest, c.org_id, o.slug, c.project_id, p.slug, c.name, c.version,
+                        c.wit_world, c.wit_source, c.requested_capabilities_json, c.visibility,
+                        c.size_bytes, c.forked_from_digest, c.provenance_json, c.created_at
+                 FROM components c
+                 JOIN orgs o ON o.id = c.org_id
+                 JOIN projects p ON p.id = c.project_id
+                 WHERE c.org_id = ?1 ORDER BY c.created_at ASC",
+            )
+            .map_err(|e| CloudError::Internal(e.to_string()))?;
+        let rows = stmt
+            .query_map(params![org_id], row_to_component)
+            .map_err(|e| CloudError::Internal(e.to_string()))?;
+        rows.collect::<Result<Vec<_>, _>>()
+            .map_err(|e| CloudError::Internal(e.to_string()))
+    }
+
+    pub fn create_or_get_build_job(
+        &self,
+        input: BuildJobInput<'_>,
+    ) -> Result<(BuildJobRecord, bool), CloudError> {
+        let conn = self.conn.lock().unwrap();
+        let existing = conn
+            .query_row(
+                "SELECT id, org_id, project_id, idempotency_key, source_name, wit_world,
+                        status, lease_generation, artifact_digest, fuel_limit, memory_limit_bytes,
+                        logs, created_at, updated_at
+                 FROM build_jobs WHERE org_id = ?1 AND idempotency_key = ?2",
+                params![input.org_id, input.idempotency_key],
+                row_to_build_job,
+            )
+            .optional()
+            .map_err(|e| CloudError::Internal(e.to_string()))?;
+        if let Some(job) = existing {
+            return Ok((job, false));
+        }
+
+        let now = now_secs();
+        let id = make_id(
+            "bld",
+            &format!("{}:{}", input.org_id, input.idempotency_key),
+        );
+        conn.execute(
+            "INSERT INTO build_jobs
+             (id, org_id, project_id, idempotency_key, source_name, wit_world, status,
+              lease_generation, artifact_digest, fuel_limit, memory_limit_bytes, logs, created_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'running', 1, NULL, ?7, ?8, '[build] lease 1 acquired', ?9, ?9)",
+            params![
+                id,
+                input.org_id,
+                input.project_id,
+                input.idempotency_key,
+                input.source_name,
+                input.wit_world,
+                input.fuel_limit as i64,
+                input.memory_limit_bytes as i64,
+                now
+            ],
+        )
+        .map_err(|e| CloudError::Internal(e.to_string()))?;
+        let job = conn
+            .query_row(
+                "SELECT id, org_id, project_id, idempotency_key, source_name, wit_world,
+                        status, lease_generation, artifact_digest, fuel_limit, memory_limit_bytes,
+                        logs, created_at, updated_at
+                 FROM build_jobs WHERE id = ?1",
+                params![id],
+                row_to_build_job,
+            )
+            .map_err(|e| CloudError::Internal(e.to_string()))?;
+        Ok((job, true))
+    }
+
+    pub fn complete_build_job(
+        &self,
+        job_id: &str,
+        expected_lease: i64,
+        status: &str,
+        artifact_digest: Option<&str>,
+        log_append: &str,
+    ) -> Result<BuildJobRecord, CloudError> {
+        let conn = self.conn.lock().unwrap();
+        let now = now_secs();
+        let changed = conn
+            .execute(
+                "UPDATE build_jobs
+                 SET status = ?1, artifact_digest = ?2, logs = logs || '\n' || ?3, updated_at = ?4
+                 WHERE id = ?5 AND lease_generation = ?6 AND status IN ('queued', 'running')",
+                params![
+                    status,
+                    artifact_digest,
+                    log_append,
+                    now,
+                    job_id,
+                    expected_lease
+                ],
+            )
+            .map_err(|e| CloudError::Internal(e.to_string()))?;
+        if changed == 0 {
+            return Err(CloudError::Conflict(
+                "stale lease generation or job already finalized".into(),
+            ));
+        }
+        conn.query_row(
+            "SELECT id, org_id, project_id, idempotency_key, source_name, wit_world,
+                    status, lease_generation, artifact_digest, fuel_limit, memory_limit_bytes,
+                    logs, created_at, updated_at
+             FROM build_jobs WHERE id = ?1",
+            params![job_id],
+            row_to_build_job,
+        )
+        .map_err(|e| CloudError::Internal(e.to_string()))
+    }
+
+    pub fn cancel_build_job(
+        &self,
+        org_id: &str,
+        job_id: &str,
+    ) -> Result<BuildJobRecord, CloudError> {
+        let conn = self.conn.lock().unwrap();
+        let now = now_secs();
+        let changed = conn
+            .execute(
+                "UPDATE build_jobs
+                 SET status = 'canceled', lease_generation = lease_generation + 1,
+                     logs = logs || '\n[cancel] canceled by tenant request', updated_at = ?1
+                 WHERE id = ?2 AND org_id = ?3 AND status IN ('queued', 'running')",
+                params![now, job_id, org_id],
+            )
+            .map_err(|e| CloudError::Internal(e.to_string()))?;
+        if changed == 0 {
+            return Err(CloudError::NotFound(
+                "active build job not found for tenant".into(),
+            ));
+        }
+        conn.query_row(
+            "SELECT id, org_id, project_id, idempotency_key, source_name, wit_world,
+                    status, lease_generation, artifact_digest, fuel_limit, memory_limit_bytes,
+                    logs, created_at, updated_at
+             FROM build_jobs WHERE id = ?1",
+            params![job_id],
+            row_to_build_job,
+        )
+        .map_err(|e| CloudError::Internal(e.to_string()))
+    }
+
+    pub fn list_build_jobs(&self, org_id: &str) -> Result<Vec<BuildJobRecord>, CloudError> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn
+            .prepare(
+                "SELECT id, org_id, project_id, idempotency_key, source_name, wit_world,
+                        status, lease_generation, artifact_digest, fuel_limit, memory_limit_bytes,
+                        logs, created_at, updated_at
+                 FROM build_jobs WHERE org_id = ?1 ORDER BY created_at DESC",
+            )
+            .map_err(|e| CloudError::Internal(e.to_string()))?;
+        let rows = stmt
+            .query_map(params![org_id], row_to_build_job)
+            .map_err(|e| CloudError::Internal(e.to_string()))?;
+        rows.collect::<Result<Vec<_>, _>>()
+            .map_err(|e| CloudError::Internal(e.to_string()))
+    }
+
+    pub fn get_build_job(&self, org_id: &str, job_id: &str) -> Result<BuildJobRecord, CloudError> {
+        let conn = self.conn.lock().unwrap();
+        conn.query_row(
+            "SELECT id, org_id, project_id, idempotency_key, source_name, wit_world,
+                    status, lease_generation, artifact_digest, fuel_limit, memory_limit_bytes,
+                    logs, created_at, updated_at
+             FROM build_jobs WHERE id = ?1 AND org_id = ?2",
+            params![job_id, org_id],
+            row_to_build_job,
+        )
+        .optional()
+        .map_err(|e| CloudError::Internal(e.to_string()))?
+        .ok_or_else(|| CloudError::NotFound(format!("build job {job_id} not found")))
+    }
+
+    pub fn record_webhook_delivery(
+        &self,
+        delivery_id: &str,
+        event_type: &str,
+        payload_sha256: &str,
+    ) -> Result<bool, CloudError> {
+        let conn = self.conn.lock().unwrap();
+        let now = now_secs();
+        let inserted = conn
+            .execute(
+                "INSERT OR IGNORE INTO webhook_deliveries (delivery_id, event_type, payload_sha256, received_at)
+                 VALUES (?1, ?2, ?3, ?4)",
+                params![delivery_id, event_type, payload_sha256, now],
+            )
+            .map_err(|e| CloudError::Internal(e.to_string()))?;
+        Ok(inserted > 0)
+    }
+
+    pub fn record_audit(
+        &self,
+        org_id: Option<&str>,
+        actor: &str,
+        action: &str,
+        target: &str,
+        outcome: &str,
+    ) {
+        if let Ok(conn) = self.conn.lock() {
+            let _ = conn.execute(
+                "INSERT INTO audit_events (org_id, actor, action, target, outcome, created_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                params![org_id, actor, action, target, outcome, now_secs()],
+            );
+        }
+    }
+
+    pub fn upsert_org_and_project_for_import(
+        &self,
+        org: &OrgRecord,
+        projects: &[ProjectRecord],
+    ) -> Result<(), CloudError> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "INSERT OR IGNORE INTO orgs (id, slug, display_name, created_at) VALUES (?1, ?2, ?3, ?4)",
+            params![org.id, org.slug, org.display_name, org.created_at],
+        )
+        .map_err(|e| CloudError::Internal(e.to_string()))?;
+        for p in projects {
+            conn.execute(
+                "INSERT OR IGNORE INTO projects (id, org_id, slug, visibility, description, created_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                params![p.id, p.org_id, p.slug, p.visibility, p.description, p.created_at],
+            )
+            .map_err(|e| CloudError::Internal(e.to_string()))?;
+        }
+        Ok(())
+    }
+}
+
+fn query_component_inner(
+    conn: &Connection,
+    org_id: &str,
+    digest: &str,
+) -> Result<Option<ComponentRecord>, CloudError> {
+    conn.query_row(
+        "SELECT c.digest, c.org_id, o.slug, c.project_id, p.slug, c.name, c.version,
+                c.wit_world, c.wit_source, c.requested_capabilities_json, c.visibility,
+                c.size_bytes, c.forked_from_digest, c.provenance_json, c.created_at
+         FROM components c
+         JOIN orgs o ON o.id = c.org_id
+         JOIN projects p ON p.id = c.project_id
+         WHERE c.org_id = ?1 AND c.digest = ?2",
+        params![org_id, digest],
+        row_to_component,
+    )
+    .optional()
+    .map_err(|e| CloudError::Internal(e.to_string()))
+}
+
+fn row_to_component(r: &rusqlite::Row<'_>) -> rusqlite::Result<ComponentRecord> {
+    let caps_str: String = r.get(9)?;
+    let prov_str: String = r.get(13)?;
+    Ok(ComponentRecord {
+        digest: r.get(0)?,
+        org_id: r.get(1)?,
+        org_slug: r.get(2)?,
+        project_id: r.get(3)?,
+        project_slug: r.get(4)?,
+        name: r.get(5)?,
+        version: r.get(6)?,
+        wit_world: r.get(7)?,
+        wit_source: r.get(8)?,
+        requested_capabilities: serde_json::from_str(&caps_str).unwrap_or_default(),
+        visibility: r.get(10)?,
+        size_bytes: r.get::<_, i64>(11)? as u64,
+        forked_from_digest: r.get(12)?,
+        provenance: serde_json::from_str(&prov_str).unwrap_or(serde_json::json!({})),
+        created_at: r.get(14)?,
+    })
+}
+
+fn row_to_build_job(r: &rusqlite::Row<'_>) -> rusqlite::Result<BuildJobRecord> {
+    Ok(BuildJobRecord {
+        id: r.get(0)?,
+        org_id: r.get(1)?,
+        project_id: r.get(2)?,
+        idempotency_key: r.get(3)?,
+        source_name: r.get(4)?,
+        wit_world: r.get(5)?,
+        status: r.get(6)?,
+        lease_generation: r.get(7)?,
+        artifact_digest: r.get(8)?,
+        fuel_limit: r.get::<_, i64>(9)? as u64,
+        memory_limit_bytes: r.get::<_, i64>(10)? as u64,
+        logs: r.get(11)?,
+        created_at: r.get(12)?,
+        updated_at: r.get(13)?,
+    })
+}
+
+fn validate_slug(slug: &str) -> Result<(), CloudError> {
+    if slug.is_empty()
+        || slug.len() > 64
+        || !slug
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'_')
+    {
+        return Err(CloudError::BadRequest(format!(
+            "invalid slug '{slug}': must be 1..64 lowercase ASCII alphanumeric, '-', or '_'"
+        )));
+    }
+    Ok(())
+}

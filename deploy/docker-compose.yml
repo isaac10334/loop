@@ -1,0 +1,68 @@
+services:
+  loop-cloud:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    image: loop-cloud:${LOOP_CLOUD_IMAGE_TAG:-latest}
+    ports:
+      - "8787:8787"
+    volumes:
+      - loop-cloud-data:/var/lib/loop-cloud
+    environment:
+      LOOP_CLOUD_BIND: "0.0.0.0:8787"
+      LOOP_CLOUD_DATA_DIR: "/var/lib/loop-cloud"
+      LOOP_CLOUD_DB_URL: "${LOOP_CLOUD_DB_URL:-sqlite:///var/lib/loop-cloud/cloud.sqlite}"
+      LOOP_CLOUD_BLOB_STORE: "${LOOP_CLOUD_BLOB_STORE:-local:///var/lib/loop-cloud/blobs}"
+      LOOP_CLOUD_ADMIN_TOKEN: "${LOOP_CLOUD_ADMIN_TOKEN:-}"
+      LOOP_CLOUD_GITHUB_WEBHOOK_SECRET: "${LOOP_CLOUD_GITHUB_WEBHOOK_SECRET:-}"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8787/healthz"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    restart: unless-stopped
+
+  # Optional managed-backing services for Postgres + S3-compatible CAS.
+  # Enable with: docker compose -f deploy/docker-compose.yml --profile managed up -d
+  postgres:
+    image: postgres:16-alpine
+    profiles: ["managed"]
+    environment:
+      POSTGRES_USER: "${POSTGRES_USER:-loop}"
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:-loop}"
+      POSTGRES_DB: "${POSTGRES_DB:-loop_cloud}"
+    ports:
+      - "5432:5432"
+    volumes:
+      - loop-cloud-postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-loop} -d ${POSTGRES_DB:-loop_cloud}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+
+  minio:
+    image: minio/minio:latest
+    profiles: ["managed"]
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: "${MINIO_ROOT_USER:-loopadmin}"
+      MINIO_ROOT_PASSWORD: "${MINIO_ROOT_PASSWORD:-loopadmin123}"
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    volumes:
+      - loop-cloud-minio:/data
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:9000/minio/health/live"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+
+volumes:
+  loop-cloud-data:
+  loop-cloud-postgres:
+  loop-cloud-minio:
