@@ -14,9 +14,11 @@ path = "src/main.rs"
 
 [dependencies]
 anyhow = "1"
-clap = { version = "4", features = ["derive"] }
+clap = { version = "4", features = ["derive", "env"] }
 loop-core = { path = "../loop-core", version = "=0.1.1" }
 loop-host = { path = "../loop-host", version = "=0.1.1", features = ["desktop"] }
+loop-cloud = { path = "../loop-cloud", version = "=0.1.1" }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

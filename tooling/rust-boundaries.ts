@@ -18,7 +18,8 @@ export interface RustPolicy {
 }
 export const defaultRustPolicy: RustPolicy = {
   crates: {
-    'loop-cli': { path: 'crates/loop-cli', allows: ['loop-host', 'loop-core', 'loop-host-plan'], allowNativeDefaults: true },
+    'loop-cli': { path: 'crates/loop-cli', allows: ['loop-host', 'loop-core', 'loop-host-plan', 'loop-cloud'], allowNativeDefaults: true },
+    'loop-cloud': { path: 'crates/loop-cloud', allows: ['loop-host', 'loop-core'] },
     'loop-host': { path: 'crates/loop-host', allows: ['loop-core'] },
     'loop-core': { path: 'crates/loop-core', allows: [], portable: true },
     'loop-captp': { path: 'crates/loop-captp', allows: [], portable: true },

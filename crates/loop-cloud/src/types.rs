@@ -1,0 +1,205 @@
+//! Domain types, configuration, and errors for Loop Cloud v1.
+
+use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
+use thiserror::Error;
+
+/// Maximum Wasm artifact size accepted by Loop Cloud (16 MiB).
+pub const MAX_ARTIFACT_BYTES: usize = 16 * 1024 * 1024;
+/// Default fuel budget for sandboxed preview execution.
+pub const DEFAULT_FUEL_LIMIT: u64 = 1_000_000;
+/// Default memory budget for sandboxed preview execution (16 MiB).
+pub const DEFAULT_MEMORY_LIMIT_BYTES: u64 = 16 * 1024 * 1024;
+
+/// Configuration for running a Loop Cloud instance (single-binary self-host or managed).
+#[derive(Debug, Clone)]
+pub struct CloudConfig {
+    pub bind_addr: String,
+    pub data_dir: PathBuf,
+    pub db_backend: DbBackendConfig,
+    pub blob_backend: BlobBackendConfig,
+    pub admin_token: Option<String>,
+    pub github_webhook_secret: Option<String>,
+    pub allow_open_signup: bool,
+}
+
+impl CloudConfig {
+    pub fn local_default(data_dir: impl Into<PathBuf>) -> Self {
+        let dir = data_dir.into();
+        let db_path = dir.join("cloud.sqlite");
+        let blobs_dir = dir.join("blobs");
+        Self {
+            bind_addr: "127.0.0.1:8787".to_string(),
+            data_dir: dir,
+            db_backend: DbBackendConfig::Sqlite { path: db_path },
+            blob_backend: BlobBackendConfig::LocalCas { dir: blobs_dir },
+            admin_token: None,
+            github_webhook_secret: None,
+            allow_open_signup: true,
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub enum DbBackendConfig {
+    Sqlite { path: PathBuf },
+    Postgres { url: String },
+}
+
+#[derive(Debug, Clone)]
+pub enum BlobBackendConfig {
+    LocalCas {
+        dir: PathBuf,
+    },
+    S3Compatible {
+        endpoint: String,
+        bucket: String,
+        prefix: String,
+        local_cache_dir: PathBuf,
+    },
+}
+
+#[derive(Debug, Error)]
+pub enum CloudError {
+    #[error("unauthorized: {0}")]
+    Unauthorized(String),
+    #[error("forbidden: {0}")]
+    Forbidden(String),
+    #[error("not found: {0}")]
+    NotFound(String),
+    #[error("bad request: {0}")]
+    BadRequest(String),
+    #[error("conflict: {0}")]
+    Conflict(String),
+    #[error("integrity failure: {0}")]
+    Integrity(String),
+    #[error("internal error: {0}")]
+    Internal(String),
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct OrgRecord {
+    pub id: String,
+    pub slug: String,
+    pub display_name: String,
+    pub created_at: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ProjectRecord {
+    pub id: String,
+    pub org_id: String,
+    pub org_slug: String,
+    pub slug: String,
+    pub visibility: String,
+    pub description: String,
+    pub created_at: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct AuthPrincipal {
+    pub org_id: String,
+    pub org_slug: String,
+    pub token_id: String,
+    pub scopes: Vec<String>,
+}
+
+impl AuthPrincipal {
+    pub fn has_scope(&self, scope: &str) -> bool {
+        self.scopes.iter().any(|s| s == scope || s == "admin")
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ComponentRecord {
+    pub digest: String,
+    pub org_id: String,
+    pub org_slug: String,
+    pub project_id: String,
+    pub project_slug: String,
+    pub name: String,
+    pub version: String,
+    pub wit_world: String,
+    pub wit_source: String,
+    pub requested_capabilities: Vec<String>,
+    pub visibility: String,
+    pub size_bytes: u64,
+    pub forked_from_digest: Option<String>,
+    pub provenance: serde_json::Value,
+    pub created_at: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ForkEdge {
+    pub digest: String,
+    pub name: String,
+    pub version: String,
+    pub org_slug: String,
+    pub forked_from_digest: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct TruthEventRecord {
+    pub seq: i64,
+    pub org_id: String,
+    pub kind: String,
+    pub payload: serde_json::Value,
+    pub event_hash: String,
+    pub created_at: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct BuildJobRecord {
+    pub id: String,
+    pub org_id: String,
+    pub project_id: String,
+    pub idempotency_key: String,
+    pub source_name: String,
+    pub wit_world: String,
+    pub status: String,
+    pub lease_generation: i64,
+    pub artifact_digest: Option<String>,
+    pub fuel_limit: u64,
+    pub memory_limit_bytes: u64,
+    pub logs: String,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PreviewRequest {
+    pub digest: String,
+    #[serde(default)]
+    pub granted_capabilities: Vec<String>,
+    #[serde(default)]
+    pub input_json: serde_json::Value,
+    pub fuel_limit: Option<u64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PreviewResult {
+    pub ok: bool,
+    pub digest: String,
+    pub fuel_used: u64,
+    pub output: serde_json::Value,
+    pub denied_capabilities: Vec<String>,
+    pub receipt_sha256: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ExportedBlob {
+    pub digest: String,
+    pub bytes_base64: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CloudExportBundle {
+    pub schema_version: u32,
+    pub exported_at: i64,
+    pub org: OrgRecord,
+    pub projects: Vec<ProjectRecord>,
+    pub components: Vec<ComponentRecord>,
+    pub truth_events: Vec<TruthEventRecord>,
+    pub blobs: Vec<ExportedBlob>,
+    pub bundle_sha256: String,
+}

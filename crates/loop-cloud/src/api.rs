@@ -1,0 +1,800 @@
+//! HTTP API router for Loop Cloud v1 (registry, auth, builds, preview, webhooks, export/import, dashboard).
+
+use crate::blob::{BlobStore, sha256_hex, validate_digest};
+use crate::db::{BuildJobInput, MetadataDb, PublishInput};
+use crate::executor::{run_sandbox_preview, validate_wasm_artifact, validate_wit_world};
+use crate::types::{
+    AuthPrincipal, CloudConfig, CloudError, CloudExportBundle, DEFAULT_FUEL_LIMIT,
+    DEFAULT_MEMORY_LIMIT_BYTES, ExportedBlob, PreviewRequest,
+};
+use axum::body::Bytes;
+use axum::extract::{Path, Query, State};
+use axum::http::{HeaderMap, StatusCode, header};
+use axum::response::{Html, IntoResponse, Response};
+use axum::routing::{delete, get, post};
+use axum::{Json, Router};
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD as BASE64;
+use hmac::{Hmac, Mac};
+use serde::Deserialize;
+use sha2::Sha256;
+use std::sync::Arc;
+use tower_http::cors::CorsLayer;
+
+type HmacSha256 = Hmac<Sha256>;
+
+const DASHBOARD_HTML: &str = include_str!("../assets/dashboard.html");
+
+pub struct CloudState {
+    pub config: CloudConfig,
+    pub db: MetadataDb,
+    pub blobs: Arc<dyn BlobStore>,
+}
+
+impl IntoResponse for CloudError {
+    fn into_response(self) -> Response {
+        let status = match &self {
+            CloudError::Unauthorized(_) => StatusCode::UNAUTHORIZED,
+            CloudError::Forbidden(_) => StatusCode::FORBIDDEN,
+            CloudError::NotFound(_) => StatusCode::NOT_FOUND,
+            CloudError::BadRequest(_) => StatusCode::BAD_REQUEST,
+            CloudError::Conflict(_) => StatusCode::CONFLICT,
+            CloudError::Integrity(_) => StatusCode::UNPROCESSABLE_ENTITY,
+            CloudError::Internal(_) => StatusCode::INTERNAL_SERVER_ERROR,
+        };
+        (
+            status,
+            Json(serde_json::json!({ "error": self.to_string() })),
+        )
+            .into_response()
+    }
+}
+
+pub fn build_router(state: Arc<CloudState>) -> Router {
+    Router::new()
+        .route("/", get(serve_dashboard))
+        .route("/dashboard", get(serve_dashboard))
+        .route("/healthz", get(healthz))
+        .route("/api/v1/orgs", post(create_org).get(get_my_org))
+        .route("/api/v1/projects", post(create_project))
+        .route("/api/v1/tokens", post(create_token))
+        .route("/api/v1/tokens/{token_id}", delete(revoke_token))
+        .route(
+            "/api/v1/components",
+            post(publish_component).get(list_components),
+        )
+        .route("/api/v1/components/{digest}", get(get_component))
+        .route("/api/v1/components/{digest}/fork", post(fork_component))
+        .route("/api/v1/blobs/{digest}", get(get_blob))
+        .route("/api/v1/builds", post(create_build).get(list_builds))
+        .route("/api/v1/builds/{job_id}", get(get_build))
+        .route("/api/v1/builds/{job_id}/cancel", post(cancel_build))
+        .route("/api/v1/preview", post(preview_component))
+        .route("/api/v1/webhooks/github", post(github_webhook))
+        .route("/api/v1/export", post(export_org))
+        .route("/api/v1/import", post(import_org))
+        .layer(CorsLayer::permissive())
+        .with_state(state)
+}
+
+fn extract_bearer(headers: &HeaderMap) -> Option<String> {
+    let val = headers.get(header::AUTHORIZATION)?.to_str().ok()?;
+    let stripped = val
+        .strip_prefix("Bearer ")
+        .or_else(|| val.strip_prefix("bearer "))?;
+    let trimmed = stripped.trim();
+    if trimmed.is_empty() {
+        None
+    } else {
+        Some(trimmed.to_string())
+    }
+}
+
+fn require_auth(state: &CloudState, headers: &HeaderMap) -> Result<AuthPrincipal, CloudError> {
+    let token = extract_bearer(headers)
+        .ok_or_else(|| CloudError::Unauthorized("missing Bearer token".into()))?;
+    state.db.authenticate_token(&token)
+}
+
+fn optional_auth(
+    state: &CloudState,
+    headers: &HeaderMap,
+) -> Result<Option<AuthPrincipal>, CloudError> {
+    match extract_bearer(headers) {
+        Some(token) => Ok(Some(state.db.authenticate_token(&token)?)),
+        None => Ok(None),
+    }
+}
+
+fn check_admin_token(state: &CloudState, headers: &HeaderMap) -> bool {
+    if let Some(ref expected) = state.config.admin_token
+        && let Some(provided) = headers
+            .get("x-loop-admin-token")
+            .and_then(|v| v.to_str().ok())
+    {
+        return provided == expected;
+    }
+    false
+}
+
+async fn serve_dashboard() -> Html<&'static str> {
+    Html(DASHBOARD_HTML)
+}
+
+async fn healthz(State(state): State<Arc<CloudState>>) -> Json<serde_json::Value> {
+    Json(serde_json::json!({
+        "status": "ok",
+        "service": "loop-cloud",
+        "version": env!("CARGO_PKG_VERSION"),
+        "storage": {
+            "db": state.db.backend_name(),
+            "blobs": state.blobs.backend_name(),
+        }
+    }))
+}
+
+#[derive(Deserialize)]
+struct CreateOrgReq {
+    slug: String,
+    display_name: String,
+}
+
+async fn create_org(
+    State(state): State<Arc<CloudState>>,
+    headers: HeaderMap,
+    Json(req): Json<CreateOrgReq>,
+) -> Result<(StatusCode, Json<serde_json::Value>), CloudError> {
+    if !state.config.allow_open_signup && !check_admin_token(&state, &headers) {
+        return Err(CloudError::Forbidden(
+            "open signup disabled; provide X-Loop-Admin-Token".into(),
+        ));
+    }
+    let (org, token_id, raw_token) = state.db.create_org(&req.slug, &req.display_name)?;
+    state
+        .db
+        .record_audit(Some(&org.id), "bootstrap", "org.create", &org.slug, "ok");
+    Ok((
+        StatusCode::CREATED,
+        Json(serde_json::json!({
+            "org": org,
+            "token_id": token_id,
+            "token": raw_token,
+        })),
+    ))
+}
+
+async fn get_my_org(
+    State(state): State<Arc<CloudState>>,
+    headers: HeaderMap,
+) -> Result<Json<serde_json::Value>, CloudError> {
+    let principal = require_auth(&state, &headers)?;
+    let org = state.db.get_org_by_id(&principal.org_id)?;
+    let projects = state.db.list_projects(&principal.org_id)?;
+    Ok(Json(serde_json::json!({
+        "org": org,
+        "projects": projects,
+    })))
+}
+
+#[derive(Deserialize)]
+struct CreateProjectReq {
+    org_slug: String,
+    slug: String,
+    visibility: String,
+    #[serde(default)]
+    description: String,
+}
+
+async fn create_project(
+    State(state): State<Arc<CloudState>>,
+    headers: HeaderMap,
+    Json(req): Json<CreateProjectReq>,
+) -> Result<(StatusCode, Json<serde_json::Value>), CloudError> {
+    let principal = require_auth(&state, &headers)?;
+    if principal.org_slug != req.org_slug {
+        return Err(CloudError::Forbidden(
+            "cannot create project in another org".into(),
+        ));
+    }
+    if !principal.has_scope("write") {
+        return Err(CloudError::Forbidden("token lacks 'write' scope".into()));
+    }
+    let project = state.db.create_project(
+        &principal.org_id,
+        &principal.org_slug,
+        &req.slug,
+        &req.visibility,
+        &req.description,
+    )?;
+    Ok((
+        StatusCode::CREATED,
+        Json(serde_json::json!({ "project": project })),
+    ))
+}
+
+#[derive(Deserialize)]
+struct CreateTokenReq {
+    label: String,
+    scopes: Vec<String>,
+}
+
+async fn create_token(
+    State(state): State<Arc<CloudState>>,
+    headers: HeaderMap,
+    Json(req): Json<CreateTokenReq>,
+) -> Result<(StatusCode, Json<serde_json::Value>), CloudError> {
+    let principal = require_auth(&state, &headers)?;
+    if !principal.has_scope("admin") {
+        return Err(CloudError::Forbidden("token lacks 'admin' scope".into()));
+    }
+    let (token_id, raw_token) =
+        state
+            .db
+            .create_token(&principal.org_id, &req.label, &req.scopes)?;
+    Ok((
+        StatusCode::CREATED,
+        Json(serde_json::json!({
+            "token_id": token_id,
+            "token": raw_token,
+            "scopes": req.scopes,
+        })),
+    ))
+}
+
+async fn revoke_token(
+    State(state): State<Arc<CloudState>>,
+    headers: HeaderMap,
+    Path(token_id): Path<String>,
+) -> Result<Json<serde_json::Value>, CloudError> {
+    let principal = require_auth(&state, &headers)?;
+    if !principal.has_scope("admin") {
+        return Err(CloudError::Forbidden("token lacks 'admin' scope".into()));
+    }
+    let revoked = state.db.revoke_token(&principal.org_id, &token_id)?;
+    if !revoked {
+        return Err(CloudError::NotFound(format!("token {token_id} not found")));
+    }
+    Ok(Json(
+        serde_json::json!({ "revoked": true, "token_id": token_id }),
+    ))
+}
+
+#[derive(Deserialize)]
+struct PublishComponentReq {
+    org_slug: String,
+    project_slug: String,
+    name: String,
+    version: String,
+    wit_world: String,
+    #[serde(default)]
+    wit_source: String,
+    #[serde(default)]
+    requested_capabilities: Vec<String>,
+    wasm_base64: String,
+    expected_sha256: Option<String>,
+    forked_from_digest: Option<String>,
+    #[serde(default)]
+    provenance: serde_json::Value,
+}
+
+async fn publish_component(
+    State(state): State<Arc<CloudState>>,
+    headers: HeaderMap,
+    Json(req): Json<PublishComponentReq>,
+) -> Result<(StatusCode, Json<serde_json::Value>), CloudError> {
+    let principal = require_auth(&state, &headers)?;
+    if principal.org_slug != req.org_slug {
+        return Err(CloudError::Forbidden(
+            "cannot publish into another tenant org".into(),
+        ));
+    }
+    if !principal.has_scope("write") {
+        return Err(CloudError::Forbidden("token lacks 'write' scope".into()));
+    }
+    validate_wit_world(&req.wit_world)?;
+    let bytes = BASE64
+        .decode(req.wasm_base64.trim())
+        .map_err(|e| CloudError::BadRequest(format!("invalid wasm_base64: {e}")))?;
+    validate_wasm_artifact(&bytes)?;
+    let actual_digest = sha256_hex(&bytes);
+    if let Some(ref expected) = req.expected_sha256
+        && expected.to_lowercase() != actual_digest
+    {
+        state.db.record_audit(
+            Some(&principal.org_id),
+            &principal.token_id,
+            "component.publish",
+            expected,
+            "rejected:tampered",
+        );
+        return Err(CloudError::Integrity(format!(
+            "tampered artifact rejected: expected sha256 {expected}, actual {actual_digest}"
+        )));
+    }
+    let project = state
+        .db
+        .get_project_by_slug(&principal.org_id, &req.project_slug)?;
+    let stored_digest = state.blobs.put(&bytes)?;
+    let (component, seq) = state.db.publish_component(PublishInput {
+        org_id: &principal.org_id,
+        project_id: &project.id,
+        digest: &stored_digest,
+        name: &req.name,
+        version: &req.version,
+        wit_world: &req.wit_world,
+        wit_source: &req.wit_source,
+        requested_capabilities: &req.requested_capabilities,
+        visibility: &project.visibility,
+        size_bytes: bytes.len() as u64,
+        forked_from_digest: req.forked_from_digest.as_deref(),
+        provenance: &req.provenance,
+    })?;
+    state.db.record_audit(
+        Some(&principal.org_id),
+        &principal.token_id,
+        "component.publish",
+        &stored_digest,
+        "ok",
+    );
+    Ok((
+        StatusCode::CREATED,
+        Json(serde_json::json!({
+            "component": component,
+            "truth_event_seq": seq,
+        })),
+    ))
+}
+
+#[derive(Deserialize)]
+struct ListComponentsQuery {
+    q: Option<String>,
+    org: Option<String>,
+    project: Option<String>,
+}
+
+async fn list_components(
+    State(state): State<Arc<CloudState>>,
+    headers: HeaderMap,
+    Query(query): Query<ListComponentsQuery>,
+) -> Result<Json<serde_json::Value>, CloudError> {
+    let principal = optional_auth(&state, &headers)?;
+    let components = state.db.list_components(
+        principal.as_ref().map(|p| p.org_id.as_str()),
+        query.q.as_deref(),
+        query.org.as_deref(),
+        query.project.as_deref(),
+    )?;
+    Ok(Json(serde_json::json!({ "components": components })))
+}
+
+async fn get_component(
+    State(state): State<Arc<CloudState>>,
+    headers: HeaderMap,
+    Path(digest): Path<String>,
+) -> Result<Json<serde_json::Value>, CloudError> {
+    validate_digest(&digest)?;
+    let principal = optional_auth(&state, &headers)?;
+    let caller_org = principal.as_ref().map(|p| p.org_id.as_str());
+    let component = state.db.get_component_authorized(caller_org, &digest)?;
+    let lineage = state.db.fork_lineage(caller_org, &digest)?;
+    Ok(Json(serde_json::json!({
+        "component": component,
+        "lineage": lineage,
+    })))
+}
+
+async fn get_blob(
+    State(state): State<Arc<CloudState>>,
+    headers: HeaderMap,
+    Path(digest): Path<String>,
+) -> Result<Response, CloudError> {
+    validate_digest(&digest)?;
+    let principal = optional_auth(&state, &headers)?;
+    let caller_org = principal.as_ref().map(|p| p.org_id.as_str());
+    // Enforce strict tenant authorization even for known digests!
+    let _component = state.db.get_component_authorized(caller_org, &digest)?;
+    let bytes = state.blobs.get(&digest)?;
+    Ok((
+        StatusCode::OK,
+        [
+            (header::CONTENT_TYPE, "application/wasm"),
+            (
+                header::HeaderName::from_static("x-loop-sha256"),
+                digest.as_str(),
+            ),
+        ],
+        bytes,
+    )
+        .into_response())
+}
+
+#[derive(Deserialize)]
+struct ForkComponentReq {
+    target_org_slug: String,
+    target_project_slug: String,
+    new_name: Option<String>,
+    new_version: Option<String>,
+}
+
+async fn fork_component(
+    State(state): State<Arc<CloudState>>,
+    headers: HeaderMap,
+    Path(digest): Path<String>,
+    Json(req): Json<ForkComponentReq>,
+) -> Result<(StatusCode, Json<serde_json::Value>), CloudError> {
+    validate_digest(&digest)?;
+    let principal = require_auth(&state, &headers)?;
+    if principal.org_slug != req.target_org_slug {
+        return Err(CloudError::Forbidden("cannot fork into another org".into()));
+    }
+    if !principal.has_scope("write") {
+        return Err(CloudError::Forbidden("token lacks 'write' scope".into()));
+    }
+    let source = state
+        .db
+        .get_component_authorized(Some(&principal.org_id), &digest)?;
+    let target_project = state
+        .db
+        .get_project_by_slug(&principal.org_id, &req.target_project_slug)?;
+    let bytes = state.blobs.get(&digest)?;
+    let name = req
+        .new_name
+        .unwrap_or_else(|| format!("{}-fork", source.name));
+    let version = req
+        .new_version
+        .unwrap_or_else(|| format!("{}-fork", source.version));
+    let provenance = serde_json::json!({
+        "forked_from": source.digest,
+        "source_org": source.org_slug,
+        "source_project": source.project_slug,
+    });
+    let (component, seq) = state.db.publish_component(PublishInput {
+        org_id: &principal.org_id,
+        project_id: &target_project.id,
+        digest: &source.digest,
+        name: &name,
+        version: &version,
+        wit_world: &source.wit_world,
+        wit_source: &source.wit_source,
+        requested_capabilities: &source.requested_capabilities,
+        visibility: &target_project.visibility,
+        size_bytes: bytes.len() as u64,
+        forked_from_digest: Some(&source.digest),
+        provenance: &provenance,
+    })?;
+    Ok((
+        StatusCode::CREATED,
+        Json(serde_json::json!({
+            "component": component,
+            "truth_event_seq": seq,
+        })),
+    ))
+}
+
+#[derive(Deserialize)]
+struct CreateBuildReq {
+    org_slug: String,
+    project_slug: String,
+    idempotency_key: String,
+    source_name: String,
+    wit_world: String,
+    #[serde(default)]
+    wasm_base64: Option<String>,
+    #[serde(default)]
+    requested_capabilities: Vec<String>,
+    fuel_limit: Option<u64>,
+    memory_limit_bytes: Option<u64>,
+}
+
+async fn create_build(
+    State(state): State<Arc<CloudState>>,
+    headers: HeaderMap,
+    Json(req): Json<CreateBuildReq>,
+) -> Result<(StatusCode, Json<serde_json::Value>), CloudError> {
+    let principal = require_auth(&state, &headers)?;
+    if principal.org_slug != req.org_slug {
+        return Err(CloudError::Forbidden("cannot build in another org".into()));
+    }
+    if !principal.has_scope("build") {
+        return Err(CloudError::Forbidden("token lacks 'build' scope".into()));
+    }
+    validate_wit_world(&req.wit_world)?;
+    let project = state
+        .db
+        .get_project_by_slug(&principal.org_id, &req.project_slug)?;
+    let fuel = req.fuel_limit.unwrap_or(DEFAULT_FUEL_LIMIT).min(5_000_000);
+    let mem = req
+        .memory_limit_bytes
+        .unwrap_or(DEFAULT_MEMORY_LIMIT_BYTES)
+        .min(64 * 1024 * 1024);
+
+    let (job, created) = state.db.create_or_get_build_job(BuildJobInput {
+        org_id: &principal.org_id,
+        project_id: &project.id,
+        idempotency_key: &req.idempotency_key,
+        source_name: &req.source_name,
+        wit_world: &req.wit_world,
+        fuel_limit: fuel,
+        memory_limit_bytes: mem,
+    })?;
+    if !created {
+        return Ok((
+            StatusCode::OK,
+            Json(serde_json::json!({ "job": job, "idempotent_hit": true })),
+        ));
+    }
+
+    // If Wasm bytes are provided, validate, store in CAS, publish artifact, and complete build.
+    if let Some(b64) = req.wasm_base64 {
+        let bytes = BASE64
+            .decode(b64.trim())
+            .map_err(|e| CloudError::BadRequest(format!("invalid wasm_base64: {e}")))?;
+        validate_wasm_artifact(&bytes)?;
+        let digest = state.blobs.put(&bytes)?;
+        let _ = state.db.publish_component(PublishInput {
+            org_id: &principal.org_id,
+            project_id: &project.id,
+            digest: &digest,
+            name: &req.source_name,
+            version: "0.1.0-build",
+            wit_world: &req.wit_world,
+            wit_source: "",
+            requested_capabilities: &req.requested_capabilities,
+            visibility: &project.visibility,
+            size_bytes: bytes.len() as u64,
+            forked_from_digest: None,
+            provenance: &serde_json::json!({ "build_job_id": job.id }),
+        })?;
+        let finished = state.db.complete_build_job(
+            &job.id,
+            job.lease_generation,
+            "succeeded",
+            Some(&digest),
+            &format!("[build] verified artifact sha256:{digest} (zero ambient credentials)"),
+        )?;
+        return Ok((
+            StatusCode::CREATED,
+            Json(serde_json::json!({ "job": finished, "idempotent_hit": false })),
+        ));
+    }
+
+    Ok((
+        StatusCode::CREATED,
+        Json(serde_json::json!({ "job": job, "idempotent_hit": false })),
+    ))
+}
+
+async fn list_builds(
+    State(state): State<Arc<CloudState>>,
+    headers: HeaderMap,
+) -> Result<Json<serde_json::Value>, CloudError> {
+    let principal = require_auth(&state, &headers)?;
+    let jobs = state.db.list_build_jobs(&principal.org_id)?;
+    Ok(Json(serde_json::json!({ "jobs": jobs })))
+}
+
+async fn get_build(
+    State(state): State<Arc<CloudState>>,
+    headers: HeaderMap,
+    Path(job_id): Path<String>,
+) -> Result<Json<serde_json::Value>, CloudError> {
+    let principal = require_auth(&state, &headers)?;
+    let job = state.db.get_build_job(&principal.org_id, &job_id)?;
+    Ok(Json(serde_json::json!({ "job": job })))
+}
+
+async fn cancel_build(
+    State(state): State<Arc<CloudState>>,
+    headers: HeaderMap,
+    Path(job_id): Path<String>,
+) -> Result<Json<serde_json::Value>, CloudError> {
+    let principal = require_auth(&state, &headers)?;
+    let job = state.db.cancel_build_job(&principal.org_id, &job_id)?;
+    Ok(Json(serde_json::json!({ "job": job })))
+}
+
+async fn preview_component(
+    State(state): State<Arc<CloudState>>,
+    headers: HeaderMap,
+    Json(req): Json<PreviewRequest>,
+) -> Result<Json<serde_json::Value>, CloudError> {
+    validate_digest(&req.digest)?;
+    let principal = optional_auth(&state, &headers)?;
+    let caller_org = principal.as_ref().map(|p| p.org_id.as_str());
+    let component = state.db.get_component_authorized(caller_org, &req.digest)?;
+    let bytes = state.blobs.get(&req.digest)?;
+    let result = run_sandbox_preview(
+        &req.digest,
+        &bytes,
+        &component.requested_capabilities,
+        &req.granted_capabilities,
+        &req.input_json,
+        req.fuel_limit,
+    )?;
+    Ok(Json(serde_json::to_value(result).unwrap()))
+}
+
+async fn github_webhook(
+    State(state): State<Arc<CloudState>>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<Json<serde_json::Value>, CloudError> {
+    let Some(ref secret) = state.config.github_webhook_secret else {
+        return Err(CloudError::Forbidden(
+            "GitHub webhook secret not configured".into(),
+        ));
+    };
+    let sig_header = headers
+        .get("x-hub-signature-256")
+        .and_then(|v| v.to_str().ok())
+        .ok_or_else(|| CloudError::Unauthorized("missing X-Hub-Signature-256".into()))?;
+    let provided_hex = sig_header
+        .strip_prefix("sha256=")
+        .ok_or_else(|| CloudError::Unauthorized("malformed X-Hub-Signature-256".into()))?;
+    let mut mac = HmacSha256::new_from_slice(secret.as_bytes())
+        .map_err(|e| CloudError::Internal(e.to_string()))?;
+    mac.update(&body);
+    let expected_hex = hex::encode(mac.finalize().into_bytes());
+    if !constant_time_eq(expected_hex.as_bytes(), provided_hex.as_bytes()) {
+        return Err(CloudError::Unauthorized("invalid webhook signature".into()));
+    }
+    let delivery_id = headers
+        .get("x-github-delivery")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("unknown");
+    let event_type = headers
+        .get("x-github-event")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("ping");
+    let payload_hash = sha256_hex(&body);
+    let fresh = state
+        .db
+        .record_webhook_delivery(delivery_id, event_type, &payload_hash)?;
+    Ok(Json(serde_json::json!({
+        "accepted": true,
+        "deduplicated": !fresh,
+        "delivery_id": delivery_id,
+        "event": event_type,
+    })))
+}
+
+#[derive(Deserialize)]
+struct ExportReq {
+    org_slug: String,
+}
+
+async fn export_org(
+    State(state): State<Arc<CloudState>>,
+    headers: HeaderMap,
+    Json(req): Json<ExportReq>,
+) -> Result<Json<CloudExportBundle>, CloudError> {
+    let principal = require_auth(&state, &headers)?;
+    if principal.org_slug != req.org_slug {
+        return Err(CloudError::Forbidden("cannot export another org".into()));
+    }
+    if !principal.has_scope("export") {
+        return Err(CloudError::Forbidden("token lacks 'export' scope".into()));
+    }
+    let org = state.db.get_org_by_id(&principal.org_id)?;
+    let projects = state.db.list_projects(&principal.org_id)?;
+    let components = state.db.list_org_components(&principal.org_id)?;
+    let truth_events = state.db.list_truth_events(&principal.org_id)?;
+
+    let mut seen = std::collections::BTreeSet::new();
+    let mut blobs = Vec::new();
+    for c in &components {
+        if seen.insert(c.digest.clone()) {
+            let raw = state.blobs.get(&c.digest)?;
+            blobs.push(ExportedBlob {
+                digest: c.digest.clone(),
+                bytes_base64: BASE64.encode(&raw),
+            });
+        }
+    }
+    let mut bundle = CloudExportBundle {
+        schema_version: 1,
+        exported_at: std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs() as i64)
+            .unwrap_or(0),
+        org,
+        projects,
+        components,
+        truth_events,
+        blobs,
+        bundle_sha256: String::new(),
+    };
+    let canonical =
+        serde_json::to_string(&bundle).map_err(|e| CloudError::Internal(e.to_string()))?;
+    bundle.bundle_sha256 = sha256_hex(canonical.as_bytes());
+    Ok(Json(bundle))
+}
+
+#[derive(Deserialize)]
+struct ImportReq {
+    bundle: CloudExportBundle,
+}
+
+async fn import_org(
+    State(state): State<Arc<CloudState>>,
+    headers: HeaderMap,
+    Json(req): Json<ImportReq>,
+) -> Result<Json<serde_json::Value>, CloudError> {
+    let is_admin = check_admin_token(&state, &headers);
+    if !is_admin {
+        let principal = require_auth(&state, &headers)?;
+        if !principal.has_scope("export") {
+            return Err(CloudError::Forbidden(
+                "token lacks 'export' or admin scope".into(),
+            ));
+        }
+    }
+    let mut check_bundle = req.bundle.clone();
+    let claimed = std::mem::take(&mut check_bundle.bundle_sha256);
+    let canonical =
+        serde_json::to_string(&check_bundle).map_err(|e| CloudError::Internal(e.to_string()))?;
+    let actual = sha256_hex(canonical.as_bytes());
+    if claimed != actual {
+        return Err(CloudError::Integrity(format!(
+            "export bundle checksum mismatch: expected {claimed}, got {actual}"
+        )));
+    }
+
+    // Verify and import every blob first.
+    let mut imported_blobs = 0usize;
+    for blob in &req.bundle.blobs {
+        let raw = BASE64
+            .decode(blob.bytes_base64.trim())
+            .map_err(|e| CloudError::Integrity(format!("invalid blob base64: {e}")))?;
+        let digest = sha256_hex(&raw);
+        if digest != blob.digest {
+            return Err(CloudError::Integrity(format!(
+                "exported blob {} corrupted (actual {digest})",
+                blob.digest
+            )));
+        }
+        state.blobs.put(&raw)?;
+        imported_blobs += 1;
+    }
+
+    state
+        .db
+        .upsert_org_and_project_for_import(&req.bundle.org, &req.bundle.projects)?;
+
+    let mut imported_components = 0usize;
+    for c in &req.bundle.components {
+        state.db.publish_component(PublishInput {
+            org_id: &c.org_id,
+            project_id: &c.project_id,
+            digest: &c.digest,
+            name: &c.name,
+            version: &c.version,
+            wit_world: &c.wit_world,
+            wit_source: &c.wit_source,
+            requested_capabilities: &c.requested_capabilities,
+            visibility: &c.visibility,
+            size_bytes: c.size_bytes,
+            forked_from_digest: c.forked_from_digest.as_deref(),
+            provenance: &c.provenance,
+        })?;
+        imported_components += 1;
+    }
+
+    Ok(Json(serde_json::json!({
+        "imported_org": req.bundle.org.slug,
+        "imported_components": imported_components,
+        "imported_blobs": imported_blobs,
+        "imported_events": req.bundle.truth_events.len(),
+    })))
+}
+
+fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (x, y) in a.iter().zip(b.iter()) {
+        diff |= x ^ y;
+    }
+    diff == 0
+}

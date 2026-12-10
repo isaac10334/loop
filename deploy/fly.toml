@@ -1,0 +1,36 @@
+# Fly.io single-binary deployment configuration for Loop Cloud.
+# Deploy from the repository root:
+#   fly launch --no-deploy --copy-config --config deploy/fly.toml
+#   fly volumes create loop_cloud_data --size 10 --region ord
+#   fly secrets set LOOP_CLOUD_ADMIN_TOKEN="$(openssl rand -hex 32)"
+#   fly deploy -c deploy/fly.toml
+
+app = "loop-cloud"
+primary_region = "ord"
+
+[build]
+  dockerfile = "deploy/Dockerfile"
+
+[env]
+  LOOP_CLOUD_BIND = "0.0.0.0:8787"
+  LOOP_CLOUD_DATA_DIR = "/var/lib/loop-cloud"
+  LOOP_CLOUD_DB_URL = "sqlite:///var/lib/loop-cloud/cloud.sqlite"
+  LOOP_CLOUD_BLOB_STORE = "local:///var/lib/loop-cloud/blobs"
+
+[[mounts]]
+  source = "loop_cloud_data"
+  destination = "/var/lib/loop-cloud"
+
+[http_service]
+  internal_port = 8787
+  force_https = true
+  auto_stop_machines = "off"
+  auto_start_machines = true
+  min_machines_running = 1
+
+  [[http_service.checks]]
+    interval = "30s"
+    timeout = "5s"
+    grace_period = "10s"
+    method = "GET"
+    path = "/healthz"
