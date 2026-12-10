@@ -129,3 +129,11 @@
 .landing-menu-toggle{display:none}.landing-mobile-nav[hidden]{display:none!important}
 @media(max-width:760px){.landing .landing-menu-toggle{display:block;background:var(--canvas);border:1px solid var(--line);color:var(--ink);border-radius:4px;padding:7px 9px;font-size:12px}.landing .topbar .landing-mobile-nav{position:absolute;z-index:20;top:100%;left:0;right:0;margin:0;display:flex;flex-direction:column;align-items:stretch;gap:0;padding:8px 22px 14px;background:var(--paper);border-bottom:1px solid var(--line);box-shadow:0 12px 24px var(--shadow)}.landing .topbar .landing-mobile-nav a{display:block;padding:10px 0;font-size:13px;color:var(--ink)}.intro-actions{flex-wrap:wrap}.mechanism-scene{max-width:100%;width:100%;margin-left:0}}
 @media(max-width:480px){.install-tabs{gap:0}.install-tabs button{padding-inline:8px}.install-doc-link{margin:0 0 0 auto;padding:8px}.landing .topbar{gap:8px;padding-inline:14px}.landing .topbar nav{gap:7px}.landing .brand{font-size:26px}.landing .brand svg{width:38px}.principle-card{grid-template-columns:minmax(0,1fr) 100px}}
+.loop-surface-mount{width:100%;max-width:100%;min-width:0;overflow-x:auto;padding:24px;box-sizing:border-box;color:var(--ink);font-family:var(--sans)}
+.loop-surface-mount canvas{max-width:100%;height:auto;border-radius:8px;border:1px solid var(--line);background:#090d14;display:block}
+.loop-surface-mount button{font:inherit;font-size:12px;padding:7px 12px;border-radius:6px;border:1px solid var(--line);background:var(--canvas);color:var(--ink);cursor:pointer;transition:border-color 140ms ease,background 140ms ease}
+.loop-surface-mount button:hover{border-color:var(--accent, #5eead4)}
+.loop-surface-mount input,.loop-surface-mount textarea{font:inherit;font-size:12px;padding:7px 10px;border-radius:6px;border:1px solid var(--line);background:var(--canvas);color:var(--ink);max-width:100%;box-sizing:border-box}
+.loop-surface-mount [data-loop-node="row"]{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+.loop-surface-mount [data-loop-node="column"]{display:flex;flex-direction:column;gap:10px;min-width:0}
+@media(max-width:760px){.loop-surface-mount{padding:14px}}

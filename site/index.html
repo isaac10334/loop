@@ -98,6 +98,24 @@
       </div>
     </section>
     <!-- PRODUCT_STORIES -->
+    <section id="capability-studio" class="playground-section" aria-labelledby="studio-title">
+      <div class="section-heading reveal">
+        <h2 id="studio-title">Flagship Capability Studio<br><span>WebGPU, hot-swap &amp; live revocation.</span></h2>
+        <p>Driven directly by <code>@loop-kit/host</code>, <code>@loop-kit/ui</code>, and <code>@loop-kit/host-browser</code>. Inspect active grants, attenuate or revoke scopes in real time, and hot-swap live compute providers in milliseconds without losing host state.</p>
+      </div>
+      <div class="demo-stage reveal">
+        <div id="loop-studio-root" class="loop-surface-mount"></div>
+      </div>
+    </section>
+    <section id="cloud-workbench" class="playground-section" aria-labelledby="workbench-title">
+      <div class="section-heading reveal">
+        <h2 id="workbench-title">Component Marketplace &amp; Dev Playground<br><span>backed by Loop Cloud.</span></h2>
+        <p>Browse verified Wasm Components and WIT contracts, approve or deny requested capabilities before sandboxed preview, fork into the interactive Dev Playground, inspect diffs, and activate or roll back without rebuilding.</p>
+      </div>
+      <div class="demo-stage reveal">
+        <div id="loop-workbench-root" class="loop-surface-mount"></div>
+      </div>
+    </section>
     <section id="playground" class="playground-section" aria-labelledby="demo-title">
       <div class="section-heading reveal"><h2 id="demo-title">Live browser host<br><span>running in this page.</span></h2><p>Change the counter, stop the app, or start a fresh instance. Each run creates its own scoped provider state and cleans it up on stop.</p></div>
       <div class="demo-stage reveal">
@@ -126,5 +144,7 @@
     <footer class="landing-footer"><a class="brand" href="./" aria-label="Loop home">loop</a><span>MIT / Apache-2.0 · Open source WebAssembly Component toolkit.</span><div><a href="docs/examples.html">Examples</a><a href="docs/reference/support.html">Capability support</a><a href="docs/roadmap.html">Roadmap &amp; limits</a><a href="llms.txt">llms.txt</a><a href="https://github.com/isaac10334/loop/releases/latest/download/loop-windows-x64.zip">Windows ZIP</a><a href="install.ps1">Read the installer</a></div></footer>
   </main>
   <dialog class="search-dialog" aria-label="Search documentation"><div class="search-head"><input type="search" aria-label="Search documentation pages" placeholder="Search guides, contracts, packages…"><button class="search-close" type="button">Close</button></div><div class="search-results" aria-live="polite"></div><div class="search-footer">Local search · guide and reference content · Escape to close</div></dialog>
+  <script type="module" src="assets/studio.js"></script>
+  <script type="module" src="assets/workbench.js"></script>
 </body>
 </html>

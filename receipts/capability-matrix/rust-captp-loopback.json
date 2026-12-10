@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 1,
+  "id": "loop:captp/vat",
+  "version": "0.1.1",
+  "world": "polymorph:iroh/endpoint@0.1.0",
+  "language": "Rust (wasm32-wasip2 clean)",
+  "runnerProfile": "loop-captp-loopback-fabric",
+  "recordedAt": "2026-12-10T00:00:00Z",
+  "expiresAt": "2027-06-10T00:00:00Z",
+  "artifactSha256": "0000000000000000000000000000000000000000000000000000000000000000",
+  "authorityEvidence": "4-table CapTP routing, 1-RTT promise pipelining, embargoed E-order, and zero-trust 3rd-party handoff with revocation and forged-nonce denial verified on LoopbackFabric; live iroh transport pending LK-68.",
+  "claimedStatus": "experimental",
+  "verifiedBy": "cargo test --locked -p loop-captp && cargo check --locked -p loop-captp --target wasm32-wasip2"
+}

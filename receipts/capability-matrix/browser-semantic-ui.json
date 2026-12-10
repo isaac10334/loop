@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 1,
+  "id": "loopkit:ui/surfaces",
+  "version": "0.1.0",
+  "world": "loopkit:ui/surfaces@0.1.0",
+  "language": "TypeScript / Rust guest",
+  "runnerProfile": "chromium-headless-semantic-dom",
+  "recordedAt": "2026-12-10T00:00:00Z",
+  "expiresAt": "2027-06-10T00:00:00Z",
+  "artifactSha256": "fa7262cff7f8936877dd145c695119fc2f102e8b9657cb707e6ae42f385f0f64",
+  "authorityEvidence": "Host owns DOM root; semantic frames/events grant no raw DOM, HTML, CSS, or ambient URL authority; keyboard/pointer/focus/disposal verified in Chrome.",
+  "claimedStatus": "supported",
+  "verifiedBy": "bun run docs:build && node site/browser-check.mjs"
+}
