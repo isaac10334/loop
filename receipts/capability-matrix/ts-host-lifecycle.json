@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 1,
+  "id": "@loop-kit/host",
+  "version": "0.1.0",
+  "world": "ts:host/lifecycle@0.1.0",
+  "language": "TypeScript",
+  "runnerProfile": "bun-test+node-esm-packed-consumer",
+  "recordedAt": "2026-12-10T00:00:00Z",
+  "expiresAt": "2027-06-10T00:00:00Z",
+  "artifactSha256": "b7002db9a3dc35b6b192d83b72e9c058fcc4ddcfb053bdc602138cd59d5eabec",
+  "authorityEvidence": "Scope revocation, provider removal, and host disposal cancel active leases and await cleanup; external packed consumer rejects private source subpaths.",
+  "claimedStatus": "supported",
+  "verifiedBy": "bun run verify && bun run release:prepare"
+}

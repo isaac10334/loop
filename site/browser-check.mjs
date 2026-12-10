@@ -29,11 +29,33 @@ try {
   assert(await page.evaluate(() => document.fonts.check('16px "Loop Sans"') && document.fonts.check('700 48px "Loop Display"')), 'self-hosted variable font pairing loaded');
   const support = await (await page.request.get(origin + '/docs/support.json')).json();
   assert(support.entries.length > 0 && support.capabilityMatrix.length >= 21, 'API catalog and engine capability matrix exported together');
+  assert(support.evidenceReceipts && support.evidenceReceipts.receiptCount >= 5 && support.evidenceReceipts.staleCount === 0, 'evidence-backed capability matrix receipts are present and fresh (LK-12)');
   assert(support.capabilityMatrix.find(item => item.id === 'gpu-resources').hosts.browser.status === 'experimental', 'GPU lifecycle helper is not advertised as a complete GPU platform');
   assert(await page.getByRole('link', { name: 'Windows ZIP', exact: true }).getAttribute('href') === 'https://github.com/isaac10334/loop/releases/latest/download/loop-windows-x64.zip', 'real release ZIP preserved');
   assert(await page.getByRole('link', { name: 'Read the installer', exact: true }).getAttribute('href') === 'install.ps1', 'installer route preserved');
   await page.keyboard.press('Tab'); assert(await page.locator('.skip-link').evaluate(e => e === document.activeElement), 'first keyboard focus is skip link');
-  await page.getByRole('button', { name: 'Step', exact: false }).click();
+  // Flagship Capability Studio (Loop UI + WebGPU/Canvas2D + live hot-swap & revocation)
+  const studio = page.locator('#loop-studio-root');
+  await studio.getByRole('button', { name: 'Hot-swap Lattice', exact: true }).click();
+  assert((await studio.locator('[data-studio-provider]').getAttribute('data-studio-provider')) === 'lattice-v2', 'Flagship Studio hot-swaps live compute provider with zero reload');
+  await studio.getByRole('button', { name: 'Attenuate Read-Only', exact: true }).click();
+  await studio.getByRole('button', { name: 'Save Checkpoint', exact: true }).click();
+  assert((await studio.locator('[data-studio-denial]').textContent()).includes('E_CAPABILITY_DENIED'), 'Flagship Studio attenuated checkpoint fails closed');
+  await studio.getByRole('button', { name: 'Revoke Compute', exact: true }).click();
+  assert((await studio.locator('[data-studio-denial]').textContent()).includes('E_CAPABILITY_DENIED'), 'Flagship Studio revoked compute fails closed without crashing host');
+  await studio.getByRole('button', { name: 'Restore Grants', exact: true }).click();
+  await page.waitForFunction(() => ['running', 'paused'].includes(document.querySelector('#loop-studio-root [data-studio-status]')?.getAttribute('data-studio-status') ?? ''));
+  assert(['running', 'paused'].includes(await studio.locator('[data-studio-status]').getAttribute('data-studio-status')), 'Flagship Studio restores grants cleanly');
+  // Cloud Marketplace / Explorer & Dev Playground (Loop UI)
+  const workbench = page.locator('#loop-workbench-root');
+  assert((await workbench.textContent()).includes('loop-notes-editor'), 'Cloud Marketplace renders pre-seeded component catalog');
+  await workbench.getByRole('button', { name: /Fork in Playground/i }).first().click();
+  await workbench.getByRole('button', { name: /Checked Build/i }).click();
+  assert((await workbench.textContent()).includes('Draft isolated: live state untouched'), 'Dev Playground isolates draft preview from live state');
+  await workbench.getByRole('button', { name: /Activate Draft/i }).click();
+  await workbench.getByRole('button', { name: /Rollback Previous/i }).click();
+  assert((await workbench.textContent()).includes('Rolled back'), 'Dev Playground rolls back to previous checked artifact without rebuilding');
+  await page.locator('#machine-step').click();
   assert(await page.locator('#machine-phase').textContent() === '20°', 'mechanism step advances an exact tooth');
   await page.locator('#machine-reverse').click();
   assert(await page.locator('#machine-reverse').getAttribute('aria-pressed') === 'true', 'mechanism reverse state is exposed');
