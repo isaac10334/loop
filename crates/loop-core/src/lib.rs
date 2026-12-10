@@ -5,6 +5,7 @@
 //! decoding, and semantic UI frame/event validation. It intentionally excludes
 //! Tokio, Wasmtime, Wry/Tao, and OS/process I/O so it remains `wasm32`-clean.
 
+pub mod attenuation;
 pub mod capability;
 pub mod document;
 pub mod host_plan;

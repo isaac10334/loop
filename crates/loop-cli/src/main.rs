@@ -5,12 +5,14 @@ mod cloud;
 mod config_process;
 mod dag_host;
 mod dev;
+mod ez;
 mod kit_commands;
 mod manage;
 mod meta_graph_host;
 mod oracle;
 mod plugin;
 mod toolchain_host;
+mod tui;
 use anyhow::{Context, Result, bail};
 use clap::{Args, Parser, Subcommand};
 use loop_host::{Action, Notes, Rights};
@@ -180,6 +182,8 @@ enum Command {
         #[command(subcommand)]
         command: cloud::CloudCommand,
     },
+    /// Fetch and execute a verified component from Loop Cloud or local path with explicit capability grants (TUI or native).
+    Ez(ez::EzOptions),
     /// Offline bundled skills. Mutations plan unless --write is explicit.
     Skills {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
@@ -481,6 +485,7 @@ fn execute() -> Result<()> {
         Command::Dag(options) => dag_host::execute_dag(options),
         Command::Workspace(options) => meta_graph_host::execute(options),
         Command::Cloud { command } => cloud::run(command),
+        Command::Ez(options) => ez::run(options),
         Command::Skills { args } => run_skills(args),
     }
 }
