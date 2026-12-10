@@ -2,11 +2,14 @@ mod cli_requirement;
 #[cfg(test)]
 mod cli_tests;
 mod config_process;
+mod dag_host;
 mod dev;
 mod kit_commands;
 mod manage;
+mod meta_graph_host;
 mod oracle;
 mod plugin;
+mod toolchain_host;
 use anyhow::{Context, Result, bail};
 use clap::{Args, Parser, Subcommand};
 use loop_host::{Action, Notes, Rights};
@@ -163,6 +166,14 @@ enum Command {
     Oracle(oracle::Options),
     /// Install, list, inspect, verify, enable, disable, remove, or run pinned import-free CLI Components.
     Plugin(plugin::Options),
+    /// Inspect, approve, and verify pinned toolchains behind ExecutionContext + ToolchainProvider.
+    Toolchain(toolchain_host::Options),
+    /// Deterministically plan a code-defined Wasm Component Task DAG without executing tools.
+    Plan(dag_host::PlanOptions),
+    /// Run or verify a code-defined Wasm Component Task DAG with capability-leased toolchains.
+    Dag(dag_host::DagOptions),
+    /// Ingest, partially materialize, reconcile, and inspect the append-only Workspace Meta-Graph.
+    Workspace(meta_graph_host::Options),
     /// Offline bundled skills. Mutations plan unless --write is explicit.
     Skills {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
@@ -459,6 +470,10 @@ fn execute() -> Result<()> {
         }),
         Command::Oracle(options) => oracle::execute(options),
         Command::Plugin(options) => plugin::execute(options),
+        Command::Toolchain(options) => toolchain_host::execute(options),
+        Command::Plan(options) => dag_host::execute_plan(options),
+        Command::Dag(options) => dag_host::execute_dag(options),
+        Command::Workspace(options) => meta_graph_host::execute(options),
         Command::Skills { args } => run_skills(args),
     }
 }
