@@ -1,0 +1,118 @@
+package loop:captp@0.1.0;
+
+/// Core wire-level types for Loop's WIT-first CapTP (Level-3 Capability-RPC)
+/// layer over `polymorph:iroh/endpoint`.
+///
+/// Application guest Components do NOT import this package directly. Instead,
+/// the middle-layer CapTP Vat Component uses these primitives to back standard
+/// domain WIT resources (`own<T>` / `borrow<T>`) with remote capability handles.
+interface types {
+  /// 32-byte Ed25519 public key identifying a node in `polymorph:iroh/endpoint`.
+  /// The corresponding private signing key remains non-extractable inside
+  /// `polymorph:webcrypto` / host key storage and never crosses this boundary.
+  type endpoint-id = list<u8>;
+
+  /// 32-byte CSPRNG single-use secret bound to one exported capability on the
+  /// issuing vat. Consumed atomically on first `accept`; never reusable.
+  type handoff-nonce = list<u8>;
+
+  /// Exact nominal WIT capability identity (`namespace:package/interface` + exact version).
+  /// Nominal identity matching is separate from authorization: holding a key
+  /// grants no authority without a live capability handle or valid handoff ticket.
+  record capability-key {
+    id: string,
+    version: string,
+  }
+
+  /// Zero-trust 3rd-party handoff token ("wormhole sturdy-ref").
+  /// Passed from Alice to Bob so Bob can dial Carol directly via `polymorph:iroh/endpoint`
+  /// and redeem a live capability without Alice proxying bytes or vouching for Bob.
+  record handoff-ticket {
+    target-endpoint: endpoint-id,
+    nonce: handoff-nonce,
+    capability: capability-key,
+  }
+
+  /// Projection step into a promised answer for promise pipelining.
+  variant pipeline-step {
+    /// Select a named capability field from a returned record/struct.
+    field(string),
+    /// Select an indexed capability slot from a returned tuple/list.
+    index(u32),
+  }
+
+  /// Structured failure taxonomy for CapTP operations. All failures fail closed.
+  variant rpc-error {
+    denied,
+    revoked,
+    broken-promise(string),
+    disconnected,
+    invalid-handoff,
+    protocol-violation(string),
+    unavailable,
+  }
+}
+
+/// Minimal bidirectional framed transport seam implemented by
+/// `polymorph:iroh/endpoint` (QUIC streams in native / WebRTC+relay in browser)
+/// or an in-memory deterministic loopback fabric for tests.
+interface transport {
+  use types.{endpoint-id, rpc-error};
+
+  /// Authenticated, ordered, length-delimited frame stream to one remote peer.
+  /// Mutual peer authentication is guaranteed by the underlying iroh TLS/QUIC
+  /// handshake bound to the peer's non-extractable Ed25519 `endpoint-id`.
+  resource peer-stream {
+    remote-endpoint: func() -> endpoint-id;
+    send-frame: func(frame: list<u8>) -> result<_, rpc-error>;
+    recv-frame: func() -> result<option<list<u8>>, rpc-error>;
+    close: func();
+  }
+
+  /// Node-level endpoint driver (adapter over `polymorph:iroh/endpoint`).
+  resource endpoint-driver {
+    local-endpoint: func() -> endpoint-id;
+    connect: func(peer: endpoint-id) -> result<peer-stream, rpc-error>;
+    accept: func() -> result<option<peer-stream>, rpc-error>;
+  }
+}
+
+/// Vat-internal capability and promise handles used by generated WIT-to-CapTP
+/// bridge shims. Guest Components only ever observe typed domain `own<T>` /
+/// `borrow<T>` resources.
+interface vat {
+  use types.{capability-key, handoff-ticket, pipeline-step, rpc-error};
+
+  /// Opaque handle to a local or remote capability managed by the 4-table router.
+  /// Dropping an owned `capability-ref` decrements its remote refcount and emits
+  /// a CapTP `Release` frame when the last local handle is dropped.
+  resource capability-ref {
+    key: func() -> capability-key;
+    call: func(method: string, payload: list<u8>) -> result<promise-ref, rpc-error>;
+    /// Request a one-time 3rd-party handoff ticket from the capability's host vat.
+    mint-handoff: func() -> result<handoff-ticket, rpc-error>;
+    /// Explicitly revoke a locally exported capability, rejecting all subsequent
+    /// direct and pipelined calls fail-closed.
+    revoke: func() -> result<_, rpc-error>;
+  }
+
+  /// Unresolved outbound Question supporting promise pipelining.
+  resource promise-ref {
+    /// Send a dependent call targeting the eventual result of this promise
+    /// without waiting for a network round-trip.
+    pipeline-call: func(
+      path: list<pipeline-step>,
+      method: string,
+      payload: list<u8>,
+    ) -> result<promise-ref, rpc-error>;
+    /// Resolve the promise payload (bytes and/or returned capability handles).
+    await-bytes: func() -> result<list<u8>, rpc-error>;
+    await-capability: func() -> result<capability-ref, rpc-error>;
+  }
+}
+
+/// World implemented by the middle-layer CapTP Vat Component.
+world captp-vat {
+  import transport;
+  export vat;
+}
