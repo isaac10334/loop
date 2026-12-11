@@ -1,0 +1,8 @@
+[
+  { "advance": 15 },
+  { "pause": true },
+  { "advance": 999 },
+  { "pause": false },
+  { "advance": -2 },
+  { "advance": 10 }
+]
