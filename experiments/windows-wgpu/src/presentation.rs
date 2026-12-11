@@ -5,9 +5,12 @@ use std::{
     time::Duration,
 };
 use wgpu as gpu;
-use winit::{dpi::PhysicalSize, window::Window};
+use winit::{dpi::PhysicalSize, event::WindowEvent, window::Window};
 
-use crate::workload::{DEPTH, Workload};
+use crate::{
+    hud_gpu::{HudGpu, HudTarget},
+    workload::{DEPTH, Workload},
+};
 
 pub(crate) enum Frame {
     Presented,
@@ -18,6 +21,7 @@ pub(crate) struct Presentation {
     surface: gpu::Surface<'static>,
     depth: Option<gpu::TextureView>,
     workload: Workload,
+    hud: HudGpu,
     config: gpu::SurfaceConfiguration,
     queue: gpu::Queue,
     device: gpu::Device,
@@ -60,10 +64,12 @@ impl Presentation {
             .get_default_config(&adapter, size.width.max(1), size.height.max(1))
             .context("adapter does not support this surface")?;
         let workload = Workload::new(&device, config.format);
+        let hud = HudGpu::new(&window, &device, config.format);
         let mut state = Self {
             surface,
             depth: None,
             workload,
+            hud,
             config,
             queue,
             device,
@@ -114,7 +120,15 @@ impl Presentation {
         );
     }
 
-    pub(crate) fn draw(&mut self, time: f32) -> Result<Frame> {
+    pub(crate) fn drew_hud(&self) -> bool {
+        self.hud.drew_meshes
+    }
+
+    pub(crate) fn hud_event(&mut self, event: &WindowEvent) -> bool {
+        self.hud.event(&self.window, event)
+    }
+
+    pub(crate) fn draw(&mut self, time: f32, show: impl FnMut(&egui::Context)) -> Result<Frame> {
         if let Ok(lost) = self.lost.try_recv() {
             bail!("GPU unavailable; restart this viewport: {lost}");
         }
@@ -137,7 +151,19 @@ impl Presentation {
         let color = frame.texture.create_view(&Default::default());
         let mut encoder = self.device.create_command_encoder(&Default::default());
         self.workload.encode(&mut encoder, &color, depth, None);
-        self.queue.submit([encoder.finish()]);
+        let callbacks = self.hud.encode(
+            HudTarget {
+                window: &self.window,
+                device: &self.device,
+                queue: &self.queue,
+                color: &color,
+                size: [self.config.width, self.config.height],
+            },
+            &mut encoder,
+            show,
+        );
+        self.queue
+            .submit(callbacks.into_iter().chain([encoder.finish()]));
         self.window.pre_present_notify();
         self.queue.present(frame);
         if reconfigure {

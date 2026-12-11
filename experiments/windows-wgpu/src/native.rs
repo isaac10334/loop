@@ -1,11 +1,14 @@
 //! Real-window lifecycle fixture. `--smoke` does not inject OS input.
+mod hud_gpu;
 mod input;
 mod presentation;
+mod semantic_hud;
 mod workload;
 
 use anyhow::{Context, Result, ensure};
 use input::Input;
 use presentation::{Frame, Presentation};
+use semantic_hud::{Action, Hud};
 use std::{
     sync::Arc,
     time::{Duration, Instant},
@@ -79,6 +82,7 @@ struct App {
 struct Viewport {
     gpu: Presentation,
     input: Input,
+    hud: Hud,
     scene: Scene,
     brush: Brush,
     commands: Option<std::vec::IntoIter<Command>>,
@@ -89,9 +93,9 @@ struct Viewport {
 impl Viewport {
     fn update_title(&self) {
         self.gpu.window.set_title(if self.scene.paused() {
-            "Loop native viewport fixture — paused (Tab to resume)"
+            "Loop native viewport fixture — paused"
         } else {
-            "Loop native viewport fixture — right click to capture, Escape to release, Tab to pause"
+            "Loop native viewport fixture — right click to capture, Escape to release"
         });
     }
 
@@ -140,7 +144,22 @@ impl Viewport {
         if let Some(command) = command {
             self.scene.apply(self.brush, command)?;
         }
-        if matches!(self.gpu.draw(self.scene.time())?, Frame::Presented) {
+        self.hud.update(
+            self.scene.time(),
+            self.scene.paused(),
+            self.commands.is_none() && !self.input.is_captured(),
+        )?;
+        let hud = &mut self.hud;
+        if matches!(
+            self.gpu.draw(self.scene.time(), |ctx| hud.show(ctx))?,
+            Frame::Presented
+        ) {
+            for action in self.hud.drain()? {
+                match action {
+                    Action::ToggleMode => self.scene.set_paused(!self.scene.paused()),
+                    Action::ShowDetails(value) => self.hud.details = value,
+                }
+            }
             self.frames += 1;
             if self.gpu.window.inner_size() == RESIZED {
                 self.resized_frames += 1;
@@ -193,6 +212,7 @@ impl App {
         let view = Viewport {
             gpu,
             input: Input::default(),
+            hud: Hud::default(),
             scene: Scene::default(),
             brush: self.brush,
             commands: self.commands.clone().map(Vec::into_iter),
@@ -253,6 +273,10 @@ impl App {
                 let view = self.windows[0]
                     .as_ref()
                     .context("missing replay viewport")?;
+                ensure!(
+                    view.gpu.drew_hud(),
+                    "native presentation did not draw HUD geometry"
+                );
                 ensure!(
                     view.commands
                         .as_ref()
@@ -318,6 +342,7 @@ impl ApplicationHandler for App {
             return;
         };
         let view = self.windows[slot].as_mut().unwrap();
+        let hud_consumed = view.gpu.hud_event(&change);
         match change {
             WindowEvent::CloseRequested => {
                 if let Err(error) = self.close(slot) {
@@ -341,17 +366,11 @@ impl ApplicationHandler for App {
             } => {
                 if let PhysicalKey::Code(code) = key.physical_key {
                     let pressed = key.state == ElementState::Pressed;
-                    view.input.key(code, pressed);
-                    if pressed && !key.repeat && view.input.is_focused() {
-                        if code == KeyCode::Escape {
-                            view.release();
-                        }
-                        if code == KeyCode::Tab {
-                            if view.commands.is_none() {
-                                view.scene.set_paused(!view.scene.paused());
-                            }
-                            view.update_title();
-                        }
+                    if !pressed || !hud_consumed || view.input.is_captured() {
+                        view.input.key(code, pressed);
+                    }
+                    if pressed && !key.repeat && code == KeyCode::Escape {
+                        view.release();
                     }
                 }
             }
@@ -359,7 +378,7 @@ impl ApplicationHandler for App {
                 state: ElementState::Pressed,
                 button: MouseButton::Right,
                 ..
-            } => view.capture(),
+            } if !hud_consumed => view.capture(),
             WindowEvent::RedrawRequested => {
                 if let Err(error) = view.draw() {
                     self.stop(event, error);

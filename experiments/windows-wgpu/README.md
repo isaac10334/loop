@@ -36,7 +36,7 @@ On a Windows desktop session, run:
 cargo run --locked --release --manifest-path experiments/windows-wgpu/Cargo.toml --features native --bin windows-wgpu-native
 ```
 
-The fixture uses the same compute and render passes in a Vulkan swapchain. Right-click a focused viewport to request pointer capture, use Escape to release it, and use Tab to switch between animating and paused modes. Moving the captured pointer or holding W changes the animation. Focus loss releases capture and clears held keys. The window title is a status indicator, not a semantic HUD.
+The fixture renders the same compute and render passes in a Vulkan swapchain. A native egui pass draws the in-window HUD from a keyed frame checked by Loop's Rust semantic surface validator. The Pause/Resume button switches modes; the Show phase checkbox controls the live readout. Use Tab to focus controls and Enter or Space to activate them. Right-click outside the HUD to request pointer capture and press Escape to release it. Moving the captured pointer or holding W changes the animation. Focus loss releases capture and clears held keys. The fixture does not expose a renderer to guest code or register an OS accessibility provider.
 
 Append `-- --smoke` to open two independent viewports. The smoke requires actual frame presentation, resizes the first window in physical pixels, closes and awaits it, observes eight more frames in the second window, then reopens the first with a fresh device and awaits both on exit. Each viewport owns its device, swapchain, depth target, input state and workload. The smoke does not inject keyboard or pointer events, change monitor DPI, force device loss, or measure window pacing. This is an experiment, not a public Loop host kit.
 
