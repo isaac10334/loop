@@ -27,3 +27,17 @@ Windows x64, RTX 3060, NVIDIA 617.42, Vulkan, optimized build with the locked de
 Requested workload resources: 18,644,008 bytes. The initial index upload was 875,544 bytes; frame updates uploaded 16 bytes each. The final readback contained 693,210 terrain pixels and 17,624 marker pixels. Without depth rejection the projected marker would cover about 32,660 pixels. These are single-run measurements, not promises about pacing or driver memory.
 
 The next comparison should use this same workload in both paths with matching presentation, resolution, frame count and queue depth. Compare host overhead separately from timing imposed by the display.
+
+## Native window fixture
+
+On a Windows desktop session, run:
+
+```powershell
+cargo run --locked --release --manifest-path experiments/windows-wgpu/Cargo.toml --features native --bin windows-wgpu-native
+```
+
+The fixture uses the same compute and render passes in a Vulkan swapchain. Right-click a focused viewport to request pointer capture, use Escape to release it, and use Tab to switch between animating and paused modes. Moving the captured pointer or holding W changes the animation. Focus loss releases capture and clears held keys. The window title is a status indicator, not a semantic HUD.
+
+Append `-- --smoke` to open two independent viewports. The smoke requires actual frame presentation, resizes the first window in physical pixels, closes and awaits it, observes eight more frames in the second window, then reopens the first with a fresh device and awaits both on exit. Each viewport owns its device, swapchain, depth target, input state and workload. The smoke does not inject keyboard or pointer events, change monitor DPI, force device loss, or measure window pacing. This is an experiment, not a public Loop host kit.
+
+On the RTX 3060 Windows desktop (scale factor 1), the smoke presented both 960×540 windows, rendered three frames in the resized 800×480 viewport, joined that viewport, then observed eight additional sibling frames. A new first viewport presented three frames before both devices were awaited. Input bookkeeping tests cover focus/capture gating and held-key reset; actual OS capture and high-DPI transitions remain unverified.
