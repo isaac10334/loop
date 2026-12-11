@@ -35,6 +35,10 @@
       "bytes": 408,
       "sha256": "6779ba7edfb996248da594457668c0c58bed806748a8138c123fb914fdfe913e"
     },
+    "templates/rust/Cargo.lock": {
+      "bytes": 8599,
+      "sha256": "a239d3263b54091002687b5370ef3999bd03d43a7dea9d9df016b1457f5fb344"
+    },
     "templates/rust/lib.rs": {
       "bytes": 2544,
       "sha256": "bfe3b657a4bd0d552cb10205d8612bfebd32d42eb1ca805d9f1058cf65ecafb9"
@@ -79,6 +83,7 @@
     "crates/loop-cli/templates/kits/headless-app.ts": "356b48dd4a88cdec13bd8f080ef0d1ba2260ff9607bbb3dd76c2fef3701097b1",
     "crates/loop-cli/templates/kits/status-provider.ts": "48533fed207832cda7d4a5069ee0262989cb2efb64a9a993849f63cfa6047c03",
     "crates/loop-cli/templates/kits/status.ts": "b0f5da21c669f3187f4c1d13a918debcc07de00f91dd6800460b9e6d736f7fd8",
+    "crates/loop-cli/templates/rust/Cargo.lock": "a239d3263b54091002687b5370ef3999bd03d43a7dea9d9df016b1457f5fb344",
     "crates/loop-cli/templates/rust/lib.rs": "bfe3b657a4bd0d552cb10205d8612bfebd32d42eb1ca805d9f1058cf65ecafb9",
     "crates/loop-cli/templates/typescript/app.ts": "0bbd1191a591e92333b1dc55a7c85a975b5e842365bd3105e18a4873dbca4715",
     "crates/loop-cli/templates/typescript/build.mjs": "6779ba7edfb996248da594457668c0c58bed806748a8138c123fb914fdfe913e",
@@ -138,14 +143,18 @@
     "packages/host-native/dist/index.d.ts.map": "438660492014747489f2f2bd01d404516f63e976a7cadd77a4e8dd9b28c45216",
     "packages/host-native/dist/index.js": "c76829b051448fee5928c813027660296d00ed32c9e849f3a22aeef90fc354bf",
     "packages/host-native/dist/index.js.map": "238f8d060e72a003fc5b6b505172447daa05128d8f1e7b4dd21532f488a025dd",
+    "packages/host/dist/attenuation.d.ts": "227a030d82bf99fe910504d6d16e49f7658ac8075a29de7186817273c24d3e34",
+    "packages/host/dist/attenuation.d.ts.map": "caa4c18b0b771840b149179d5891cda46617ac483eab3224f3f2619983face98",
+    "packages/host/dist/attenuation.js": "0deeb41b92bcdc55e2615d75994611a33b4505090d742dfc09fae163d89a1cd0",
+    "packages/host/dist/attenuation.js.map": "19ce2b49751418abaa1f5f7699467aa00e49311fef5e06551c57a2ca25aa531d",
     "packages/host/dist/contracts.d.ts": "90905682ab235526037b3d6413bc1232db11ccb8d236e1ac3c031d5f9327c857",
     "packages/host/dist/contracts.d.ts.map": "6e47823e3c3f69f9c7df25d57e1fdfabf98806c262df42d6f81554b49fa2bab6",
     "packages/host/dist/contracts.js": "427a6852d1b4fbc59c12b396120836e73895fb11bee3ec3841f58f9c9f32499d",
     "packages/host/dist/contracts.js.map": "4fcc757fb487479db32d5b2e7264542757309c43b177791ecfe6dd761150de26",
-    "packages/host/dist/index.d.ts": "05c15b5ab67e84db9126c604a5734bcc0b2aa165eba120a7a34a75353e05f492",
-    "packages/host/dist/index.d.ts.map": "0c15f18d60c96ff9ed2d668d391df8b8bd51efbf69aba9436ebcabc3a1c4c5ed",
-    "packages/host/dist/index.js": "f6c715595d6af3fd62e0a03a863b975dac8aee58fe61d1e900f0b406b63f642e",
-    "packages/host/dist/index.js.map": "8f4aa09d6db384cf7f334262b351d7871ed9454c5d19983dd58518771376d54b",
+    "packages/host/dist/index.d.ts": "2e7e75b4958c6ca4f17be7973bcd9ba7e05df1a0efe5358df2128e5440f314d6",
+    "packages/host/dist/index.d.ts.map": "e63cfbbb371c49873b319f6567eee701db31fb20bc3173d1462921d8fa036a27",
+    "packages/host/dist/index.js": "4f36f7c3c2721bf62dbedf65af4149f428c6b5932aaeb025bd970b02d49ee61a",
+    "packages/host/dist/index.js.map": "35475d4a54db16ac1e912880ed6f09f5aa7de383f4f05e8eb08af1d080b05990",
     "packages/host/dist/kits/contracts.d.ts": "20bedc4c013ed561a7ac6d7f562bb393484947c46ec418b4c262b22d1b7c77d0",
     "packages/host/dist/kits/contracts.d.ts.map": "57abfa0960ed40e91ad3d9c2b6261ece5ce4fad5d5a2b07f462b379e5f7bdda1",
     "packages/host/dist/kits/contracts.js": "427a6852d1b4fbc59c12b396120836e73895fb11bee3ec3841f58f9c9f32499d",

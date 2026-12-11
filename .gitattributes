@@ -2,5 +2,6 @@
 *.rs text eol=lf
 *.md text eol=lf
 *.toml text eol=lf
+/crates/loop-cli/templates/rust/Cargo.lock text eol=lf
 *.yml text eol=lf
 *.ps1 text eol=crlf

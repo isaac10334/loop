@@ -9,11 +9,13 @@ fn legacy_run_defaults_remain_unchanged() {
             headless,
             actions,
             writable,
+            offline,
             kit,
         } => {
             assert_eq!(path, PathBuf::from("."));
             assert!(!headless);
             assert!(!writable);
+            assert!(!offline);
             assert_eq!(actions, vec!["refresh"]);
             assert!(kit.config.is_none());
         }
@@ -64,6 +66,23 @@ fn kit_verbs_and_explicit_selectors_parse() {
         assert!(kit.json);
     }
     assert!(Cli::try_parse_from(["loop", "start"]).is_err());
+}
+#[test]
+fn offline_source_build_and_config_are_mutually_exclusive() {
+    for operation in ["build", "run"] {
+        assert!(Cli::try_parse_from(["loop", operation, "demo", "--offline"]).is_ok());
+        assert!(
+            Cli::try_parse_from([
+                "loop",
+                operation,
+                "demo",
+                "--offline",
+                "--config",
+                "loop.config.ts",
+            ])
+            .is_err()
+        );
+    }
 }
 #[test]
 fn stopping_or_restarting_requires_explicit_instance_and_root() {
