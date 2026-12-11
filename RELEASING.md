@@ -1,19 +1,21 @@
 # Using and releasing Loop Kit
 
 Install public packages with `bun add @loop-kit/host @loop-kit/capabilities` once
-the first npm release is published. The eight prepared packages currently have version
-0.1.0: capabilities, host, ui, scripting, workspace, host-browser, host-native
-and component-polyengine. This is a source inventory, not publication evidence.
-Source capability IDs and WIT versions are independent of npm versions and must remain compatible.
+the first npm release is published. The five public npm packages currently have
+version 0.1.0: `@loop-kit/capabilities`, `@loop-kit/host`, `@loop-kit/ui`,
+`@loop-kit/host-browser`, and `@loop-kit/component-polyengine` (while
+`@loop-kit/host-native`, `@loop-kit/scripting`, and `@loop-kit/workspace` are
+`private: true`). The three publishable Rust crates are `loop-core`, `loop-captp`,
+and `loop-host` (while `loop-cloud` and `loop-cli` are `publish = false`). This
+is a source inventory, not publication evidence. Source capability IDs and WIT
+versions are independent of npm versions and must remain compatible.
 
 Build and publish order comes from the manifests via `tooling/packages.ts`:
-capabilities precedes host; host and ui precede host-browser and host-native;
-capabilities and ui precede scripting; ui precedes component-polyengine.
-Workspace is independent. UI has no React dependency or peer.
+capabilities precedes host; host and ui precede host-browser; ui precedes
+component-polyengine. For Rust crates, `loop-core` precedes `loop-host`, and
+`loop-captp` is independent. UI has no React dependency or peer.
 All public packages ship ESM JavaScript, declarations and maps with referenced
-source, README, dual licenses and repository metadata. Scripting also ships its
-optional engine inputs and build script; ordinary imports need no native tools.
-The optional engine build retains its pinned Windows compiler and Rust toolchain.
+source, README, dual licenses and repository metadata.
 
 ## Version-bump policy
 
@@ -135,7 +137,7 @@ order, minimum patch suggestions and missing version updates relative to `--base
 A dirty tree or unchanged previously released version makes `readyToPublish` false;
 the publishing workflow refuses that plan. Breaking changes still require a
 manual major/minor decision. `SHA256SUMS` accompanies the tarballs.
-The helper packs and npm-dry-runs **all nine** packages, even when `--base` selects
+The helper packs and npm-dry-runs **all five** public packages, even when `--base` selects
 only a subset for publication. `dryRunOrder` records that full validation inventory;
 `publishOrder` records only the changed/dependent selection. Both dry run and actual
 publish explicitly target `https://registry.npmjs.org`. A dry run does not authenticate
@@ -146,11 +148,35 @@ deliberately, regenerate `bun.lock`, then rerun.
 Automatic semver inference cannot establish API compatibility; dependent patch
 releases require review even when an existing range still accepts the new version.
 
+## First-time bootstrap + OIDC setup
+
+1. **Local bootstrap (`v0.1`)**: Sign in locally with `npm login` and
+   `cargo login`, then run `pwsh -File scripts/publish-v01.ps1 -Execute`
+   (or `-CratesOnly` / `-NpmOnly`). The script verifies Rust and npm artifacts,
+   publishes `loop-core`, `loop-captp`, and `loop-host` in dependency order
+   (waiting for `loop-core` index propagation), and publishes the five public
+   npm tarballs in `release-plan.json` order. Both steps are idempotent and skip
+   versions already live on crates.io or npm.
+2. **Optional one-time OIDC Trusted Publisher binding**:
+   - On npmjs.com, for each of the five public packages, open **Package →
+     Settings → Trusted publishing → Add trusted publisher → GitHub Actions**,
+     set workflow `npm-publish.yml`, environment `npm`, and enable **Allow npm
+     publish**.
+   - On crates.io, for `loop-core`, `loop-captp`, and `loop-host`, bind GitHub
+     Actions workflow `publish-host.yml` and environment `crates`.
+   - In GitHub **Settings → Environments**, create `npm` and `crates` with
+     required reviewers.
+3. **Ongoing releases**: Bump versions with `bun run release:bump <version>`
+   (plus `cargo check --workspace` to refresh `Cargo.lock` and
+   `bun run release:prepare`), commit/push, and dispatch
+   `.github/workflows/publish-host.yml` and `.github/workflows/npm-publish.yml`
+   with `publish: true` after reviewing their dry-run runs.
+
 ## Explicit npm publication
 
 A human maintainer must first sign in to npm, verify their email, enable 2FA,
 and confirm ownership/admin access to the `loop-kit` organization and write access
-for all nine public packages. GitHub repository access does not grant npm access;
+for all five public packages. GitHub repository access does not grant npm access;
 an npm 404 does not prove scope ownership. If package settings are unavailable before
 first publication, bootstrap the reviewed tarballs interactively with that maintainer's
 npm account, in the plan's dependency order, using public access and its selected tag.
@@ -182,7 +208,7 @@ push-triggered release job. Rust releases remain independent.
 
 ## Canary route
 
-Set all nine package versions to `0.1.1-canary.<sequence>` and update internal
+Set all five public package versions to `0.1.1-canary.<sequence>` and update internal
 workspace dependencies to `workspace:0.1.1-canary.<sequence>` in a release change.
 Regenerate the lockfile and run release preparation. The plan selects `canary`;
 the workflow publishes to that tag. Consumers explicitly install
@@ -203,7 +229,7 @@ the frozen lockfile, runs release preparation and writes a remote revision recei
 It fails if the revision is unavailable remotely or lacks the packaging scripts;
 it never substitutes local dirty source. Upload the resulting artifacts from CI
 and use those reviewed tarballs in Station's portable overrides. Bare monorepo Git
-dependencies cannot select nine npm package roots, so do not point every package
+dependencies cannot select five npm package roots, so do not point every package
 at the repository root or commit developer filesystem paths.
 
 ## Local development and documentation

@@ -13,7 +13,9 @@ test('host publication is explicit and OIDC is isolated behind the protected env
   expect(verify.environment).toBeUndefined();
   expect(JSON.stringify(verify)).not.toMatch(/id-token|crates-io-auth-action|CARGO_REGISTRY_TOKEN/);
   expect(verify.steps.some((step:any)=>step.run?.includes('cargo test --locked --workspace --all-features'))).toBe(true);
-  expect(verify.steps.some((step:any)=>step.run?.includes('cargo publish --locked -p loop-host --dry-run'))).toBe(true);
+  expect(verify.steps.some((step:any)=>step.run?.includes('cargo package --locked -p loop-core'))).toBe(true);
+  expect(verify.steps.some((step:any)=>step.run?.includes('cargo package --locked -p loop-captp'))).toBe(true);
+  expect(verify.steps.some((step:any)=>step.run?.includes('cargo package --locked --no-verify -p loop-host'))).toBe(true);
   expect(publish.if).toBe('${{ inputs.publish }}');
   expect(publish.needs).toBe('verify');
   expect(publish.environment).toBe('crates');

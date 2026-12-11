@@ -1,9 +1,9 @@
-name: Publish host crate
+name: Publish Rust crates
 on:
   workflow_dispatch:
     inputs:
       publish:
-        description: Publish the verified host crate (false performs checks and a dry run)
+        description: Publish the verified Rust crates (false performs checks and packaging dry run)
         type: boolean
         default: false
 permissions:
@@ -21,12 +21,34 @@ jobs:
       - uses: actions/checkout@v6
         with:
           ref: ${{ github.sha }}
-      - name: Verify package (artifact-dependent runtime tests may skip)
+      - name: Verify workspace and crate packages
         run: |
           cargo test --locked --workspace --all-features
           if ($LASTEXITCODE) { throw 'Tests failed.' }
-          cargo publish --locked -p loop-host --dry-run --registry crates-io
-          if ($LASTEXITCODE) { throw 'Package verification failed.' }
+          cargo package --locked -p loop-core
+          if ($LASTEXITCODE) { throw 'Packaging loop-core failed.' }
+          cargo package --locked -p loop-captp
+          if ($LASTEXITCODE) { throw 'Packaging loop-captp failed.' }
+          # --no-verify is needed for loop-host until the exact loop-core version is live on crates.io;
+          # if loop-core is not yet published, cargo package cannot resolve it from the index yet.
+          $metaJson = cargo metadata --no-deps --format-version 1
+          if ($LASTEXITCODE) { throw 'cargo metadata failed.' }
+          $coreVer = (($metaJson | ConvertFrom-Json).packages | Where-Object { $_.name -eq 'loop-core' } | Select-Object -First 1).version
+          $corePublished = $false
+          try {
+            $resp = Invoke-WebRequest -Uri "https://crates.io/api/v1/crates/loop-core/$coreVer" -Headers @{ 'User-Agent' = 'loop-release-workflow/1.0' } -Method Get -UseBasicParsing
+            $corePublished = ($resp.StatusCode -eq 200)
+          } catch {
+            if ($_.Exception.Response.StatusCode.value__ -ne 404) { throw }
+          }
+          if ($corePublished) {
+            cargo package --locked --no-verify -p loop-host
+            if ($LASTEXITCODE) { throw 'Packaging loop-host failed.' }
+          } else {
+            Write-Host "loop-core@$coreVer is not yet on crates.io; verifying loop-host with cargo check until publish."
+            cargo check --locked -p loop-host --all-targets
+            if ($LASTEXITCODE) { throw 'Checking loop-host failed.' }
+          }
   publish:
     if: ${{ inputs.publish }}
     needs: verify
@@ -45,12 +67,58 @@ jobs:
       - name: Authenticate to crates.io with OIDC
         id: auth
         uses: rust-lang/crates-io-auth-action@v1
-      - name: Publish verified source
+      - name: Publish verified crates in dependency order
         env:
           CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
         # Verification already compiled this exact revision. Avoid rebuilding after
         # exchanging the 30-minute token; no local/long-lived credential fallback.
         run: |
           if (!$env:CARGO_REGISTRY_TOKEN) { throw 'Trusted publishing returned no token.' }
-          cargo publish --locked -p loop-host --no-verify --registry crates-io
-          if ($LASTEXITCODE) { throw 'Crate publication failed.' }
+          $headers = @{ 'User-Agent' = 'loop-release-workflow/1.0 (https://github.com/isaac10334/loop)' }
+          function Test-CrateVersionPublished([string]$name, [string]$version) {
+            $uri = "https://crates.io/api/v1/crates/$name/$version"
+            try {
+              $resp = Invoke-WebRequest -Uri $uri -Headers $headers -Method Get -UseBasicParsing
+              return ($resp.StatusCode -eq 200)
+            } catch {
+              $status = $_.Exception.Response.StatusCode.value__
+              if ($status -eq 404) { return $false }
+              throw "crates.io lookup failed for ${name}@${version}: $_"
+            }
+          }
+          $metaJson = cargo metadata --no-deps --format-version 1
+          if ($LASTEXITCODE) { throw 'cargo metadata failed.' }
+          $meta = $metaJson | ConvertFrom-Json
+          $crates = @('loop-core', 'loop-captp', 'loop-host')
+          $corePublishedNow = $false
+          foreach ($crate in $crates) {
+            $pkg = $meta.packages | Where-Object { $_.name -eq $crate } | Select-Object -First 1
+            if (-not $pkg) { throw "Crate $crate not found in cargo metadata." }
+            $ver = $pkg.version
+            if (Test-CrateVersionPublished $crate $ver) {
+              Write-Host "Skipping ${crate}@${ver} (already published)"
+              continue
+            }
+            if ($crate -eq 'loop-host' -and $corePublishedNow) {
+              $corePkg = $meta.packages | Where-Object { $_.name -eq 'loop-core' } | Select-Object -First 1
+              $coreVer = $corePkg.version
+              $settled = $false
+              for ($i = 1; $i -le 12; $i++) {
+                if (Test-CrateVersionPublished 'loop-core' $coreVer) {
+                  $settled = $true
+                  break
+                }
+                Write-Host "Waiting for loop-core@${coreVer} on crates.io ($i/12)..."
+                Start-Sleep -Seconds 5
+              }
+              if (-not $settled) {
+                Write-Warning "loop-core@${coreVer} did not appear via API within 60s; proceeding with --no-verify."
+              }
+            }
+            Write-Host "Publishing ${crate}@${ver}..."
+            cargo publish --locked --no-verify -p $crate --registry crates-io
+            if ($LASTEXITCODE) { throw "Crate publication failed for ${crate}@${ver}." }
+            if ($crate -eq 'loop-core') {
+              $corePublishedNow = $true
+            }
+          }

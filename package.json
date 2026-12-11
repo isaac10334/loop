@@ -19,6 +19,7 @@
     "clean": "bun run --filter \"@loop-kit/*\" clean",
     "pack:check": "bun run build && bun run check:packages",
     "release:prepare": "bun tooling/release.ts",
+    "release:bump": "bun tooling/release-bump.ts",
     "docs:build": "bun tooling/docs.ts",
     "docs:serve": "bun site/serve.ts",
     "site": "bun run docs:build && bun site/serve.ts",
