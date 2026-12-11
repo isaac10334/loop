@@ -26,7 +26,7 @@ Windows x64, RTX 3060, NVIDIA 617.42, Vulkan, optimized build with the locked de
 
 Requested workload resources: 18,644,008 bytes. The initial index upload was 875,544 bytes; frame updates uploaded 16 bytes each. The final readback contained 693,210 terrain pixels and 17,624 marker pixels. Without depth rejection the projected marker would cover about 32,660 pixels. These are single-run measurements, not promises about pacing or driver memory.
 
-The next comparison should use this same workload in both paths with matching presentation, resolution, frame count and queue depth. Compare host overhead separately from timing imposed by the display.
+The window comparison below controls for presentation separately. Offscreen batch throughput is not a substitute for window cadence.
 
 ## Native window fixture
 
@@ -36,11 +36,36 @@ On a Windows desktop session, run:
 cargo run --locked --release --manifest-path experiments/windows-wgpu/Cargo.toml --features native --bin windows-wgpu-native
 ```
 
-The fixture uses the same compute and render passes in a Vulkan swapchain. Right-click a focused viewport to request pointer capture, use Escape to release it, and use Tab to switch between animating and paused modes. Moving the captured pointer or holding W changes the animation. Focus loss releases capture and clears held keys. The window title is a status indicator, not a semantic HUD.
+The fixture renders the same compute and render passes in a Vulkan swapchain. A native egui pass draws the in-window HUD from a keyed frame checked by Loop's Rust semantic surface validator. The Pause/Resume button switches modes; the Show phase checkbox controls the live readout. Use Tab to focus controls and Enter or Space to activate them. Right-click outside the HUD to request pointer capture and press Escape to release it. Moving the captured pointer or holding W changes the animation. Focus loss releases capture and clears held keys. The fixture does not expose a renderer to guest code or register an OS accessibility provider.
 
 Append `-- --smoke` to open two independent viewports. The smoke requires actual frame presentation, resizes the first window in physical pixels, closes and awaits it, observes eight more frames in the second window, then reopens the first with a fresh device and awaits both on exit. Each viewport owns its device, swapchain, depth target, input state and workload. The smoke does not inject keyboard or pointer events, change monitor DPI, force device loss, or measure window pacing. This is an experiment, not a public Loop host kit.
 
 On the RTX 3060 Windows desktop (scale factor 1), the smoke presented both 960×540 windows, rendered three frames in the resized 800×480 viewport, joined that viewport, then observed eight additional sibling frames. A new first viewport presented three frames before both devices were awaited. Input bookkeeping tests cover focus/capture gating and held-key reset; actual OS capture and high-DPI transitions remain unverified.
+
+## Matched 1080p window comparison
+
+On a 1920×1080 Windows display, run the same release executable twice. These modes open a borderless window without changing display settings:
+
+```powershell
+$m = 'experiments/windows-wgpu/Cargo.toml'
+cargo run --locked --release --manifest-path $m --features native --bin windows-wgpu-native -- --measure direct
+cargo run --locked --release --manifest-path $m --features native --bin windows-wgpu-native -- --measure hud
+```
+
+Both modes use the same Vulkan swapchain configuration, mesh, depth-tested marker, 60 warm-up presentations, and 600 sampled presentations. The direct mode omits semantic frame construction, HUD buffers and the HUD pass. The HUD mode includes them. The report separates CPU scene/encode/submit, surface acquisition, the present call, and wall time between submissions. The last quantity includes scheduling and display backpressure; it does not measure compositor completion, individual frame latency, or dropped display frames. GPU timestamps bracket compute through marker and, in the HUD mode, compute through HUD. The fixture's payload is 2,055,192 mesh bytes with 16 bytes of scene upload per frame; those counts exclude swapchain and UI allocations and uploads. This compares HUD cost in the fixture, not overhead of an installed Loop host kit.
+
+Local Windows RTX 3060 / driver 617.42, Vulkan FIFO, display reported at 240 Hz, scale 1:
+
+| Mode and interval (ms) | p50 | p95 | p99 | Worst |
+| --- | ---: | ---: | ---: | ---: |
+| Direct CPU | 0.320 | 0.544 | 0.731 | 5.938 |
+| HUD CPU | 0.588 | 0.929 | 1.172 | 6.496 |
+| Direct GPU through marker | 0.074 | 0.075 | 0.076 | 0.085 |
+| HUD GPU through HUD | 0.084 | 0.085 | 0.085 | 0.089 |
+| Direct between submissions | 4.152 | 4.668 | 8.317 | 52.719 |
+| HUD between submissions | 4.157 | 4.626 | 5.018 | 11.300 |
+
+The worst intervals exceeded 8.33 ms in both final runs. The smaller GPU intervals do not establish a pacing guarantee.
 
 ## Replay and restore without a window
 

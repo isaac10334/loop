@@ -2,12 +2,15 @@
 use anyhow::{Context, Result, bail, ensure};
 use std::{
     sync::{Arc, mpsc},
-    time::Duration,
+    time::{Duration, Instant},
 };
 use wgpu as gpu;
-use winit::{dpi::PhysicalSize, window::Window};
+use winit::{dpi::PhysicalSize, event::WindowEvent, window::Window};
 
-use crate::workload::{DEPTH, Workload};
+use crate::{
+    hud_gpu::{HudGpu, HudTarget},
+    workload::{DEPTH, Workload},
+};
 
 pub(crate) enum Frame {
     Presented,
@@ -18,6 +21,8 @@ pub(crate) struct Presentation {
     surface: gpu::Surface<'static>,
     depth: Option<gpu::TextureView>,
     workload: Workload,
+    hud: Option<HudGpu>,
+    samples: Option<crate::window_metrics::Samples>,
     config: gpu::SurfaceConfiguration,
     queue: gpu::Queue,
     device: gpu::Device,
@@ -27,7 +32,12 @@ pub(crate) struct Presentation {
 }
 
 impl Presentation {
-    pub(crate) async fn new(instance: &gpu::Instance, window: Arc<Window>) -> Result<Self> {
+    pub(crate) async fn new(
+        instance: &gpu::Instance,
+        window: Arc<Window>,
+        measure: bool,
+        with_hud: bool,
+    ) -> Result<Self> {
         let surface = instance.create_surface(Arc::clone(&window))?;
         let adapter = instance
             .request_adapter(&gpu::RequestAdapterOptions {
@@ -48,6 +58,11 @@ impl Presentation {
         let (device, queue) = adapter
             .request_device(&gpu::DeviceDescriptor {
                 label: Some("native viewport"),
+                required_features: if measure {
+                    adapter.features() & gpu::Features::TIMESTAMP_QUERY
+                } else {
+                    gpu::Features::empty()
+                },
                 ..Default::default()
             })
             .await?;
@@ -56,14 +71,19 @@ impl Presentation {
             let _ = notify.send(format!("{reason:?}: {message}"));
         });
         let size = window.inner_size();
-        let config = surface
+        let mut config = surface
             .get_default_config(&adapter, size.width.max(1), size.height.max(1))
             .context("adapter does not support this surface")?;
+        config.present_mode = gpu::PresentMode::Fifo;
         let workload = Workload::new(&device, config.format);
+        let hud = with_hud.then(|| HudGpu::new(&window, &device, config.format));
+        let samples = measure.then(|| crate::window_metrics::Samples::new(&device, with_hud));
         let mut state = Self {
             surface,
             depth: None,
             workload,
+            hud,
+            samples,
             config,
             queue,
             device,
@@ -114,7 +134,29 @@ impl Presentation {
         );
     }
 
-    pub(crate) fn draw(&mut self, time: f32) -> Result<Frame> {
+    pub(crate) fn drew_hud(&self) -> bool {
+        self.hud.as_ref().is_some_and(|hud| hud.drew_meshes)
+    }
+
+    pub(crate) fn hud_event(&mut self, event: &WindowEvent) -> bool {
+        self.hud
+            .as_mut()
+            .is_some_and(|hud| hud.event(&self.window, event))
+    }
+
+    pub(crate) fn report_if_finished(&self) -> Result<Option<serde_json::Value>> {
+        let Some(samples) = self.samples.as_ref().filter(|s| s.finished()) else {
+            return Ok(None);
+        };
+        Ok(Some(samples.report(&self.device, &self.queue)?))
+    }
+
+    pub(crate) fn draw(
+        &mut self,
+        time: f32,
+        scene_work: Duration,
+        show: impl FnMut(&egui::Context),
+    ) -> Result<Frame> {
         if let Ok(lost) = self.lost.try_recv() {
             bail!("GPU unavailable; restart this viewport: {lost}");
         }
@@ -122,6 +164,7 @@ impl Presentation {
             return Ok(Frame::Skipped);
         };
         use gpu::CurrentSurfaceTexture as Acquired;
+        let acquire_start = Instant::now();
         let (frame, reconfigure) = match self.surface.get_current_texture() {
             Acquired::Success(frame) => (frame, false),
             Acquired::Suboptimal(frame) => (frame, true),
@@ -133,13 +176,39 @@ impl Presentation {
             Acquired::Lost => bail!("presentation surface lost; restart this viewport"),
             Acquired::Validation => bail!("GPU presentation validation failed"),
         };
+        let encode_start = Instant::now();
+        let timing = self.samples.as_ref().and_then(|samples| samples.stamp());
         self.workload.update_time(&self.queue, time);
         let color = frame.texture.create_view(&Default::default());
         let mut encoder = self.device.create_command_encoder(&Default::default());
-        self.workload.encode(&mut encoder, &color, depth, None);
-        self.queue.submit([encoder.finish()]);
+        self.workload.encode(&mut encoder, &color, depth, timing);
+        let callbacks = self.hud.as_mut().map_or_else(Vec::new, |hud| {
+            hud.encode(
+                HudTarget {
+                    window: &self.window,
+                    device: &self.device,
+                    queue: &self.queue,
+                    color: &color,
+                    size: [self.config.width, self.config.height],
+                },
+                &mut encoder,
+                show,
+                timing,
+            )
+        });
+        self.queue
+            .submit(callbacks.into_iter().chain([encoder.finish()]));
+        let submitted = Instant::now();
         self.window.pre_present_notify();
         self.queue.present(frame);
+        if let Some(samples) = &mut self.samples {
+            samples.record(
+                scene_work + (submitted - encode_start),
+                encode_start - acquire_start,
+                submitted.elapsed(),
+                submitted,
+            );
+        }
         if reconfigure {
             drop(color);
             self.configure();

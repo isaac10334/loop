@@ -1,11 +1,15 @@
 //! Real-window lifecycle fixture. `--smoke` does not inject OS input.
+mod hud_gpu;
 mod input;
 mod presentation;
+mod semantic_hud;
+mod window_metrics;
 mod workload;
 
 use anyhow::{Context, Result, ensure};
 use input::Input;
 use presentation::{Frame, Presentation};
+use semantic_hud::{Action, Hud};
 use std::{
     sync::Arc,
     time::{Duration, Instant},
@@ -20,23 +24,44 @@ use winit::{
     event::{DeviceEvent, DeviceId, ElementState, MouseButton, WindowEvent},
     event_loop::{ActiveEventLoop, ControlFlow, EventLoop},
     keyboard::{KeyCode, PhysicalKey},
-    window::{CursorGrabMode, Window, WindowId},
+    window::{CursorGrabMode, Fullscreen, Window, WindowId},
 };
 
 const INITIAL: PhysicalSize<u32> = PhysicalSize::new(960, 540);
 const RESIZED: PhysicalSize<u32> = PhysicalSize::new(800, 480);
+const BENCHMARK_SIZE: PhysicalSize<u32> = PhysicalSize::new(1920, 1080);
 
 fn main() -> Result<()> {
     let mut args = std::env::args_os().skip(1);
     let smoke = match args.next().as_deref().and_then(|arg| arg.to_str()) {
         None => false,
         Some("--smoke") => true,
-        _ => anyhow::bail!("usage: windows-wgpu-native [--smoke]"),
+        Some("--measure") => {
+            return run(
+                false,
+                Some(match args.next().as_deref().and_then(|arg| arg.to_str()) {
+                    Some("direct") if args.next().is_none() => Measure::Direct,
+                    Some("hud") if args.next().is_none() => Measure::Hud,
+                    _ => anyhow::bail!("usage: windows-wgpu-native --measure direct|hud"),
+                }),
+            );
+        }
+        _ => anyhow::bail!("usage: windows-wgpu-native [--smoke | --measure direct|hud]"),
     };
     ensure!(
         args.next().is_none(),
         "usage: windows-wgpu-native [--smoke]"
     );
+    run(smoke, None)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Measure {
+    Direct,
+    Hud,
+}
+
+fn run(smoke: bool, measure: Option<Measure>) -> Result<()> {
     let brush = PinnedBrush::read(FIXTURE_BRUSH, FIXTURE_BRUSH_SHA256)?.brush;
     let commands = smoke.then(|| trace(FIXTURE_TRACE)).transpose()?;
     let loop_ = EventLoop::new()?;
@@ -53,6 +78,9 @@ fn main() -> Result<()> {
         next_redraw: Instant::now(),
         failure: None,
         smoke: smoke.then(Smoke::new),
+        measure,
+        measured: false,
+        measure_deadline: Instant::now() + Duration::from_secs(45),
     };
     loop_.run_app(&mut app)?;
     if let Some(error) = app.failure {
@@ -61,6 +89,10 @@ fn main() -> Result<()> {
     ensure!(
         app.smoke.is_none_or(|smoke| smoke.stage == Stage::Passed),
         "smoke stopped before all assertions passed"
+    );
+    ensure!(
+        measure.is_none() || app.measured,
+        "benchmark closed before collecting all frames"
     );
     Ok(())
 }
@@ -74,11 +106,17 @@ struct App {
     next_redraw: Instant,
     failure: Option<anyhow::Error>,
     smoke: Option<Smoke>,
+    measure: Option<Measure>,
+    measured: bool,
+    measure_deadline: Instant,
 }
 
 struct Viewport {
     gpu: Presentation,
     input: Input,
+    hud: Hud,
+    with_hud: bool,
+    interactive: bool,
     scene: Scene,
     brush: Brush,
     commands: Option<std::vec::IntoIter<Command>>,
@@ -89,9 +127,9 @@ struct Viewport {
 impl Viewport {
     fn update_title(&self) {
         self.gpu.window.set_title(if self.scene.paused() {
-            "Loop native viewport fixture — paused (Tab to resume)"
+            "Loop native viewport fixture — paused"
         } else {
-            "Loop native viewport fixture — right click to capture, Escape to release, Tab to pause"
+            "Loop native viewport fixture — right click to capture, Escape to release"
         });
     }
 
@@ -124,6 +162,7 @@ impl Viewport {
     }
 
     fn draw(&mut self) -> Result<()> {
+        let start = Instant::now();
         let command = match &mut self.commands {
             Some(commands) => commands.next(),
             None => {
@@ -140,7 +179,30 @@ impl Viewport {
         if let Some(command) = command {
             self.scene.apply(self.brush, command)?;
         }
-        if matches!(self.gpu.draw(self.scene.time())?, Frame::Presented) {
+        if self.with_hud {
+            self.hud.update(
+                self.scene.time(),
+                self.scene.paused(),
+                self.interactive && self.commands.is_none() && !self.input.is_captured(),
+            )?;
+        }
+        let hud = &mut self.hud;
+        if matches!(
+            self.gpu
+                .draw(self.scene.time(), start.elapsed(), |ctx| hud.show(ctx))?,
+            Frame::Presented
+        ) {
+            let actions = if self.with_hud {
+                self.hud.drain()?
+            } else {
+                Vec::new()
+            };
+            for action in actions {
+                match action {
+                    Action::ToggleMode => self.scene.set_paused(!self.scene.paused()),
+                    Action::ShowDetails(value) => self.hud.details = value,
+                }
+            }
             self.frames += 1;
             if self.gpu.window.inner_size() == RESIZED {
                 self.resized_frames += 1;
@@ -175,13 +237,21 @@ impl Smoke {
 impl App {
     fn open(&mut self, event: &ActiveEventLoop, slot: usize) -> Result<()> {
         ensure!(self.windows[slot].is_none(), "viewport slot is occupied");
-        let window = event.create_window(
-            Window::default_attributes()
-                .with_title("Loop native viewport fixture")
-                .with_inner_size(INITIAL)
-                .with_position(PhysicalPosition::new(30 + slot as i32 * 970, 80)),
-        )?;
-        let gpu = pollster::block_on(Presentation::new(&self.gpu, Arc::new(window)))?;
+        let mut attributes = Window::default_attributes()
+            .with_title("Loop native viewport fixture")
+            .with_inner_size(INITIAL)
+            .with_position(PhysicalPosition::new(30 + slot as i32 * 970, 80));
+        if self.measure.is_some() {
+            attributes = attributes.with_fullscreen(Some(Fullscreen::Borderless(None)));
+        }
+        let window = event.create_window(attributes)?;
+        let with_hud = self.measure != Some(Measure::Direct);
+        let gpu = pollster::block_on(Presentation::new(
+            &self.gpu,
+            Arc::new(window),
+            self.measure.is_some(),
+            with_hud,
+        ))?;
         println!(
             "viewport={} adapter={} client={:?} scale={} mesh_bytes={}",
             slot,
@@ -193,6 +263,9 @@ impl App {
         let view = Viewport {
             gpu,
             input: Input::default(),
+            hud: Hud::default(),
+            with_hud,
+            interactive: self.measure.is_none() && self.smoke.is_none(),
             scene: Scene::default(),
             brush: self.brush,
             commands: self.commands.clone().map(Vec::into_iter),
@@ -221,6 +294,35 @@ impl App {
             self.failure = Some(reason);
         }
         event.exit();
+    }
+
+    fn measure_step(&mut self, event: &ActiveEventLoop, mode: Measure) -> Result<()> {
+        ensure!(
+            Instant::now() < self.measure_deadline,
+            "timed out collecting 1920x1080 presentations; use a 1080p display and keep the window visible"
+        );
+        let view = self.windows[0]
+            .as_ref()
+            .context("benchmark viewport closed")?;
+        if let Some(report) = view.gpu.report_if_finished()? {
+            println!(
+                "{}",
+                serde_json::json!({
+                    "mode": if mode == Measure::Direct { "direct" } else { "hud" },
+                    "adapter": view.gpu.adapter, "resolution": [BENCHMARK_SIZE.width, BENCHMARK_SIZE.height],
+                    "monitorRefreshMilliHz": view.gpu.window.current_monitor().and_then(|m| m.refresh_rate_millihertz()),
+                    "scale":view.gpu.window.scale_factor(), "presentMode":"fifo", "timing":report,
+                    "meshBytes": workload::VERTEX_BYTES + workload::INDEX_BYTES,
+                    "sceneUploadBytesPerFrame": workload::UPDATE_BYTES
+                })
+            );
+            self.measured = true;
+            event.exit();
+        } else {
+            view.gpu.window.request_redraw();
+            event.set_control_flow(ControlFlow::Poll);
+        }
+        Ok(())
     }
 
     fn smoke_step(&mut self, event: &ActiveEventLoop) -> Result<()> {
@@ -253,6 +355,10 @@ impl App {
                 let view = self.windows[0]
                     .as_ref()
                     .context("missing replay viewport")?;
+                ensure!(
+                    view.gpu.drew_hud(),
+                    "native presentation did not draw HUD geometry"
+                );
                 ensure!(
                     view.commands
                         .as_ref()
@@ -318,6 +424,7 @@ impl ApplicationHandler for App {
             return;
         };
         let view = self.windows[slot].as_mut().unwrap();
+        let hud_consumed = view.gpu.hud_event(&change);
         match change {
             WindowEvent::CloseRequested => {
                 if let Err(error) = self.close(slot) {
@@ -338,20 +445,14 @@ impl ApplicationHandler for App {
                 event: key,
                 is_synthetic: false,
                 ..
-            } => {
+            } if view.interactive => {
                 if let PhysicalKey::Code(code) = key.physical_key {
                     let pressed = key.state == ElementState::Pressed;
-                    view.input.key(code, pressed);
-                    if pressed && !key.repeat && view.input.is_focused() {
-                        if code == KeyCode::Escape {
-                            view.release();
-                        }
-                        if code == KeyCode::Tab {
-                            if view.commands.is_none() {
-                                view.scene.set_paused(!view.scene.paused());
-                            }
-                            view.update_title();
-                        }
+                    if !pressed || !hud_consumed || view.input.is_captured() {
+                        view.input.key(code, pressed);
+                    }
+                    if pressed && !key.repeat && code == KeyCode::Escape {
+                        view.release();
                     }
                 }
             }
@@ -359,8 +460,11 @@ impl ApplicationHandler for App {
                 state: ElementState::Pressed,
                 button: MouseButton::Right,
                 ..
-            } => view.capture(),
+            } if view.interactive && !hud_consumed => view.capture(),
             WindowEvent::RedrawRequested => {
+                if self.measure.is_some() && view.gpu.window.inner_size() != BENCHMARK_SIZE {
+                    return;
+                }
                 if let Err(error) = view.draw() {
                     self.stop(event, error);
                 }
@@ -379,6 +483,12 @@ impl ApplicationHandler for App {
 
     fn about_to_wait(&mut self, event: &ActiveEventLoop) {
         if self.failure.is_some() {
+            return;
+        }
+        if let Some(mode) = self.measure {
+            if let Err(error) = self.measure_step(event, mode) {
+                self.stop(event, error);
+            }
             return;
         }
         if let Err(error) = self.smoke_step(event) {

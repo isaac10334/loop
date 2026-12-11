@@ -10,7 +10,7 @@ default-run = "windows-wgpu-workload"
 [workspace]
 
 [features]
-native = ["dep:winit"]
+native = ["dep:winit", "dep:egui", "dep:egui-wgpu", "dep:egui-winit", "dep:loop-core"]
 
 [[bin]]
 name = "windows-wgpu-native"
@@ -25,6 +25,10 @@ path = "src/replay_main.rs"
 anyhow = "1"
 bytemuck = "1"
 clap = { version = "4", features = ["derive"] }
+egui = { version = "=0.38.0", features = ["default_fonts"], optional = true }
+egui-wgpu = { version = "=0.38.0", default-features = false, optional = true }
+egui-winit = { version = "=0.38.0", default-features = false, optional = true }
+loop-core = { path = "../../crates/loop-core", version = "=0.1.1", optional = true }
 pollster = "0.4"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
