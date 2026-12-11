@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
+publish = false
 description = "Managed and self-hostable Loop Cloud registry, Meta-Graph truth store, bounded Wasm build/preview executor, and Loop UI web dashboard"
 repository.workspace = true
 homepage = "https://isaac10334.github.io/loop/"

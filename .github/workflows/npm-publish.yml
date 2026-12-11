@@ -67,5 +67,17 @@ jobs:
           import {execFileSync} from 'node:child_process';
           const plan=JSON.parse(readFileSync('release-plan.json'));
           if(!plan.readyToPublish)throw new Error('Release requires clean source, selected packages and reviewed version increments');
-          for(const name of plan.publishOrder){const pkg=plan.artifacts.find(pkg=>pkg.name===name);execFileSync('npm',['publish',pkg.file,'--access','public','--provenance','--tag',plan.tag,'--registry',plan.registry],{stdio:'inherit'});}
+          for(const name of plan.publishOrder){
+            const pkg=plan.artifacts.find(pkg=>pkg.name===name);
+            let published=false;
+            try{
+              const existing=execFileSync('npm',['view',`${pkg.name}@${pkg.version}`,'version','--registry',plan.registry],{encoding:'utf8',stdio:['ignore','pipe','pipe']}).trim();
+              if(existing===pkg.version)published=true;
+            }catch{}
+            if(published){
+              console.log(`Skipping ${pkg.name}@${pkg.version} (already published)`);
+              continue;
+            }
+            execFileSync('npm',['publish',pkg.file,'--access','public','--provenance','--tag',plan.tag,'--registry',plan.registry],{stdio:'inherit'});
+          }
           JS
