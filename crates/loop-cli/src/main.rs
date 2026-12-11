@@ -85,6 +85,9 @@ enum Command {
         actions: Vec<String>,
         #[arg(long)]
         writable: bool,
+        /// Build Rust project sources with a prepared Cargo cache or vendor directory, without downloads.
+        #[arg(long, conflicts_with = "config")]
+        offline: bool,
         #[command(flatten)]
         kit: KitSelectors,
     },
@@ -94,6 +97,9 @@ enum Command {
         path: PathBuf,
         #[arg(long)]
         release: bool,
+        /// Build Rust sources using their lockfiles and local Cargo dependencies only.
+        #[arg(long, conflicts_with = "config")]
+        offline: bool,
         #[command(flatten)]
         kit: KitSelectors,
     },
@@ -340,6 +346,13 @@ fn execute() -> Result<()> {
                     .iter()
                     .any(|flag| arg == flag || arg.starts_with(&format!("{flag}=")))
                 }) {
+                    if kit == "native"
+                        && matches!(options.legacy.language, Some(dev::Language::Rust))
+                    {
+                        bail!(
+                            "E_CONFIG_FLAGS: --kit native selects a TypeScript host. For the Rust Component desktop starter use `loop create <path> --template desktop --language rust --yes` (WebView2 presentation)."
+                        );
+                    }
                     bail!("E_CONFIG_FLAGS: --kit cannot be combined with legacy create flags");
                 }
                 let mut req = request(
@@ -370,7 +383,12 @@ fn execute() -> Result<()> {
                     workspace,
                 },
         } => dev::add(&workspace, name, language),
-        Command::Build { path, release, kit } => {
+        Command::Build {
+            path,
+            release,
+            offline,
+            kit,
+        } => {
             if kit.config.is_some() {
                 let mut req = request("build", path, kit);
                 req.release = release;
@@ -378,7 +396,10 @@ fn execute() -> Result<()> {
             } else {
                 reject_unselected_kit_flags(&kit)?;
                 legacy_selection(&path, "build")?;
-                println!("Built {}", dev::build(&path, release, true)?.display());
+                println!(
+                    "Built {}",
+                    dev::build(&path, release, true, offline)?.display()
+                );
                 Ok(())
             }
         }
@@ -387,6 +408,7 @@ fn execute() -> Result<()> {
             headless,
             actions,
             writable,
+            offline,
             kit,
         } => {
             if kit.config.is_some() {
@@ -403,7 +425,7 @@ fn execute() -> Result<()> {
             } else {
                 reject_unselected_kit_flags(&kit)?;
                 legacy_selection(&path, "run")?;
-                legacy_run(path, headless, actions, writable)
+                legacy_run(path, headless, actions, writable, offline)
             }
         }
         Command::Dev { root, kit } => execute_kit(request("dev", root, kit)),
@@ -532,15 +554,26 @@ fn run_skills(args: Vec<String>) -> Result<()> {
     let status = child.wait()?;
     std::process::exit(status.code().unwrap_or(4));
 }
-fn legacy_run(path: PathBuf, headless: bool, actions: Vec<String>, writable: bool) -> Result<()> {
+fn legacy_run(
+    path: PathBuf,
+    headless: bool,
+    actions: Vec<String>,
+    writable: bool,
+    offline: bool,
+) -> Result<()> {
     let manifest = if path.is_dir() {
         Some(dev::Manifest::read(&path)?)
     } else {
         None
     };
     let component = if path.is_dir() {
-        dev::build(&path, false, false)?
+        dev::build(&path, false, false, offline)?
     } else {
+        if offline {
+            bail!(
+                "--offline applies to Rust source builds; omit it when running a built Component file"
+            );
+        }
         path.canonicalize().context("component file missing")?
     };
     let rights = if writable
@@ -562,7 +595,7 @@ fn legacy_run(path: PathBuf, headless: bool, actions: Vec<String>, writable: boo
             if writable {
                 bail!("user-owned hosts set their own grants in host/src/main.rs");
             }
-            return dev::run_user_host(&path, &component);
+            return dev::run_user_host(&path, &component, offline);
         }
         loop_host::desktop::run(component, notes)
     } else {

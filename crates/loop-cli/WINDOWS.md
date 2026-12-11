@@ -48,6 +48,36 @@ loop build hello
 Keep the packaged executable and `component.wasm` together. `loop build --release`
 requests optimized builds. Move the old bundle before building another one.
 
+### Rust builds without dependency downloads
+
+Use `--template desktop --language rust` for the Rust Component desktop starter
+(WebView2). `--kit native` selects a TypeScript host and is not a Rust starter.
+
+```powershell
+loop create counter --template component --language rust --yes
+loop inspect counter --json
+loop build counter --offline
+loop run counter --offline --headless --actions refresh,increment,delayed-increment
+```
+
+New Rust starters include a Component `Cargo.lock` and the `loopkit:app` WIT
+source. `--offline` passes `--frozen` to Cargo and disables rustup's automatic
+toolchain installation. It requires the pinned Rust toolchain, the relevant
+target, and the locked dependencies in a local Cargo cache or vendor directory.
+On a connected preparation machine, install the target with
+`rustup toolchain install 1.98.0 --target wasm32-wasip2` and prepare dependencies
+with `cargo +1.98.0 fetch --locked --target wasm32-wasip2 --manifest-path counter/component/Cargo.toml`
+or [Cargo vendoring](https://doc.rust-lang.org/cargo/commands/cargo-vendor.html).
+No Bun or Node is needed for these Rust commands.
+
+A generated desktop host packaged by `loop build` also needs its own locked
+native dependencies and native build tools. Prepare that lock and cache with a
+successful connected build using the matching `loop-host` crate, then carry
+`.loop/host/Cargo.lock` and the dependencies to the offline machine. For a
+user-owned host the lock lives at `host/Cargo.lock`. A normal window or headless
+run of a generated-host project uses the host already embedded in the CLI.
+This is not a dependency installer or a network sandbox for trusted builds.
+
 > [!WARNING]
 > Only build projects you trust. Cargo build scripts and JavaScript tooling run
 > native code on your computer; component capability restrictions do not sandbox

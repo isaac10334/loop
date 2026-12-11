@@ -287,6 +287,14 @@ fn scaffold(dir: &Path, m: &Manifest) -> Result<()> {
                 ),
             )?;
             write(
+                dir.join("component/Cargo.lock"),
+                include_str!("../templates/rust/Cargo.lock").replacen(
+                    "name = \"loop-rust-starter\"",
+                    &format!("name = {:?}", m.name),
+                    1,
+                ),
+            )?;
+            write(
                 dir.join("component/src/lib.rs"),
                 include_str!("../templates/rust/lib.rs"),
             )?;
@@ -359,10 +367,23 @@ pub fn add(workspace: &Path, name: String, language: Language) -> Result<()> {
 }
 
 enum Task {
-    RustComponent,
+    RustComponent { offline: bool },
     JavaScript,
-    Host,
-    Package,
+    Host { offline: bool },
+}
+
+const RUST_TOOLCHAIN: &str = "1.98.0";
+
+fn prepare_offline_cargo(dir: &Path, args: &mut Vec<&str>) -> Result<()> {
+    let lock = dir.join("Cargo.lock");
+    ensure!(
+        lock.is_file(),
+        "offline build requires {}; prepare it on a connected machine with `cargo +{RUST_TOOLCHAIN} generate-lockfile --manifest-path \"{}\"`",
+        lock.display(),
+        dir.join("Cargo.toml").display(),
+    );
+    args.push("--frozen");
+    Ok(())
 }
 fn process(
     task: Task,
@@ -371,16 +392,18 @@ fn process(
     dir: &Path,
     target: Option<&Path>,
 ) -> Result<()> {
-    let label = match task {
-        Task::RustComponent => "Rust -> wasm32-wasip2 + P3",
-        Task::JavaScript => "TypeScript -> component",
-        Task::Host => "native host",
-        Task::Package => "package",
+    let (label, offline) = match task {
+        Task::RustComponent { offline } => ("Rust -> wasm32-wasip2 + P3", offline),
+        Task::JavaScript => ("TypeScript -> component", false),
+        Task::Host { offline } => ("native host", offline),
     };
     eprintln!("[trusted-local / {label}] {program} {}", args.join(" "));
     let mut command = Command::new(program);
     command.args(args).current_dir(dir).stdin(Stdio::null());
-    command.env("RUSTUP_TOOLCHAIN", "1.98.0");
+    command.env("RUSTUP_TOOLCHAIN", RUST_TOOLCHAIN);
+    if offline {
+        command.env("RUSTUP_AUTO_INSTALL", "0");
+    }
     if let Some(target) = target {
         command.env("CARGO_TARGET_DIR", target);
     }
@@ -389,6 +412,17 @@ fn process(
         .with_context(|| format!("start {program}; run loop doctor"))?;
     loop {
         if let Some(status) = child.try_wait()? {
+            if !status.success() && offline {
+                let target = if matches!(task, Task::RustComponent { .. }) {
+                    " --target wasm32-wasip2"
+                } else {
+                    ""
+                };
+                bail!(
+                    "{label} offline Cargo command failed with {status} (see Cargo diagnostics above). For missing tools or dependencies, prepare on a connected machine: `rustup toolchain install {RUST_TOOLCHAIN}{target}` and `cargo +{RUST_TOOLCHAIN} fetch --locked{target} --manifest-path \"{}\"`, or supply the locked dependencies with Cargo vendoring.",
+                    dir.join("Cargo.toml").display(),
+                );
+            }
             ensure!(status.success(), "{program} failed with {status}");
             return Ok(());
         }
@@ -406,19 +440,26 @@ fn process(
         std::thread::sleep(Duration::from_millis(80));
     }
 }
-pub fn build(path: &Path, release: bool, package: bool) -> Result<PathBuf> {
+pub fn build(path: &Path, release: bool, package: bool, offline: bool) -> Result<PathBuf> {
     let dir = path.canonicalize()?;
     let m = Manifest::read(&dir)?;
+    ensure!(
+        !offline || matches!(m.language, Language::Rust),
+        "--offline is only supported for Rust source builds"
+    );
     let source = dir.join(&m.source);
     let profile = if release { "release" } else { "debug" };
     let wasm = match m.language {
         Language::Rust => {
             let mut args = vec!["build", "--target", "wasm32-wasip2"];
+            if offline {
+                prepare_offline_cargo(&source, &mut args)?;
+            }
             if release {
                 args.push("--release");
             }
             process(
-                Task::RustComponent,
+                Task::RustComponent { offline },
                 "cargo",
                 &args,
                 &source,
@@ -483,10 +524,19 @@ pub fn build(path: &Path, release: bool, package: bool) -> Result<PathBuf> {
     ensure!(host_dir.join("Cargo.toml").is_file(), "user host missing");
     let host_target = host_target(&dir, &m);
     let mut args = vec!["build"];
+    if offline {
+        prepare_offline_cargo(&host_dir, &mut args)?;
+    }
     if release {
         args.push("--release");
     }
-    process(Task::Host, "cargo", &args, &host_dir, Some(&host_target))?;
+    process(
+        Task::Host { offline },
+        "cargo",
+        &args,
+        &host_dir,
+        Some(&host_target),
+    )?;
     let executable =
         host_target
             .join(profile)
@@ -512,7 +562,6 @@ pub fn build(path: &Path, release: bool, package: bool) -> Result<PathBuf> {
         stage.path().join("README.txt"),
         "Run the executable. --headless runs an interaction check. Windows 11 with WebView2 required for the window. No loop CLI required.\n",
     )?;
-    let _task = Task::Package;
     fs::rename(stage.path(), &bundle)?;
     Ok(bundle)
 }
@@ -609,18 +658,23 @@ pub fn doctor() -> Result<()> {
     );
     Ok(())
 }
-pub fn run_user_host(path: &Path, component: &Path) -> Result<()> {
+pub fn run_user_host(path: &Path, component: &Path, offline: bool) -> Result<()> {
     let m = Manifest::read(path)?;
+    let dir = path.join("host");
+    let mut args = vec!["run"];
+    if offline {
+        prepare_offline_cargo(&dir, &mut args)?;
+    }
+    args.extend([
+        "--",
+        "--component",
+        component.to_str().context("non-UTF-8 component path")?,
+    ]);
     process(
-        Task::Host,
+        Task::Host { offline },
         "cargo",
-        &[
-            "run",
-            "--",
-            "--component",
-            component.to_str().context("non-UTF-8 component path")?,
-        ],
-        &path.join("host"),
+        &args,
+        &dir,
         Some(&host_target(&path.canonicalize()?, &m)),
     )
 }
