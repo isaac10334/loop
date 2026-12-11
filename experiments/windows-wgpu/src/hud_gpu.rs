@@ -45,6 +45,7 @@ impl HudGpu {
         target: HudTarget<'_>,
         encoder: &mut wgpu::CommandEncoder,
         show: impl FnMut(&egui::Context),
+        timing: Option<(&wgpu::QuerySet, u32)>,
     ) -> Vec<wgpu::CommandBuffer> {
         let HudTarget {
             window,
@@ -86,7 +87,13 @@ impl HudGpu {
                     },
                 })],
                 depth_stencil_attachment: None,
-                timestamp_writes: None,
+                timestamp_writes: timing.map(|(query_set, start)| {
+                    wgpu::RenderPassTimestampWrites {
+                        query_set,
+                        beginning_of_pass_write_index: None,
+                        end_of_pass_write_index: Some(start + 2),
+                    }
+                }),
                 occlusion_query_set: None,
                 multiview_mask: None,
             });
