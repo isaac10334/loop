@@ -41,3 +41,19 @@ The fixture uses the same compute and render passes in a Vulkan swapchain. Right
 Append `-- --smoke` to open two independent viewports. The smoke requires actual frame presentation, resizes the first window in physical pixels, closes and awaits it, observes eight more frames in the second window, then reopens the first with a fresh device and awaits both on exit. Each viewport owns its device, swapchain, depth target, input state and workload. The smoke does not inject keyboard or pointer events, change monitor DPI, force device loss, or measure window pacing. This is an experiment, not a public Loop host kit.
 
 On the RTX 3060 Windows desktop (scale factor 1), the smoke presented both 960×540 windows, rendered three frames in the resized 800×480 viewport, joined that viewport, then observed eight additional sibling frames. A new first viewport presented three frames before both devices were awaited. Input bookkeeping tests cover focus/capture gating and held-key reset; actual OS capture and high-DPI transitions remain unverified.
+
+## Replay and restore without a window
+
+The native smoke runs a fixed command trace through the same integer scene state as the headless executable. The headless executable does not initialize a GPU. Its input files are explicit: a brush pinned by SHA-256, a command trace with at most 1,024 commands, and an optional checkpoint. `--save` writes a new checkpoint; it never overwrites an existing path. The checkpoint binds its scene to the scope label and brush digest, and the result reports both artifact digests and the per-trace capacity. Scope labels are consistency checks, not credentials. Use trusted local paths and storage; this fixture does not authenticate checkpoint authors, manage external effects, or promise power-loss recovery.
+
+Run the cross-process test from the repository root to compare the real native smoke, an uninterrupted headless run, and a headless run split across two processes:
+
+```powershell
+$fixture = 'experiments/windows-wgpu'
+cargo build --locked --manifest-path "$fixture/Cargo.toml" --features native --bins
+& "$fixture/test-replay.ps1" `
+  -NativeBinary "$fixture/target/debug/windows-wgpu-native.exe" `
+  -ReplayBinary "$fixture/target/debug/windows-wgpu-replay.exe"
+```
+
+The test also rejects a wrong brush digest, cross-scope restore, and an attempt to overwrite an existing checkpoint. It leaves receipts and the disposable checkpoint outside the checkout. On Windows, all three paths ended at `phaseMilli: 46, paused: false`. The interrupted path saved a paused scene at phase 30 and reported the same checkpoint digest on restore in a new process.

@@ -10,6 +10,10 @@ use std::{
     sync::Arc,
     time::{Duration, Instant},
 };
+use windows_wgpu_workload::{
+    Brush, Command, FIXTURE_BRUSH, FIXTURE_BRUSH_SHA256, FIXTURE_TRACE, PinnedBrush, Scene, sha256,
+    trace,
+};
 use winit::{
     application::ApplicationHandler,
     dpi::{PhysicalPosition, PhysicalSize},
@@ -33,6 +37,8 @@ fn main() -> Result<()> {
         args.next().is_none(),
         "usage: windows-wgpu-native [--smoke]"
     );
+    let brush = PinnedBrush::read(FIXTURE_BRUSH, FIXTURE_BRUSH_SHA256)?.brush;
+    let commands = smoke.then(|| trace(FIXTURE_TRACE)).transpose()?;
     let loop_ = EventLoop::new()?;
     let gpu = wgpu::Instance::new(wgpu::InstanceDescriptor {
         backends: wgpu::Backends::VULKAN,
@@ -42,6 +48,8 @@ fn main() -> Result<()> {
         gpu,
         windows: [None, None],
         started: false,
+        brush,
+        commands,
         next_redraw: Instant::now(),
         failure: None,
         smoke: smoke.then(Smoke::new),
@@ -61,6 +69,8 @@ struct App {
     gpu: wgpu::Instance,
     windows: [Option<Viewport>; 2],
     started: bool,
+    brush: Brush,
+    commands: Option<Vec<Command>>,
     next_redraw: Instant,
     failure: Option<anyhow::Error>,
     smoke: Option<Smoke>,
@@ -69,15 +79,16 @@ struct App {
 struct Viewport {
     gpu: Presentation,
     input: Input,
-    time: f32,
+    scene: Scene,
+    brush: Brush,
+    commands: Option<std::vec::IntoIter<Command>>,
     frames: u64,
     resized_frames: u64,
-    paused: bool,
 }
 
 impl Viewport {
     fn update_title(&self) {
-        self.gpu.window.set_title(if self.paused {
+        self.gpu.window.set_title(if self.scene.paused() {
             "Loop native viewport fixture — paused (Tab to resume)"
         } else {
             "Loop native viewport fixture — right click to capture, Escape to release, Tab to pause"
@@ -113,19 +124,23 @@ impl Viewport {
     }
 
     fn draw(&mut self) -> Result<()> {
-        let (dx, _) = self.input.take_delta();
-        if !self.paused {
-            self.time = (self.time
-                + 0.03
-                + (dx * 0.002).clamp(-1., 1.) as f32
-                + if self.input.held(KeyCode::KeyW) {
-                    0.06
+        let command = match &mut self.commands {
+            Some(commands) => commands.next(),
+            None => {
+                let (dx, _) = self.input.take_delta();
+                let pointer = (dx * 2.).clamp(-1000., 1000.) as i32;
+                let step = if self.input.held(KeyCode::KeyW) {
+                    45
                 } else {
-                    0.
-                })
-            .rem_euclid(1000.);
+                    15
+                };
+                Some(Command::Advance(step + pointer))
+            }
+        };
+        if let Some(command) = command {
+            self.scene.apply(self.brush, command)?;
         }
-        if matches!(self.gpu.draw(self.time)?, Frame::Presented) {
+        if matches!(self.gpu.draw(self.scene.time())?, Frame::Presented) {
             self.frames += 1;
             if self.gpu.window.inner_size() == RESIZED {
                 self.resized_frames += 1;
@@ -178,10 +193,11 @@ impl App {
         let view = Viewport {
             gpu,
             input: Input::default(),
-            time: 0.,
+            scene: Scene::default(),
+            brush: self.brush,
+            commands: self.commands.clone().map(Vec::into_iter),
             frames: 0,
             resized_frames: 0,
-            paused: false,
         };
         view.update_title();
         view.gpu.window.request_redraw();
@@ -233,6 +249,22 @@ impl App {
                 println!(
                     "viewport=0 presented at resized physical size {}x{}",
                     RESIZED.width, RESIZED.height
+                );
+                let view = self.windows[0]
+                    .as_ref()
+                    .context("missing replay viewport")?;
+                ensure!(
+                    view.commands
+                        .as_ref()
+                        .is_some_and(|commands| commands.len() == 0),
+                    "viewport did not consume the trace"
+                );
+                println!(
+                    "{}",
+                    serde_json::json!({
+                        "kind": "nativeReplay", "scene": view.scene,
+                        "brushSha256": FIXTURE_BRUSH_SHA256, "traceSha256": sha256(FIXTURE_TRACE)
+                    })
                 );
                 let after = frames(1);
                 self.close(0)?;
@@ -315,7 +347,9 @@ impl ApplicationHandler for App {
                             view.release();
                         }
                         if code == KeyCode::Tab {
-                            view.paused = !view.paused;
+                            if view.commands.is_none() {
+                                view.scene.set_paused(!view.scene.paused());
+                            }
                             view.update_title();
                         }
                     }
