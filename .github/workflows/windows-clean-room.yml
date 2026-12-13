@@ -43,6 +43,24 @@ jobs:
           ./scripts/test-cli.ps1 -Binary target/release/loop.exe
           ./scripts/package-release.ps1
           ./scripts/test-install.ps1 -ArchivePath target/release-assets/loop-windows-x64.zip
+      # Online CI preparation only: fetch the exact generated lockfiles, not the
+      # host workspace's potentially different dependency versions. The smoke
+      # tests below still exercise their own frozen/offline paths.
+      - name: Warm generated Rust starter lockfiles
+        run: |
+          $warmRoot = Join-Path $env:RUNNER_TEMP 'loop-locked-starters'
+          New-Item -ItemType Directory -Force -Path $warmRoot | Out-Null
+          foreach ($template in @('component', 'game')) {
+            $project = Join-Path $warmRoot "warm-$template"
+            & ./target/release/loop.exe create $project --template $template --language rust --yes
+            if ($LASTEXITCODE -ne 0) { throw "Failed to generate $template starter for cache warming." }
+            $lock = Join-Path $project 'component/Cargo.lock'
+            $before = (Get-FileHash -LiteralPath $lock -Algorithm SHA256).Hash
+            & cargo +1.98.0 fetch --locked --manifest-path (Join-Path $project 'component/Cargo.toml')
+            if ($LASTEXITCODE -ne 0) { throw "Locked Cargo fetch failed for $template starter." }
+            if ((Get-FileHash -LiteralPath $lock -Algorithm SHA256).Hash -ne $before) { throw "$template lockfile changed during cache warming." }
+            Write-Host "Warmed $template starter lock SHA-256 $before"
+          }
       - name: External Rust starter and hostile clean-room game-host matrix (headless)
         run: |
           ./scripts/test-offline-rust-starter.ps1 -Binary target/release/loop.exe
