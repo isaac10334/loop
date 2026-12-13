@@ -58,20 +58,16 @@ layers today, not a mandate for premature package renames):
      optional microVM/container/remote OCap execution. Build, dependency and
      orchestration logic is authored in **supported real languages (compiled to
      Wasm Components)** rather than a bespoke DSL like Starlark or sprawling YAML.
-3. **Pluggable Primary Truth Store + Bidirectional Sync/View Integrations (Bit-inspired):**
-   Loop's append-only **Source of Truth** is primary (a pluggable storage/truth
-   contract over projects, components, WIT contracts, versions, forks, issues,
-   presence metadata and receipts), rather than treating Git as the native data
-   model. **Git, GitHub, blob-storage backups and external registries are
-   programmable integrations and views** (supporting bidirectional sync,
-   ingress and egress via apps and automations under configurable conflict
-   policy—just as a local filesystem is a view, so is a GitHub repo). A
-   workspace is a **portable, programmable runtime and graph entity**, not a
-   static pile of files: filesystem trees are derived payload views supporting
-   **partial workspace clones**—so an end user can run a Loop app without
-   downloading 99% of its source, check out and modify a single component
-   locally or inside an embedded browser/native workbench, fork it, and either
-   propose changes upstream or keep their own variant.
+3. **Workspaces over independently versioned objects.** A **graph** records
+   objects and their relationships. A **workspace** selects and composes them.
+   A **view** projects what a person or agent needs. A **host** supplies granted
+   operations. A **variant** proposes changes to selected objects and bindings.
+   A directory is one view, not the boundary of a change. The
+   [workspace engine](specs/derived-workspace-and-meta-graph.md) should let a
+   fork take an upstream fix while retaining its own edits. Trace contract
+   impact across consumers and accept related revisions together without
+   merging unrelated workspaces. Loop-native history is append-only. GitHub,
+   file services and custom APIs are adapters, not mandatory infrastructure.
 4. **Antifragile, "alive" software lifecycle & embeddable marketplace:**
    Loop aims for an **antifragile**, transparent development lifecycle rather
    than static, fragile repos: live presence/claiming metadata above the
@@ -175,20 +171,16 @@ Loop plans capabilities for describing, leasing and driving heterogeneous
 - **MicroVMs, containers and remote host sandboxes** across home machines,
   local VMs and cloud infrastructure—supporting CI/CD task runners, isolated
   build executors, long-running services and autonomous coding agents.
-- **Pragmatic, self-hostable cloud infrastructure today:** Stand up Loop Cloud
-  on proven backend foundations (PostgreSQL, Better Auth, S3/OCI-compatible
-  blob storage) deployed with portable IaC (evaluating Terraform, Pulumi,
-  Nitric, or Alchemy/Effect) so anyone can clone and self-host on their
-  preferred cloud. Loop is *not* building a general IaC replacement from scratch
-  right now; migrating Loop Cloud's own backend onto Loop capabilities happens
-  later, once Loop's official provider ecosystem earns it. SQLite and local CAS
-  suit single-node self-hosting. Managed deployments must use their configured
-  shared backends and fail closed if unavailable. Prove fresh-instance recovery
-  of metadata and artifacts, and fence stale workers before enabling replicas.
-- **Deferred optimization—local cloud simulation:** Emulated or staging cloud
-  topologies (for agent-driven cost/latency/scale optimization without real
-  cloud spend) remain a valuable later-stage capability, explicitly deferred
-  until core cloud deployment and staging receipts exist.
+- **Self-hostable Cloud:** Start with [Compose](deploy/docker-compose.yml)
+  locally and extend the [Terraform starter](deploy/terraform/main.tf) for
+  staging. Use PostgreSQL and S3-compatible blobs in managed mode; fail closed
+  if unavailable. SQLite and local storage remain single-node options. Prefer
+  a maintained issuer such as Better Auth. Keep Loop roles, usage accounting
+  and entitlements independent of an optional billing adapter such as Polar.
+  Self-hosting must not require a commercial subscription.
+- **Recovery before scale:** Exercise worker loss, stale leases, partitions and
+  restore locally with disposable services now. Require fencing before replicas.
+  Defer broad cost and latency simulation until measured staging runs exist.
 
 Existing cloud build proposals live in [specs/cloud-build.md](specs/cloud-build.md);
 broader execution-environment contracts enter `specs/` as bounded RFCs with
@@ -221,33 +213,35 @@ on [identity and distribution](docs/reference/identity-and-distribution.md):
   authentication, scoped GitHub App installations, signed webhooks,
   blob-storage backups, content-addressed artifacts, provenance receipts and
   self-hostable export/import boundaries.
-- **Pluggable truth contract vs. sync/ingress integrations:** Keep the primary
-  append-only source-of-truth contract clean and pluggable; treat GitHub,
-  external registries and storage backups as declarative sync/ingress adapters.
-- **Derived workspace views and component/provider composition:** Materialize
-  filesystem workspace snapshots on demand, share ~80% of code across apps via
-  Bit-style composed components and explicit Host Kit / Guest Component
-  providers, and reconcile edits back via append-only change logs.
-- **Semantic contract intelligence:** Automatically maintained official AI
-  summaries at multiple levels of detail (brief, contract surface, deep
-  implementation), semantic search for similar contracts, and adapter-path
-  discovery traversing one to two composition hops to bridge compatible
-  interfaces.
+- **Explicit ownership:** Select the accepted writer per project or object.
+  A Loop-native fork can follow an externally maintained dependency. Exchange
+  proposed changes through adapters without creating two silent writers.
+  Before moving Loop's own primary history to managed Cloud, restore a pinned
+  workspace, artifacts and fork lineage independently of Git and the service.
+- **Shared evidence:** Index reproducible fixes, compatibility results, failed
+  builds and migration recipes by exact contract, revision and toolchain. A
+  search result or generated summary suggests a candidate, never a grant or
+  proof. Let an agent inspect provenance and rerun the check locally. Respect
+  tenant visibility; never publish private source, logs or prompts by default.
 
 ### 4. Loop Harness: 24/7 multi-repo agentic engineering, verification and live rollouts
 
-Built directly on Loop and Loop Cloud, **Loop Harness** is the intended product
-family for asynchronous, high-reliability autonomous and human-in-the-loop
-software development—letting humans work at the knowledge, design, feedback,
-issues and metrics layer rather than writing giant interactive prompts:
+**Loop Harness** should first replace daily agent chat and prompting. Open a
+workspace, run two conversations, inspect a tool request, review a proposed
+change and resume after restart. Let an agent propose a new inspector through
+the same preview, approval and rollback path as any other extension. Keep model
+streaming separate from delegating a whole run to an existing agent backend.
+Grow from that daily workflow toward asynchronous engineering:
 
 - **Event-driven automations across repositories:** Agents and deterministic CI
   runners triggered automatically by dependency updates, contract changes, build
   failures, scheduled GTD/hygiene reviews, security audits or cross-project
   requests—starting on a local home machine and scaling to cloud VMs.
-- **A work surface across machines:** Resume the same workspace and run history
-  from another authorized host. Make presence, ownership and offline conflicts
-  visible; keep workspace data and execution permissions separate.
+- **Workspace-owned work:** A host leases an attempt; closing a view detaches
+  the viewer. Resume from a compatible checkpoint on another authorized host
+  with fresh grants. Fence old attempts and reconcile uncertain effects before
+  retrying. Show what is running, unreachable or interrupted. Neither a managed
+  account nor continuous connectivity is required for local work.
 - **Local models and opt-in compute pools:** Start with a local model provider
   and explicit resource budgets. A short-lived invite can enroll a friend's host
   only after the host owner approves. Enrollment grants no ambient repository,
@@ -338,3 +332,6 @@ problem. These guardrails keep the codebase from decaying into spaghetti:
 - **2026-12-13:** Distinguished Cloud, Registry, Marketplace and Playground;
   connected site authoring to CLI workspaces, brokered agent access, remote
   builds and reviewable provider selection across host and guest targets.
+- **2026-12-13:** Defined graph, workspace, view, host and variant; clarified
+  fork updates, per-object authority, workspace-owned runs, daily Harness use,
+  reusable verification evidence and recovery before Cloud adoption.

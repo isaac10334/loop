@@ -1,5 +1,7 @@
 # Decisions
 
+- **Workspace ownership (2026-12-13, design direction):** A filesystem is a derived view, not the unit of change. [Object-level variants](specs/derived-workspace-and-meta-graph.md) let a fork follow its upstream without merging an entire workspace. Each project or object names its accepted writer; Git is one adapter. Runs belong to workspaces, not UI sessions or a required Cloud account. Hosts own execution attempts and grant authority independently of data access.
+
 - **TypeScript first-class:** capability and host APIs work in ordinary JS/TS applications without a component runtime.
 - **Separate identity and implementation:** a capability is a stable runtime ID and version plus a TypeScript type association. A provider supplies instances for that contract.
 - **Exact runtime matching:** acquisition requires an exact capability version and explicit default or named resolution. No implicit compatibility or fallback to a default provider; see [host lifecycle semantics](packages/host/LIFECYCLE.md).

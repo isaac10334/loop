@@ -1,7 +1,9 @@
 # Portable package development proof
 
-Selected and implemented October 28, 2026. This is a bounded development substrate,
-not a new universal runtime, asset database or managed cloud service.
+This October 28, 2026 proof exercises a file/Git adapter. For the current Rust
+planner, derived views and proposed object-level reconciliation, start with the
+[workspace engine](../specs/derived-workspace-and-meta-graph.md). The internal
+TypeScript package below is not part of the public v0.1 npm surface.
 
 ## Ownership
 

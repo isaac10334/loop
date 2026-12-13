@@ -1,9 +1,11 @@
 # Architecture
 
-Loop-kit currently has two implementation paths. The new TypeScript packages make capability contracts and local providers usable without WebAssembly. The existing Rust host and CLI run component applications with concrete native grants and desktop/headless integrations. They do not currently share a runtime API.
+Loop Kit separates portable contracts and planning from host execution. Rust `loop-core` owns workspace graph and task logic. The Rust host and CLI supply native execution, storage and desktop/headless integrations. TypeScript packages expose capability contracts, local providers and semantic UI without requiring WebAssembly. These paths do not share a single runtime API.
 
 ## Contents
 
+- [Workspace engine](#workspace-engine)
+- [Runtime boundaries](#runtime-boundaries)
 - [Renderer-free TypeScript composition](#renderer-free-typescript-composition)
 - [Proposed CLI host-kit composition](#proposed-cli-host-kit-composition)
 - [Shared vocabulary and product direction](#shared-vocabulary-and-product-direction)
@@ -11,12 +13,27 @@ Loop-kit currently has two implementation paths. The new TypeScript packages mak
 - [Source and native ownership](#source-and-native-ownership)
 - [Repository commands and agent handoff](#repository-commands-and-agent-handoff)
 
-**Portable development proof, 2026-10-28:** `@loop-kit/workspace` now owns bounded
-immutable text-source snapshots, pinned dependency references, build-provider/receipt
-contracts and checked Git change requests. It owns no host application persistence, grants,
-renderer, cloud account or execution engine. `tooling/workspace.ts` is the concrete
-file/Git adapter; `tooling/github-change-port.ts` is an explicitly authenticated
-GitHub draft-PR adapter. Neither is a durable event/workflow service.
+## Workspace engine
+
+The [workspace specification](specs/derived-workspace-and-meta-graph.md) defines
+five terms. A **graph** relates versioned objects. A **workspace** selects and
+composes them. A **view** exposes a projection, such as a directory. A **host**
+provides granted operations. A **variant** proposes changes to selected objects.
+
+Today `loop-core::meta_graph` computes partial views and reconciles file changes
+against one event head. `loop-cli` persists local events and blobs independently
+of Git. A moved head rejects reconciliation even when edits are disjoint. The
+[task planner](specs/code-defined-task-dag.md) and [toolchain contracts](specs/toolchain-and-execution-context.md)
+provide a local execution path. Object-level merging, cross-host resumption and
+a unified task interface across all clients are design targets, not implied by
+these local proofs.
+
+The internal `@loop-kit/workspace` package describes immutable text snapshots,
+pins, build receipts and checked Git change requests. `tooling/workspace.ts`
+adapts files and Git; `tooling/github-change-port.ts` submits authenticated draft
+PRs. Neither owns the graph, product persistence, grants or durable execution.
+
+## Runtime boundaries
 
 Capabilities may retain a pinned WIT source identity and binding dialect. The
 official parser/codegen and TypeScript 7.1 content mapper proof use
@@ -37,7 +54,7 @@ The generic TypeScript capability host does not automatically turn a WASM Compon
 
 The Rust host uses Wasmtime 48, an authored WIT application contract in `contracts/application/wit`, per-use scoped notes grant checks, and desktop/headless dispatch. The CLI embeds its starters from `crates/loop-cli/templates` and is released through manual GitHub workflows. The isolated `experiments/wasip3` probe retains pinned async WIT inputs and documents the current JavaScript generation limit.
 
-Repository map: `packages/` is the publishable TypeScript SDK; `crates/` is existing Rust implementation; `experiments/` holds reproducible probes; `site/`, `scripts/`, and `.github/workflows/` own the existing Windows distribution. Design proposals for cloud, host application, registries and UI systems are outside this implemented architecture.
+Repository map: `packages/` includes both public SDKs and private tooling (see [release boundaries](DECISIONS.md)). `crates/` owns Rust implementation, `experiments/` holds probes, `site/` owns the website, and `scripts/` and `.github/workflows/` handle bootstrap, verification and distribution.
 
 Browser kit configuration also supports explicitly pinned artifact assets. The CLI
 captures local regular-file bytes separately from the bounded authored text snapshot,
