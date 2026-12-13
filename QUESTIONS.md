@@ -15,12 +15,12 @@ required; disposable proof does not complete production acceptance.
 The [workspace model](specs/derived-workspace-and-meta-graph.md) separates
 object identity, proposed edits and the set accepted together. Still open:
 
-- **Granularity:** Can an editor promote a sub-object independently? Start with
-  a whole revision per independently reusable unit. Allow field-level resolution
-  only with typed, versioned merge rules and validation of the resulting unit.
-- **Upstream tracking:** Which updates should a fork take automatically? Discover
-  and explain updates by default. Stage compatible fixes by policy, but require
-  review for activation, uncertain compatibility, migrations or wider grants.
+- **Review scope:** May a prior approval survive a newly discovered consumer?
+  Require review again if the affected closure changes, even when output bytes
+  are identical. Preserve checks whose complete input fingerprints still match.
+- **Offline dependencies:** If a proposal is rejected, may descendant edits be
+  retargeted automatically? Keep them inspectable and paused until a provider
+  proves the required inputs unchanged or the author accepts a new base.
 - **Agent writes:** Which changes may bypass a variant? Default autonomous work
   to a variant the user can join. Allow direct edits only by explicit policy on
   selected objects. Editing does not itself authorize publication or deployment.
