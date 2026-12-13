@@ -29,6 +29,17 @@ minijinja = "2"
 tempfile = "3"
 ctrlc = "3"
 base64 = "0.22"
+wasmtime = { version = "=48.0.0", default-features = false, features = ["anyhow", "std", "runtime", "cranelift", "component-model"] }
+wasmtime-wasi = { version = "=48.0.0", default-features = false, features = ["p2"] }
+
+[target.'cfg(windows)'.dependencies]
+bytemuck = "1"
+egui = { version = "=0.38.0", features = ["default_fonts"] }
+egui-wgpu = { version = "=0.38.0", default-features = false }
+egui-winit = { version = "=0.38.0", default-features = false }
+pollster = "0.4"
+wgpu = { version = "=30.0.1", default-features = false, features = ["std", "vulkan", "wgsl"] }
+winit = { version = "=0.30.13", default-features = false, features = ["rwh_06"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

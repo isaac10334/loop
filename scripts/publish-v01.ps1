@@ -80,8 +80,8 @@ try {
   if ($publishCrates) {
     Write-Host "`n[1/4] Verifying Rust workspace (fmt, clippy, test, wasm32-wasip2)..." -ForegroundColor Yellow
     Invoke-Checked cargo @('fmt', '--all', '--check')
-    Invoke-Checked cargo @('clippy', '--locked', '--workspace', '--all-targets', '--', '-D', 'warnings')
-    Invoke-Checked cargo @('test', '--locked', '--workspace')
+    Invoke-Checked cargo @('clippy', '--locked', '--workspace', '--all-features', '--all-targets', '--', '-D', 'warnings')
+    Invoke-Checked cargo @('test', '--locked', '--workspace', '--all-features')
     Invoke-Checked cargo @('check', '--locked', '-p', 'loop-core', '-p', 'loop-captp', '--target', 'wasm32-wasip2')
 
     Write-Host "`n[2/4] Packaging Rust crates (cargo package --locked)..." -ForegroundColor Yellow

@@ -499,10 +499,20 @@ fn inspect_project_static(root: &Path, config_rel: Option<&Path>) -> Result<Valu
         json!({"present": false, "verified": false})
     };
 
+    let game_report = if root.join("loop.toml").is_file() {
+        crate::dev::Manifest::read(root)
+            .ok()
+            .filter(|m| m.item_type == "game")
+            .and_then(|_| crate::game_host::inspect_game_project(root).ok())
+    } else {
+        None
+    };
+
     Ok(json!({
         "projectRoot": root,
         "config": {"present": config.is_some(), "evaluated": false},
         "legacyManifest": root.join("loop.toml").is_file(),
+        "game": game_report,
         "sourceManifest": manifest_meta.as_ref().is_some_and(|m| m.is_file()),
         "sourceSnapshot": source_snapshot,
         "lock": lock_report,
