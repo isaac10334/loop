@@ -126,12 +126,20 @@ itself aims to be a Vite+-style runtime/package-manager-agnostic multitool with
 an `npx`-style registry executor (`loop ez`) and portable command-palette/TUI
 capabilities.
 
-The official site should demonstrate this SDK as a product: browse curated
-marketplace items, inspect their contracts and requested grants, preview an
-alternative theme or visual, then apply or revert it from a readable change log.
-Extract reusable UI patterns from the site and a second consumer before growing
-a component library. Keep trusted design primitives separate from sandboxed
-widgets; qualify each guest language against the same WIT boundary.
+A visitor should be able to change the official site itself. Pick the page
+background, inspect the Component that draws it, fork it in the Playground,
+then preview the result on the live page. Keep the change across visits or
+restore the original in one step. A floating widget gets a bounded surface;
+a site-wide theme changes approved tokens. Neither controls the surrounding
+page or the recovery UI. Ship the same Loop UI panels in a second host and
+let the installed CLI reopen the workspace without a Loop source checkout.
+
+Manual editing comes first. A visitor can bring a model key to an optional
+agent through a trusted credential broker. A replaceable API adapter may be
+a Component that receives a narrow request capability, never the key. Show
+exactly what leaves the workspace for inference or a remote Rust build, who
+will run it and the cost limit. Review a proposed diff before applying it;
+verify the build receipt against the selected snapshot before preview.
 
 ### 1. Minimal runtime and distributed OCap substrate
 
@@ -188,8 +196,26 @@ explicit isolation, cancellation and cost/quota evidence.
 
 ### 3. Loop Cloud: pluggable truth store, meta-graph, and derived workspaces
 
-Loop Cloud is envisioned as the hosted and self-hostable home of the **Loop
-meta-graph** (building on [identity and distribution](docs/reference/identity-and-distribution.md)):
+**Loop Cloud** is the hosted and self-hostable platform for accounts, private
+projects, storage and execution. The **Registry** records releases and their
+lineage: source revisions, contracts, artifact digests, provenance and forks.
+The **Marketplace** is a portable way to search those records, compare
+providers and preview a change. The **Playground** edits a workspace. Each
+surface should show the same pinned release and the same proposed changes.
+
+For example, one physics contract might offer a Wasm Component, a Rust crate
+and a browser npm package. The Registry can point to an external package
+without republishing it. The workspace engine should produce a reviewable
+plan for a specific host: exact dependencies, lockfile and binding changes,
+requested grants, rebuilds and a way back. A listing cannot run an installer.
+Trusted host code needs separate approval before build or execution; a guest
+still needs explicit imports. Reverting a binding cannot undo external effects.
+
+Use this path for Loop's own development. Start with a Git-backed project,
+fork a revision in Cloud, build it, review it locally and send a change back
+to GitHub. Preserve identity and history through export and restore before
+asking anyone to rely on a managed store alone. The **Loop meta-graph** builds
+on [identity and distribution](docs/reference/identity-and-distribution.md):
 
 - **Tenant-isolated identity and least-privilege integrations:** Multi-org
   authentication, scoped GitHub App installations, signed webhooks,
@@ -309,3 +335,6 @@ problem. These guardrails keep the codebase from decaying into spaghetti:
 - **2026-12-10:** Clarified managed storage and replica gates, marketplace
   composition on the official site, and Loop Harness's portable work surface,
   local inference and opt-in compute pools.
+- **2026-12-13:** Distinguished Cloud, Registry, Marketplace and Playground;
+  connected site authoring to CLI workspaces, brokered agent access, remote
+  builds and reviewable provider selection across host and guest targets.
