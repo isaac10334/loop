@@ -177,7 +177,7 @@ modified/unmanaged executable rejection without changing user PATH.
 These checks do not prove application compilation or native-window execution. For the stronger published-host gate, run
 `scripts/test-release.ps1 -Binary <absolute-cli-path>`; it requires the matching
 published host, Rust target, MSVC and network access. See
-[release prerequisites](../../RELEASING.md#published-versus-prepared-checked-november-11-2026).
+[release prerequisites](../../RELEASING.md#published-versus-prepared-verified-december-13-2026).
 
 ## TypeScript preview
 
