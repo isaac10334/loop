@@ -1,0 +1,63 @@
+import { workspace, provider, plan, run, stream } from './ports';
+import { Sessions, type Thread } from './session';
+
+const root = document.querySelector<HTMLElement>('#app')!;
+let typing = false;
+let ready = false;
+const sessions = new Sessions({ plan, run, stream }, (() => { try {
+  const prefix = `loop:${workspace}:`;
+  return {getItem:(key:string)=>localStorage.getItem(prefix+key), setItem:(key:string,value:string)=>localStorage.setItem(prefix+key,value)};
+} catch { return undefined; } })(), () => { if (ready && !typing) render(); });
+ready = true;
+function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', text?: string): HTMLElementTagNameMap[K] { const n = document.createElement(tag); n.className = cls; if (text !== undefined) n.textContent = text; return n; }
+import { RecordingSurface, h, type UiNode } from '@loop-kit/ui';
+const surface = new RecordingSurface();
+let revision = -1, sequence = 0;
+let controlsFrame: UiNode[] = [];
+function button(label: string, action: () => void, cls = '') {
+  const key = `action-${controlsFrame.length}`;
+  const node = h('button', {key, label, text:label});
+  controlsFrame.push(node);
+  const frame = revision;
+  const b = el('button', cls, node.text);
+  b.type = 'button'; b.dataset.focus = key;
+  b.addEventListener('click', async () => {
+    if (frame !== revision) return;
+    surface.event({revision:frame,sequence:++sequence,key,type:'activate'});
+    const event = await surface.nextEvent();
+    if(event?.key === key && revision === frame) action();
+  });
+  return b;
+}
+function render() {
+  ++revision; controlsFrame = [];
+  const t = sessions.threads.find(x => x.id === sessions.active)!;
+  const focused = document.activeElement as HTMLElement | null; const focusId = focused?.dataset.focus; const position = focused instanceof HTMLTextAreaElement ? focused.selectionStart : undefined;
+  root.replaceChildren();
+  const shell = el('div', 'shell'); const rail = el('aside', 'rail');
+  const brand = el('div', 'brand'); brand.append(el('span', 'mark', '◈'), el('strong', '', 'loop'), el('span', 'brand-note', ' / WORKSPACE')); rail.append(brand);
+  rail.append(el('div', 'section-label', 'WORKSPACE'), el('div', 'workspace', String(workspace)), el('div', 'section-head', 'SESSIONS'));
+  const list = el('nav', 'sessions'); list.setAttribute('aria-label', 'Sessions');
+  for (const item of sessions.threads) { const b = button(item.title, () => sessions.select(item), 'session' + (item.id === t.id ? ' selected' : '')); b.setAttribute('aria-current', item.id === t.id ? 'page' : 'false'); if (item.status === 'running' || item.status === 'planning') b.append(el('span', 'dot', '●')); list.append(b); }
+  rail.append(list, button('+ New session', () => sessions.create(), 'new-session'), el('div', 'rail-footer', 'LOCAL FIXTURE  ·  PRIVATE'));
+  const main = el('main', 'main'); const top = el('header', 'topbar'); const heading = el('div'); heading.append(el('div', 'eyebrow', 'TASK SESSION'), el('h1', '', t.title));
+  const controls = el('div', 'top-actions'); controls.append(button('Move up', () => sessions.move(t, -1), 'secondary'), button('Move down', () => sessions.move(t, 1), 'secondary'), button('Branch', () => sessions.create(t), 'secondary')); const lastPrompt = [...t.entries].reverse().find(e => e.kind === 'user'); if (lastPrompt && (t.status === 'idle' || t.status === 'interrupted')) controls.append(button('Retry', () => sessions.submit(t, lastPrompt.text), 'secondary')); if (t.status === 'running' || t.status === 'planning' || t.status === 'approval') controls.append(button('Cancel', () => sessions.cancel(t), 'secondary')); top.append(heading, controls); main.append(top);
+  const body = el('div', 'body'); const conversation = el('section', 'conversation'); conversation.setAttribute('aria-label', 'Transcript');
+  if (!t.entries.length) { const welcome = el('div', 'welcome'); welcome.append(el('div', 'welcome-icon', '✳'), el('div', 'eyebrow', 'YOUR WORKSPACE, IN CONTEXT'), el('h2', '', 'What are we working on?'), el('p', '', 'Ask a question, inspect a task, or pick up where you left off.')); const suggestions = el('div', 'suggestions'); suggestions.append(button('Why did dev fail?  ↗', () => sessions.submit(t, 'why did dev fail?'), 'chip')); welcome.append(suggestions); conversation.append(welcome); }
+  else for (const e of t.entries.filter(e => e.kind !== 'tool' && e.kind !== 'proposal' && e.kind !== 'receipt')) { const row = el('article', 'message ' + e.kind); row.append(el('div', 'message-label', e.kind === 'user' ? 'YOU' : e.kind.toUpperCase()), el('pre', '', e.text)); conversation.append(row); }
+  if (t.status === 'planning' || t.status === 'running') conversation.append(el('div', 'activity', '●  Working…'));
+  if (t.status === 'interrupted') conversation.append(el('div', 'activity', 'Interrupted. You can branch or retry your prompt.'));
+  const composer = el('div', 'composer'); const area = el('textarea'); area.placeholder = 'Ask Loop anything…'; area.setAttribute('aria-label', 'Message'); area.dataset.focus = 'composer'; area.value = t.draft; area.rows = 3; area.addEventListener('input', () => { typing = true; sessions.draft(t, area.value); typing = false; }); area.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); sessions.submit(t, area.value); } });
+  const composerFoot = el('div', 'composer-foot'); composerFoot.append(el('span', 'context-chip', `◉ ${String(provider)}`), el('span', 'hint', 'Enter to send · Shift + Enter for new line')); const send = button('Send  ↗', () => sessions.submit(t, area.value), 'send'); send.disabled = t.status === 'running' || t.status === 'planning' || t.status === 'approval'; composerFoot.append(send); composer.append(area, composerFoot);
+  const center = el('div', 'center'); center.append(conversation, composer); body.append(center);
+  const inspector = el('aside', 'inspector'); let width = 310; try { width = Math.max(240, Math.min(480, Number(localStorage.getItem('loop-task-prompt-pane-width')) || 310)); } catch {} inspector.style.width = `${width}px`; const sizeLabel = el('label', 'size-label', 'Pane width '); const size = el('input'); size.type = 'range'; size.min = '240'; size.max = '480'; size.step = '10'; size.value = String(width); size.setAttribute('aria-label', 'Activity pane width'); size.addEventListener('input', () => { inspector.style.width = `${size.value}px`; try { localStorage.setItem('loop-task-prompt-pane-width', size.value); } catch {} }); sizeLabel.append(size); inspector.append(el('div', 'eyebrow', 'TASK DETAILS'), el('h2', '', 'Activity & receipts'), sizeLabel, el('p', 'muted', 'Tool requests are inspect-only. Nothing runs without your approval. Avoid entering credentials; local drafts and transcripts are stored in this browser.'));
+  const events = t.entries.filter(e => ['tool', 'proposal', 'receipt'].includes(e.kind));
+  if (!events.length) inspector.append(el('div', 'empty', 'No task activity yet.'));
+  for (const e of events) { const card = el('section', 'detail-card'); card.append(el('div', 'detail-title', e.kind === 'proposal' ? 'PROPOSED TASK' : e.kind === 'receipt' ? 'RECEIPT / DIFF' : 'TOOL REQUEST'), el('pre', '', e.text)); if (e.kind === 'proposal' && t.status === 'approval' && e === events.filter(x => x.kind === 'proposal').at(-1)) { card.append(button('Approve & run', () => sessions.approve(t), 'send'), button('Decline', () => sessions.cancel(t), 'secondary')); } inspector.append(card); }
+  surface.render({ revision, root: h('column', {key:'task-controls'}, ...controlsFrame) });
+  body.append(inspector); main.append(body); shell.append(rail, main); root.append(shell);
+  if (focusId) { const next = root.querySelector<HTMLElement>(`[data-focus="${focusId}"]`); next?.focus(); if (next instanceof HTMLTextAreaElement && position !== undefined) next.setSelectionRange(position, position); }
+}
+document.addEventListener('keydown', e => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); root.querySelector<HTMLTextAreaElement>('textarea')?.focus(); } if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'n') { e.preventDefault(); sessions.create(); } });
+window.addEventListener('pagehide', () => { void sessions.dispose(); });
+render();

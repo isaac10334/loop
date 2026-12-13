@@ -82,9 +82,10 @@ pub struct Grants {
 }
 impl Manifest {
     pub fn read(dir: &Path) -> Result<Self> {
-        let m: Self =
-            toml::from_str(&fs::read_to_string(dir.join("loop.toml")).context("read loop.toml")?)
-                .context("parse loop.toml")?;
+        Self::parse(&fs::read(dir.join("loop.toml")).context("read loop.toml")?)
+    }
+    pub fn parse(bytes: &[u8]) -> Result<Self> {
+        let m: Self = toml::from_str(std::str::from_utf8(bytes)?).context("parse loop.toml")?;
         m.validate()?;
         Ok(m)
     }

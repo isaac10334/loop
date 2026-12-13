@@ -11,6 +11,7 @@ mod manage;
 mod meta_graph_host;
 mod oracle;
 mod plugin;
+mod tasks;
 mod toolchain_host;
 mod tui;
 use anyhow::{Context, Result, bail};
@@ -57,6 +58,11 @@ struct CreateOptions {
 }
 #[derive(Subcommand)]
 enum Command {
+    /// Discover, preview or run workspace tasks by id.
+    Task {
+        #[command(subcommand)]
+        command: tasks::Task,
+    },
     /// Download and install the latest Windows release.
     Upgrade,
     /// Remove this managed installation; keep projects and Rust.
@@ -309,7 +315,11 @@ fn legacy_selection(path: &Path, operation: &str) -> Result<()> {
 }
 fn execute() -> Result<()> {
     dev::install_cancellation()?;
-    match Cli::parse().command {
+    dispatch(Cli::parse().command)
+}
+fn dispatch(command: Command) -> Result<()> {
+    match command {
+        Command::Task { command } => tasks::execute(command),
         Command::Upgrade => manage::start("Upgrade"),
         Command::Uninstall => manage::start("Uninstall"),
         Command::Doctor { root, json } => {
@@ -389,13 +399,11 @@ fn execute() -> Result<()> {
             offline,
             kit,
         } => {
-            if kit.config.is_some() {
+            if tasks::use_kit(&path, "build", &kit)? {
                 let mut req = request("build", path, kit);
                 req.release = release;
                 execute_kit(req)
             } else {
-                reject_unselected_kit_flags(&kit)?;
-                legacy_selection(&path, "build")?;
                 println!(
                     "Built {}",
                     dev::build(&path, release, true, offline)?.display()
@@ -411,7 +419,7 @@ fn execute() -> Result<()> {
             offline,
             kit,
         } => {
-            if kit.config.is_some() {
+            if tasks::use_kit(&path, "run", &kit)? {
                 if headless
                     || writable
                     || std::env::args()
@@ -423,12 +431,13 @@ fn execute() -> Result<()> {
                 }
                 execute_kit(request("run", path, kit))
             } else {
-                reject_unselected_kit_flags(&kit)?;
-                legacy_selection(&path, "run")?;
                 legacy_run(path, headless, actions, writable, offline)
             }
         }
-        Command::Dev { root, kit } => execute_kit(request("dev", root, kit)),
+        Command::Dev { root, kit } => {
+            tasks::use_kit(&root, "dev", &kit)?;
+            execute_kit(request("dev", root, kit))
+        }
         Command::Inspect {
             root,
             plan,

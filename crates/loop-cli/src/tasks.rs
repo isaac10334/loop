@@ -1,0 +1,279 @@
+//! Inert workspace bindings. A task name is never a shell command or a path.
+use super::*;
+use anyhow::ensure;
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+use sha2::{Digest, Sha256};
+use std::{fs, io::Read};
+
+const INSPECT: &str = "local:manifest@1";
+const WATCH: &str = "local:toml-watch@1";
+const TOML: &str = "local:toml@1";
+const KIT: &str = "local:host-kit@1";
+
+#[derive(Subcommand)]
+pub enum Task {
+    /// List literal bindings. Does not load configuration or install tools.
+    List {
+        #[arg(long, default_value = ".")]
+        root: PathBuf,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Preview one binding and its inputs without executing it.
+    Plan(Selection),
+    /// Execute an exact binding. Put provider options after --.
+    Run(Selection),
+}
+#[derive(Args)]
+pub struct Selection {
+    id: String,
+    #[arg(long, default_value = ".")]
+    root: PathBuf,
+    #[arg(long)]
+    json: bool,
+    #[arg(long)]
+    expect: Option<String>,
+    #[arg(last = true)]
+    args: Vec<String>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Extension {
+    version: u32,
+    tasks: Vec<Binding>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Binding {
+    id: String,
+    provider: String,
+}
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Plan {
+    schema_version: u32,
+    root: PathBuf,
+    id: String,
+    target: String,
+    provider: String,
+    provenance: String,
+    args: Vec<String>,
+    cost: &'static str,
+    requested: Vec<&'static str>,
+    grants: Vec<&'static str>,
+    unavailable: Option<String>,
+    input_digest: String,
+}
+fn literal(root: &Path, name: &str) -> Result<Option<Vec<u8>>> {
+    let path = root.join(name);
+    let meta = match fs::symlink_metadata(&path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        other => other?,
+    };
+    ensure!(
+        meta.is_file(),
+        "E_TASK_INPUT: {name} must be a regular file"
+    );
+    let mut bytes = Vec::new();
+    fs::File::open(path)?.take(65537).read_to_end(&mut bytes)?;
+    ensure!(bytes.len() <= 65536, "E_TASK_INPUT: {name} exceeds 64 KiB");
+    Ok(Some(bytes))
+}
+
+struct Catalog {
+    plans: Vec<Plan>,
+    manifest: Option<dev::Manifest>,
+}
+impl Catalog {
+    fn discover(root: &Path) -> Result<Self> {
+        let root = root
+            .canonicalize()
+            .context("E_TASK_ROOT: select an existing workspace directory")?;
+        ensure!(root.is_dir(), "E_TASK_ROOT: expected directory");
+        let toml = literal(&root, "loop.toml")?;
+        let manifest = toml.as_deref().map(dev::Manifest::parse).transpose()?;
+        let ext = literal(&root, "loop.tasks.json")?;
+        let config = root.join("loop.config.ts").is_file();
+        let digest = format!(
+            "{:x}",
+            Sha256::digest(serde_json::to_vec(&(&root, &toml, &ext, config))?)
+        );
+        let target = manifest.as_ref().map_or("unselected", |m| &m.name);
+        let mut plans = Vec::new();
+        let mut add =
+            |id: &str, provider: &str, source: &str, unavailable: Option<String>| -> Result<()> {
+                ensure!(
+                    !plans.iter().any(|p: &Plan| p.id == id),
+                    "E_TASK_COLLISION: {id}"
+                );
+                let read = provider == INSPECT;
+                plans.push(Plan {
+                    schema_version: 1,
+                    root: root.clone(),
+                    id: id.into(),
+                    provider: provider.into(),
+                    provenance: source.into(),
+                    target: target.into(),
+                    args: vec![],
+                    cost: if read {
+                        "local read"
+                    } else {
+                        "host execution; may compile or download"
+                    },
+                    requested: if read {
+                        vec!["read:manifest"]
+                    } else {
+                        vec!["execute:host"]
+                    },
+                    grants: vec![],
+                    unavailable,
+                    input_digest: digest.clone(),
+                });
+                Ok(())
+            };
+        add("inspect", INSPECT, "builtin", None)?;
+        if manifest.is_some() {
+            for id in ["build", "run"] {
+                add(id, TOML, "loop.toml", None)?;
+            }
+            add("dev",WATCH,"loop.toml",Some("local:toml-watch@1 is not installed for loop.toml; use loop run . --headless for one build and run".into()))?;
+        } else if config {
+            for id in ["dev", "build", "run"] {
+                add(id,KIT,"loop.config.ts",Some("select --config loop.config.ts and a target; trusted host execution required".into()))?;
+            }
+        }
+        if let Some(bytes) = ext {
+            let ext: Extension = serde_json::from_slice(&bytes).context("parse loop.tasks.json")?;
+            ensure!(ext.version == 1, "E_TASK_SCHEMA: expected version 1");
+            for binding in ext.tasks {
+                let id = &binding.id;
+                ensure!(
+                    !id.is_empty()
+                        && id.len() <= 64
+                        && id
+                            .bytes()
+                            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-'),
+                    "E_TASK_ID: invalid task name"
+                );
+                ensure!(
+                    binding.provider == INSPECT,
+                    "E_TASK_PROVIDER: expected {INSPECT}; no fallback"
+                );
+                add(id, INSPECT, "loop.tasks.json", None)?;
+            }
+        }
+        Ok(Self { plans, manifest })
+    }
+    fn select(&self, id: &str) -> Result<&Plan> {
+        self.plans.iter().find(|p|p.id==id).with_context(||format!("E_TASK_MISSING: no {id} binding in selected root; use loop task list --root <directory>"))
+    }
+}
+
+pub fn use_kit(root: &Path, operation: &str, kit: &KitSelectors) -> Result<bool> {
+    if kit.config.is_some() {
+        return Ok(true);
+    }
+    if operation != "dev" && !root.is_dir() {
+        return Ok(false);
+    }
+    let catalog = Catalog::discover(root)?;
+    let plan = catalog.select(operation)?;
+    if plan.provider == KIT && operation == "dev" {
+        return Ok(true);
+    }
+    legacy_selection(root, operation)?;
+    if let Some(reason) = &plan.unavailable {
+        bail!("E_TASK_UNAVAILABLE: {reason}");
+    }
+    reject_unselected_kit_flags(kit)?;
+    Ok(false)
+}
+
+pub fn execute(task: Task) -> Result<()> {
+    let (selection, run) = match task {
+        Task::List { root, json } => {
+            let catalog = Catalog::discover(&root)?;
+            if json {
+                println!("{}", json!({"schemaVersion":1,"tasks":catalog.plans}));
+            } else {
+                for p in catalog.plans {
+                    println!(
+                        "{}  {}  {}  {}  {}",
+                        p.id,
+                        p.target,
+                        p.provider,
+                        p.provenance,
+                        p.unavailable.as_deref().unwrap_or(p.cost)
+                    );
+                }
+            }
+            return Ok(());
+        }
+        Task::Plan(s) => (s, false),
+        Task::Run(s) => (s, true),
+    };
+    let Selection {
+        id,
+        root,
+        json,
+        expect,
+        args,
+    } = selection;
+    let catalog = Catalog::discover(&root)?;
+    let dev = catalog
+        .select("dev")
+        .ok()
+        .and_then(|p| p.unavailable.clone());
+    let mut plan = catalog
+        .plans
+        .into_iter()
+        .find(|p| p.id == id)
+        .context("E_TASK_MISSING: use loop task list --root <directory>")?;
+    plan.args = args;
+    if plan.provider == INSPECT {
+        ensure!(
+            plan.args.is_empty(),
+            "E_TASK_ARGS: manifest inspection takes no arguments"
+        );
+    }
+    let digest = format!("{:x}", Sha256::digest(serde_json::to_vec(&plan)?));
+    ensure!(
+        expect.is_none_or(|pin| pin == digest),
+        "E_TASK_STALE: preview changed; plan again"
+    );
+    if !run {
+        let proposal = json!({"schemaVersion":1,"plan":plan,"digest":digest});
+        println!(
+            "{}",
+            if json {
+                proposal.to_string()
+            } else {
+                serde_json::to_string_pretty(&proposal)?
+            }
+        );
+    } else if plan.provider == INSPECT {
+        let report = json!({"schemaVersion":1,"status":"ok","plan":plan,"digest":digest,"grants":["read:manifest"],"result":{"executedConfig":false,"manifest":catalog.manifest,"dev":dev}});
+        println!(
+            "{}",
+            if json {
+                report.to_string()
+            } else {
+                serde_json::to_string_pretty(&report)?
+            }
+        );
+    } else {
+        ensure!(
+            !json,
+            "E_TASK_ARGS: use -- --json only for a configured kit; legacy tasks retain provider output"
+        );
+        let path = root.to_str().context("non-UTF-8 root")?;
+        let parsed = Cli::try_parse_from(
+            ["loop", &id, path]
+                .into_iter()
+                .chain(plan.args.iter().map(String::as_str)),
+        )?;
+        dispatch(parsed.command)?;
+    }
+    Ok(())
+}
