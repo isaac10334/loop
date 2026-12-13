@@ -43,8 +43,10 @@ Verify pinned library/plugin compatibility during implementation.
 
 ## Source, packages and hosted UI
 
-Alpha projects use Git as their accepted source stream. Drafts pin a base commit;
-checked change requests propose the next tree. [Existing local tooling](../portable-development.md)
+The [workspace engine](../../specs/derived-workspace-and-meta-graph.md) tracks
+which writer can advance each object or project. A fork can follow an upstream
+without granting that upstream permission to overwrite local changes. In the
+Git-backed adapter, drafts pin a base commit and propose the next tree. [Existing local tooling](../portable-development.md)
 already prepares these requests. A managed GitHub App needs selected-repository
 installation, server-held credentials, webhook signatures/deduplication and
 request reconciliation. No auto-merge. CI verifies selected commit bytes before

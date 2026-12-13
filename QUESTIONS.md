@@ -10,6 +10,21 @@ and existing Rust compatibility. [Pinned desktop evidence](docs/reference/deskto
 remains reference, not an instruction to integrate it. Same Component bytes remain
 required; disposable proof does not complete production acceptance.
 
+## Workspace change policy
+
+The [workspace model](specs/derived-workspace-and-meta-graph.md) separates
+object identity, proposed edits and the set accepted together. Still open:
+
+- **Granularity:** Can an editor promote a sub-object independently? Start with
+  a whole revision per independently reusable unit. Allow field-level resolution
+  only with typed, versioned merge rules and validation of the resulting unit.
+- **Upstream tracking:** Which updates should a fork take automatically? Discover
+  and explain updates by default. Stage compatible fixes by policy, but require
+  review for activation, uncertain compatibility, migrations or wider grants.
+- **Agent writes:** Which changes may bypass a variant? Default autonomous work
+  to a variant the user can join. Allow direct edits only by explicit policy on
+  selected objects. Editing does not itself authorize publication or deployment.
+
 ## Host-kit follow-up choices
 
 - Which agent-client versions must support project-local skill discovery?

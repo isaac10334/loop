@@ -7,7 +7,8 @@ Use one API, database, blob store and worker with an existing isolated executor.
 
 ## Inputs and authority
 
-Consume public `@loop-kit/workspace` source/build contracts. Pin source closure,
+Use versioned source/build records; `@loop-kit/workspace` is internal tooling,
+not a required public npm dependency. Pin source closure,
 dependencies, literal recipe, toolchain image, target/profile and declared
 environment inputs. The request pins issuer-qualified principal, connection,
 project, selected executor and idempotency key. Credentials remain server-side;
@@ -21,8 +22,11 @@ knows its digest. Bound uploads, source files, logs, concurrent jobs, execution
 time, output bytes and retention; record configured limits with acceptance.
 No stubbed authorization in shared/private staging.
 
-Keep Git as the accepted source stream. Editable cloud drafts pin a Git base and
-propose a checked change request. Source and artifacts occupy different records;
+Build a pinned [workspace selection](derived-workspace-and-meta-graph.md),
+not a moving branch. For Loop-owned objects, propose revisions against their
+recorded bases. Only a Git-backed writer requires a base commit and checked
+Git change request. A successful build cannot advance either writer by itself.
+Source and artifacts occupy different records;
 a source edit invalidates the derived association. No last-writer-wins dual-main
 sync. Dependency-lock changes remain outside the current text projection until
 their mapping and conflict rules have a separate accepted contract.

@@ -12,6 +12,7 @@ but is excluded from site pages, navigation, search, sitemaps and agent exports.
 
 | Need | Read |
 | --- | --- |
+| Understand graph objects, variants and fork updates | [Workspace engine](../specs/derived-workspace-and-meta-graph.md), [implemented boundaries](../ARCHITECTURE.md#workspace-engine) |
 | Try a working package/editor | [Portable development](portable-development.md), [WIT editor example](../examples/wit-editor/README.md) |
 | Use the current CLI | [CLI commands and workflow](cli.md), [Windows setup](../crates/loop-cli/WINDOWS.md) |
 | Reproduce native execution | [Windows desktop proof](windows-desktop-proof.md) |
