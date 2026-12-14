@@ -43,13 +43,16 @@ if (!(Test-Path -LiteralPath (Join-Path $cargoBin 'cargo.exe') -PathType Leaf)) 
     throw "cargo.exe not found in $cargoBin"
 }
 
-$stage = Join-Path ([IO.Path]::GetTempPath()) ('loop game matrix ' + [guid]::NewGuid().ToString('N').Substring(0, 8))
+# Keep room for MSVC's build-script object names under the hosted runner's
+# longer profile path. The relocated binary, project and profile still have spaces.
+$stage = Join-Path ([IO.Path]::GetTempPath()) ([IO.Path]::GetRandomFileName())
+New-Item -ItemType Directory -Path $stage | Out-Null
 $binDir = Join-Path $stage 'relocated bin'
 $freshProfile = Join-Path $stage 'Fresh User Profile'
 $freshLocal = Join-Path $freshProfile 'AppData\Local'
 $freshRoaming = Join-Path $freshProfile 'AppData\Roaming'
 $freshTemp = Join-Path $freshProfile 'Temp'
-$workDir = Join-Path $stage 'External Projects With Spaces'
+$workDir = Join-Path $stage 'Game Root'
 foreach ($d in @($binDir, $freshLocal, $freshRoaming, $freshTemp, $workDir)) {
     New-Item -ItemType Directory -Force -Path $d | Out-Null
 }
