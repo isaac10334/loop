@@ -33,9 +33,14 @@ export class Sessions {
     try { this.storage?.setItem('loop-task-prompt-v1', JSON.stringify({ version: 1, active: this.active, threads: this.threads.map(t => ({ ...t, title: redact(t.title), draft: redact(t.draft), entries: t.entries.map(e => ({ ...e, text: redact(e.text) })) })) })); } catch { /* storage is optional */ }
     this.changed();
   }
-  create(parent?: Thread) {
+  create(parent?: Thread, through?: string) {
     if (this.threads.length >= 30) return this.threads.find(t => t.id === this.active)!;
-    const t: Thread = { id: id(), parent: parent?.id, title: parent ? `Branch · ${parent.title}` : 'New session', draft: '', entries: parent ? parent.entries.map(e => ({ ...e })) : [], status: 'idle' };
+    const history = parent?.entries ?? [];
+    const end = through === undefined ? history.length : history.findIndex(e => e.id === through) + 1;
+    if (through !== undefined && !end) throw Error('Message no longer available');
+    // Entries preserve causal IDs; pending effects and approvals never transfer.
+    const entries = history.slice(0, end).map(e => ({...e}));
+    const t: Thread = { id: id(), parent: parent?.id, title: parent ? `Branch · ${parent.title}`.slice(0,64) : 'New session', draft: '', entries, status: 'idle' };
     this.threads.unshift(t); this.active = t.id; this.save(); return t;
   }
   select(thread: Thread) { this.active = thread.id; this.save(); }

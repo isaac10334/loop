@@ -3,6 +3,25 @@ import { Sessions, type Ports } from './session';
 const storage = () => { let value = ''; return { getItem: () => value || null, setItem: (_: string, v: string) => { value = v; }, raw: () => value }; };
 const flush = async () => { for (let i = 0; i < 30; i++) await Promise.resolve(); };
 
+test('branch at message retains causal IDs, not subsequent replies or authority', async () => {
+  let ran = false;
+  const ports: Ports = { plan:async()=>({id:'preview'}),run:async()=>{ran=true;},async *stream(){yield {type:'delta',text:'reply'};} };
+  const cache = storage(), s = new Sessions(ports,cache), parent = s.threads[0]!;
+  s.submit(parent,'first'); await s.join(parent); await flush();
+  s.submit(parent,'why did dev fail?'); await s.join(parent); await flush();
+  const child = s.create(parent,parent.entries[1]!.id);
+  expect(child.entries.map(e=>e.id)).toEqual(parent.entries.slice(0,2).map(e=>e.id));
+  expect(child.parent).toBe(parent.id);
+  s.approve(child); expect(ran).toBe(false);
+  s.submit(child,'other'); await s.join(child); await flush();
+  expect(child.entries[2]!.parent).toBe(parent.entries[1]!.id);
+  expect(parent.status).toBe('approval');
+  const restored = new Sessions(ports,cache);
+  expect(restored.threads[0]!.entries).toEqual(child.entries);
+  expect(restored.threads[1]!.status).toBe('interrupted');
+  await restored.dispose(); await s.dispose();
+});
+
 test('proposal is displayed before exactly the approved plan runs', async () => {
   const proposal = { command: ['loop', 'task', 'check'], id: 'p1' }; let ran: unknown;
   const ports: Ports = { plan: async () => proposal, run: async p => { ran = p; return { ok: true }; }, async *stream() {} };

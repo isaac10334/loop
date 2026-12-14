@@ -1,6 +1,9 @@
 import { workspace, provider, clean, list, plan, run, stream, fixtureStart, fixtureApprove, fixtureStop, type FixtureView, type Task } from './ports';
 import { Sessions, type Thread } from './session';
 
+import { Panel, proposePanel } from './panel';
+const panel = new Panel(clean);
+let paneClosed = false, paneLeft = false;
 const root = document.querySelector<HTMLElement>('#app')!;
 let typing = false;
 let ready = false;
@@ -65,7 +68,16 @@ function render() {
   const controls = el('div', 'top-actions'); controls.append(button('Move up', () => sessions.move(t, -1), 'secondary'), button('Move down', () => sessions.move(t, 1), 'secondary'), button('Branch', () => sessions.create(t), 'secondary')); const lastPrompt = [...t.entries].reverse().find(e => e.kind === 'user'); if (lastPrompt && (t.status === 'idle' || t.status === 'interrupted')) controls.append(button('Retry', () => sessions.submit(t, lastPrompt.text), 'secondary')); if (t.status === 'running' || t.status === 'planning' || t.status === 'approval') controls.append(button('Cancel', () => sessions.cancel(t), 'secondary')); top.append(heading, controls); main.append(top);
   const body = el('div', 'body'); const conversation = el('section', 'conversation'); conversation.setAttribute('aria-label', 'Transcript');
   if (!t.entries.length) { const welcome = el('div', 'welcome'); welcome.append(el('div', 'welcome-icon', '✳'), el('div', 'eyebrow', 'YOUR WORKSPACE, IN CONTEXT'), el('h2', '', 'What are we working on?'), el('p', '', 'Ask a question, inspect a task, or pick up where you left off.')); const suggestions = el('div', 'suggestions'); suggestions.append(button('Why did dev fail?  ↗', () => sessions.submit(t, 'why did dev fail?'), 'chip')); welcome.append(suggestions); conversation.append(welcome); }
-  else for (const e of t.entries.filter(e => e.kind !== 'tool' && e.kind !== 'proposal' && e.kind !== 'receipt')) { const row = el('article', 'message ' + e.kind); row.append(el('div', 'message-label', e.kind === 'user' ? 'YOU' : e.kind.toUpperCase()), el('pre', '', e.text)); conversation.append(row); }
+  else for (const e of t.entries.filter(e => e.kind !== 'tool' && e.kind !== 'proposal' && e.kind !== 'receipt')) { const row = el('article', 'message ' + e.kind); row.append(el('div', 'message-label', e.kind === 'user' ? 'YOU' : e.kind.toUpperCase()), el('pre', '', e.text));
+    if (e.kind === 'user' || e.kind === 'assistant') {
+      row.append(button('Branch here', () => sessions.create(t,e.id), 'secondary'));
+      if(e.kind === 'user') row.append(button('Retry in branch', () => {
+        if (sessions.threads.length >= 30) return;
+        const branch = sessions.create(t,e.id);
+        sessions.submit(branch,e.text);
+      }, 'secondary'));
+    }
+    conversation.append(row); }
   if (t.status === 'planning' || t.status === 'running') conversation.append(el('div', 'activity', '●  Working…'));
   if (t.status === 'interrupted') conversation.append(el('div', 'activity', 'Interrupted. You can branch or retry your prompt.'));
   const composer = el('div', 'composer'); const area = el('textarea'); area.placeholder = 'Ask Loop anything…'; area.setAttribute('aria-label', 'Message'); area.dataset.focus = 'composer'; area.value = t.draft; area.rows = 3; area.addEventListener('input', () => { typing = true; sessions.draft(t, area.value); typing = false; }); area.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); submitPrompt(t, area.value); } });
@@ -105,8 +117,31 @@ function render() {
   const events = t.entries.filter(e => ['tool', 'proposal', 'receipt'].includes(e.kind));
   if (!events.length) inspector.append(el('div', 'empty', 'No task activity yet.'));
   for (const e of events) { const card = el('section', 'detail-card'); card.append(el('div', 'detail-title', e.kind === 'proposal' ? 'PROPOSED TASK' : e.kind === 'receipt' ? 'RECEIPT / DIFF' : 'TOOL REQUEST'), el('pre', '', e.text)); if (e.kind === 'proposal' && t.status === 'approval' && e === events.filter(x => x.kind === 'proposal').at(-1)) { card.append(button('Approve & run', () => sessions.approve(t), 'send'), button('Decline', () => sessions.cancel(t), 'secondary')); } inspector.append(card); }
+  controls.append(button(paneClosed?'Reopen activity':'Hide activity',()=>{paneClosed=!paneClosed; render();},'secondary'));
+  inspector.append(button(paneLeft?'Dock right':'Dock left',()=>{paneLeft=!paneLeft; render();},'secondary'));
+  if (!clean) {
+    const card=el('section','detail-card');
+    card.append(el('div','detail-title','LOCAL PANEL · RECEIPT PROJECTION'));
+    for (const detailed of [false,true]) card.append(button(detailed?'Preview with digest':'Preview summary',async()=>{
+      await panel.preview(proposePanel(detailed)); render();
+    },'secondary'));
+    const preview=panel.candidate, prior=panel.rollbackPin;
+    if(preview) card.append(el('pre','',`${preview.source}\n${preview.sha256}\n${preview.capabilities.join(', ')}`),button('Enable this version',()=>{panel.enable(preview.sha256);render();},'send'));
+    if(panel.active) {
+      const last=events.filter(e=>e.kind==='receipt').at(-1);
+      let projection='No complete receipt in this thread';
+      if(last) try {
+        const receipt=JSON.parse(last.text);
+        projection=panel.project({task:receipt.plan.id,status:receipt.status,digest:receipt.digest});
+      } catch { /* truncated receipts are never executed or partially parsed */ }
+      card.append(el('pre','',projection),button('Disable panel',()=>{panel.disable();render();},'secondary'));
+      if(prior) card.append(button('Roll back panel',()=>{panel.rollback(prior);render();},'secondary'));
+    }
+    inspector.append(card);
+  }
   surface.render({ revision, root: h('column', {key:'task-controls'}, ...controlsFrame) });
-  body.append(inspector); main.append(body); shell.append(rail, main); root.append(shell);
+  if (!paneClosed) { if (paneLeft) body.prepend(inspector); else body.append(inspector); }
+  main.append(body); shell.append(rail, main); root.append(shell);
   if (focusId) { const next = root.querySelector<HTMLElement>(`[data-focus="${focusId}"]`); next?.focus(); if (next instanceof HTMLTextAreaElement && position !== undefined) next.setSelectionRange(position, position); }
 }
 document.addEventListener('keydown', e => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); root.querySelector<HTMLTextAreaElement>('textarea')?.focus(); } if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'n') { e.preventDefault(); sessions.create(); } });
