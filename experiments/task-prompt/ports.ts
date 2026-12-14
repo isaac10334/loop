@@ -8,7 +8,9 @@ async function request(route: string, body: unknown, signal: AbortSignal) {
   if(!res.ok) throw Error(await res.text());
   return res;
 }
-export async function plan(signal: AbortSignal) { return (await request('plan',{},signal)).json(); }
+export type Task = {id:string; provider:string; provenance:string; target:string; cost:string; requested:string[]; grants:string[]; unavailable:string|null};
+export async function list(signal: AbortSignal): Promise<{tasks:Task[]}> { return (await request('list',{},signal)).json(); }
+export async function plan(signal: AbortSignal, id = 'inspect') { return (await request('plan',{id},signal)).json(); }
 export async function run(proposal: unknown,signal: AbortSignal) { return (await request('run',proposal,signal)).json(); }
 export async function* stream(prompt:string, signal:AbortSignal): AsyncIterable<Event> {
   const response = await request('stream',{prompt},signal);

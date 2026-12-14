@@ -314,7 +314,14 @@ fn legacy_selection(path: &Path, operation: &str) -> Result<()> {
     Ok(())
 }
 fn execute() -> Result<()> {
+    use std::io::IsTerminal;
     dev::install_cancellation()?;
+    if std::env::args_os().len() == 1
+        && std::io::stdin().is_terminal()
+        && std::io::stdout().is_terminal()
+    {
+        return tasks::browse(Path::new("."));
+    }
     dispatch(Cli::parse().command)
 }
 fn dispatch(command: Command) -> Result<()> {

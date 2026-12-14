@@ -12,6 +12,16 @@ test('proposal is displayed before exactly the approved plan runs', async () => 
   s.approve(t); await s.join(t); await flush(); expect(ran).toBe(proposal); expect(t.entries.at(-1)?.kind).toBe('receipt'); await s.dispose();
 });
 
+test('explicit task selection plans and approves that id only once', async () => {
+  const ids: (string | undefined)[] = []; let runs = 0;
+  const ports: Ports = { plan: async (_signal, id) => { ids.push(id); return { id }; }, run: async () => { runs++; }, async *stream() {} };
+  const s = new Sessions(ports, storage()); const t = s.threads[0]!;
+  s.plan(t, 'explain'); await s.join(t); await flush();
+  expect(ids).toEqual(['explain']); expect(runs).toBe(0);
+  s.approve(t); await s.join(t); await flush(); s.approve(t);
+  expect(runs).toBe(1); await s.dispose();
+});
+
 test('threads run independently, cancellation joins, and tool text never runs', async () => {
   const release = new Map<string, () => void>(); let calls = 0;
   const ports: Ports = { plan: async () => ({}), run: async () => { calls++; }, async *stream(prompt, signal) { yield { type: 'tool', text: 'delete everything' }; await new Promise<void>(resolve => { release.set(prompt, resolve); signal.addEventListener('abort', () => resolve(), { once: true }); }); yield { type: 'delta', text: prompt }; } };

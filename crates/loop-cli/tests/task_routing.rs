@@ -73,6 +73,49 @@ fn custom_task_pins_the_proposal_and_rejects_shadowing() {
 }
 
 #[test]
+fn terminal_and_json_share_discovery_approval_and_receipts() {
+    use std::{io::Write, process::Stdio};
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(
+        root.join("loop.tasks.json"),
+        r#"{"version":1,"tasks":[{"id":"explain","provider":"local:manifest@1"}]}"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("loop.config.ts"),
+        "throw Error('must not execute')",
+    )
+    .unwrap();
+    let plan = json(root, &["task", "plan", "explain", "--json"]);
+    let receipt = json(root, &["task", "run", "explain", "--json"]);
+    let mut child = Command::new(env!("CARGO_BIN_EXE_loop"))
+        .current_dir(root)
+        .args(["task", "browse"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(b"/explain\nplan explain\nstart\nlogs\nretry\ncancel\nstart\nquit\n")
+        .unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert!(out.status.success());
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert!(text.contains("requested: read:manifest") && text.contains("granted: none"));
+    assert!(text.contains(&plan.to_string()));
+    assert_eq!(text.matches(&receipt.to_string()).count(), 3, "{text}");
+    assert!(text.contains("Plan an available task first"));
+    assert_eq!(fs::read_dir(root).unwrap().count(), 2);
+    let bare = cli(root, &[]);
+    assert_eq!(bare.status.code(), Some(2));
+    assert!(!String::from_utf8_lossy(&bare.stdout).contains("recommended"));
+}
+
+#[test]
 fn toml_dev_names_missing_watch_provider_not_config_trust() {
     let work = tempfile::Builder::new()
         .prefix("external workspace ")

@@ -1,7 +1,7 @@
 import { createHost } from '@loop-kit/host';
 
 export type Event = { type: 'delta' | 'tool' | 'usage' | 'error' | 'cancel'; text: string };
-export type Ports = { plan(signal: AbortSignal): Promise<unknown>; run(plan: unknown, signal: AbortSignal): Promise<unknown>; stream(prompt: string, signal: AbortSignal): AsyncIterable<Event> };
+export type Ports = { plan(signal: AbortSignal, id?: string): Promise<unknown>; run(plan: unknown, signal: AbortSignal): Promise<unknown>; stream(prompt: string, signal: AbortSignal): AsyncIterable<Event> };
 export type Entry = { id: string; parent?: string; kind: 'user' | 'assistant' | 'tool' | 'usage' | 'error' | 'proposal' | 'receipt'; text: string };
 export type Thread = { id: string; parent?: string; title: string; draft: string; entries: Entry[]; status: 'idle' | 'planning' | 'approval' | 'running' | 'interrupted'; };
 const MAX = 16000;
@@ -53,8 +53,14 @@ export class Sessions {
     prompt = prompt.trim(); if (!prompt || this.tasks.has(t.id) || t.status === 'approval') return;
     this.proposals.delete(t.id); t.draft = ''; if (t.title === 'New session') t.title = prompt.slice(0, 48); this.add(t, 'user', prompt);
     if (/^why did dev fail\??$/i.test(prompt)) {
-      t.status = 'planning'; this.start(t, async signal => { const p = await this.ports.plan(signal); if (signal.aborted) return; this.proposals.set(t.id, p); this.add(t, 'proposal', printable(p)); t.status = 'approval'; this.save(); });
+      this.plan(t, 'inspect');
     } else { this.stream(t, prompt); }
+  }
+  plan(t: Thread, taskId: string) {
+    if (this.tasks.has(t.id) || t.status === 'approval') return;
+    this.proposals.delete(t.id);
+    t.status = 'planning';
+    this.start(t, async signal => { const p = await this.ports.plan(signal, taskId); if (signal.aborted) return; this.proposals.set(t.id, p); this.add(t, 'proposal', printable(p)); t.status = 'approval'; this.save(); });
   }
   private stream(t: Thread, prompt: string) {
     t.status = 'running'; this.start(t, async signal => {

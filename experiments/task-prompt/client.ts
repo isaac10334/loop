@@ -1,9 +1,17 @@
-import { workspace, provider, plan, run, stream } from './ports';
+import { workspace, provider, list, plan, run, stream, type Task } from './ports';
 import { Sessions, type Thread } from './session';
 
 const root = document.querySelector<HTMLElement>('#app')!;
 let typing = false;
 let ready = false;
+let tasks: Task[] = [];
+let taskSearch = '';
+let discoveryError = '';
+async function discover() {
+  try { tasks = (await list(new AbortController().signal)).tasks; discoveryError = ''; }
+  catch (e) { tasks = []; discoveryError = e instanceof Error ? e.message : String(e); }
+  if (ready) render();
+}
 const sessions = new Sessions({ plan, run, stream }, (() => { try {
   const prefix = `loop:${workspace}:`;
   return {getItem:(key:string)=>localStorage.getItem(prefix+key), setItem:(key:string,value:string)=>localStorage.setItem(prefix+key,value)};
@@ -51,6 +59,24 @@ function render() {
   const composerFoot = el('div', 'composer-foot'); composerFoot.append(el('span', 'context-chip', `◉ ${String(provider)}`), el('span', 'hint', 'Enter to send · Shift + Enter for new line')); const send = button('Send  ↗', () => sessions.submit(t, area.value), 'send'); send.disabled = t.status === 'running' || t.status === 'planning' || t.status === 'approval'; composerFoot.append(send); composer.append(area, composerFoot);
   const center = el('div', 'center'); center.append(conversation, composer); body.append(center);
   const inspector = el('aside', 'inspector'); let width = 310; try { width = Math.max(240, Math.min(480, Number(localStorage.getItem('loop-task-prompt-pane-width')) || 310)); } catch {} inspector.style.width = `${width}px`; const sizeLabel = el('label', 'size-label', 'Pane width '); const size = el('input'); size.type = 'range'; size.min = '240'; size.max = '480'; size.step = '10'; size.value = String(width); size.setAttribute('aria-label', 'Activity pane width'); size.addEventListener('input', () => { inspector.style.width = `${size.value}px`; try { localStorage.setItem('loop-task-prompt-pane-width', size.value); } catch {} }); sizeLabel.append(size); inspector.append(el('div', 'eyebrow', 'TASK DETAILS'), el('h2', '', 'Activity & receipts'), sizeLabel, el('p', 'muted', 'Tool requests are inspect-only. Nothing runs without your approval. Avoid entering credentials; local drafts and transcripts are stored in this browser.'));
+  const catalog = el('section', 'task-catalog');
+  catalog.append(el('h2', '', 'Workspace tasks'), button('Refresh tasks', () => { void discover(); }, 'secondary'));
+  const search = el('input'); search.type = 'search'; search.placeholder = 'Search tasks'; search.setAttribute('aria-label', 'Search tasks'); search.value = taskSearch;
+  const results = el('div', 'task-results');
+  function showTasks() {
+    results.replaceChildren();
+    if (discoveryError) results.append(el('p', 'muted', discoveryError));
+    for (const task of tasks.filter(x => JSON.stringify(x).toLowerCase().includes(taskSearch.toLowerCase()))) {
+      const card = el('section', 'detail-card');
+      card.append(el('div', 'detail-title', task.id), el('pre', '', `Provider: ${task.provider}\nProvenance: ${task.provenance}\nTarget: ${task.target}\nCost: ${task.cost}\nRequested: ${task.requested.join(', ') || 'none'}\nGrants: ${task.grants.join(', ') || 'none'}\nUnavailable: ${task.unavailable ?? 'no'}`));
+      const choose = button('Preview ' + task.id, () => sessions.plan(t, task.id), 'secondary');
+      choose.disabled = task.provider !== 'local:manifest@1' || task.unavailable != null || !['idle', 'interrupted'].includes(t.status);
+      card.append(choose); results.append(card);
+    }
+  }
+  search.dataset.focus = 'task-search';
+  search.addEventListener('input', () => { taskSearch = search.value; render(); });
+  catalog.append(search, results); inspector.append(catalog); showTasks();
   const events = t.entries.filter(e => ['tool', 'proposal', 'receipt'].includes(e.kind));
   if (!events.length) inspector.append(el('div', 'empty', 'No task activity yet.'));
   for (const e of events) { const card = el('section', 'detail-card'); card.append(el('div', 'detail-title', e.kind === 'proposal' ? 'PROPOSED TASK' : e.kind === 'receipt' ? 'RECEIPT / DIFF' : 'TOOL REQUEST'), el('pre', '', e.text)); if (e.kind === 'proposal' && t.status === 'approval' && e === events.filter(x => x.kind === 'proposal').at(-1)) { card.append(button('Approve & run', () => sessions.approve(t), 'send'), button('Decline', () => sessions.cancel(t), 'secondary')); } inspector.append(card); }
@@ -61,3 +87,4 @@ function render() {
 document.addEventListener('keydown', e => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); root.querySelector<HTMLTextAreaElement>('textarea')?.focus(); } if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'n') { e.preventDefault(); sessions.create(); } });
 window.addEventListener('pagehide', () => { void sessions.dispose(); });
 render();
+void discover();

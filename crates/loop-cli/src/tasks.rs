@@ -13,6 +13,13 @@ const KIT: &str = "local:host-kit@1";
 
 #[derive(Subcommand)]
 pub enum Task {
+    /// Browse local tasks with keyboard commands. Default for bare interactive loop.
+    Browse {
+        #[arg(long, default_value = ".")]
+        root: PathBuf,
+    },
+    #[command(hide = true)]
+    Supervised(Selection),
     /// List literal bindings. Does not load configuration or install tools.
     List {
         #[arg(long, default_value = ".")]
@@ -149,7 +156,11 @@ impl Catalog {
             for binding in ext.tasks {
                 let id = &binding.id;
                 ensure!(
-                    !id.is_empty()
+                    !matches!(id.as_str(), "dev" | "run" | "build" | "inspect"),
+                    "E_TASK_COLLISION: reserved intent {id}"
+                );
+                ensure!(
+                    id.as_bytes().first().is_some_and(u8::is_ascii_lowercase)
                         && id.len() <= 64
                         && id
                             .bytes()
@@ -190,8 +201,72 @@ pub fn use_kit(root: &Path, operation: &str, kit: &KitSelectors) -> Result<bool>
     Ok(false)
 }
 
+mod browser;
+pub use browser::browse;
+impl Plan {
+    // Parse provider flags once using the legacy command grammar, before approval.
+    // Never let an argument change providers after the digest has been checked.
+    fn bind(&mut self) -> Result<Option<Command>> {
+        if self.provider == INSPECT {
+            ensure!(
+                self.args.is_empty(),
+                "E_TASK_ARGS: manifest inspection takes no arguments"
+            );
+            return Ok(None);
+        }
+        let path = self.root.to_str().context("non-UTF-8 root")?;
+        let cmd = Cli::try_parse_from(
+            ["loop", &self.id, path]
+                .into_iter()
+                .chain(self.args.iter().map(String::as_str)),
+        )?
+        .command;
+        let kit = match &cmd {
+            Command::Run { kit, .. } | Command::Dev { kit, .. } | Command::Build { kit, .. } => kit,
+            _ => bail!("E_TASK_PROVIDER: not a workspace operation"),
+        };
+        if let Some(config) = &kit.config {
+            ensure!(
+                config == Path::new("loop.config.ts") && self.root.join(config).is_file(),
+                "E_TASK_PROVIDER: task binding requires a local loop.config.ts; use explicit legacy invocation for other files"
+            );
+            self.provider = KIT.into();
+            self.provenance = "loop.config.ts".into();
+            self.target = kit.target.clone().unwrap_or_else(|| "unselected".into());
+            self.unavailable = (!kit.trust_local_config)
+                .then(|| "trusted host execution requires --trust-local-config".into());
+        } else if self.provider == TOML {
+            reject_unselected_kit_flags(kit)?;
+            if matches!(
+                cmd,
+                Command::Build { offline: true, .. } | Command::Run { offline: true, .. }
+            ) {
+                self.cost = "trusted host execution; frozen Cargo build";
+            }
+        }
+        Ok(Some(cmd))
+    }
+    fn digest(&self) -> Result<String> {
+        Ok(format!("{:x}", Sha256::digest(serde_json::to_vec(self)?)))
+    }
+    fn preview(&self) -> Result<serde_json::Value> {
+        Ok(json!({"schemaVersion":1,"plan":self,"digest":self.digest()?}))
+    }
+}
+
 pub fn execute(task: Task) -> Result<()> {
     let (selection, run) = match task {
+        Task::Browse { root } => return browse(&root),
+        Task::Supervised(s) => {
+            // Do not start the task until the parent has attached process supervision.
+            let mut ready = [0];
+            std::io::stdin().read_exact(&mut ready)?;
+            ensure!(
+                ready == [1] && s.expect.is_some(),
+                "E_TASK_START: missing preview"
+            );
+            (s, true)
+        }
         Task::List { root, json } => {
             let catalog = Catalog::discover(&root)?;
             if json {
@@ -231,19 +306,14 @@ pub fn execute(task: Task) -> Result<()> {
         .find(|p| p.id == id)
         .context("E_TASK_MISSING: use loop task list --root <directory>")?;
     plan.args = args;
-    if plan.provider == INSPECT {
-        ensure!(
-            plan.args.is_empty(),
-            "E_TASK_ARGS: manifest inspection takes no arguments"
-        );
-    }
-    let digest = format!("{:x}", Sha256::digest(serde_json::to_vec(&plan)?));
+    let command = plan.bind()?;
+    let digest = plan.digest()?;
     ensure!(
         expect.is_none_or(|pin| pin == digest),
         "E_TASK_STALE: preview changed; plan again"
     );
     if !run {
-        let proposal = json!({"schemaVersion":1,"plan":plan,"digest":digest});
+        let proposal = plan.preview()?;
         println!(
             "{}",
             if json {
@@ -267,13 +337,10 @@ pub fn execute(task: Task) -> Result<()> {
             !json,
             "E_TASK_ARGS: use -- --json only for a configured kit; legacy tasks retain provider output"
         );
-        let path = root.to_str().context("non-UTF-8 root")?;
-        let parsed = Cli::try_parse_from(
-            ["loop", &id, path]
-                .into_iter()
-                .chain(plan.args.iter().map(String::as_str)),
-        )?;
-        dispatch(parsed.command)?;
+        if let Some(reason) = plan.unavailable {
+            bail!("E_TASK_UNAVAILABLE: {reason}");
+        }
+        dispatch(command.context("E_TASK_PROVIDER: missing dispatch")?)?;
     }
     Ok(())
 }

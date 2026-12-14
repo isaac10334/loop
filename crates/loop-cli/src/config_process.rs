@@ -261,7 +261,7 @@ impl Drop for ConfigProcess {
     }
 }
 #[cfg(windows)]
-struct ProcessTree {
+pub(crate) struct ProcessTree {
     handle: *mut std::ffi::c_void,
 }
 #[cfg(windows)]
@@ -283,7 +283,7 @@ unsafe extern "system" {
 }
 #[cfg(windows)]
 impl ProcessTree {
-    fn attach(child: &Child) -> Result<Self, String> {
+    pub(crate) fn attach(child: &Child) -> Result<Self, String> {
         use std::os::windows::io::AsRawHandle;
         // JOBOBJECT_EXTENDED_LIMIT_INFORMATION, aligned and sized for Win64. The
         // release CLI is Win64; fail rather than silently run an unsupervised child.
@@ -313,7 +313,7 @@ impl ProcessTree {
             Ok(Self { handle })
         }
     }
-    fn terminate(&self) {
+    pub(crate) fn terminate(&self) {
         unsafe {
             TerminateJobObject(self.handle, 1);
         }
@@ -328,17 +328,17 @@ impl Drop for ProcessTree {
     }
 }
 #[cfg(unix)]
-struct ProcessTree {
+pub(crate) struct ProcessTree {
     id: i32,
 }
 #[cfg(unix)]
 impl ProcessTree {
-    fn attach(child: &Child) -> Result<Self, String> {
+    pub(crate) fn attach(child: &Child) -> Result<Self, String> {
         Ok(Self {
             id: child.id() as i32,
         })
     }
-    fn terminate(&self) {
+    pub(crate) fn terminate(&self) {
         unsafe extern "C" {
             fn kill(pid: i32, sig: i32) -> i32;
         }
@@ -348,13 +348,13 @@ impl ProcessTree {
     }
 }
 #[cfg(not(any(windows, unix)))]
-struct ProcessTree;
+pub(crate) struct ProcessTree;
 #[cfg(not(any(windows, unix)))]
 impl ProcessTree {
-    fn attach(_child: &Child) -> Result<Self, String> {
+    pub(crate) fn attach(_child: &Child) -> Result<Self, String> {
         Err("E_TOOL_PLATFORM: process-tree supervision unavailable".into())
     }
-    fn terminate(&self) {}
+    pub(crate) fn terminate(&self) {}
 }
 
 // serde_json::Value normally accepts duplicate object keys. HK1 must reject
