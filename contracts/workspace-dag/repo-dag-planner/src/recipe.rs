@@ -8,9 +8,10 @@ pub fn plan(ctx: WorkspaceContext) -> Result<TaskGraph, String> {
     let (tool, args) = match ctx.js_runtime.as_str() {
         "bun" => ("bun", vec!["test", "packages/workspace"]),
         "node-pnpm" => ("pnpm", vec!["--filter", "@loop-kit/workspace", "test"]),
+        "node" => ("node", vec!["scripts/check-workspace-snapshot.mjs"]),
         other => {
             return Err(format!(
-                "unsupported js-runtime '{other}' (expected 'bun' or 'node-pnpm')"
+                "unsupported js-runtime '{other}' (expected 'bun', 'node' or 'node-pnpm')"
             ));
         }
     };
@@ -45,7 +46,7 @@ pub fn plan(ctx: WorkspaceContext) -> Result<TaskGraph, String> {
         outputs: vec!["out/rust-core-wasm-check.json".into()],
         network_allowed: false,
     };
-    let js = TaskNode {
+    let mut js = TaskNode {
         id: "ts-workspace-conformance".into(),
         description: format!(
             "Run @loop-kit/workspace conformance suite via {}",
@@ -67,6 +68,19 @@ pub fn plan(ctx: WorkspaceContext) -> Result<TaskGraph, String> {
         outputs: vec!["out/ts-workspace-conformance.json".into()],
         network_allowed: false,
     };
+    if tool == "node" {
+        js.inputs.extend(
+            [
+                "scripts/check-workspace-snapshot.mjs",
+                "packages/workspace/dist/index.js",
+                "packages/workspace/dist/source.js",
+                "packages/workspace/dist/foreground.js",
+                "packages/workspace/dist/build-recipe.js",
+            ]
+            .into_iter()
+            .map(String::from),
+        );
+    }
     Ok(TaskGraph {
         format: "loop-task-dag-v1".into(),
         graph_id: format!("{}-dogfood", ctx.workspace_name),

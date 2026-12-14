@@ -10,7 +10,9 @@ End-to-end Loop repository dogfood proof for PR 2:
 #>
 [CmdletBinding()]
 param(
-    [string]$Binary = 'target/debug/loop.exe'
+    [string]$Binary = 'target/debug/loop.exe',
+    # Optional second execution profile. Require an explicit reviewed runtime version.
+    [ValidatePattern('^\d+\.\d+\.\d+$')][string]$NodeVersion
 )
 
 Set-StrictMode -Version Latest
@@ -63,8 +65,9 @@ try {
     $bunArcSha = 'sha256:' + (Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $bunFixDir 'archive.bin')).Hash.ToLowerInvariant()
     $bunBinSha = 'sha256:' + (Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $bunFixDir 'bun.exe')).Hash.ToLowerInvariant()
 
+    if ((& $cargoSrc --version) -notmatch '^cargo 1\.98\.0 ' -or (& $bunSrc --version) -ne '1.3.14') { throw 'Expected Cargo 1.98.0 and Bun 1.3.14' }
     $manifestPath = Join-Path $testRoot 'toolchains.json'
-    @{
+    $manifest = @{
         format = 'loop-toolchain-manifest-v1'
         tools  = @{
             cargo = @{
@@ -84,7 +87,21 @@ try {
                 binarySha256  = $bunBinSha
             }
         }
-    } | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $manifestPath -Encoding UTF8
+    }
+    if ($NodeVersion) {
+        $nodeSrc = (Get-Command node.exe).Source
+        if ((& $nodeSrc --version) -ne "v$NodeVersion") { throw "Expected Node $NodeVersion" }
+        $nodeFix = Join-Path $fixtureDir "node-$NodeVersion-windows-x86_64"
+        New-Item -ItemType Directory -Path $nodeFix | Out-Null
+        Copy-Item -LiteralPath $nodeSrc -Destination (Join-Path $nodeFix 'node.exe')
+        Copy-Item -LiteralPath $nodeSrc -Destination (Join-Path $nodeFix 'archive.bin')
+        $pin = 'sha256:' + (Get-FileHash -Algorithm SHA256 -LiteralPath $nodeSrc).Hash.ToLowerInvariant()
+        $manifest.tools.node = @{
+            toolId='node'; version=$NodeVersion; platform='windows-x86_64'
+            providerId='local-fixture'; archiveSha256=$pin; binarySha256=$pin
+        }
+    }
+    $manifest | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $manifestPath -Encoding UTF8
 
     # 3. Deterministic `loop plan` across both `bun` and `node-pnpm` profiles (zero execution).
     $planPath = Join-Path $testRoot 'plan-bun.json'
@@ -115,8 +132,28 @@ try {
     $verifyRaw = & $loopExe dag verify --plan $planPath --receipt $receiptPath --workspace $repoRoot --json
     if ($LASTEXITCODE -ne 0) { throw "loop dag verify failed: $verifyRaw" }
 
+    if ($NodeVersion) {
+        $nodeRun = @('dag','run','--planner',$plannerWasm,'--planner-sha256',$plannerSha,'--manifest',$manifestPath,'--workspace',$repoRoot,'--cache-dir',$cacheDir,'--js-runtime','node','--json')
+        $denied = & $loopExe @nodeRun --fixture-dir $fixtureDir 2>&1
+        if (!$LASTEXITCODE -or ($denied -join ' ') -notmatch 'E_TOOLCHAIN_UNAPPROVED') { throw "Expected Node approval refusal: $denied" }
+        & $loopExe toolchain approve --manifest $manifestPath --tool node --cache-dir $cacheDir --json | Out-Null
+        if ($LASTEXITCODE) { throw 'Node approval failed' }
+        $nodeRaw = & $loopExe @nodeRun --fixture-dir $fixtureDir --plan-out $planPath --receipt-out $receiptPath
+        if ($LASTEXITCODE) { throw 'Node execution failed' }
+        $nodeReceipt = $nodeRaw | ConvertFrom-Json
+        if (!$nodeReceipt.tasks[0].cacheHit -or $nodeReceipt.tasks[1].cacheHit -or $nodeReceipt.tasks[1].toolId -ne 'node') { throw 'Expected shared Rust hit and distinct Node miss' }
+        & $loopExe dag verify --plan $planPath --receipt $receiptPath --workspace $repoRoot --json | Out-Null
+        if ($LASTEXITCODE) { throw 'Node receipt verification failed' }
+    }
     # 7. Warm-cache OFFLINE re-run after deleting fixture dir -> 100% cache hits!
     Remove-Owned $fixtureDir $testRoot -Recurse
+    if ($NodeVersion) {
+        $warm = & $loopExe @nodeRun --offline
+        if ($LASTEXITCODE) { throw 'Node offline run failed' }
+        $tasks = ($warm | ConvertFrom-Json).tasks
+        if ($tasks.Count -ne 2 -or !$tasks[0].cacheHit -or !$tasks[1].cacheHit) { throw 'Expected both Node graph cache hits' }
+        Write-Host "PASS: Node $NodeVersion after approval refusal, shared Rust hit, distinct Node execution, verified receipt $($nodeReceipt.receiptDigest), offline hits=2/2."
+    }
     $offlineRaw = & $loopExe dag run --planner $plannerWasm --planner-sha256 $plannerSha --manifest $manifestPath --workspace $repoRoot --cache-dir $cacheDir --js-runtime bun --offline --json
     if ($LASTEXITCODE -ne 0) { throw "loop dag run --offline failed: $offlineRaw" }
     $offlineReceipt = $offlineRaw | ConvertFrom-Json

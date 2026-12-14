@@ -27,15 +27,15 @@ Other messages use labeled replay by default. To send only the submitted message
 
 ## Reproduce the execution proofs
 
-From the same checkout, stop the prompt server first. Use a fresh checkout without an existing `out` directory. Review the two local executables before running the DAG test; it approves those binaries in a disposable cache. It uses installed Rust, MSVC and Bun, not a hermetic operating system.
+From the same checkout, stop the prompt server first. Use a fresh checkout without an existing `out` directory. Review the local Cargo, Bun and Node executables before running the DAG test; it approves those binaries in a disposable cache. It uses installed Rust and MSVC, not a hermetic operating system. Pass your reviewed exact Node version, or omit `-NodeVersion` to skip Node execution.
 
 ```powershell
-.\scripts\test-repo-dogfood.ps1 -Binary $env:LOOP_TEST_BINARY
+.\scripts\test-repo-dogfood.ps1 -Binary $env:LOOP_TEST_BINARY -NodeVersion 24.14.1
 bun test experiments/task-prompt
 bun experiments/task-prompt/change/measure.ts 20
 ```
 
-- [Native and Component parity](../../crates/loop-cli/tests/planner_parity.rs) compares the shared recipe, its complete graph and its validated plan for Bun and node-pnpm. Only the Cargo → Bun profile executes real tools. The second run removes the fixture source and requires both offline cache hits. The host emits check summaries, not compiled distribution artifacts. Cache keys use declared inputs, not a complete dependency trace.
+- [Native and Component parity](../../crates/loop-cli/tests/planner_parity.rs) compares the shared recipe, its complete graph and its validated plan for Bun, Node and node-pnpm. The Cargo → Bun profile runs workspace tests. With `-NodeVersion`, the script also requires refusal before approval, a shared Rust cache hit, a distinct [Node snapshot and change check](../../scripts/check-workspace-snapshot.mjs), and a verified Node receipt. The node-pnpm selector is plan-only. After removing the fixture source, the script requires both offline cache hits for each executed graph. The host emits check summaries, not compiled distribution artifacts. Cache keys use declared inputs, not a complete dependency trace.
 - [Journal tests](journal/journal.test.ts) kill a worker after output and before acknowledgment. A new process verifies and promotes the result. Expiry after dispatch requires reconciliation. The journal does not guarantee exactly-once external effects. [Run service tests](journal/service.test.ts) check scoped watch, revocation, expiry and shutdown on a real ephemeral port.
 - [Registry proof](registry/registry.test.ts) starts a disposable local registry and two host processes with separate homes. Each fetches the pinned guest and runs the planner. It checks a wrong pin, delayed request after revocation, canceled client, disconnected server and duplicate build submission after cancellation. This is not two physical machines, a distributed scheduler or proof of in-flight remote rollback.
 - The [comparison](change/measure.ts) measures scripted operations. It counts a fixed prompt and simulated approvals, not human typing time or model latency. The experiment does not establish a productivity gain.

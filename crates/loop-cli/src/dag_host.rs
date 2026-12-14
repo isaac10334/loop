@@ -41,7 +41,7 @@ pub struct PlanOptions {
     /// Workspace name passed into `WorkspaceContext`.
     #[arg(long, default_value = "loop")]
     pub workspace_name: String,
-    /// Runtime/PM-agnostic JS profile (`bun` or `node-pnpm`).
+    /// Runtime/PM-agnostic JS profile (repo planner: `bun`, `node` or `node-pnpm`).
     #[arg(long, default_value = "bun")]
     pub js_runtime: String,
     /// Optional output path to save the deterministic plan JSON.

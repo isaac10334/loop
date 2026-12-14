@@ -16,6 +16,7 @@ fn embedded_and_component_plans_match() {
     for (name, runtime) in [
         ("loop", "bun"),
         ("loop", "node-pnpm"),
+        ("loop", "node"),
         (" ", "bun"),
         ("loop", "unknown"),
     ] {
