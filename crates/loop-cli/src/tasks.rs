@@ -189,6 +189,17 @@ pub fn use_kit(root: &Path, operation: &str, kit: &KitSelectors) -> Result<bool>
         return Ok(false);
     }
     let catalog = Catalog::discover(root)?;
+    // A specialized TOML host owns its selectors (including --instance and
+    // --json). Only the component/application runner uses the legacy grammar.
+    // Unknown types are still rejected by Manifest::parse during discovery.
+    if operation != "dev"
+        && catalog
+            .manifest
+            .as_ref()
+            .is_some_and(|m| m.item_type == "game")
+    {
+        return Ok(false);
+    }
     let plan = catalog.select(operation)?;
     if plan.provider == KIT && operation == "dev" {
         return Ok(true);
@@ -230,6 +241,20 @@ impl Plan {
                 config == Path::new("loop.config.ts") && self.root.join(config).is_file(),
                 "E_TASK_PROVIDER: task binding requires a local loop.config.ts; use explicit legacy invocation for other files"
             );
+            if let Command::Run {
+                headless, writable, ..
+            } = &cmd
+            {
+                ensure!(
+                    !headless
+                        && !writable
+                        && !self
+                            .args
+                            .iter()
+                            .any(|s| s == "--actions" || s.starts_with("--actions=")),
+                    "E_CONFIG_FLAGS: legacy options are not host-kit grants"
+                );
+            }
             self.provider = KIT.into();
             // Discovery never starts Bun. Bind preview to the entry point and
             // lock inputs. Import closure is checked separately at remembered use.
@@ -255,8 +280,16 @@ impl Plan {
             self.input_digest = format!("{:x}", inputs.finalize());
             self.provenance = "loop.config.ts".into();
             self.target = kit.target.clone().unwrap_or_else(|| "unselected".into());
-            self.unavailable = (!kit.trust_local_config && !kit.use_remembered)
-                .then(|| "trusted host execution requires --trust-local-config".into());
+            self.cost = "trusted host execution; same-user authority, not sandboxed";
+            self.unavailable = if kit.target.is_none() {
+                Some("select an explicit --target for a host task".into())
+            } else if self.id == "dev" && (kit.use_remembered || kit.remember_here) {
+                Some("live dev requires one-shot consent".into())
+            } else if !kit.trust_local_config && !kit.use_remembered {
+                Some("select --trust-local-config once or recheck with --use-remembered".into())
+            } else {
+                None
+            };
         } else if self.provider == TOML {
             reject_unselected_kit_flags(kit)?;
             if matches!(

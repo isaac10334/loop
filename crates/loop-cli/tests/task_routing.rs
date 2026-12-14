@@ -112,6 +112,38 @@ fn custom_task_pins_the_proposal_and_rejects_shadowing() {
 }
 
 #[test]
+fn diagnostic_json_and_explicit_target_are_decided_before_execution() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(root.join("loop.config.ts"), "throw Error('not executed')").unwrap();
+    let args = [
+        "task",
+        "plan",
+        "run",
+        "--json",
+        "--",
+        "--config",
+        "loop.config.ts",
+        "--trust-local-config",
+    ];
+    let plan = json(root, &args);
+    assert!(
+        plan["plan"]["unavailable"]
+            .as_str()
+            .unwrap()
+            .contains("--target")
+    );
+    let invalid = cli(root, &[&args[..], &["--headless"]].concat());
+    assert!(!invalid.status.success());
+    let report: serde_json::Value = serde_json::from_slice(&invalid.stdout).unwrap();
+    assert_eq!(report["diagnostics"][0]["code"], "E_CONFIG_FLAGS");
+    let missing = cli(root, &["task", "plan", "missing", "--json"]);
+    let report: serde_json::Value = serde_json::from_slice(&missing.stdout).unwrap();
+    assert_eq!(report["status"], "failed");
+    assert_eq!(report["diagnostics"][0]["code"], "E_TASK_MISSING");
+}
+
+#[test]
 fn terminal_and_json_share_discovery_approval_and_receipts() {
     use std::{io::Write, process::Stdio};
     let dir = tempfile::tempdir().unwrap();

@@ -234,7 +234,7 @@ fn main() {
                 || arg == "--kit"
                 || arg.starts_with("--kit=")
         }) || args.first().is_some_and(|arg| {
-            ["dev", "inspect", "stop", "restart", "skills"].contains(&arg.as_str())
+            ["dev", "inspect", "stop", "restart", "skills", "task"].contains(&arg.as_str())
         });
         if new_mode {
             let message = format!("{error:#}");
@@ -251,7 +251,11 @@ fn main() {
                     serde_json::json!({"schemaVersion":1,"operation":args.first(),"status":"failed","diagnostics":[{"code":failure.code,"phase":"invocation","message":failure.message}]})
                 );
             } else {
-                eprintln!("{}: {}", failure.code, failure.message);
+                if failure.message.starts_with(&format!("{}:", failure.code)) {
+                    eprintln!("{}", failure.message);
+                } else {
+                    eprintln!("{}: {}", failure.code, failure.message);
+                }
             }
             std::process::exit(failure.exit_code());
         }
