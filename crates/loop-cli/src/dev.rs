@@ -325,7 +325,7 @@ fn scaffold(dir: &Path, m: &Manifest) -> Result<()> {
     write(
         dir.join("README.md"),
         format!(
-            "# {}\n\nRun `loop run .`; build `loop build .`. Rust uses P3 async; TypeScript uses synchronous component ABI. Edit component sources and rerun.\n\nBuilds are trusted-local: Cargo build scripts and JS tools execute native code. Generated hosts use the versioned loop-host crate unless you set --host-source. The built directory bundle needs neither Cargo nor the Loop CLI.\n",
+            "# {}\n\nInspect `loop task list --root .` before running code. Run `loop run .`; build `loop build .`. This TOML starter has no watch provider: use `loop run . --headless` for a single build and run. Rust uses P3 async; TypeScript uses synchronous component ABI. Edit component sources and rerun.\n\nBuilds are trusted-local: Cargo build scripts and JS tools execute native code. Generated hosts use the versioned loop-host crate unless you set --host-source. The built directory bundle needs neither Cargo nor the Loop CLI.\n",
             m.name
         ),
     )?;

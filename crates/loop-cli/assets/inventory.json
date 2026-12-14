@@ -8,8 +8,8 @@
       "sha256": "450d4d6119c7585d6dc53b826bc18c19a275f66d76c5f8917fb38b473c8e4ba0"
     },
     "assets/skills.mjs": {
-      "bytes": 27142,
-      "sha256": "7d2ee62d86efdf4cc8bcf9db74922aa6589799904d4e03ad9acd25eba9bff642"
+      "bytes": 27785,
+      "sha256": "07c0190d0ce8e4205a06181d6b31f8a41bad89342eb0b4d88be9090a5b243ef9"
     },
     "assets/protocol-golden.json": {
       "bytes": 1170,
@@ -217,14 +217,14 @@
     "packages/workspace/dist/source.js.map": "48ec4494becf1563d23e7a8a7c52dc6431a1aeb24a02c040e600131a534c7849",
     "rust-toolchain.toml": "498d50dad27f454981329cdb69cad665c74695fb1de5653557c36b7cd36ee028",
     "scripts/manage.ps1": "8df41831420b8d9524754f18bc070203dbb52283b8d13162d39465b7657e6044",
-    "skills/catalog.json": "39a41a4ef426eb658f01ee60473d31d49326b5f770f02b4952dd2e00aa3e17cc",
+    "skills/catalog.json": "e3f777fca03971873d2c2019f1c1a91bbecead9a110cd1ed2d41c80bab290cbe",
     "skills/knowledge-wiki/capture/SKILL.md": "d845bfc6e6e40901f3aaec2b0fad557c9f5fab7dd76ee3cbebaf1fb4a5329c13",
     "skills/knowledge-wiki/gap/SKILL.md": "829f146f4a8cc4f0c2dc7de3b2f196be1c1b2481873d273ea9f81dab1e6a5d30",
     "skills/knowledge-wiki/gaps-review/SKILL.md": "58d1f79f8501681d791ad65dfe14aa486de170e8e74611c966c8f5afad404681",
     "skills/knowledge-wiki/README.md": "58b77a14206b3e8e8afac99a423e5dcda1b14fa98d99347a292004308afd6d1c",
     "skills/loop-github/SKILL.md": "b74b35475232e0670121798a7fd34d3285f7d7d34076be82efe98d02b2fcec8c",
     "skills/loop-host-kits/references/renderers.md": "199ef2c1e0160ccf2df55c6c888c8c33084b3dd444ec4f030c8c9e707d323b5e",
-    "skills/loop-host-kits/SKILL.md": "9ce71b5241b8614d209dc1b3c7f5ec3529b9373ea1323bea6abf4f7cd191e5f5",
+    "skills/loop-host-kits/SKILL.md": "a1030a2e375c3f1140bafad69a147aa3fed7a03ad073cf5439f806e061299337",
     "skills/loop-writing/SKILL.md": "5eed389850d68c96fe938a84a299fb0208bdf174ba5713f52194ded59c448171"
   }
 }

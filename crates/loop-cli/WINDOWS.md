@@ -146,6 +146,14 @@ development files, not evidence of a stable release. Inspect them before removin
 only those two files to switch to the stable installer. No automatic migration
 or replacement of a legacy `loop.exe` occurs.
 
+In this source build, run `loop-dev task list --root hello --json` to see
+available tasks without evaluating host code. See [task discovery and execution](../../docs/cli.md#discover-and-run-a-workspace-task-source-build)
+for terminal controls and scripted use. To compare binaries without replacing
+an installation, run `scripts/test-task-routing.ps1 -Binary <absolute-exe> -OutDir <new-directory>`
+from a fresh PowerShell process. It creates an external Rust project and records
+noninteractive transcripts, including expected failures. Use a prepared Cargo
+cache. The script sets offline environment variables for that process.
+
 For legacy host development, pass an absolute checkout path:
 
 ```powershell

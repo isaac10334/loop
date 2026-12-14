@@ -763,7 +763,7 @@ fn scaffold(r: &KitRequest) -> Result<Value, KitError> {
         std::fs::write(r.root.join(".gitignore"), "node_modules/\ndist/\n.loop/\n")?;
         std::fs::write(
             r.root.join("README.md"),
-            "# Headless Loop application\n\nRequires the source-built SDK and CLI; npm publication is pending. Prepare reviewed package artifacts and a frozen lock explicitly. This starter does not install dependencies.\n\nRun: `loop run . --config loop.config.ts --target service --instance service-local --trust-local-config`\n\nStop from another terminal: `loop stop service-local --root . --target service`\n\nConfiguration and application code are trusted same-user code, not sandboxed guests. Headless dev has no source watching yet; standalone build is unsupported.\n",
+            "# Headless Loop application\n\nRequires the source-built SDK and CLI; npm publication is pending. Prepare reviewed package artifacts and a frozen lock explicitly. This starter does not install dependencies.\n\nPreview without importing configuration: `loop task plan run --root . -- --config loop.config.ts --target service --instance service-local`\n\nRun once after review: `loop run . --config loop.config.ts --target service --instance service-local --trust-local-config`\n\nStop from another terminal: `loop stop service-local --root . --target service`\n\nConfiguration and application code are trusted same-user code, not sandboxed guests. Headless dev has no source watching yet; standalone build is unsupported.\n",
         )?;
         return Ok(envelope(
             r,

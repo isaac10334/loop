@@ -175,11 +175,35 @@ Electrobun, CEF/GPU parity or a native updater.
 ## Configuration is executable trusted code
 
 `loop.config.ts` imports local functions and runs with same-user host authority.
-Static inspect does not import it. Evaluation requires `--evaluate-config` plus
-`--trust-local-config`; run/dev/build in config mode require the trust flag too.
-Without it, the command returns `E_CONFIG_TRUST` and exit 3. The CLI delegates
+Static inspect does not import it. Evaluated inspection needs `--evaluate-config`.
+Use `--trust-local-config` for one invocation, including live dev and restart.
+Missing or stale execution consent returns `E_CONFIG_TRUST` and exit 3. The CLI delegates
 trusted evaluation to its bundled Bun worker; coordinator callbacks stay there.
 A subprocess and a JSON schema control lifecycle, not hostile-code authority.
+
+For a reviewed project with a prepared dependency graph, the source build can
+remember **one execution scope per canonical workspace**. The example below
+approves evaluated inspection only. The first command executes trusted code.
+
+```powershell
+$env:LOOP_BUN = (Get-Command bun.exe).Source
+loop-dev inspect . --evaluate-config --config loop.config.ts --target service --trust-local-config --remember-here
+loop-dev trust inspect --root .
+loop-dev inspect . --evaluate-config --config loop.config.ts --target service --use-remembered
+loop-dev trust forget --root .
+```
+
+The CLI stores hashes and selection metadata outside the workspace in the local
+user profile. A later invocation must explicitly request reuse. A changed target,
+operation, profile, machine identity, executable, worker, lock or tracked module
+requires review. There is no automatic fallback. The resolved plan is checked
+after evaluation; this cannot undo effects of trusted evaluation. The checks
+cover the evaluator's supported static imports, not arbitrary code loading or
+reads performed by a trusted plugin. They are not protection against a hostile
+same-user process. Use one-shot trust for unsupported resolution, CI or live dev.
+Moving the workspace does not move consent. Forgetting blocks future reuse but
+does not stop a running instance. Approval grants no separate permission to
+install tools, send source, perform privileged operations or widen guest grants.
 
 New-mode `--json` success includes schemaVersion 1, operation, executedConfig,
 selected target/instance, result, diagnostics and status. Errors include status
