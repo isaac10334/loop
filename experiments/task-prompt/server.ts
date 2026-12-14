@@ -1,7 +1,10 @@
 // Internal consumer only. The workspace cannot select a binary or an endpoint.
 import {realpathSync} from 'node:fs';
 import {model} from './model';
-const [binary,root,port='41731']=Bun.argv.slice(2);
+import {FixtureFlow} from './change/flow';
+const args=Bun.argv.slice(2), clean=args.includes('--clean');
+const [binary,root,port='41731']=args.filter(arg=>arg!=='--clean');
+const fixture=new FixtureFlow();
 if (!binary || !root) throw Error('bun experiments/task-prompt/server.ts <trusted-loop-exe> <workspace> [port]');
 const cli=realpathSync(binary), workspace=realpathSync(root);
 const {provider,stream}=model(process.env.LOOP_OLLAMA_ORIGIN,process.env.LOOP_OLLAMA_MODEL);
@@ -9,7 +12,7 @@ const view=crypto.randomUUID();
 const dir=import.meta.dir;
 const bundle=await Bun.build({entrypoints:[dir+'/client.ts'],target:'browser'});
 if(!bundle.success) throw new AggregateError(bundle.logs);
-const meta=Bun.escapeHTML(JSON.stringify({workspace,provider,view}));
+const meta=Bun.escapeHTML(JSON.stringify({workspace,provider,view,clean}));
 const html=(await Bun.file(dir+'/index.html').text()).replace('</head>',()=>`<meta name="loop" content="${meta}"></head>`);
 const pending=new Map<string,string>();
 const validId=(id:unknown): id is string => typeof id==='string' && /^[a-z0-9][a-z0-9-]{0,63}$/.test(id);
@@ -51,6 +54,15 @@ const server=Bun.serve({hostname:'127.0.0.1',port:Number(port),maxRequestBodySiz
     if(req.method!=='POST'||req.headers.get('origin')!==`http://${host}`||req.headers.get('x-loop-view')!==view) return new Response('Denied',{status:403});
     try {
       const body=await req.json();
+      if(path==='/change/start') return Response.json(await fixture.start(body.variant));
+      if(path==='/change/approve') {
+        req.signal.throwIfAborted();
+        const stop=()=>{ void fixture.stop(); }; req.signal.addEventListener('abort',stop,{once:true});
+        try { return Response.json(await fixture.approve(body.gate)); }
+        finally { req.signal.removeEventListener('abort',stop); }
+      }
+      if(path==='/change/stop') { await fixture.stop(); return Response.json({stage:'stopped'}); }
+      if(clean && ['/list','/plan','/run'].includes(path)) return new Response('Extensions disabled by --clean',{status:403});
       if(path==='/list') return Response.json(await list(req.signal));
       if(path==='/plan') {
         const id=await select(body.id,req.signal);

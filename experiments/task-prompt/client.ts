@@ -1,4 +1,4 @@
-import { workspace, provider, list, plan, run, stream, type Task } from './ports';
+import { workspace, provider, clean, list, plan, run, stream, fixtureStart, fixtureApprove, fixtureStop, type FixtureView, type Task } from './ports';
 import { Sessions, type Thread } from './session';
 
 const root = document.querySelector<HTMLElement>('#app')!;
@@ -7,6 +7,19 @@ let ready = false;
 let tasks: Task[] = [];
 let taskSearch = '';
 let discoveryError = '';
+let fixture: FixtureView | undefined, fixtureError = '', fixtureBusy = false, fixtureEpoch = 0;
+async function fixtureAction(action:()=>Promise<FixtureView>) {
+  const epoch=++fixtureEpoch; fixtureBusy=true; fixtureError=''; render();
+  try { const result=await action(); if(epoch===fixtureEpoch) fixture=result; }
+  catch(e) { if(epoch===fixtureEpoch) fixtureError=e instanceof Error ? e.message : String(e); }
+  finally { if(epoch===fixtureEpoch) { fixtureBusy=false; render(); } }
+}
+function stopFixture() { ++fixtureEpoch; fixtureBusy=false; fixture=undefined; fixtureError=''; render(); void fixtureStop(new AbortController().signal).catch(e=>{ fixtureError=String(e); render(); }); }
+function submitPrompt(t:Thread, value:string) {
+  const match=/^change fixture(?:\s+(whole|greeting|punctuation))?$/i.exec(value.trim());
+  if(match) { sessions.draft(t,''); void fixtureAction(()=>fixtureStart((match[1] || 'whole').toLowerCase(),new AbortController().signal)); }
+  else sessions.submit(t,value);
+}
 async function discover() {
   try { tasks = (await list(new AbortController().signal)).tasks; discoveryError = ''; }
   catch (e) { tasks = []; discoveryError = e instanceof Error ? e.message : String(e); }
@@ -55,10 +68,21 @@ function render() {
   else for (const e of t.entries.filter(e => e.kind !== 'tool' && e.kind !== 'proposal' && e.kind !== 'receipt')) { const row = el('article', 'message ' + e.kind); row.append(el('div', 'message-label', e.kind === 'user' ? 'YOU' : e.kind.toUpperCase()), el('pre', '', e.text)); conversation.append(row); }
   if (t.status === 'planning' || t.status === 'running') conversation.append(el('div', 'activity', '●  Working…'));
   if (t.status === 'interrupted') conversation.append(el('div', 'activity', 'Interrupted. You can branch or retry your prompt.'));
-  const composer = el('div', 'composer'); const area = el('textarea'); area.placeholder = 'Ask Loop anything…'; area.setAttribute('aria-label', 'Message'); area.dataset.focus = 'composer'; area.value = t.draft; area.rows = 3; area.addEventListener('input', () => { typing = true; sessions.draft(t, area.value); typing = false; }); area.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); sessions.submit(t, area.value); } });
-  const composerFoot = el('div', 'composer-foot'); composerFoot.append(el('span', 'context-chip', `◉ ${String(provider)}`), el('span', 'hint', 'Enter to send · Shift + Enter for new line')); const send = button('Send  ↗', () => sessions.submit(t, area.value), 'send'); send.disabled = t.status === 'running' || t.status === 'planning' || t.status === 'approval'; composerFoot.append(send); composer.append(area, composerFoot);
+  const composer = el('div', 'composer'); const area = el('textarea'); area.placeholder = 'Ask Loop anything…'; area.setAttribute('aria-label', 'Message'); area.dataset.focus = 'composer'; area.value = t.draft; area.rows = 3; area.addEventListener('input', () => { typing = true; sessions.draft(t, area.value); typing = false; }); area.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); submitPrompt(t, area.value); } });
+  const composerFoot = el('div', 'composer-foot'); composerFoot.append(el('span', 'context-chip', `◉ ${String(provider)}`), el('span', 'hint', 'Enter to send · Shift + Enter for new line')); const send = button('Send  ↗', () => submitPrompt(t, area.value), 'send'); send.disabled = t.status === 'running' || t.status === 'planning' || t.status === 'approval'; composerFoot.append(send); composer.append(area, composerFoot);
   const center = el('div', 'center'); center.append(conversation, composer); body.append(center);
   const inspector = el('aside', 'inspector'); let width = 310; try { width = Math.max(240, Math.min(480, Number(localStorage.getItem('loop-task-prompt-pane-width')) || 310)); } catch {} inspector.style.width = `${width}px`; const sizeLabel = el('label', 'size-label', 'Pane width '); const size = el('input'); size.type = 'range'; size.min = '240'; size.max = '480'; size.step = '10'; size.value = String(width); size.setAttribute('aria-label', 'Activity pane width'); size.addEventListener('input', () => { inspector.style.width = `${size.value}px`; try { localStorage.setItem('loop-task-prompt-pane-width', size.value); } catch {} }); sizeLabel.append(size); inspector.append(el('div', 'eyebrow', 'TASK DETAILS'), el('h2', '', 'Activity & receipts'), sizeLabel, el('p', 'muted', 'Tool requests are inspect-only. Nothing runs without your approval. Avoid entering credentials; local drafts and transcripts are stored in this browser.'));
+  const change = el('section', 'detail-card');
+  change.append(el('div','detail-title','DISPOSABLE FIXTURE CHANGE'), el('p','muted','Type “change fixture whole”, “change fixture greeting”, or “change fixture punctuation” and press Enter. This opt-in creates a temporary fixture, never a workspace file.'));
+  if (fixtureError) change.append(el('pre','',fixtureError));
+  if (fixture) {
+    change.append(el('pre','',JSON.stringify(fixture,null,2)));
+    if (fixture.gate && !fixtureBusy) change.append(button(`Approve ${fixture.stage}`,()=>void fixtureAction(()=>fixtureApprove(fixture!.gate,new AbortController().signal)),'send'));
+  }
+  if (fixtureBusy) change.append(button('Stop fixture work',stopFixture,'secondary'));
+  if (fixture || fixtureBusy) change.append(button('Reject & revoke fixture',stopFixture,'secondary'));
+  inspector.append(change);
+  if (!clean) {
   const catalog = el('section', 'task-catalog');
   catalog.append(el('h2', '', 'Workspace tasks'), button('Refresh tasks', () => { void discover(); }, 'secondary'));
   const search = el('input'); search.type = 'search'; search.placeholder = 'Search tasks'; search.setAttribute('aria-label', 'Search tasks'); search.value = taskSearch;
@@ -77,6 +101,7 @@ function render() {
   search.dataset.focus = 'task-search';
   search.addEventListener('input', () => { taskSearch = search.value; render(); });
   catalog.append(search, results); inspector.append(catalog); showTasks();
+  }
   const events = t.entries.filter(e => ['tool', 'proposal', 'receipt'].includes(e.kind));
   if (!events.length) inspector.append(el('div', 'empty', 'No task activity yet.'));
   for (const e of events) { const card = el('section', 'detail-card'); card.append(el('div', 'detail-title', e.kind === 'proposal' ? 'PROPOSED TASK' : e.kind === 'receipt' ? 'RECEIPT / DIFF' : 'TOOL REQUEST'), el('pre', '', e.text)); if (e.kind === 'proposal' && t.status === 'approval' && e === events.filter(x => x.kind === 'proposal').at(-1)) { card.append(button('Approve & run', () => sessions.approve(t), 'send'), button('Decline', () => sessions.cancel(t), 'secondary')); } inspector.append(card); }
@@ -87,4 +112,4 @@ function render() {
 document.addEventListener('keydown', e => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); root.querySelector<HTMLTextAreaElement>('textarea')?.focus(); } if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'n') { e.preventDefault(); sessions.create(); } });
 window.addEventListener('pagehide', () => { void sessions.dispose(); });
 render();
-void discover();
+if (!clean) void discover();

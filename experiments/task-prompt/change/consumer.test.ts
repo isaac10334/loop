@@ -33,7 +33,11 @@ test('denial, modified gate, missing check and stale object fail closed', () => 
   const swapped = grant(c, 'read', r); c.replaceTool(bufferedFilesystemTool(path)); await expect(c.read(swapped, r)).rejects.toThrow();
   const p = await candidate(c); const fake = { ok: true, detail: 'fake' };
   expect(c.promote(grant(c, 'promote', { requestId: 'fake', candidate: p, result: fake }), 'fake', p, fake)).toBe('rejected');
-  const result = c.inspect(grant(c, 'check', p), p); writeFileSync(path, original + ' ');
+  const forged = { ...p, diff: 'forged', variant: 'unknown' as Candidate['variant'] };
+  expect(c.inspect(grant(c, 'check', forged), forged).ok).toBe(false);
+  const result = c.inspect(grant(c, 'check', p), p);
+  expect(c.promote(grant(c, 'promote', { requestId: 'fake-result', candidate: p, result: fake }), 'fake-result', p, fake)).toBe('rejected');
+  writeFileSync(path, original + ' ');
   expect(c.promote(grant(c, 'promote', { requestId: 'stale', candidate: p, result }), 'stale', p, result)).toBe('rejected');
   expect(c.generation).toBe(0);
 }));

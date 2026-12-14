@@ -3,6 +3,11 @@ export type Event = {type:'delta'|'tool'|'usage'|'error'|'cancel',text:string};
 const config = JSON.parse(document.querySelector('meta[name=loop]')!.getAttribute('content')!);
 export const workspace: string = config.workspace;
 export const provider: string = config.provider;
+export const clean: boolean = config.clean === true;
+export type FixtureView = {stage:string; gate?:{id:string;purpose:string;intent:string}; variant?:string; candidate?:unknown; result?:unknown; requestId?:string; roles?:string; disposition?:string; generation?:number};
+export async function fixtureStart(variant:string, signal:AbortSignal):Promise<FixtureView> { return (await request('change/start',{variant},signal)).json(); }
+export async function fixtureApprove(gate:unknown, signal:AbortSignal):Promise<FixtureView> { return (await request('change/approve',{gate},signal)).json(); }
+export async function fixtureStop(signal:AbortSignal):Promise<void> { await request('change/stop',{},signal); }
 async function request(route: string, body: unknown, signal: AbortSignal) {
   const res = await fetch('/'+route,{method:'POST',headers:{'Content-Type':'application/json','X-Loop-View':config.view},body:JSON.stringify(body),signal});
   if(!res.ok) throw Error(await res.text());

@@ -32,6 +32,7 @@ function output(before: string, variant: Variant): string {
 function check(candidate: Candidate): Check {
   // Independently inspect the complete resulting object; no proposer helper used.
   try {
+    if (!['whole', 'greeting', 'punctuation'].includes(candidate.variant)) return { ok: false, detail: 'unknown variant' };
     const before = JSON.parse(candidate.before), after = JSON.parse(candidate.after);
     const keys = Object.keys(before).sort();
     if (JSON.stringify(keys) !== JSON.stringify(Object.keys(after).sort())) return { ok: false, detail: 'keys changed' };
@@ -51,6 +52,7 @@ export class Consumer {
   private running = new Set<Promise<unknown>>();
   private decisions = new Map<string, { payload: string; result: string }>();
   private generations = 0;
+  private proposed = new Set<string>();
   private checked = new Set<string>();
   private tool: Tool;
   private toolEpoch = 0;
@@ -82,11 +84,12 @@ export class Consumer {
     const request = { base: hash(before), variant }; this.consume(gate, 'propose', request);
     if (!['whole', 'greeting', 'punctuation'].includes(variant)) throw Error('unknown variant');
     const after = output(before, variant);
-    return { ...request, before, after, diff: `--- fixture\n+++ variant/${variant}\n- ${before.trim().replaceAll('\n', '\n- ')}\n+ ${after.trim().replaceAll('\n', '\n+ ')}` };
+    const candidate = { ...request, before, after, diff: `--- fixture\n+++ variant/${variant}\n- ${before.trim().replaceAll('\n', '\n- ')}\n+ ${after.trim().replaceAll('\n', '\n+ ')}` };
+    this.proposed.add(intent(candidate)); return candidate;
   }
   inspect(gate: Gate, candidate: Candidate): Check {
-    this.consume(gate, 'check', candidate); const result = check(candidate);
-    if (result.ok) this.checked.add(intent(candidate)); return result;
+    this.consume(gate, 'check', candidate); const result = this.proposed.has(intent(candidate)) ? check(candidate) : { ok: false, detail: 'unknown proposal' };
+    if (result.ok) this.checked.add(intent({ candidate, result })); return result;
   }
   promote(gate: Gate, requestId: string, candidate: Candidate, result: Check): string {
     const payload = intent({ candidate, result });
@@ -96,7 +99,7 @@ export class Consumer {
     // Recheck independently at the single writer; caller-supplied pass is not evidence.
     let disposition = 'rejected';
     regular(this.path);
-    if (result.ok && this.checked.has(intent(candidate)) && check(candidate).ok && hash(readFileSync(this.path, 'utf8')) === candidate.base) {
+    if (result.ok && this.checked.has(intent({ candidate, result })) && check(candidate).ok && hash(readFileSync(this.path, 'utf8')) === candidate.base) {
       writeFileSync(this.path, candidate.after, 'utf8'); this.generations++; disposition = 'committed';
     }
     this.decisions.set(requestId, { payload, result: disposition }); return disposition;
