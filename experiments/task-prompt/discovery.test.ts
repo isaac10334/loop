@@ -5,11 +5,12 @@ import {join, resolve} from 'node:path';
 
 test('real CLI discovery, custom read binding and one-use pinned approval', async () => {
   const root=await mkdtemp(join(tmpdir(),'loop task '));
-  const binary=resolve('target/debug/loop.exe');
+  const binary=resolve(process.env.LOOP_TEST_BINARY??`target/debug/loop${process.platform==='win32'?'.exe':''}`);
+  const state=await mkdtemp(join(tmpdir(),'loop runs '));
   const listener=Bun.listen({hostname:'127.0.0.1',port:0,socket:{data(){}}});
   const port=listener.port; listener.stop();
   const origin=`http://127.0.0.1:${port}`;
-  const server=Bun.spawn([process.execPath,resolve('experiments/task-prompt/server.ts'),binary,root,String(port)],{stdout:'pipe',stderr:'pipe'});
+  const server=Bun.spawn([process.execPath,resolve('experiments/task-prompt/server.ts'),binary,root,String(port)],{stdout:'pipe',stderr:'pipe',env:{...process.env,LOOP_PROMPT_RUN_DIR:state}});
   try {
     await writeFile(join(root,'loop.tasks.json'),JSON.stringify({version:1,tasks:[{id:'explain',provider:'local:manifest@1'}]}));
     let page:Response|undefined;
@@ -27,7 +28,12 @@ test('real CLI discovery, custom read binding and one-use pinned approval', asyn
     const proposal=await response.json(); expect(proposal.plan.id).toBe('explain');
     expect((await post('/run',{...proposal,digest:'0'.repeat(64)})).status).toBe(409);
     const receipt=await post('/run',proposal); expect(receipt.status).toBe(200);
-    expect((await receipt.json()).plan).toEqual(proposal.plan);
+    const result=await receipt.json();
+    expect(result.plan).toEqual(proposal.plan);
+    expect(result.runId).toHaveLength(36);
+    expect(await (await post('/receipt',{run:result.runId})).json()).toEqual({run:result.runId,state:'complete',epoch:1,digest:proposal.digest});
+    expect((await post('/receipt',{run:'../escape'})).status).toBe(409);
+    expect((await post('/receipt',{run:result.runId},{'x-loop-view':'other'})).status).toBe(403);
     expect((await post('/run',proposal)).status).toBe(409);
     const stale=await (await post('/plan',{id:'explain'})).json();
     await writeFile(join(root,'loop.tasks.json'),JSON.stringify({version:1,tasks:[{id:'explain',provider:'local:manifest@1'}]})+'\n');
@@ -37,5 +43,5 @@ test('real CLI discovery, custom read binding and one-use pinned approval', asyn
     const catalog2=await (await post('/list',{})).json();
     expect(catalog2.tasks.find((x:any)=>x.id==='dev').provider).toBe('local:host-kit@1');
     expect((await post('/plan',{id:'dev'})).status).toBe(409);
-  } finally { server.kill(); await server.exited; await rm(root,{recursive:true,force:true}); }
+  } finally { server.kill(); await server.exited; await rm(root,{recursive:true,force:true}); await rm(state,{recursive:true,force:true}); }
 }, 20000);

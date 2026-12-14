@@ -17,6 +17,9 @@ export type Task = {id:string; provider:string; provenance:string; target:string
 export async function list(signal: AbortSignal): Promise<{tasks:Task[]}> { return (await request('list',{},signal)).json(); }
 export async function plan(signal: AbortSignal, id = 'inspect') { return (await request('plan',{id},signal)).json(); }
 export async function run(proposal: unknown,signal: AbortSignal) { return (await request('run',proposal,signal)).json(); }
+export async function reconnect(run:string,signal:AbortSignal) {
+  return (await request('receipt',{run},signal)).json();
+}
 export async function* stream(prompt:string, signal:AbortSignal): AsyncIterable<Event> {
   const response = await request('stream',{prompt},signal);
   let tail='';

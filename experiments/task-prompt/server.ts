@@ -6,7 +6,9 @@ const args=Bun.argv.slice(2), clean=args.includes('--clean');
 const [binary,root,port='41731']=args.filter(arg=>arg!=='--clean');
 const fixture=new FixtureFlow();
 if (!binary || !root) throw Error('bun experiments/task-prompt/server.ts <trusted-loop-exe> <workspace> [port]');
+import {openOwner} from './journal/owner';
 const cli=realpathSync(binary), workspace=realpathSync(root);
+const owner=!clean && process.env.LOOP_PROMPT_RUN_DIR ? openOwner(process.env.LOOP_PROMPT_RUN_DIR,workspace) : undefined;
 const {provider,stream}=model(process.env.LOOP_OLLAMA_ORIGIN,process.env.LOOP_OLLAMA_MODEL);
 const view=crypto.randomUUID();
 const dir=import.meta.dir;
@@ -77,8 +79,11 @@ const server=Bun.serve({hostname:'127.0.0.1',port:Number(port),maxRequestBodySiz
         if(typeof body.id!=='string' || pending.get(body.id)!==JSON.stringify(body)) return new Response('Stale approval',{status:409});
         pending.delete(body.id);
         const id=await select(body.plan.id,req.signal);
-        return Response.json(await command(argv('run',id,body.digest),req.signal));
+        const inspect=()=>command(argv('run',id,body.digest),req.signal);
+        const {schemaVersion,plan,digest}=body;
+        return Response.json(owner ? await owner.execute({schemaVersion,plan,digest},inspect) : await inspect());
       }
+      if(path==='/receipt' && owner) return Response.json(owner.view(body.run));
       if(path==='/stream' && typeof body.prompt==='string' && body.prompt.length<=16000) {
         async function* events(){
           try { for await(const event of stream(body.prompt,req.signal)) yield JSON.stringify(event)+'\n'; }

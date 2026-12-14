@@ -2,6 +2,7 @@ import { workspace, provider, clean, list, plan, run, stream, fixtureStart, fixt
 import { Sessions, type Thread } from './session';
 
 import { Panel, proposePanel } from './panel';
+import { reconnect } from './ports';
 const panel = new Panel(clean);
 let paneClosed = false, paneLeft = false;
 const root = document.querySelector<HTMLElement>('#app')!;
@@ -116,7 +117,23 @@ function render() {
   }
   const events = t.entries.filter(e => ['tool', 'proposal', 'receipt'].includes(e.kind));
   if (!events.length) inspector.append(el('div', 'empty', 'No task activity yet.'));
-  for (const e of events) { const card = el('section', 'detail-card'); card.append(el('div', 'detail-title', e.kind === 'proposal' ? 'PROPOSED TASK' : e.kind === 'receipt' ? 'RECEIPT / DIFF' : 'TOOL REQUEST'), el('pre', '', e.text)); if (e.kind === 'proposal' && t.status === 'approval' && e === events.filter(x => x.kind === 'proposal').at(-1)) { card.append(button('Approve & run', () => sessions.approve(t), 'send'), button('Decline', () => sessions.cancel(t), 'secondary')); } inspector.append(card); }
+  for (const e of events) { const card = el('section', 'detail-card'); card.append(el('div', 'detail-title', e.kind === 'proposal' ? 'PROPOSED TASK' : e.kind === 'receipt' ? 'RECEIPT / DIFF' : 'TOOL REQUEST'), el('pre', '', e.text)); if (e.kind === 'proposal' && t.status === 'approval' && e === events.filter(x => x.kind === 'proposal').at(-1)) { card.append(button('Approve & run', () => sessions.approve(t), 'send'), button('Decline', () => sessions.cancel(t), 'secondary')); }
+    if (!clean && e.kind==='receipt') {
+      try {
+        const receipt=JSON.parse(e.text);
+        if(receipt.runId) {
+          const status=el('p','muted');
+          card.append(button('Reconnect by run ID',async()=>{
+            try {
+              const info=await reconnect(receipt.runId,AbortSignal.timeout(3000));
+              status.textContent=info.digest===receipt.digest ? `Verified local record · ${info.state} · attempt ${info.epoch}` : 'Receipt mismatch';
+            } catch { status.textContent='Run unavailable or access revoked'; }
+          },'secondary'),status);
+        }
+      } catch { /* no reconnection from truncated data */ }
+    }
+    inspector.append(card);
+  }
   controls.append(button(paneClosed?'Reopen activity':'Hide activity',()=>{paneClosed=!paneClosed; render();},'secondary'));
   inspector.append(button(paneLeft?'Dock right':'Dock left',()=>{paneLeft=!paneLeft; render();},'secondary'));
   if (!clean) {

@@ -78,5 +78,5 @@ export class Journal {
 // Structural CLI receipt check plus exact plan and digest pin. This does not
 // independently attest that the CLI executed or that external data is truthful.
 export function verifyInspect(plan: Plan, output: any): boolean {
-  return plan.plan.id === 'inspect' && output?.schemaVersion === 1 && output.status === 'ok' && output.digest === plan.digest && json(output.plan) === json(plan.plan) && output.result?.executedConfig === false && Array.isArray(output.grants);
+  return plan.plan.provider === 'local:manifest@1' && output?.schemaVersion === 1 && output.status === 'ok' && output.digest === plan.digest && json(output.plan) === json(plan.plan) && output.result?.executedConfig === false && json(output.grants) === json(['read:manifest']);
 }
