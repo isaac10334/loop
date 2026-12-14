@@ -351,6 +351,19 @@ pub fn execute_dag_plan(
             env.insert("PATH".to_string(), parent.to_string_lossy().into_owned());
         }
 
+        if node.tool_id == "cargo" {
+            if !node.network_allowed || grant.mode() == ExecutionMode::Offline {
+                env.insert("CARGO_NET_OFFLINE".into(), "true".into());
+            }
+            // rustc locates the installed MSVC linker for host build scripts via
+            // Visual Studio setup, not the user's PATH. This is a host prerequisite.
+            #[cfg(windows)]
+            for key in ["ProgramData", "ProgramFiles(x86)", "ProgramFiles"] {
+                if let Ok(value) = std::env::var(key) {
+                    env.insert(key.into(), value);
+                }
+            }
+        }
         let exec_res = exec_ctx.execute(
             &lease,
             grant,
@@ -378,7 +391,14 @@ pub fn execute_dag_plan(
         let mut output_digests = BTreeMap::new();
         for rel_out in &node.outputs {
             let out_path = workspace.join(rel_out);
-            if !out_path.is_file() {
+            // A prior synthetic receipt must not masquerade as new output on a
+            // cache miss: downstream keys include the digest of these bytes.
+            let synthetic = out_path.is_file()
+                && out_path.metadata()?.len() < 4096
+                && serde_json::from_slice::<serde_json::Value>(&fs::read(&out_path)?).is_ok_and(
+                    |v| v["format"] == "loop-task-artifact-v1" && v["taskId"] == *task_id,
+                );
+            if !out_path.is_file() || synthetic {
                 if let Some(parent) = out_path.parent() {
                     fs::create_dir_all(parent)?;
                 }
@@ -824,6 +844,11 @@ mod tests {
         )
         .unwrap();
         assert!(!rcpt3.tasks[0].cache_hit);
+        assert_ne!(rcpt3.tasks[0].outputs, rcpt1.tasks[0].outputs);
+        assert!(
+            !rcpt3.tasks[1].cache_hit,
+            "downstream task used obsolete upstream output"
+        );
         assert_ne!(rcpt3.tasks[0].cache_key, rcpt1.tasks[0].cache_key);
         assert_ne!(rcpt3.receipt_digest, rcpt1.receipt_digest);
 

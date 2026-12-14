@@ -20,14 +20,26 @@ $repoRoot = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).Path
 $loopExe = (Resolve-Path -LiteralPath $Binary).Path
 
 # 1. Compile the real Rust Wasm Component planner.
-& cargo build --manifest-path (Join-Path $repoRoot 'contracts/workspace-dag/repo-dag-planner/Cargo.toml') --target wasm32-wasip2 --release
+& cargo build --locked --manifest-path (Join-Path $repoRoot 'contracts/workspace-dag/repo-dag-planner/Cargo.toml') --target wasm32-wasip2 --release
 if ($LASTEXITCODE -ne 0) { throw 'Failed to compile repo-dag-planner Wasm Component.' }
 
 $plannerWasm = Join-Path $repoRoot 'contracts/workspace-dag/repo-dag-planner/target/wasm32-wasip2/release/loop_repo_dag_planner.wasm'
 $plannerSha = 'sha256:' + (Get-FileHash -Algorithm SHA256 -LiteralPath $plannerWasm).Hash.ToLowerInvariant()
 
 $testRoot = Join-Path ([IO.Path]::GetTempPath()) ('loop-repo-dogfood-' + [Guid]::NewGuid().ToString('N'))
-New-Item -ItemType Directory -Path $testRoot -Force | Out-Null
+& cargo test --locked --manifest-path (Join-Path $repoRoot 'Cargo.toml') -p loop-cli --test planner_parity -- --ignored --nocapture
+if ($LASTEXITCODE -ne 0) { throw 'Native and Component recipe parity failed.' }
+
+function Remove-Owned([string]$Path, [string]$Parent, [switch]$Recurse) {
+    if (!(Test-Path -LiteralPath $Path)) { return }
+    $item = Get-Item -LiteralPath $Path -Force
+    if ($item.FullName -ne $Path -or (Split-Path $item.FullName -Parent) -ne $Parent -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw "Unexpected cleanup target: $Path" }
+    Remove-Item -LiteralPath $item.FullName -Recurse:$Recurse -Force
+}
+$outDir = Join-Path $repoRoot 'out'
+# Never take over existing outputs, even when a later step fails.
+New-Item -ItemType Directory -Path $outDir | Out-Null
+New-Item -ItemType Directory -Path $testRoot | Out-Null
 
 try {
     $cacheDir = Join-Path $testRoot 'cache'
@@ -104,7 +116,7 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "loop dag verify failed: $verifyRaw" }
 
     # 7. Warm-cache OFFLINE re-run after deleting fixture dir -> 100% cache hits!
-    Remove-Item -LiteralPath $fixtureDir -Recurse -Force
+    Remove-Owned $fixtureDir $testRoot -Recurse
     $offlineRaw = & $loopExe dag run --planner $plannerWasm --planner-sha256 $plannerSha --manifest $manifestPath --workspace $repoRoot --cache-dir $cacheDir --js-runtime bun --offline --json
     if ($LASTEXITCODE -ne 0) { throw "loop dag run --offline failed: $offlineRaw" }
     $offlineReceipt = $offlineRaw | ConvertFrom-Json
@@ -116,9 +128,10 @@ try {
 
     Write-Host "PASS: Real Loop repo dogfood DAG verified (plannerSha256=$plannerSha, graphDigest=$($planBun.plan.graphDigest), receiptDigest=$($receipt.receiptDigest), warm-offline-cache-hits=$($offlineReceipt.tasks.Count)/$($offlineReceipt.tasks.Count))."
 } finally {
-    # Clean up generated dogfood out/ directory in repo root and temp dir.
-    Remove-Item -LiteralPath (Join-Path $repoRoot 'out') -Recurse -Force -ErrorAction SilentlyContinue
-    if (Test-Path -LiteralPath $testRoot) {
-        Remove-Item -LiteralPath $testRoot -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-Owned $testRoot ([IO.Path]::TrimEndingDirectorySeparator([IO.Path]::GetTempPath())) -Recurse
+    if ((Get-Item -LiteralPath $outDir).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Output directory changed' }
+    foreach ($name in 'rust-core-wasm-check.json','ts-workspace-conformance.json') {
+        Remove-Owned (Join-Path $outDir $name) $outDir
     }
+    if (!(Get-ChildItem -Force -LiteralPath $outDir)) { Remove-Owned $outDir $repoRoot }
 }
