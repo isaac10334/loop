@@ -37,6 +37,8 @@ pub struct KitRequest {
     pub target: Option<String>,
     pub instance: Option<String>,
     pub trust_local_config: bool,
+    pub remember_here: bool,
+    pub use_remembered: bool,
     pub plan: Option<PathBuf>,
     pub snapshot: Option<PathBuf>,
     pub json: bool,
@@ -596,23 +598,31 @@ pub fn execute(r: KitRequest) -> Result<Value, KitError> {
     } else {
         None
     };
-    if !r.trust_local_config {
-        return Err(
-            "E_CONFIG_TRUST: --trust-local-config required; config has same-user authority"
-                .to_string()
-                .into(),
-        );
+    if !r.trust_local_config && !r.use_remembered {
+        return Err("E_CONFIG_TRUST: --trust-local-config for once, add --remember-here to save, or --use-remembered to recheck. Same-user authority, not sandboxed".to_string().into());
     }
-    let mut worker = ConfigProcess::spawn(&root).map_err(KitError::from)?;
+    let trust_error = |error: anyhow::Error| KitError::from(format!("E_CONFIG_TRUST: {error:#}"));
+    let mut approval = crate::trust::Approval::begin(&r, &root).map_err(trust_error)?;
+    let mut worker = ConfigProcess::spawn(&root, approval.as_ref()).map_err(KitError::from)?;
     let target = r.target.clone().or_else(|| {
         restart
             .as_ref()
             .and_then(|v| v["targetId"].as_str().map(str::to_owned))
     });
-    let payload = json!({"root":root,"config":r.config.as_ref().map(|p|p.to_string_lossy().to_string()).unwrap_or_else(||"loop.config.ts".into()),"target":target,"trustLocalConfig":true});
+    let mut payload = json!({"root":root,"config":r.config.as_ref().map(|p|p.to_string_lossy().to_string()).unwrap_or_else(||"loop.config.ts".into()),"target":target,"trustLocalConfig":true});
+    if let Some(pin) = &approval {
+        payload["persistentConsent"] = json!(true);
+        if r.use_remembered {
+            payload["expectedFiles"] = json!(pin.files);
+        }
+    }
     let plan = worker
         .request("evaluate", payload)
         .map_err(KitError::from)?;
+    if let Some(pin) = &mut approval {
+        pin.finish(&root, &plan, r.remember_here)
+            .map_err(trust_error)?;
+    }
     if r.operation == "inspect" {
         worker.shutdown().map_err(KitError::from)?;
         return Ok(envelope(&r, true, plan));

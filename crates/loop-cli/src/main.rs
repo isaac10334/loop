@@ -13,6 +13,7 @@ mod oracle;
 mod plugin;
 mod tasks;
 mod toolchain_host;
+mod trust;
 mod tui;
 use anyhow::{Context, Result, bail};
 use clap::{Args, Parser, Subcommand};
@@ -37,8 +38,15 @@ struct KitSelectors {
     target: Option<String>,
     #[arg(long)]
     instance: Option<String>,
+    /// Once: allow same-user host code, not a sandbox.
     #[arg(long)]
     trust_local_config: bool,
+    /// Also save this exact checked execution scope in local user storage.
+    #[arg(long, requires_all=["trust_local_config", "config", "target"])]
+    remember_here: bool,
+    /// Recheck a prior local approval without falling back to fresh trust.
+    #[arg(long, conflicts_with="trust_local_config", requires_all=["config", "target"])]
+    use_remembered: bool,
     #[arg(long)]
     port: Option<u16>,
     #[arg(long)]
@@ -62,6 +70,11 @@ enum Command {
     Task {
         #[command(subcommand)]
         command: tasks::Task,
+    },
+    /// Inspect or forget local config consent. No execution or downloads.
+    Trust {
+        #[command(subcommand)]
+        command: trust::Action,
     },
     /// Download and install the latest Windows release.
     Upgrade,
@@ -254,6 +267,8 @@ fn request(operation: &str, root: PathBuf, kit: KitSelectors) -> kit_commands::K
         target: kit.target,
         instance: kit.instance,
         trust_local_config: kit.trust_local_config,
+        remember_here: kit.remember_here,
+        use_remembered: kit.use_remembered,
         plan: None,
         snapshot: None,
         json: kit.json,
@@ -327,6 +342,7 @@ fn execute() -> Result<()> {
 fn dispatch(command: Command) -> Result<()> {
     match command {
         Command::Task { command } => tasks::execute(command),
+        Command::Trust { command } => trust::manage(command),
         Command::Upgrade => manage::start("Upgrade"),
         Command::Uninstall => manage::start("Uninstall"),
         Command::Doctor { root, json } => {

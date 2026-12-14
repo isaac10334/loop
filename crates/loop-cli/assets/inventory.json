@@ -4,8 +4,8 @@
   "bunVersion": "1.3.14",
   "artifacts": {
     "host-tools/dist/worker.js": {
-      "bytes": 171662,
-      "sha256": "f928989e895b0374e2076d210595c15195f86f9a665f10b897534bbc3e89030b"
+      "bytes": 172086,
+      "sha256": "450d4d6119c7585d6dc53b826bc18c19a275f66d76c5f8917fb38b473c8e4ba0"
     },
     "assets/skills.mjs": {
       "bytes": 27142,
@@ -24,8 +24,8 @@
       "sha256": "498d50dad27f454981329cdb69cad665c74695fb1de5653557c36b7cd36ee028"
     },
     "assets/application.wit": {
-      "bytes": 1216,
-      "sha256": "d36499d2e8a9bee51d53a09f69f676d3a114f7407cb6ec2ecc0521532f90e542"
+      "bytes": 1176,
+      "sha256": "bd183ce1377c0920c469744131895440c926303b2a8d53e9cc5c2a9fbf10ee39"
     },
     "templates/typescript/app.ts": {
       "bytes": 1568,
@@ -61,14 +61,14 @@
     }
   },
   "sources": {
-    "contracts/application/wit/application.wit": "d36499d2e8a9bee51d53a09f69f676d3a114f7407cb6ec2ecc0521532f90e542",
+    "contracts/application/wit/application.wit": "bd183ce1377c0920c469744131895440c926303b2a8d53e9cc5c2a9fbf10ee39",
     "contracts/host-kit-protocol-golden.json": "1b3c10a202a03f0604be7490dc12110dd947f7ea4caa241641b4099aede16a41",
     "crates/loop-cli/host-tools/browser-assets.ts": "cb9fb5aa2777616f02ebed723b2b12bca9c64a993f64de965d76d73b82e28308",
     "crates/loop-cli/host-tools/browser-live.ts": "7d24008931a13a8a52d0230a66dcc8427c229556f6152eca567b3d752262d894",
     "crates/loop-cli/host-tools/build.ts": "1c5246d63aeb8fb7e310afe6afeb97909ba51eb64a39db81c615af32f55180d7",
     "crates/loop-cli/host-tools/development.ts": "9b51428db7235d8e3f9c969f31325605189498ff92f98e1c0ee83ade8d9fd2d5",
     "crates/loop-cli/host-tools/diagnostic.ts": "4ba5d50acef521081a702a47c9887d2838d0475fbb227137358127ccab0e3f82",
-    "crates/loop-cli/host-tools/evaluate.ts": "06cbedb8cc7fa075442d56c556ec4b276c4bac82423780888731f95a84f6ded9",
+    "crates/loop-cli/host-tools/evaluate.ts": "c8cd626cd07edf76c32e6505fb84b927cfc59b51860b5b4cc1964bfd9d68d003",
     "crates/loop-cli/host-tools/launch-record.ts": "63761f7536d399bc5995c26e6fba49d04576fe4f4f4864422c72bd8b27aa49e6",
     "crates/loop-cli/host-tools/native-process.ts": "7f96d0913d90fc24e5e8061d9ef4ea756610a4328124f8132b81b03a962cb0e7",
     "crates/loop-cli/host-tools/native.ts": "dcd91dd94bbca82e7948fdcb92de3daefeecc2ecf0f759b06c2ba01c2f5de5ba",

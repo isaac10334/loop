@@ -19,6 +19,45 @@ fn json(root: &Path, args: &[&str]) -> serde_json::Value {
 }
 
 #[test]
+fn kit_entry_changed_between_task_preview_and_start() {
+    let work = tempfile::tempdir().unwrap();
+    let root = work.path();
+    let entry = root.join("loop.config.ts");
+    fs::write(&entry, "export default {}").unwrap();
+    let args = [
+        "--",
+        "--config",
+        "loop.config.ts",
+        "--target",
+        "service",
+        "--trust-local-config",
+    ];
+    let plan = json(
+        root,
+        &[&["task", "plan", "run", "--json"][..], &args].concat(),
+    );
+    fs::write(&entry, "throw Error('not approved')").unwrap();
+    let run = cli(
+        root,
+        &[
+            &[
+                "task",
+                "run",
+                "run",
+                "--expect",
+                plan["digest"].as_str().unwrap(),
+            ][..],
+            &args,
+        ]
+        .concat(),
+    );
+    assert!(
+        String::from_utf8_lossy(&run.stderr).contains("E_TASK_STALE"),
+        "{run:?}"
+    );
+}
+
+#[test]
 fn explicit_roots_do_not_search_parents_or_run_config() {
     let work = tempfile::tempdir().unwrap();
     let root = work.path();

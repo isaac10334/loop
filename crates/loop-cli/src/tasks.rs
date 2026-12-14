@@ -231,9 +231,31 @@ impl Plan {
                 "E_TASK_PROVIDER: task binding requires a local loop.config.ts; use explicit legacy invocation for other files"
             );
             self.provider = KIT.into();
+            // Discovery never starts Bun. Bind preview to the entry point and
+            // lock inputs. Import closure is checked separately at remembered use.
+            let mut inputs = Sha256::new();
+            inputs.update(self.input_digest.as_bytes());
+            for name in [
+                "loop.config.ts",
+                "loop.package.json",
+                "package.json",
+                "bun.lock",
+            ] {
+                inputs.update(name.as_bytes());
+                let path = self.root.join(name);
+                if path.try_exists()? {
+                    let metadata = fs::symlink_metadata(&path)?;
+                    ensure!(
+                        metadata.is_file() && metadata.len() <= 8 * 1024 * 1024,
+                        "E_TASK_INPUT: invalid or oversized {name}"
+                    );
+                    inputs.update(Sha256::digest(fs::read(path)?));
+                }
+            }
+            self.input_digest = format!("{:x}", inputs.finalize());
             self.provenance = "loop.config.ts".into();
             self.target = kit.target.clone().unwrap_or_else(|| "unselected".into());
-            self.unavailable = (!kit.trust_local_config)
+            self.unavailable = (!kit.trust_local_config && !kit.use_remembered)
                 .then(|| "trusted host execution requires --trust-local-config".into());
         } else if self.provider == TOML {
             reject_unselected_kit_flags(kit)?;
