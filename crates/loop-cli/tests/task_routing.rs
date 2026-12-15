@@ -187,6 +187,51 @@ fn terminal_and_json_share_discovery_approval_and_receipts() {
 }
 
 #[test]
+fn game_task_retains_native_selectors_and_direct_routes_ignore_custom_catalogs() {
+    let work = tempfile::tempdir().unwrap();
+    let create = cli(
+        work.path(),
+        &[
+            "create",
+            "sample",
+            "--template",
+            "game",
+            "--language",
+            "rust",
+            "--yes",
+        ],
+    );
+    assert!(create.status.success(), "{create:?}");
+    let root = work.path().join("sample");
+    let preview = json(
+        &root,
+        &[
+            "task",
+            "plan",
+            "run",
+            "--json",
+            "--",
+            "--headless",
+            "--instance",
+            "demo",
+            "--json",
+        ],
+    );
+    assert_eq!(preview["plan"]["target"], "sample");
+    fs::write(root.join("loop.tasks.json"), r#"{"version":2,"tasks":[]}"#).unwrap();
+    let list = cli(&root, &["task", "list"]);
+    assert!(
+        String::from_utf8_lossy(&list.stderr).contains("E_TASK_SCHEMA"),
+        "{list:?}"
+    );
+    let direct = cli(&root, &["dev"]);
+    assert!(
+        String::from_utf8_lossy(&direct.stderr).contains("local:toml-watch"),
+        "{direct:?}"
+    );
+}
+
+#[test]
 fn toml_dev_names_missing_watch_provider_not_config_trust() {
     let work = tempfile::Builder::new()
         .prefix("external workspace ")

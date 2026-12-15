@@ -60,6 +60,8 @@ struct Binding {
 #[serde(rename_all = "camelCase")]
 struct Plan {
     schema_version: u32,
+    #[serde(skip)]
+    game: bool,
     root: PathBuf,
     id: String,
     target: String,
@@ -94,13 +96,20 @@ struct Catalog {
 }
 impl Catalog {
     fn discover(root: &Path) -> Result<Self> {
+        Self::load(root, true)
+    }
+    fn load(root: &Path, include_custom_tasks: bool) -> Result<Self> {
         let root = root
             .canonicalize()
             .context("E_TASK_ROOT: select an existing workspace directory")?;
         ensure!(root.is_dir(), "E_TASK_ROOT: expected directory");
         let toml = literal(&root, "loop.toml")?;
         let manifest = toml.as_deref().map(dev::Manifest::parse).transpose()?;
-        let ext = literal(&root, "loop.tasks.json")?;
+        let ext = if include_custom_tasks {
+            literal(&root, "loop.tasks.json")?
+        } else {
+            None
+        };
         let config = root.join("loop.config.ts").is_file();
         let digest = format!(
             "{:x}",
@@ -117,6 +126,7 @@ impl Catalog {
                 let read = provider == INSPECT;
                 plans.push(Plan {
                     schema_version: 1,
+                    game: manifest.as_ref().is_some_and(|m| m.item_type == "game"),
                     root: root.clone(),
                     id: id.into(),
                     provider: provider.into(),
@@ -188,7 +198,9 @@ pub fn use_kit(root: &Path, operation: &str, kit: &KitSelectors) -> Result<bool>
     if operation != "dev" && !root.is_dir() {
         return Ok(false);
     }
-    let catalog = Catalog::discover(root)?;
+    // Direct commands never select custom tasks. Only task discovery and
+    // execution validate the optional catalog and bind it into the plan.
+    let catalog = Catalog::load(root, false)?;
     // A specialized TOML host owns its selectors (including --instance and
     // --json). Only the component/application runner uses the legacy grammar.
     // Unknown types are still rejected by Manifest::parse during discovery.
@@ -291,7 +303,9 @@ impl Plan {
                 None
             };
         } else if self.provider == TOML {
-            reject_unselected_kit_flags(kit)?;
+            if !self.game {
+                reject_unselected_kit_flags(kit)?;
+            }
             if matches!(
                 cmd,
                 Command::Build { offline: true, .. } | Command::Run { offline: true, .. }

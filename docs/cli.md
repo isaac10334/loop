@@ -59,6 +59,8 @@ loop.config.ts` to opt into a [trusted host kit](host-kits.md#configuration-is-e
 A host task also needs an explicit `--target`; the legacy commands retain their
 single-target selection. Raw Wasm paths still use `run` directly.
 
+Direct `build`, `run` and `dev` do not read the optional task catalog. `loop task` rejects malformed catalogs and unknown providers rather than falling back. For a Rust game, `loop task plan run --root hello --json -- --headless --instance demo --json` previews the game host's own flags; the second `--json` belongs to that host.
+
 For a custom **read-only** name, put this literal in `hello/loop.tasks.json`:
 
 ```json
