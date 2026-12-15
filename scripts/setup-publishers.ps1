@@ -49,21 +49,29 @@ function Connect-Npm {
         $env:NPM_CONFIG_USERCONFIG = $temp.FullName
         $registryUrl = '--registry=https://registry.npmjs.org/'
         # Pin a CLI supporting explicit direct-publish permission before signing in.
-        $prefix = @('exec','--yes','--ignore-scripts','--package=npm@11.16.0',$registryUrl,'--','npm')
-        if ((npm @prefix --version) -ne '11.16.0' -or $LASTEXITCODE) { throw 'Cannot load npm 11.16.0.' }
-        npm login --auth-type=web $registryUrl
+        # npm exec can strip userconfig from its child. Resolve the pinned CLI
+        # before login; never nest npm exec around authenticated commands.
+        $bins = @(npm exec --yes --ignore-scripts --package=npm@11.16.0 $registryUrl -- where.exe npm.cmd)
+        if ($LASTEXITCODE -or !$bins.Count) { throw 'Cannot locate npm 11.16.0.' }
+        $cli = Join-Path (Split-Path (Split-Path $bins[0])) 'npm/bin/npm-cli.js'
+        $prefix = @($cli, "--userconfig=$($temp.FullName)", $registryUrl)
+        if ((node @prefix --version) -ne '11.16.0' -or $LASTEXITCODE) { throw 'Cannot load npm 11.16.0.' }
+        if ((node @prefix config get userconfig) -ne $temp.FullName -or $LASTEXITCODE) { throw 'Unexpected npm config.' }
+        node @prefix login --auth-type=web
         if ($LASTEXITCODE) { throw 'npm login failed.' }
+        node @prefix whoami
+        if ($LASTEXITCODE) { throw 'npm login could not be verified. No publisher changes attempted.' }
         foreach ($base in $packages) {
             $name = "@loop-kit/$base"
             $settings = "https://www.npmjs.com/package/$name/access"
-            $current = npm @prefix trust list $name $registryUrl
+            $current = node $cli trust list $name $registryUrl "--userconfig=$($temp.FullName)"
             if ($LASTEXITCODE) { throw "Cannot read trust: $settings" }
             $current | Out-Host
             if (($current -join "`n") -match 'No trust configurations found') {
-                npm @prefix trust github $name --repo $repo --file npm-publish.yml --env npm --allow-publish --yes $registryUrl
+                node $cli trust github $name --repo $repo --file npm-publish.yml --env npm --allow-publish --yes $registryUrl "--userconfig=$($temp.FullName)"
                 if ($LASTEXITCODE) { throw "Could not add trust: $settings" }
             }
-            $json = npm @prefix trust list $name --json $registryUrl
+            $json = node $cli trust list $name --json $registryUrl "--userconfig=$($temp.FullName)"
             if ($LASTEXITCODE) { throw "Cannot verify trust: $settings" }
             try { $config = $json -join "`n" | ConvertFrom-Json } catch { Write-Warning "Inspect multiple or unknown bindings: $settings"; continue }
             if ($config.type -ceq 'github' -and $config.repository -ceq $repo -and $config.file -ceq 'npm-publish.yml' -and $config.environment -ceq 'npm' -and $config.permissions -ccontains 'createPackage') {
@@ -71,7 +79,7 @@ function Connect-Npm {
             } else { Write-Warning "Check direct publish permission and workflow at $settings. Existing bindings were not replaced." }
         }
     } finally {
-        try { if ($temp.Length -or (Get-Item -LiteralPath $temp.FullName).Length) { npm logout $registryUrl } }
+        try { if ((Get-Item -LiteralPath $temp.FullName).Length) { node @prefix logout } }
         finally {
             $env:NPM_CONFIG_USERCONFIG = $prior
             Pop-Location
