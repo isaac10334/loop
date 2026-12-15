@@ -2,6 +2,20 @@
 
 These host-kit commands describe the **source-built preview**. The latest public Windows v0.1.0 release is a legacy CLI; see [installation](installation.md). Check `loop --help` on the binary you actually invoke.
 
+## Rust game host and desktop commands (no JS prerequisite)
+
+| Task | Command |
+| --- | --- |
+| Scaffold native wgpu game host | `loop create <path> --template game --language rust --yes` |
+| Inert inspection (manifest, locks, pinned tools, receipts) | `loop inspect <path> --json` |
+| Consent to pinned tools + run build DAG | `loop build <path> --approve-tools [--offline] [--release]` |
+| Run native wgpu viewport + semantic Loop UI | `loop run <path> [--instance <name>] [--smoke] [--screenshot <png>] [--measure direct\|hud]` |
+| Run deterministic headless replay | `loop run <path> --headless --scope <id> [--trace <file>] [--checkpoint <file>] [--save-checkpoint <file>] [--offline]` |
+| Stop one named instance | `loop stop <instance> --root <path> --json` |
+| Scaffold WebView2 desktop starter | `loop create <path> --template desktop --language rust --yes` |
+
+`--template game --language rust` runs a real native Vulkan `wgpu` viewport and never falls back to a web window. `--template desktop --language rust` uses WebView2 (`wry`). `--kit native` selects the TypeScript `@loop-kit/host-native` host kit.
+
 ## Host-kit commands
 
 | Task | Command |

@@ -37,6 +37,22 @@ Cargo's shared PATH entry.
 
 ## Create and run
 
+### Native wgpu Rust game host (recommended, no JS prerequisite)
+
+```powershell
+loop create my-game --template game --language rust --yes
+loop inspect my-game --json
+loop build my-game --approve-tools
+loop run my-game
+loop run my-game --headless --scope run-1
+loop run my-game --offline --headless --scope run-1
+loop stop native --root my-game --json
+```
+
+`--template game --language rust` creates an external fixed-step Rust Wasm Component with two independently disposable modes: a real native `wgpu` viewport with keyboard-accessible semantic Loop UI (right-click to capture pointer, `Escape` or focus loss to release, `Tab` for HUD controls), and deterministic headless replay from scoped checkpoints. It never falls back to a web window and requires no JavaScript tooling or `--host-source` override.
+
+### WebView2 desktop starter (`--template desktop`)
+
 ```powershell
 loop create hello --template desktop --language rust --yes
 loop run hello
@@ -161,7 +177,7 @@ modified/unmanaged executable rejection without changing user PATH.
 These checks do not prove application compilation or native-window execution. For the stronger published-host gate, run
 `scripts/test-release.ps1 -Binary <absolute-cli-path>`; it requires the matching
 published host, Rust target, MSVC and network access. See
-[release prerequisites](../../RELEASING.md#published-versus-prepared-checked-november-11-2026).
+[release prerequisites](../../RELEASING.md#published-versus-prepared-verified-december-13-2026).
 
 ## TypeScript preview
 

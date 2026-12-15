@@ -58,7 +58,21 @@ function Invoke-Loop([string]$key, [string[]]$arguments) {
     return @{ ExitCode = $code; Out = $out; Err = $err }
 }
 function Require-Success($result, [string]$key) {
-    if ($result.ExitCode -ne 0) { throw "$key failed with exit $($result.ExitCode); see $evidence" }
+    if ($result.ExitCode -ne 0) {
+        # Never publish arbitrary child output: paths, registry URLs and credentials
+        # can appear in Cargo diagnostics. Extract only safe, actionable tokens.
+        $diagnostics = $result.Out + "`n" + $result.Err
+        foreach ($match in [regex]::Matches($diagnostics, 'no matching package named [`'']([A-Za-z0-9_-]+)[`''] found')) {
+            Write-Host "Cargo cache is missing package: $($match.Groups[1].Value)"
+        }
+        foreach ($match in [regex]::Matches($diagnostics, '(?<![A-Za-z0-9_])E_[A-Z0-9_]+(?![A-Za-z0-9_])')) {
+            Write-Host "Diagnostic code: $($match.Value)"
+        }
+        if ($key -eq 'offline build') {
+            Write-Host 'Check the pinned Rust toolchain and run cargo fetch --locked for the generated component manifest on a connected machine; the offline gate must remain frozen.'
+        }
+        throw "$key failed with exit $($result.ExitCode); full local diagnostics: $evidence"
+    }
 }
 try {
     $project = Join-Path $stage 'rust-component'

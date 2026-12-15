@@ -31,6 +31,8 @@ pub enum Language {
 pub enum Template {
     Component,
     Desktop,
+    /// Native wgpu viewport + keyboard-accessible semantic Loop UI + fixed-step Rust Component + headless replay.
+    Game,
 }
 #[derive(Clone, Copy, Debug, ValueEnum)]
 pub enum Host {
@@ -104,25 +106,39 @@ impl Manifest {
             "invalid host_version"
         );
         ensure!(
-            matches!(self.item_type.as_str(), "component" | "application"),
-            "type must be component or application"
+            matches!(
+                self.item_type.as_str(),
+                "component" | "application" | "game"
+            ),
+            "type must be component, application, or game"
         );
         ensure!(
-            matches!(self.host.as_str(), "generated" | "user"),
-            "host must be generated or user"
+            matches!(self.host.as_str(), "generated" | "user" | "embedded"),
+            "host must be generated, user, or embedded"
         );
         ensure!(
             self.source == "component",
             "this schema supports source = component"
         );
-        let expected = match self.language {
-            Language::Rust => "loopkit:app/application@0.1.0",
-            Language::Typescript => "loopkit:app/application-sync@0.1.0",
-        };
-        ensure!(
-            self.bindings == expected,
-            "language requires bindings = {expected}"
-        );
+        if self.item_type == "game" {
+            ensure!(
+                matches!(self.language, Language::Rust),
+                "game template requires --language rust (no JS prerequisite)"
+            );
+            ensure!(
+                self.bindings == "loopkit:game/game-app@0.1.0",
+                "game template requires bindings = loopkit:game/game-app@0.1.0"
+            );
+        } else {
+            let expected = match self.language {
+                Language::Rust => "loopkit:app/application@0.1.0",
+                Language::Typescript => "loopkit:app/application-sync@0.1.0",
+            };
+            ensure!(
+                self.bindings == expected,
+                "language requires bindings = {expected}"
+            );
+        }
         ensure!(
             matches!(self.grants.notes.as_str(), "read-only" | "read-write"),
             "notes grant must be read-only or read-write"
@@ -160,16 +176,19 @@ pub fn create(mut options: Create) -> Result<PathBuf> {
     if !options.yes && std::io::stdin().is_terminal() {
         if options.template.is_none() {
             options.template = Some(
-                if dialoguer::Select::new()
+                match dialoguer::Select::new()
                     .with_prompt("Create")
-                    .items(["Desktop application", "Component"])
+                    .items([
+                        "Game host (native wgpu viewport + semantic Loop UI + fixed-step Rust Component)",
+                        "Desktop application (WebView2)",
+                        "Component (headless)",
+                    ])
                     .default(0)
                     .interact()?
-                    == 0
                 {
-                    Template::Desktop
-                } else {
-                    Template::Component
+                    0 => Template::Game,
+                    1 => Template::Desktop,
+                    _ => Template::Component,
                 },
             );
         }
@@ -221,26 +240,42 @@ pub fn create(mut options: Create) -> Result<PathBuf> {
             "host source lacks crates/loop-host"
         );
     }
+    if matches!(template, Template::Game) {
+        ensure!(
+            matches!(language, Language::Rust),
+            "E_CONFIG_FLAGS: --template game requires --language rust (no JS product prerequisite)"
+        );
+        ensure!(
+            host_source.is_none(),
+            "E_CONFIG_FLAGS: --template game uses Loop's embedded native wgpu + headless host; do not pass --host-source"
+        );
+    }
     let m = Manifest {
         version: 1,
         name: name.clone(),
-        item_type: if matches!(template, Template::Desktop) {
-            "application"
-        } else {
-            "component"
+        item_type: match template {
+            Template::Game => "game",
+            Template::Desktop => "application",
+            Template::Component => "component",
         }
         .into(),
         source: "component".into(),
         language,
-        host: if matches!(options.host, Host::User) {
+        host: if matches!(template, Template::Game) {
+            "embedded"
+        } else if matches!(options.host, Host::User) {
             "user"
         } else {
             "generated"
         }
         .into(),
-        bindings: match language {
-            Language::Rust => "loopkit:app/application@0.1.0",
-            Language::Typescript => "loopkit:app/application-sync@0.1.0",
+        bindings: if matches!(template, Template::Game) {
+            "loopkit:game/game-app@0.1.0"
+        } else {
+            match language {
+                Language::Rust => "loopkit:app/application@0.1.0",
+                Language::Typescript => "loopkit:app/application-sync@0.1.0",
+            }
         }
         .into(),
         host_source,
@@ -273,6 +308,55 @@ fn scaffold(dir: &Path, m: &Manifest) -> Result<()> {
         dir.join(".gitignore"),
         "**/target/\n**/node_modules/\n**/dist/\n.loop/\n",
     )?;
+    if m.item_type == "game" {
+        write(
+            dir.join("component/wit/game.wit"),
+            include_str!("../assets/game.wit"),
+        )?;
+        write(
+            dir.join("component/Cargo.toml"),
+            format!(
+                "[package]\nname = {:?}\nversion = \"0.1.0\"\nedition = \"2024\"\n[workspace]\n[lib]\ncrate-type = [\"cdylib\"]\n[dependencies]\nwit-bindgen = \"=0.61.1\"\nserde_json = \"=1.0.157\"\n",
+                m.name
+            ),
+        )?;
+        write(
+            dir.join("component/Cargo.lock"),
+            include_str!("../templates/rust-game/Cargo.lock").replacen(
+                "name = \"loop-rust-game-starter\"",
+                &format!("name = {:?}", m.name),
+                1,
+            ),
+        )?;
+        write(
+            dir.join("component/src/lib.rs"),
+            include_str!("../templates/rust-game/lib.rs"),
+        )?;
+        write(
+            dir.join("assets/brush.json"),
+            include_str!("../templates/rust-game/brush.json"),
+        )?;
+        write(
+            dir.join("assets/trace.json"),
+            include_str!("../templates/rust-game/trace.json"),
+        )?;
+        write(
+            dir.join("assets/trace-prefix.json"),
+            include_str!("../templates/rust-game/trace-prefix.json"),
+        )?;
+        write(
+            dir.join("assets/trace-suffix.json"),
+            include_str!("../templates/rust-game/trace-suffix.json"),
+        )?;
+        write(
+            dir.join("README.md"),
+            format!(
+                "# {}\n\nExternal Rust fixed-step Component game hosted by Loop (no JS prerequisite, no checkout override).\n\n## Supported commands\n\n```powershell\nloop inspect . --json\nloop build . --approve-tools\nloop run .                                              # Native wgpu viewport + semantic Loop UI\nloop run . --headless --scope run-1                     # Headless deterministic replay\nloop run . --offline --headless --scope run-1           # Offline frozen replay\nloop stop main --root . --json                          # Stop one named instance\n```\n",
+                m.name
+            ),
+        )?;
+        return Ok(());
+    }
     write(
         dir.join("component/wit/application.wit"),
         include_str!("../assets/application.wit"),

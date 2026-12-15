@@ -1,0 +1,32 @@
+package loopkit:game@0.1.0;
+
+interface simulation {
+    record scene-state {
+        tick: u64,
+        phase-milli: s32,
+        paused: bool,
+        speed-milli: s32,
+        marker-offset-milli: s32,
+        gain: s32,
+        show-details: bool,
+    }
+
+    variant command {
+        advance(s32),
+        set-paused(bool),
+        toggle-paused,
+        adjust-speed(s32),
+        nudge-marker(s32),
+        toggle-details,
+    }
+
+    init: func(gain: s32) -> result<scene-state, string>;
+    restore: func(state: scene-state) -> result<scene-state, string>;
+    step: func(cmd: command) -> result<scene-state, string>;
+    snapshot: func() -> scene-state;
+    render-hud-json: func(interactive: bool) -> string;
+}
+
+world game-app {
+    export simulation;
+}
