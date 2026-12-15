@@ -4,7 +4,7 @@ Run `bun tooling/host-browser/acceptance.ts` after building the current lead-own
 `contracts/document-tool` guests. It bundles public package roots, translates via
 the public `@polyengine/translator` API, hashes Component/plan/adapters/output,
 relocates the static output, and launches an isolated actual Chrome context through
-Node Playwright. No Station import, private SDK asset resolver or install is used.
+Node Playwright. No downstream application import, private SDK asset resolver or install is used.
 `PLAYWRIGHT_MODULE` and `CHROME_EXECUTABLE` may select existing installations.
 
 The printed output directory contains the receipt, build inventory and screenshot.
@@ -59,3 +59,95 @@ current reviewed inline artifact and ordinary trusted application which receives
 its already-composed host/scope/surface and a public worker URL. It modifies only
 that explicitly generated test project's app/config/source inventory, never a repo
 manifest, package lock or shared contract.
+
+## Trusted browser WebGPU replay
+
+From the repo root, use an existing Node Playwright installation and Chrome. If
+needed, set `PLAYWRIGHT_MODULE` to the filesystem path of its `index.mjs` and
+`CHROME_EXECUTABLE` to the browser executable. No browser flags or installation
+steps are implicit.
+
+```sh
+bun run build
+bun test experiments/browser-webgpu/replay.test.mjs packages/host-browser/test/gpu.test.ts
+bun tooling/host-browser/gpu-smoke.ts --replay
+```
+
+The runner serves a browser bundle on loopback and writes a successful run to
+`target/browser-webgpu/`. Compare the [receipt](../../experiments/browser-webgpu/receipt.json)
+and 1080p frames [before](../../experiments/browser-webgpu/before.png) and
+[after](../../experiments/browser-webgpu/after.png) the edit. The untimed probe
+checks the orange rim at (707,490) then (949,719) in canvas pixels, allowing
+R > 240, 120 < G < 160 and B < 80. These are scene checks, not a cross-driver
+PNG identity requirement.
+
+[Fixed inputs](../../experiments/browser-webgpu/replay.mjs) advance one tick per
+animation callback, never by elapsed time. Seed `0x4c4f4f50` initializes 8,192
+moving particles. The camera reverses direction periodically. At zero-based tick
+360 the occluder moves from (860,490) to (1100,720), changing the shadow. One
+persistent storage buffer receives one 131,088-byte write per tick (78,652,800
+bytes over the sample). The [single render pass](../../experiments/browser-webgpu/scene.wgsl)
+recomputes light every frame. The trusted page owns its pipeline and bindings;
+[createGpuSession](../../packages/host-browser/README.md) owns the device,
+canvas configuration, buffers and optional query set. No WIT import or guest
+GPU authority is added.
+
+### Windows receipt — 2026-12-14 local time
+
+Headless Chrome 158.0.8127.108 reported non-fallback NVIDIA Ampere. Windows
+reported RTX 3060, driver 32.0.16.1742. After 60 warm-up ticks, 600 samples
+at 1920×1080 gave these nearest-rank intervals:
+
+| Milliseconds | p50 | p95 | p99 | Max |
+| --- | ---: | ---: | ---: | ---: |
+| Animation callback timestamp gap | 4.2 | 4.2 | 4.3 | 4.3 |
+| CPU simulation | 0.1 | 0.2 | 0.4 | 0.5 |
+| CPU upload, acquire, encode through submit | 0.2 | 0.3 | 0.3 | 0.4 |
+| GPU render pass only | 0.065536 | 0.065536 | 0.065536 | 0.065536 |
+
+GPU timestamps were coarse: 126 deltas were zero. Keep those samples; do not
+infer microsecond precision or a cache win. The runner resolves two timestamps
+per sampled frame and maps the 9,600-byte readback once afterward. Unsupported
+queries yield `gpuPass: null`, never a CPU substitute. At the observed median
+cadence, summing `max(0, round(gap / median) - 1)` estimated zero missed callbacks.
+An earlier run estimated five (16.7 ms maximum). Display drops and scanout latency
+are unavailable; neither run establishes a pacing guarantee.
+
+The [probe](../../experiments/browser-webgpu/page.mjs) injects adapter denial,
+masks optional features on a real device, draws at 960×540, drains, resizes,
+captures, aborts and checks destruction. A fresh session on the same canvas
+runs the timed replay and disposes twice. No unexpected loss occurred. Injected
+loss cleanup is covered by the package tests; reopening after intentional abort
+is not recovery from a hardware reset. A failed run exits nonzero; do not use
+leftover files from an earlier success.
+
+### Comparison and next experiments
+
+The [Windows experiment](../../experiments/windows-wgpu/README.md) uses a
+different workload: GPU grid updates and a 16-byte per-frame upload. Its 0.133 ms
+median completed offscreen batch cost per frame measures throughput. Its FIFO
+window submission gaps peaked at 52.719 ms direct and 11.300 ms with HUD. Neither
+interval measures browser presentation or guest execution.
+
+For a Rust window today use the linked experiment's `--features native --bin
+windows-wgpu-native -- --smoke` command. For a checkout-free host, a binary with
+[draft #77](https://github.com/isaac10334/loop/pull/77) supports `loop create demo
+--template game --language rust --yes`, then after reviewing the toolchain,
+`loop run demo --approve-tools --smoke --screenshot frame.png`. Check `loop create
+--help` first: the installed 0.1.1 tested here lists only `component` and `desktop`.
+The game-capable binary is not in that installation. Its typed game guest does
+not own the Vulkan device or implement this browser scene.
+
+1. Test shader replacement first, as [proposed in #81](https://github.com/isaac10334/loop/pull/81).
+   Replay valid → broken → valid WGSL asynchronously. Map diagnostics to source;
+   publish only the newest live generation at a frame boundary. Preserve the
+   last-good frame and simulation on error. Bound reuse by shader content, entry
+   points, layout, formats and pipeline state, not revision. Reject late results
+   after loss or disposal and retire only after queue completion. One module
+   does not justify WESL.
+2. Compare persistent resources and selective invalidation against full rebuild
+   on cold, unchanged, edit, resize and loss cases. Keep presenting while a
+   world-space light cache defers work; camera motion alone need not invalidate
+   world lighting. Measure cache age, allocations, uploads and pass counts;
+   require image parity after refresh and a larger measurable lighting workload
+   before claiming savings. The current pass is near timestamp resolution.
