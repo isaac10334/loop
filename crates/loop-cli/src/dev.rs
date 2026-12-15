@@ -127,8 +127,15 @@ impl Manifest {
                 "game template requires --language rust (no JS prerequisite)"
             );
             ensure!(
-                self.bindings == "loopkit:game/game-app@0.1.0",
-                "game template requires bindings = loopkit:game/game-app@0.1.0"
+                self.host == "embedded",
+                "E_GAME_HOST: game projects require host = embedded"
+            );
+            ensure!(
+                matches!(
+                    self.bindings.as_str(),
+                    "loopkit:game/game-app@0.1.0" | crate::game_host::AUTHORED
+                ),
+                "game template requires bindings = loopkit:game/game-app@0.1.0 or loopkit:game/authored-game@0.1.0"
             );
         } else {
             let expected = match self.language {
@@ -245,6 +252,10 @@ pub fn create(mut options: Create) -> Result<PathBuf> {
         ensure!(
             matches!(language, Language::Rust),
             "E_CONFIG_FLAGS: --template game requires --language rust (no JS product prerequisite)"
+        );
+        ensure!(
+            !matches!(options.host, Host::User),
+            "E_CONFIG_FLAGS: --template game uses the embedded host; remove --host user"
         );
         ensure!(
             host_source.is_none(),

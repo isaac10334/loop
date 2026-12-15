@@ -1,0 +1,130 @@
+//! Minimal external authored-scene guest. State alone reproduces mesh + revision.
+wit_bindgen::generate!({ world: "authored-game", path: "wit" });
+
+use exports::loopkit::game::{simulation, viewport};
+use simulation::{Command, SceneState};
+use std::cell::RefCell;
+use viewport::{Camera, Frame, Mesh, Vertex};
+
+thread_local! {
+    static STATE: RefCell<SceneState> = const { RefCell::new(SceneState {
+        tick: 0, phase_milli: 0, paused: false, speed_milli: 15,
+        marker_offset_milli: 0, gain: 2, show_details: true,
+    }) };
+}
+
+struct Game;
+
+impl simulation::Guest for Game {
+    fn init(gain: i32) -> Result<SceneState, String> {
+        let state = SceneState {
+            tick: 0,
+            phase_milli: 0,
+            paused: false,
+            speed_milli: 15,
+            marker_offset_milli: 0,
+            gain,
+            show_details: true,
+        };
+        Self::restore(state)
+    }
+
+    fn restore(state: SceneState) -> Result<SceneState, String> {
+        if !(0..=500).contains(&state.marker_offset_milli) {
+            return Err("marker outside fixture bounds".into());
+        }
+        STATE.with(|cell| *cell.borrow_mut() = state);
+        Ok(state)
+    }
+
+    fn step(cmd: Command) -> Result<SceneState, String> {
+        let mut state = Self::snapshot();
+        match cmd {
+            Command::Advance(delta) => state.phase_milli += delta,
+            Command::NudgeMarker(delta) => state.marker_offset_milli += delta,
+            // Negative speeds are intentional hostile-output test modes.
+            Command::AdjustSpeed(mode) => state.speed_milli = mode,
+            Command::SetPaused(value) => state.paused = value,
+            Command::TogglePaused => state.paused = !state.paused,
+            Command::ToggleDetails => state.show_details = !state.show_details,
+        }
+        state.tick += 1;
+        Self::restore(state)
+    }
+
+    fn snapshot() -> SceneState {
+        STATE.with(|cell| *cell.borrow())
+    }
+
+    fn render_hud_json(_: bool) -> String {
+        r#"{"type":"column","key":"hud","children":[{"type":"text","key":"status","text":"Authored triangle"}]}"#.into()
+    }
+}
+
+impl viewport::Guest for Game {
+    fn set_input(_: u32, _: u32, _: f32, _: f32, _: u32) {}
+
+    fn render(resident: Option<u64>) -> Frame {
+        let state = <Self as simulation::Guest>::snapshot();
+        let revision = if state.speed_milli == -1 {
+            0 // Deliberate regression after a valid frame.
+        } else {
+            1 + state.marker_offset_milli as u64 + u64::from(state.speed_milli == -2)
+        };
+        // Moving the foreground screen exposes a contrasting triangle behind it.
+        let x = state.marker_offset_milli as f32 / 100.0;
+        let mesh = (resident != Some(revision)).then(|| Mesh {
+            vertices: vec![
+                Vertex {
+                    position: (-0.5 + x, -0.5, 0.0),
+                    normal: (0.0, 0.0, -1.0),
+                    color: (1.0, 0.0, 0.0),
+                },
+                Vertex {
+                    position: (x, 0.5, 0.0),
+                    normal: (0.0, 0.0, -1.0),
+                    color: (0.0, 1.0, 0.0),
+                },
+                Vertex {
+                    position: (0.5 + x, -0.5, 0.0),
+                    normal: (0.0, 0.0, -1.0),
+                    color: (0.0, 0.0, 1.0),
+                },
+                Vertex {
+                    position: (-0.45, -0.45, 0.5),
+                    normal: (0., 0., -1.),
+                    color: (1., 0.6, 0.),
+                },
+                Vertex {
+                    position: (0., 0.45, 0.5),
+                    normal: (0., 0., -1.),
+                    color: (1., 0.6, 0.),
+                },
+                Vertex {
+                    position: (0.45, -0.45, 0.5),
+                    normal: (0., 0., -1.),
+                    color: (1., 0.6, 0.),
+                },
+            ],
+            indices: if state.speed_milli == -2 {
+                vec![0, 1, 99]
+            } else {
+                vec![0, 1, 2, 3, 4, 5]
+            },
+        });
+        Frame {
+            tick: state.tick,
+            revision,
+            camera: Camera {
+                eye: (0.0, 0.0, -3.0),
+                target: (0.0, 0.0, 0.0),
+                fov_y: 1.0,
+            },
+            sun: (0.0, 0.0, -1.0),
+            sky: (0.1, 0.2, 0.3),
+            mesh,
+        }
+    }
+}
+
+export!(Game);

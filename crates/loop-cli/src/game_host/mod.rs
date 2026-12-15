@@ -10,12 +10,16 @@ mod input;
 mod native;
 #[cfg(windows)]
 mod presentation;
+mod scene;
+#[cfg(windows)]
+mod scene_gpu;
 #[cfg(windows)]
 mod semantic_hud;
 #[cfg(windows)]
 mod window_metrics;
 #[cfg(windows)]
 mod workload;
+pub const AUTHORED: &str = "loopkit:game/authored-game@0.1.0";
 
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
@@ -144,6 +148,7 @@ pub struct ScopedCheckpoint {
 }
 
 struct HostState {
+    limits: wasmtime::StoreLimits,
     wasi: WasiCtx,
     table: ResourceTable,
 }
@@ -160,10 +165,16 @@ impl WasiView for HostState {
 pub struct GameComponentRuntime {
     store: Store<HostState>,
     instance: GameApp,
+    authored: Option<scene::AuthoredGame>,
+    resident: scene::Resident,
 }
 
 impl GameComponentRuntime {
     pub fn load(component_path: &Path, expected_sha256: &str) -> Result<Self> {
+        Self::instantiate(&Self::compile(component_path, expected_sha256)?)
+    }
+
+    fn compile(component_path: &Path, expected_sha256: &str) -> Result<Component> {
         let bytes = fs::read(component_path)
             .with_context(|| format!("read game component {}", component_path.display()))?;
         let actual_sha256 = sha256_bytes(&bytes);
@@ -174,22 +185,54 @@ impl GameComponentRuntime {
         let mut config = Config::new();
         config.wasm_component_model(true);
         let engine = Engine::new(&config).map_err(|e| anyhow::anyhow!("create engine: {e:#}"))?;
-        let component = Component::from_binary(&engine, &bytes)
-            .map_err(|e| anyhow::anyhow!("compile game Wasm Component in Wasmtime: {e:#}"))?;
-        let mut linker: Linker<HostState> = Linker::new(&engine);
+        Component::from_binary(&engine, &bytes)
+            .map_err(|e| anyhow::anyhow!("compile game Wasm Component in Wasmtime: {e:#}"))
+    }
+
+    // Share compiled code, never stores, mutable guest state or GPU resources.
+    fn instantiate(component: &Component) -> Result<Self> {
+        let engine = component.engine();
+        let mut linker: Linker<HostState> = Linker::new(engine);
         wasmtime_wasi::p2::add_to_linker_sync(&mut linker)
             .map_err(|e| anyhow::anyhow!("link WASI p2: {e:#}"))?;
         let mut store = Store::new(
-            &engine,
+            engine,
             HostState {
+                limits: wasmtime::StoreLimitsBuilder::new()
+                    .memory_size(64 * 1024 * 1024)
+                    .build(),
                 wasi: WasiCtxBuilder::new().build(),
                 table: ResourceTable::new(),
             },
         );
-        let instance = GameApp::instantiate(&mut store, &component, &linker).map_err(|e| {
-            anyhow::anyhow!("instantiate loopkit:game/game-app@0.1.0 component: {e:#}")
-        })?;
-        Ok(Self { store, instance })
+        let has_viewport = component
+            .get_export_index(None, "loopkit:game/viewport@0.1.0")
+            .is_some();
+        // Cap guest linear memory before WIT list lifting; scene budgets separately
+        // constrain what can be validated and uploaded. Preserve legacy limits.
+        if has_viewport {
+            store.limiter(|state| &mut state.limits);
+        }
+        // Both interfaces must refer to the very same Component instance.
+        let raw = linker
+            .instantiate(&mut store, component)
+            .map_err(|e| anyhow::anyhow!("instantiate game: {e:#}"))?;
+        let instance = GameApp::new(&mut store, &raw)
+            .map_err(|e| anyhow::anyhow!("bind game simulation: {e:#}"))?;
+        let authored = if has_viewport {
+            Some(
+                scene::AuthoredGame::new(&mut store, &raw)
+                    .map_err(|e| anyhow::anyhow!("bind authored game: {e:#}"))?,
+            )
+        } else {
+            None
+        };
+        Ok(Self {
+            store,
+            instance,
+            authored,
+            resident: scene::Resident::default(),
+        })
     }
 
     pub fn init(&mut self, gain: i32) -> Result<SceneState> {
@@ -665,7 +708,10 @@ pub fn build_game_project(
     // Check deterministic build DAG cache hit
     let receipt_file = build_receipt_path(&dir);
     let mut cache_hit = false;
-    if receipt_file.is_file()
+    // Authored games may depend on additional modules and path crates. Let Cargo
+    // check their dependency graph instead of trusting the starter's fixed input list.
+    if manifest.bindings != AUTHORED
+        && receipt_file.is_file()
         && expected_wasm.is_file()
         && let Ok(prev) = serde_json::from_slice::<BuildReceipt>(&fs::read(&receipt_file)?)
         && prev.profile == profile
@@ -741,14 +787,20 @@ pub fn build_game_project(
     let t3 = Instant::now();
     let component_sha256 = sha256_file(&expected_wasm)?;
     let mut rt = GameComponentRuntime::load(&expected_wasm, &component_sha256)?;
+    ensure!(
+        rt.is_authored() == (manifest.bindings == AUTHORED),
+        "E_GAME_BINDINGS: viewport export must match the declared game world"
+    );
     let init_state = rt.init(2)?;
+    rt.frame(init_state.tick)?;
     let _ = rt.render_hud_json(true)?;
     dag_steps.push(DagStepReceipt {
         id: "verify-component".into(),
         status: "ok".into(),
         duration_ms: t3.elapsed().as_millis(),
         detail: format!(
-            "verified loopkit:game/game-app@0.1.0 (tick={}, sha256={})",
+            "verified {} (tick={}, sha256={})",
+            manifest.bindings,
             init_state.tick,
             &component_sha256[..12]
         ),
@@ -1021,6 +1073,7 @@ pub struct NativeRunConfig {
     pub brush_sha256: String,
     pub scope: String,
     pub trace: Option<Vec<GameCommand>>,
+    pub restore: Option<SceneState>,
     pub smoke: bool,
     pub measure: Option<MeasureMode>,
     pub screenshot: Option<PathBuf>,
@@ -1035,6 +1088,39 @@ pub fn run_game_project(options: GameRunOptions) -> Result<Value> {
         .unwrap_or_else(|| dir.join("assets/brush.json"));
     let (brush, brush_sha256) = read_pinned_brush(&brush_path, options.brush_sha256.as_deref())?;
 
+    let restore = if let Some(cp_path) = &options.checkpoint {
+        let cp: ScopedCheckpoint = serde_json::from_slice(
+            &fs::read(cp_path).with_context(|| format!("read checkpoint {}", cp_path.display()))?,
+        )
+        .with_context(|| format!("parse checkpoint {}", cp_path.display()))?;
+        ensure!(
+            cp.version == 1,
+            "E_CHECKPOINT_VERSION: unsupported checkpoint version {}",
+            cp.version
+        );
+        ensure!(
+            cp.scope == options.scope,
+            "E_CHECKPOINT_SCOPE: checkpoint scope `{}` does not match requested scope `{}`",
+            cp.scope,
+            options.scope
+        );
+        ensure!(
+            cp.brush_sha256.eq_ignore_ascii_case(&brush_sha256),
+            "E_CHECKPOINT_BRUSH_MISMATCH: checkpoint brush sha256 does not match"
+        );
+        ensure!(
+            cp.component_sha256
+                .eq_ignore_ascii_case(&build.component_sha256),
+            "E_CHECKPOINT_COMPONENT_MISMATCH: checkpoint component sha256 does not match"
+        );
+        ensure!(
+            cp.state_sha256 == sha256_bytes(&serde_json::to_vec(&cp.scene)?),
+            "E_CHECKPOINT_STATE: state digest mismatch"
+        );
+        Some(cp.scene)
+    } else {
+        None
+    };
     if options.headless {
         let mut guard = InstanceGuard::acquire(&dir, "headless", &options.instance)?;
         let trace_path = options
@@ -1043,39 +1129,16 @@ pub fn run_game_project(options: GameRunOptions) -> Result<Value> {
         let commands = read_trace(&trace_path)?;
         let mut runtime =
             GameComponentRuntime::load(Path::new(&build.component_path), &build.component_sha256)?;
-        if let Some(cp_path) = &options.checkpoint {
-            let cp: ScopedCheckpoint = serde_json::from_slice(
-                &fs::read(cp_path)
-                    .with_context(|| format!("read checkpoint {}", cp_path.display()))?,
-            )
-            .with_context(|| format!("parse checkpoint {}", cp_path.display()))?;
-            ensure!(
-                cp.version == 1,
-                "E_CHECKPOINT_VERSION: unsupported checkpoint version {}",
-                cp.version
-            );
-            ensure!(
-                cp.scope == options.scope,
-                "E_CHECKPOINT_SCOPE: checkpoint scope `{}` does not match requested scope `{}`",
-                cp.scope,
-                options.scope
-            );
-            ensure!(
-                cp.brush_sha256.eq_ignore_ascii_case(&brush_sha256),
-                "E_CHECKPOINT_BRUSH_MISMATCH: checkpoint brush sha256 does not match"
-            );
-            ensure!(
-                cp.component_sha256
-                    .eq_ignore_ascii_case(&build.component_sha256),
-                "E_CHECKPOINT_COMPONENT_MISMATCH: checkpoint component sha256 does not match"
-            );
-            let _ = runtime.restore(cp.scene)?;
+        if let Some(state) = restore {
+            runtime.restore(state)?;
         } else {
-            let _ = runtime.init(brush.gain)?;
+            runtime.init(brush.gain)?;
         }
         let mut scene = runtime.snapshot()?;
+        runtime.frame(scene.tick)?;
         for cmd in &commands {
             scene = runtime.step(*cmd)?;
+            runtime.frame(scene.tick)?;
         }
         let hud_json = runtime.render_hud_json(true)?;
         let state_sha256 = sha256_bytes(&serde_json::to_vec(&scene)?);
@@ -1121,6 +1184,7 @@ pub fn run_game_project(options: GameRunOptions) -> Result<Value> {
             "componentSha256": build.component_sha256,
             "brushSha256": brush_sha256,
             "steps": commands.len(),
+            "authoredScene": runtime.scene_receipt(),
             "scene": scene,
             "stateSha256": state_sha256,
             "hud": serde_json::from_str::<Value>(&hud_json)?,
@@ -1146,6 +1210,7 @@ pub fn run_game_project(options: GameRunOptions) -> Result<Value> {
                     brush_sha256,
                     scope: options.scope,
                     trace,
+                    restore,
                     smoke: options.smoke,
                     measure: options.measure,
                     screenshot: options.screenshot,

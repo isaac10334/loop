@@ -36,13 +36,14 @@ impl Hud {
         Ok(())
     }
 
-    pub(crate) fn show(&mut self, ctx: &UiContext) {
+    pub(crate) fn show(&mut self, ctx: &UiContext, authored: bool) {
         let Some(children) = self.root["children"].as_array() else {
             return;
         };
         let mut actions = Vec::new();
         egui::Window::new("Loop Semantic HUD")
             .id(Id::unique("loop-game-semantic-hud"))
+            .title_bar(!authored)
             .default_pos(egui::pos2(16., 16.))
             .resizable(false)
             .collapsible(false)
