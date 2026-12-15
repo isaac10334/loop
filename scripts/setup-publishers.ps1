@@ -57,6 +57,8 @@ function Connect-Npm {
         $prefix = @($cli, "--userconfig=$($temp.FullName)", $registryUrl)
         if ((node @prefix --version) -ne '11.16.0' -or $LASTEXITCODE) { throw 'Cannot load npm 11.16.0.' }
         if ((node @prefix config get userconfig) -ne $temp.FullName -or $LASTEXITCODE) { throw 'Unexpected npm config.' }
+        node -e 'process.exit(process.stdin.isTTY && process.stdout.isTTY ? 0 : 1)'
+        if ($LASTEXITCODE) { throw 'Run directly in an interactive terminal without output redirection for npm 2FA.' }
         node @prefix login --auth-type=web
         if ($LASTEXITCODE) { throw 'npm login failed.' }
         node @prefix whoami
@@ -64,26 +66,22 @@ function Connect-Npm {
         foreach ($base in $packages) {
             $name = "@loop-kit/$base"
             $settings = "https://www.npmjs.com/package/$name/access"
-            $current = node $cli trust list $name $registryUrl "--userconfig=$($temp.FullName)"
-            if ($LASTEXITCODE) { throw "Cannot read trust: $settings" }
-            $current | Out-Host
-            if (($current -join "`n") -match 'No trust configurations found') {
-                node $cli trust github $name --repo $repo --file npm-publish.yml --env npm --allow-publish --yes $registryUrl "--userconfig=$($temp.FullName)"
-                if ($LASTEXITCODE) { throw "Could not add trust: $settings" }
-            }
-            $json = node $cli trust list $name --json $registryUrl "--userconfig=$($temp.FullName)"
-            if ($LASTEXITCODE) { throw "Cannot verify trust: $settings" }
-            try { $config = $json -join "`n" | ConvertFrom-Json } catch { Write-Warning "Inspect multiple or unknown bindings: $settings"; continue }
-            if ($config.type -ceq 'github' -and $config.repository -ceq $repo -and $config.file -ceq 'npm-publish.yml' -and $config.environment -ceq 'npm' -and $config.permissions -ccontains 'createPackage') {
-                Write-Host "$name verified."
-            } else { Write-Warning "Check direct publish permission and workflow at $settings. Existing bindings were not replaced." }
+            # npm requires both stdin and stdout to be TTYs for browser OTP.
+            # Do not assign, pipe, or redirect any trust command.
+            Write-Host "`n$name — expect GitHub $repo, npm-publish.yml, environment npm, permissions: publish"
+            node $cli trust list $name $registryUrl "--userconfig=$($temp.FullName)"
+            if ($LASTEXITCODE) { Write-Warning "Cannot read trust; no change attempted: $settings"; continue }
+            if ((Read-Host 'ONLY if no configuration was found, type add. Otherwise press Enter to keep it') -cne 'add') { continue }
+            node $cli trust github $name --repo $repo --file npm-publish.yml --env npm --allow-publish --yes $registryUrl "--userconfig=$($temp.FullName)"
+            if ($LASTEXITCODE) { Write-Warning "Cannot add trust: $settings"; continue }
+            Write-Host "Review the returned configuration above for $name."
         }
     } finally {
-        try { if ((Get-Item -LiteralPath $temp.FullName).Length) { node @prefix logout } }
+        try { if ((Test-Path -LiteralPath $temp.FullName) -and (Get-Item -LiteralPath $temp.FullName).Length) { node @prefix logout } }
         finally {
             $env:NPM_CONFIG_USERCONFIG = $prior
             Pop-Location
-            if ((Resolve-Path -LiteralPath $temp.FullName).Path -ceq $temp.FullName) { Remove-Item -LiteralPath $temp.FullName }
+            if ((Test-Path -LiteralPath $temp.FullName) -and (Resolve-Path -LiteralPath $temp.FullName).Path -ceq $temp.FullName) { Remove-Item -LiteralPath $temp.FullName }
         }
     }
 }

@@ -14,10 +14,12 @@ jobs for the reviewed SHA rather than assuming every green PR exercised Rust.
 For existing packages, run `pwsh -NoProfile -File scripts/setup-publishers.ps1`
 to preview the upstream bindings. Add `-Apply` in a private interactive terminal
 for registry setup; use `-Registry npm` or `-Registry crates` to retry one side.
-The helper adds missing bindings, leaves conflicts for review, and never publishes.
-Use a temporary crates.io token scoped only to Trusted Publishing for the three
-crates, revoke it promptly, and complete npm browser login and 2FA locally. Never
-paste credentials into chat. Check each verified line. Configure GitHub environments
+The helper never publishes. Use a temporary crates.io token scoped only to Trusted
+Publishing for the three crates and revoke it promptly. Run npm directly in the
+terminal without piping output: browser 2FA needs interactive input and output.
+For each package, type `add` only when no publisher exists. Otherwise keep the
+binding and compare it with the table below. Review any mismatch on npmjs.com.
+Never paste credentials into chat. Configure GitHub environments
 separately with required reviewers and only the `main` branch allowed.
 
 ## Agent development
