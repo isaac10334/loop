@@ -1,9 +1,15 @@
 {
   "name": "@loop-kit/capabilities",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "type": "module",
   "description": "Typed runtime identities for capability contracts",
-  "keywords": ["loop-kit", "capabilities", "ocap", "wit", "wasm"],
+  "keywords": [
+    "loop-kit",
+    "capabilities",
+    "ocap",
+    "wit",
+    "wasm"
+  ],
   "license": "MIT OR Apache-2.0",
   "files": [
     "dist",
