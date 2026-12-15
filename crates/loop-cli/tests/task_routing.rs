@@ -1,0 +1,268 @@
+use std::{
+    fs,
+    path::Path,
+    process::{Command, Output},
+};
+
+fn cli(root: &Path, args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_loop"))
+        .current_dir(root)
+        .args(args)
+        .output()
+        .unwrap()
+}
+
+fn json(root: &Path, args: &[&str]) -> serde_json::Value {
+    let out = cli(root, args);
+    assert!(out.status.success(), "{out:?}");
+    serde_json::from_slice(&out.stdout).unwrap()
+}
+
+#[test]
+fn kit_entry_changed_between_task_preview_and_start() {
+    let work = tempfile::tempdir().unwrap();
+    let root = work.path();
+    let entry = root.join("loop.config.ts");
+    fs::write(&entry, "export default {}").unwrap();
+    let args = [
+        "--",
+        "--config",
+        "loop.config.ts",
+        "--target",
+        "service",
+        "--trust-local-config",
+    ];
+    let plan = json(
+        root,
+        &[&["task", "plan", "run", "--json"][..], &args].concat(),
+    );
+    fs::write(&entry, "throw Error('not approved')").unwrap();
+    let run = cli(
+        root,
+        &[
+            &[
+                "task",
+                "run",
+                "run",
+                "--expect",
+                plan["digest"].as_str().unwrap(),
+            ][..],
+            &args,
+        ]
+        .concat(),
+    );
+    assert!(
+        String::from_utf8_lossy(&run.stderr).contains("E_TASK_STALE"),
+        "{run:?}"
+    );
+}
+
+#[test]
+fn explicit_roots_do_not_search_parents_or_run_config() {
+    let work = tempfile::tempdir().unwrap();
+    let root = work.path();
+    fs::write(root.join("loop.config.ts"), "Bun.write('executed','oops')").unwrap();
+    let sub = root.join("nested sample");
+    fs::create_dir(&sub).unwrap();
+    assert!(!cli(&sub, &["task", "plan", "dev"]).status.success());
+    let plan = json(&sub, &["task", "plan", "dev", "--root", "..", "--json"]);
+    assert_eq!(plan["plan"]["provider"], "local:host-kit@1");
+    assert_eq!(cli(root, &["dev"]).status.code(), Some(3));
+    assert!(!root.join("executed").exists());
+    fs::write(sub.join("loop.toml"), "malformed!").unwrap();
+    assert!(!cli(&sub, &["task", "list"]).status.success());
+}
+
+#[test]
+fn custom_task_pins_the_proposal_and_rejects_shadowing() {
+    let work = tempfile::tempdir().unwrap();
+    let root = work.path();
+    let path = root.join("loop.tasks.json");
+    let binding = r#"{"version":1,"tasks":[{"id":"explain","provider":"local:manifest@1"}]}"#;
+    fs::write(&path, binding).unwrap();
+    let plan = json(root, &["task", "plan", "explain", "--json"]);
+    let args = [
+        "task",
+        "run",
+        "explain",
+        "--json",
+        "--expect",
+        plan["digest"].as_str().unwrap(),
+    ];
+    let receipt = json(root, &args);
+    assert_eq!(receipt["plan"], plan["plan"]);
+    assert_eq!(receipt["result"]["executedConfig"], false);
+    assert!(
+        !cli(
+            root,
+            &["task", "run", "explain", "--", "--config", "elsewhere"]
+        )
+        .status
+        .success()
+    );
+    fs::write(&path, format!("{binding}\n")).unwrap();
+    assert!(!cli(root, &args).status.success());
+    for invalid in [
+        binding.replace("explain", "inspect"),
+        binding.replace("@1", "@latest"),
+    ] {
+        fs::write(&path, invalid).unwrap();
+        assert!(!cli(root, &["task", "list"]).status.success());
+    }
+}
+
+#[test]
+fn diagnostic_json_and_explicit_target_are_decided_before_execution() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(root.join("loop.config.ts"), "throw Error('not executed')").unwrap();
+    let args = [
+        "task",
+        "plan",
+        "run",
+        "--json",
+        "--",
+        "--config",
+        "loop.config.ts",
+        "--trust-local-config",
+    ];
+    let plan = json(root, &args);
+    assert!(
+        plan["plan"]["unavailable"]
+            .as_str()
+            .unwrap()
+            .contains("--target")
+    );
+    let invalid = cli(root, &[&args[..], &["--headless"]].concat());
+    assert!(!invalid.status.success());
+    let report: serde_json::Value = serde_json::from_slice(&invalid.stdout).unwrap();
+    assert_eq!(report["diagnostics"][0]["code"], "E_CONFIG_FLAGS");
+    let missing = cli(root, &["task", "plan", "missing", "--json"]);
+    let report: serde_json::Value = serde_json::from_slice(&missing.stdout).unwrap();
+    assert_eq!(report["status"], "failed");
+    assert_eq!(report["diagnostics"][0]["code"], "E_TASK_MISSING");
+}
+
+#[test]
+fn terminal_and_json_share_discovery_approval_and_receipts() {
+    use std::{io::Write, process::Stdio};
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(
+        root.join("loop.tasks.json"),
+        r#"{"version":1,"tasks":[{"id":"explain","provider":"local:manifest@1"}]}"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("loop.config.ts"),
+        "throw Error('must not execute')",
+    )
+    .unwrap();
+    let plan = json(root, &["task", "plan", "explain", "--json"]);
+    let receipt = json(root, &["task", "run", "explain", "--json"]);
+    let mut child = Command::new(env!("CARGO_BIN_EXE_loop"))
+        .current_dir(root)
+        .args(["task", "browse"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(b"/explain\nplan explain\nstart\nlogs\nretry\ncancel\nstart\nquit\n")
+        .unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert!(out.status.success());
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert!(text.contains("requested: read:manifest") && text.contains("granted: none"));
+    assert!(text.contains(&plan.to_string()));
+    assert_eq!(text.matches(&receipt.to_string()).count(), 3, "{text}");
+    assert!(text.contains("Plan an available task first"));
+    assert_eq!(fs::read_dir(root).unwrap().count(), 2);
+    let bare = cli(root, &[]);
+    assert_eq!(bare.status.code(), Some(2));
+    assert!(!String::from_utf8_lossy(&bare.stdout).contains("recommended"));
+}
+
+#[test]
+fn game_task_retains_native_selectors_and_direct_routes_ignore_custom_catalogs() {
+    let work = tempfile::tempdir().unwrap();
+    let create = cli(
+        work.path(),
+        &[
+            "create",
+            "sample",
+            "--template",
+            "game",
+            "--language",
+            "rust",
+            "--yes",
+        ],
+    );
+    assert!(create.status.success(), "{create:?}");
+    let root = work.path().join("sample");
+    let preview = json(
+        &root,
+        &[
+            "task",
+            "plan",
+            "run",
+            "--json",
+            "--",
+            "--headless",
+            "--instance",
+            "demo",
+            "--json",
+        ],
+    );
+    assert_eq!(preview["plan"]["target"], "sample");
+    fs::write(root.join("loop.tasks.json"), r#"{"version":2,"tasks":[]}"#).unwrap();
+    let list = cli(&root, &["task", "list"]);
+    assert!(
+        String::from_utf8_lossy(&list.stderr).contains("E_TASK_SCHEMA"),
+        "{list:?}"
+    );
+    let direct = cli(&root, &["dev"]);
+    assert!(
+        String::from_utf8_lossy(&direct.stderr).contains("local:toml-watch"),
+        "{direct:?}"
+    );
+}
+
+#[test]
+fn toml_dev_names_missing_watch_provider_not_config_trust() {
+    let work = tempfile::Builder::new()
+        .prefix("external workspace ")
+        .tempdir()
+        .unwrap();
+    let create = cli(
+        work.path(),
+        &[
+            "create",
+            "sample",
+            "--template",
+            "component",
+            "--language",
+            "rust",
+            "--yes",
+        ],
+    );
+    assert!(create.status.success(), "{:?}", create);
+    let root = work.path().join("sample");
+    for mixed in [false, true] {
+        if mixed {
+            fs::write(root.join("loop.config.ts"), "throw Error('never load me')").unwrap();
+        }
+        let out = cli(&root, &["dev"]);
+        let message = String::from_utf8_lossy(&out.stderr);
+        assert!(!out.status.success());
+        assert!(
+            message.contains("local:toml-watch")
+                && message.contains("loop run")
+                && !message.contains("E_CONFIG_TRUST"),
+            "{message}"
+        );
+    }
+}

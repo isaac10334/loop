@@ -556,11 +556,8 @@ impl ExecutionContext for HostExecutionContext {
             cmd.env(k, v);
         }
 
-        let output = cmd.output().map_err(|e| {
-            ToolchainError::ExecutionFailed(format!(
-                "failed to execute {}: {e}",
-                bin_path.display()
-            ))
+        let output = supervised(&mut cmd, request.timeout_ms, || {
+            grant.is_revoked() || crate::dev::cancellation_requested()
         })?;
         let duration_ms = start.elapsed().as_millis() as u64;
         let exit_code = output.status.code().unwrap_or(-1);
@@ -575,6 +572,74 @@ impl ExecutionContext for HostExecutionContext {
             false,
         ))
     }
+}
+
+// Spool instead of blocking on inherited pipes from grandchildren. Never put
+// a truncated digest in a receipt: oversized tool output fails the attempt.
+fn supervised(
+    cmd: &mut Command,
+    timeout_ms: u64,
+    cancelled: impl Fn() -> bool,
+) -> Result<std::process::Output, ToolchainError> {
+    use crate::config_process::ProcessTree;
+    use std::io::{Read, Seek};
+    use std::time::Duration;
+    let io = |e: std::io::Error| ToolchainError::ExecutionFailed(e.to_string());
+    let mut stdout = tempfile::tempfile().map_err(io)?;
+    let mut stderr = tempfile::tempfile().map_err(io)?;
+    cmd.stdout(stdout.try_clone().map_err(io)?)
+        .stderr(stderr.try_clone().map_err(io)?);
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        cmd.process_group(0);
+    }
+    if cancelled() {
+        return Err(ToolchainError::Cancelled("before spawn".into()));
+    }
+    let start = Instant::now();
+    let mut child = cmd.spawn().map_err(io)?;
+    let tree = ProcessTree::attach(&child).map_err(|message| {
+        let _ = child.kill();
+        let _ = child.wait();
+        ToolchainError::ExecutionFailed(message)
+    })?;
+    let result = loop {
+        if cancelled() {
+            break Err(ToolchainError::Cancelled(
+                "execution stopped or revoked".into(),
+            ));
+        }
+        if start.elapsed() >= Duration::from_millis(timeout_ms) {
+            break Err(ToolchainError::Cancelled("execution timeout".into()));
+        }
+        match child.try_wait() {
+            Ok(Some(status)) => break Ok(status),
+            Ok(None) => std::thread::sleep(Duration::from_millis(15)),
+            Err(err) => break Err(io(err)),
+        }
+    };
+    tree.terminate();
+    if result.is_err() {
+        let _ = child.kill();
+    }
+    child.wait().map_err(io)?;
+    let status = result?;
+    fn read(file: &mut fs::File) -> std::io::Result<Vec<u8>> {
+        const LIMIT: u64 = 16 * 1024 * 1024;
+        file.rewind()?;
+        let mut bytes = Vec::new();
+        file.take(LIMIT + 1).read_to_end(&mut bytes)?;
+        if bytes.len() as u64 > LIMIT {
+            return Err(std::io::Error::other("tool output exceeds 16 MiB"));
+        }
+        Ok(bytes)
+    }
+    Ok(std::process::Output {
+        status,
+        stdout: read(&mut stdout).map_err(io)?,
+        stderr: read(&mut stderr).map_err(io)?,
+    })
 }
 
 /// Load a `ToolchainManifest` from JSON on disk and validate all pins.
@@ -762,6 +827,42 @@ pub fn execute(options: Options) -> Result<()> {
 mod tests {
     use super::*;
     use tempfile::TempDir;
+
+    #[test]
+    fn supervision_probe() {
+        let Some(dir) = std::env::var_os("LOOP_TEST_OWNED_PROBE") else {
+            return;
+        };
+        let dir = PathBuf::from(dir);
+        if std::env::var_os("LOOP_TEST_LEAF").is_some() {
+            fs::write(dir.join("running"), b"running").unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(750));
+            fs::write(dir.join("late"), b"late").unwrap();
+        } else {
+            let status = Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "toolchain_host::tests::supervision_probe"])
+                .env("LOOP_TEST_LEAF", "1")
+                .status()
+                .unwrap();
+            assert!(status.success());
+        }
+    }
+
+    #[test]
+    fn cancellation_joins_tool_and_stops_grandchild() {
+        let dir = TempDir::new().unwrap();
+        let mut command = Command::new(std::env::current_exe().unwrap());
+        command
+            .args(["--exact", "toolchain_host::tests::supervision_probe"])
+            .env("LOOP_TEST_OWNED_PROBE", dir.path());
+        let result = supervised(&mut command, 5000, || dir.path().join("running").exists());
+        assert!(matches!(result, Err(ToolchainError::Cancelled(_))));
+        assert!(dir.path().join("running").exists());
+        std::thread::sleep(std::time::Duration::from_millis(900));
+        assert!(!dir.path().join("late").exists());
+        let timeout = supervised(&mut command, 50, || false).unwrap_err();
+        assert!(timeout.to_string().contains("timeout"));
+    }
 
     /// Build a real tiny native executable fixture by copying the currently running
     /// test host or writing a `.cmd` script on Windows / shell script on Unix.

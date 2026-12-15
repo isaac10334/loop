@@ -26,13 +26,13 @@
       },
       "digest": {
         "algorithm": "sha256",
-        "value": "cccbfb110e541b5d66a4ce0c7772f14be8e6efbfd28bc7ec52ab89c30a688b24"
+        "value": "c2dcfa0402ee0e083bcc66af240f96aa1089d8553367e8d26cf8a2726518674d"
       },
       "inventory": [
         {
           "path": "SKILL.md",
-          "bytes": 4790,
-          "sha256": "9ce71b5241b8614d209dc1b3c7f5ec3529b9373ea1323bea6abf4f7cd191e5f5"
+          "bytes": 5415,
+          "sha256": "a1030a2e375c3f1140bafad69a147aa3fed7a03ad073cf5439f806e061299337"
         },
         {
           "path": "references/renderers.md",

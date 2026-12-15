@@ -23,6 +23,57 @@ or prove that an installed native application works. Building executes trusted
 Cargo build scripts and JS tools with your user authority. Guest capability
 restrictions do not sandbox those build tools.
 
+## Discover and run a workspace task (source build)
+
+Use a [development binary](../crates/loop-cli/WINDOWS.md#development-checkout-no-installed-loop-required).
+In an interactive terminal `loop-dev` opens the task browser for the current
+folder. With redirected input or output, no arguments prints usage and exits 2.
+`loop-dev task browse --root hello` selects another folder. Type `/inspect`,
+`plan inspect`, `start`, then `logs`. `retry` repeats the selected plan; `cancel`
+stops the supervised process and clears the selection. `quit` exits. For a Rust
+build or headless run, the browser selects offline mode and requires the full
+`start trusted-host` command. Stopping a build cannot undo writes.
+
+For scripts, select an explicit root. Discovery does not walk parents, import
+configuration, start Bun, install tools or run build scripts.
+
+```powershell
+loop-dev task list --root hello --json
+$p = loop-dev task plan inspect --root hello --json | ConvertFrom-Json
+$p.plan  # inspect root, arguments, provenance, cost, requested rights and grants
+loop-dev task run inspect --root hello --json --expect $p.digest
+loop-dev task plan run --root hello -- --offline --headless
+```
+
+List, plan and read receipts use `schemaVersion: 1`. A plan grants nothing.
+`--expect` rejects a changed preview. It pins the selected binding and literal
+inputs, not the entire build tree. Read receipts grant only `read:manifest`.
+`task run inspect` describes the binding, whereas `inspect` still validates
+project metadata, plans and snapshots. Execution providers keep their own
+output: put provider options after `--`, including `--json` for a host kit.
+
+`build` and `run` keep their existing TOML handlers. A TOML-only `dev` reports
+the missing `local:toml-watch@1`; use `run hello --headless` for one build and
+run. No trust flag supplies a watcher. Where both formats exist, use `--config
+loop.config.ts` to opt into a [trusted host kit](host-kits.md#configuration-is-executable-trusted-code).
+A host task also needs an explicit `--target`; the legacy commands retain their
+single-target selection. Raw Wasm paths still use `run` directly.
+
+Direct `build`, `run` and `dev` do not read the optional task catalog. `loop task` rejects malformed catalogs and unknown providers rather than falling back. For a Rust game, `loop task plan run --root hello --json -- --headless --instance demo --json` previews the game host's own flags; the second `--json` belongs to that host.
+
+For a custom **read-only** name, put this literal in `hello/loop.tasks.json`:
+
+```json
+{"version":1,"tasks":[{"id":"explain","provider":"local:manifest@1"}]}
+```
+
+Run `loop-dev task run explain --root hello --json`. The current extension
+accepts only this pinned provider, not arbitrary commands. IDs start with a
+lowercase ASCII letter and contain at most 64 lowercase letters, digits or
+hyphens. Duplicate names, reserved names (`dev`, `build`, `run`, `inspect`),
+unknown providers, unexpected fields and arguments to read tasks are errors.
+The TOML and task files each have a 64 KiB limit.
+
 ## Create a desktop application
 
 Choose a new, absent destination with a lowercase name:
@@ -123,7 +174,7 @@ and packages. See [Windows host development](../crates/loop-cli/WINDOWS.md#devel
 | --- | --- |
 | `loop.toml` version 1 | Existing Rust CLI project, source/language, generated/user host and note grant. Read from the explicitly supplied directory. |
 | `loop.package.json` version 1 | Separate literal text-source snapshot inventory used by workspace tooling, not current Rust CLI configuration. |
-| `loop.config.ts` | Source-build trusted host-kit composition. Run/build require explicit `--config`; evaluation requires `--trust-local-config`. Legacy commands do not load it. |
+| `loop.config.ts` | Source-build trusted host-kit composition. Run/build require explicit `--config`; evaluation requires [explicit consent](host-kits.md#configuration-is-executable-trusted-code). Legacy commands do not load it. |
 | `--template-dir` | UTF-8 MiniJinja source overlay during create, not a runtime plugin or sandbox. |
 
 ```powershell

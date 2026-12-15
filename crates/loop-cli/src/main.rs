@@ -12,7 +12,9 @@ mod manage;
 mod meta_graph_host;
 mod oracle;
 mod plugin;
+mod tasks;
 mod toolchain_host;
+mod trust;
 mod tui;
 use anyhow::{Context, Result, bail};
 use clap::{Args, Parser, Subcommand};
@@ -37,8 +39,15 @@ struct KitSelectors {
     target: Option<String>,
     #[arg(long)]
     instance: Option<String>,
+    /// Once: allow same-user host code, not a sandbox.
     #[arg(long)]
     trust_local_config: bool,
+    /// Also save this exact checked execution scope in local user storage.
+    #[arg(long, requires_all=["trust_local_config", "config", "target"])]
+    remember_here: bool,
+    /// Recheck a prior local approval without falling back to fresh trust.
+    #[arg(long, conflicts_with="trust_local_config", requires_all=["config", "target"])]
+    use_remembered: bool,
     #[arg(long)]
     port: Option<u16>,
     #[arg(long)]
@@ -58,6 +67,16 @@ struct CreateOptions {
 }
 #[derive(Subcommand)]
 enum Command {
+    /// Discover, preview or run workspace tasks by id.
+    Task {
+        #[command(subcommand)]
+        command: tasks::Task,
+    },
+    /// Inspect or forget local config consent. No execution or downloads.
+    Trust {
+        #[command(subcommand)]
+        command: trust::Action,
+    },
     /// Download and install the latest Windows release.
     Upgrade,
     /// Remove this managed installation; keep projects and Rust.
@@ -252,7 +271,7 @@ fn main() {
                 || arg == "--kit"
                 || arg.starts_with("--kit=")
         }) || args.first().is_some_and(|arg| {
-            ["dev", "inspect", "stop", "restart", "skills"].contains(&arg.as_str())
+            ["dev", "inspect", "stop", "restart", "skills", "task"].contains(&arg.as_str())
         });
         if new_mode {
             let message = format!("{error:#}");
@@ -269,7 +288,11 @@ fn main() {
                     serde_json::json!({"schemaVersion":1,"operation":args.first(),"status":"failed","diagnostics":[{"code":failure.code,"phase":"invocation","message":failure.message}]})
                 );
             } else {
-                eprintln!("{}: {}", failure.code, failure.message);
+                if failure.message.starts_with(&format!("{}:", failure.code)) {
+                    eprintln!("{}", failure.message);
+                } else {
+                    eprintln!("{}: {}", failure.code, failure.message);
+                }
             }
             std::process::exit(failure.exit_code());
         }
@@ -285,6 +308,8 @@ fn request(operation: &str, root: PathBuf, kit: KitSelectors) -> kit_commands::K
         target: kit.target,
         instance: kit.instance,
         trust_local_config: kit.trust_local_config,
+        remember_here: kit.remember_here,
+        use_remembered: kit.use_remembered,
         plan: None,
         snapshot: None,
         json: kit.json,
@@ -352,8 +377,20 @@ fn legacy_selection(path: &Path, operation: &str) -> Result<()> {
     Ok(())
 }
 fn execute() -> Result<()> {
+    use std::io::IsTerminal;
     dev::install_cancellation()?;
-    match Cli::parse().command {
+    if std::env::args_os().len() == 1
+        && std::io::stdin().is_terminal()
+        && std::io::stdout().is_terminal()
+    {
+        return tasks::browse(Path::new("."));
+    }
+    dispatch(Cli::parse().command)
+}
+fn dispatch(command: Command) -> Result<()> {
+    match command {
+        Command::Task { command } => tasks::execute(command),
+        Command::Trust { command } => trust::manage(command),
         Command::Upgrade => manage::start("Upgrade"),
         Command::Uninstall => manage::start("Uninstall"),
         Command::Doctor { root, json } => {
@@ -434,7 +471,7 @@ fn execute() -> Result<()> {
             approve_tools,
             kit,
         } => {
-            if kit.config.is_some() {
+            if tasks::use_kit(&path, "build", &kit)? {
                 let mut req = request("build", path, kit);
                 req.release = release;
                 execute_kit(req)
@@ -453,8 +490,6 @@ fn execute() -> Result<()> {
                 }
                 Ok(())
             } else {
-                reject_unselected_kit_flags(&kit)?;
-                legacy_selection(&path, "build")?;
                 println!(
                     "Built {}",
                     dev::build(&path, release, true, offline)?.display()
@@ -481,7 +516,7 @@ fn execute() -> Result<()> {
             hold_ms,
             kit,
         } => {
-            if kit.config.is_some() {
+            if tasks::use_kit(&path, "run", &kit)? {
                 if headless
                     || writable
                     || std::env::args()
@@ -528,12 +563,13 @@ fn execute() -> Result<()> {
                 }
                 Ok(())
             } else {
-                reject_unselected_kit_flags(&kit)?;
-                legacy_selection(&path, "run")?;
                 legacy_run(path, headless, actions, writable, offline)
             }
         }
-        Command::Dev { root, kit } => execute_kit(request("dev", root, kit)),
+        Command::Dev { root, kit } => {
+            tasks::use_kit(&root, "dev", &kit)?;
+            execute_kit(request("dev", root, kit))
+        }
         Command::Inspect {
             root,
             plan,

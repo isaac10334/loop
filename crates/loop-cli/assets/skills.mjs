@@ -28,13 +28,13 @@ var catalog_default = {
       },
       digest: {
         algorithm: "sha256",
-        value: "cccbfb110e541b5d66a4ce0c7772f14be8e6efbfd28bc7ec52ab89c30a688b24"
+        value: "c2dcfa0402ee0e083bcc66af240f96aa1089d8553367e8d26cf8a2726518674d"
       },
       inventory: [
         {
           path: "SKILL.md",
-          bytes: 4790,
-          sha256: "9ce71b5241b8614d209dc1b3c7f5ec3529b9373ea1323bea6abf4f7cd191e5f5"
+          bytes: 5415,
+          sha256: "a1030a2e375c3f1140bafad69a147aa3fed7a03ad073cf5439f806e061299337"
         },
         {
           path: "references/renderers.md",
@@ -105,6 +105,14 @@ Read the matching routes before editing; combine routes when the change spans th
 - Treat executable config and host plugins as trusted same-user code. Static
   inspection must not import config. Require explicit local trust before evaluation;
   installed packages or worker/transport boundaries do not establish isolation.
+- For source builds, start with \`loop task list --root <root> --json\`. Preview a
+  binding with \`loop task plan <id> --root <root> --json\`. Never infer execution
+  consent from a plan, a task name or a model response. A TOML-only \`dev\` needs
+  \`local:toml-watch@1\`; do not suggest config trust as a fix. Use \`loop run <root>
+  --headless\` for one build and run after reviewing the build inputs.
+- For config, distinguish \`--trust-local-config\` (once) from explicit local
+  \`--remember-here\` and \`--use-remembered\`. Do not persist trust for the user
+  or bypass a changed pin. Inspect with \`loop trust inspect --root <root>\`.
 
 ## Deliver a bounded slice
 
