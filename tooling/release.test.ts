@@ -16,15 +16,39 @@ test('host publication is explicit and OIDC is isolated behind the protected env
   expect(verify.steps.some((step:any)=>step.run?.includes('cargo package --locked -p loop-core'))).toBe(true);
   expect(verify.steps.some((step:any)=>step.run?.includes('cargo package --locked -p loop-captp'))).toBe(true);
   expect(verify.steps.some((step:any)=>step.run?.includes('cargo package --locked --no-verify -p loop-host'))).toBe(true);
-  expect(publish.if).toBe('${{ inputs.publish }}');
+  expect(publish.if).toBe("${{ inputs.publish && github.ref == 'refs/heads/main' }}");
   expect(publish.needs).toBe('verify');
   expect(publish.environment).toBe('crates');
   expect(publish.permissions).toEqual({contents:'read','id-token':'write'});
-  expect(publish.steps.find((step:any)=>step.id==='auth').uses).toBe('rust-lang/crates-io-auth-action@v1');
+  expect(publish.steps.find((step:any)=>step.id==='auth').uses).toMatch(/^rust-lang\/crates-io-auth-action@[a-f0-9]{40}$/);
   expect(publish.steps.find((step:any)=>step.env?.CARGO_REGISTRY_TOKEN).env.CARGO_REGISTRY_TOKEN).toBe('${{ steps.auth.outputs.token }}');
   for(const job of [verify,publish])expect(job.steps[0].with.ref).toBe('${{ github.sha }}');
   expect(text).not.toContain('secrets.');
 });
+for (const name of ['npm-publish', 'publish-host', 'release']) {
+  test(`${name}: only a manual main dispatch can promote verified artifacts`, async () => {
+    const workflow = Bun.YAML.parse(await Bun.file(join(root, `.github/workflows/${name}.yml`)).text()) as any;
+    expect(Object.keys(workflow.on)).toEqual(['workflow_dispatch']);
+    expect(workflow.on.workflow_dispatch.inputs.publish.default).toBe(false);
+    expect(workflow.permissions).toEqual({contents:'read'});
+    const {publish} = workflow.jobs;
+    expect(publish.if).toBe("${{ inputs.publish && github.ref == 'refs/heads/main' }}");
+    const producer = workflow.jobs[publish.needs];
+    expect(producer.permissions).toBeUndefined();
+    expect(JSON.stringify(producer)).not.toMatch(/GH_TOKEN|id-token|CARGO_REGISTRY_TOKEN/);
+    for (const step of [...producer.steps,...publish.steps]) {
+      if (step.uses) expect(step.uses).toMatch(/@[a-f0-9]{40}$/);
+    }
+    if (name === 'release') {
+      expect(publish.permissions).toEqual({contents:'write'});
+      expect(JSON.stringify(publish)).not.toContain('actions/checkout');
+      expect(JSON.stringify(publish)).toContain('sha256sum --check');
+    } else {
+      expect(publish.environment).toBe(name === 'npm-publish' ? 'npm' : 'crates');
+      expect(publish.permissions).toEqual({contents:'read','id-token':'write'});
+    }
+  });
+}
 test('v0.1 release inventory includes the five cohesive public packages in dependency order',()=>{
   const inventory=ordered();
   expect(inventory.map(pkg=>pkg.name).sort()).toEqual(['@loop-kit/capabilities','@loop-kit/component-polyengine','@loop-kit/host','@loop-kit/host-browser','@loop-kit/ui']);
@@ -48,8 +72,10 @@ test('ui changes propagate through every consuming public renderer/runtime',()=>
   for(const dependent of names.filter(name=>name!=='@loop-kit/ui'))expect(names.indexOf('@loop-kit/ui')).toBeLessThan(names.indexOf(dependent));
 });
 test('a previously released dependent needs a new version before publication',()=>{
-  const plan=releaseRequirements(['@loop-kit/capabilities'],{'@loop-kit/host':'0.1.0'});
+  const current=ordered().find(pkg=>pkg.name==='@loop-kit/host')!.version;
+  const plan=releaseRequirements(['@loop-kit/capabilities'],{'@loop-kit/host':current});
   const host=plan.find(pkg=>pkg.name==='@loop-kit/host')!;
   expect(host.versionUpdateRequired).toBe(true);
-  expect(host.minimumSuggestedVersion).toBe('0.1.1');
+  const [major, minor, patch] = current.split('.');
+  expect(host.minimumSuggestedVersion).toBe(`${major}.${minor}.${parseInt(patch!,10)+1}`);
 });

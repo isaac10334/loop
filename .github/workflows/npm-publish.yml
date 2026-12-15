@@ -19,13 +19,14 @@ jobs:
   prepare:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
+          persist-credentials: false
           fetch-depth: 0
-      - uses: oven-sh/setup-bun@v2
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           bun-version: '1.3.14'
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: '24'
           registry-url: 'https://registry.npmjs.org'
@@ -36,12 +37,12 @@ jobs:
           RELEASE_BASE: ${{ inputs.base }}
         run: |
           if [ -n "$RELEASE_BASE" ]; then bun run release:prepare --base "$RELEASE_BASE"; else bun run release:prepare; fi
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: npm-release
           path: target/npm-pack/
   publish:
-    if: ${{ inputs.publish }}
+    if: ${{ inputs.publish && github.ref == 'refs/heads/main' }}
     needs: prepare
     runs-on: ubuntu-latest
     environment: npm
@@ -49,12 +50,12 @@ jobs:
       contents: read
       id-token: write
     steps:
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: '24'
           registry-url: 'https://registry.npmjs.org'
       - run: npm install --global npm@11.16.0
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: npm-release
           path: release
@@ -66,18 +67,23 @@ jobs:
           import {readFileSync} from 'node:fs';
           import {execFileSync} from 'node:child_process';
           const plan=JSON.parse(readFileSync('release-plan.json'));
-          if(!plan.readyToPublish)throw new Error('Release requires clean source, selected packages and reviewed version increments');
+          import {createHash} from 'node:crypto';
+          const registry='https://registry.npmjs.org';
+          if(!plan.readyToPublish || plan.revision!==process.env.GITHUB_SHA || plan.registry!==registry)
+            throw new Error('Expected a publishable plan from this revision and the public registry');
+          const pending=[];
           for(const name of plan.publishOrder){
             const pkg=plan.artifacts.find(pkg=>pkg.name===name);
-            let published=false;
-            try{
-              const existing=execFileSync('npm',['view',`${pkg.name}@${pkg.version}`,'version','--registry',plan.registry],{encoding:'utf8',stdio:['ignore','pipe','pipe']}).trim();
-              if(existing===pkg.version)published=true;
-            }catch{}
-            if(published){
-              console.log(`Skipping ${pkg.name}@${pkg.version} (already published)`);
-              continue;
-            }
-            execFileSync('npm',['publish',pkg.file,'--access','public','--provenance','--tag',plan.tag,'--registry',plan.registry],{stdio:'inherit'});
+            if(!pkg || !/^@loop-kit\/[a-z-]+$/.test(name) || !/^[\w.-]+\.tgz$/.test(pkg.file)) throw new Error('Invalid artifact');
+            const bytes=readFileSync(pkg.file);
+            if(createHash('sha256').update(bytes).digest('hex')!==pkg.sha256) throw new Error(`Plan mismatch: ${name}`);
+            const response=await fetch(`${registry}/${encodeURIComponent(name)}/${encodeURIComponent(pkg.version)}`,{redirect:'error',signal:AbortSignal.timeout(30000)});
+            if(response.status===404){pending.push(pkg);continue;}
+            if(!response.ok) throw new Error(`Registry lookup for ${name} failed: ${response.status}`);
+            const live=await response.json();
+            if(live.dist?.integrity!==`sha512-${createHash('sha512').update(bytes).digest('base64')}`)
+              throw new Error(`Published bytes differ: ${name}@${pkg.version}`);
+            console.log(`Already published, identical: ${name}@${pkg.version}`);
           }
+          for(const pkg of pending) execFileSync('npm',['publish',pkg.file,'--ignore-scripts','--access','public','--provenance','--tag',plan.tag,'--registry',registry],{stdio:'inherit'});
           JS

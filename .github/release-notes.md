@@ -1,5 +1,10 @@
 Windows x64 preview of Loop.
 
+- Create a Rust game with `loop create demo --template game --language rust --yes`.
+  Review `loop inspect demo --json`, then `loop build demo --approve-tools`.
+  Use `loop run demo --headless` for replay or `loop run demo` for a Vulkan window.
+  This starter uses a fixed simulation contract and built-in renderer, not arbitrary scenes.
+- Discover tasks with `loop task list --root demo`. Direct `build` and `run` remain available.
 - Create, run, and package Rust component applications.
 - Install from https://isaac10334.github.io/loop/.
 - Upgrade with `loop upgrade`; remove with `loop uninstall` or Windows Settings.

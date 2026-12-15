@@ -8,7 +8,13 @@ const root=resolve(import.meta.dir,'..'),output=join(root,'target/npm-pack');awa
 for(const file of await readdir(output)) if(file.endsWith('.tgz')) {const target=resolve(output,file);if(dirname(target)!==output)throw new Error('Pack cleanup target escaped artifact directory');await rm(target);}
 async function run(args:string[],cwd:string){const child=Bun.spawn(args,{cwd,stdout:'pipe',stderr:'pipe'});const [out,err,code]=await Promise.all([new Response(child.stdout).text(),new Response(child.stderr).text(),child.exited]);if(code)throw new Error(args.join(' ')+'\n'+out+'\n'+err);return out;}
 for(const name of names)await run(['bun','pm','pack','--destination',output],join(root,'packages',name));
-const files=await readdir(output),dependencies=Object.fromEntries(names.map(name=>['@loop-kit/'+name,'file:'+join(output,files.find(file=>file.startsWith('loop-kit-'+name+'-'))!).replaceAll('\\','/')]));
+// Directory enumeration is not ordered: host-browser can precede host on Linux.
+const dependencies: Record<string,string> = {};
+for (const pkg of ordered()) {
+  const archive = join(output, `loop-kit-${pkg.directory}-${pkg.version}.tgz`);
+  if (!await Bun.file(archive).exists()) throw new Error(`Missing packed artifact: ${archive}`);
+  dependencies[pkg.name] = 'file:' + archive.replaceAll('\\','/');
+}
 const consumer=await mkdtemp(join(tmpdir(),'loop-kit-consumer-'));
 await writeFile(join(consumer,'package.json'),JSON.stringify({private:true,type:'module',dependencies,overrides:dependencies}));
 await writeFile(join(consumer,'consumer.ts'),`import {defineCapability} from '@loop-kit/capabilities';import {createHost} from '@loop-kit/host';import {RecordingSurface,h} from '@loop-kit/ui';
@@ -19,10 +25,11 @@ await run(['bun','install'],consumer);await run(['bun',join(root,'node_modules/t
 await run(['bun','build','consumer.ts','--target=node','--packages=external','--outfile=consumer.mjs'],consumer);
 console.log((await run(['node','consumer.mjs'],consumer)).trim());
 for(const name of names) {
- const path=Object.values(dependencies).find(value=>value.includes(`loop-kit-${name}-`))!.slice(5);
+ const path=dependencies[`@loop-kit/${name}`]!.slice(5);
  const packed=await new Bun.Archive(await Bun.file(path).bytes()).files();
  for(const file of ['dist/index.js','dist/index.d.ts','dist/index.js.map','dist/index.d.ts.map','src/index.ts','README.md','LICENSE-MIT','LICENSE-APACHE']) if(!packed.has('package/'+file))throw new Error(`Missing ${name}/${file}`);
  const manifest=JSON.parse(await packed.get('package/package.json')!.text());
+ if(manifest.name!==`@loop-kit/${name}`)throw new Error(`Unexpected package ${manifest.name} for ${name}`);
  for(const value of Object.values(manifest.dependencies??{}) as string[]) if(/^(workspace:|link:|file:)/.test(value))throw new Error('Nonpublishable dependency '+value);
  if(!manifest.repository?.directory||manifest.publishConfig?.access!=='public')throw new Error('Missing npm metadata');
  for(const [file,bytes] of packed) {

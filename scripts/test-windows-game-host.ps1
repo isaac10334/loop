@@ -286,7 +286,25 @@ $pA = [System.Diagnostics.Process]::Start($pAInfo)
 $pB = [System.Diagnostics.Process]::Start($pBInfo)
 $outATask = $pA.StandardOutput.ReadToEndAsync()
 $outBTask = $pB.StandardOutput.ReadToEndAsync()
-Start-Sleep -Milliseconds 1200
+# Startup includes a frozen build. Wait for both launch records, not a guessed delay.
+$readyTimer = [Diagnostics.Stopwatch]::StartNew()
+foreach ($pair in @(@('sim-a', $pA), @('sim-b', $pB))) {
+    $name, $child = $pair
+    $dir = Join-Path $project ".loop/instances/headless/$name"
+    while ($true) {
+        if ($child.HasExited) { throw "$name exited before readiness: $($child.StandardError.ReadToEnd())" }
+        if ($readyTimer.Elapsed.TotalSeconds -gt 30) { throw "Timed out waiting for $name to publish an active launch" }
+        $lock = Join-Path $dir 'active.lock'
+        if (Test-Path -LiteralPath $lock) {
+            $epoch = [IO.File]::ReadAllText($lock).Trim()
+            if ($epoch -match '^e-\d+-\d+$') {
+                $launch = [IO.File]::ReadAllText((Join-Path $dir "$epoch/launch.json")) | ConvertFrom-Json
+                if ($launch.pid -eq $child.Id -and $launch.state -eq 'active') { break }
+            }
+        }
+        Start-Sleep -Milliseconds 50
+    }
+}
 
 $rStopA = Invoke-IsolatedLoop 'stop-sim-a' @('stop', 'sim-a', '--root', $project, '--json')
 Require-Ok $rStopA

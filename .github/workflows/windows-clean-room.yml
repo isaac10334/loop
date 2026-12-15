@@ -7,10 +7,20 @@ on:
       - 'Cargo.toml'
       - 'Cargo.lock'
       - '.github/workflows/windows-clean-room.yml'
+      - '.github/workflows/release.yml'
+      - '.github/workflows/publish-host.yml'
+      - 'rust-toolchain.toml'
+      - 'contracts/**'
+      - 'skills/**'
+      - 'tooling/host-kit-assets.ts'
   workflow_dispatch:
 
 permissions:
   contents: read
+
+concurrency:
+  group: windows-clean-room-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   windows-clean-room:

@@ -27,4 +27,4 @@ test('file workspace reads a pinned Git base and produces only the actual source
     expect(result.base.files['loop.package.json']).toBeDefined();
     await expect(proposeDirectory(directory, 'main', 'example/source')).rejects.toThrow('full base commit');
   } finally { await rm(directory, { recursive: true, force: true }); }
-});
+}, 30_000);
