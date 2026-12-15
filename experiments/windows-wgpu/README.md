@@ -14,6 +14,56 @@ The 1920×1080 offscreen workload updates a 192×192 vertex grid on the GPU, dra
 
 The runner discards 60 warm-up frames and samples 600 frames in batches of three. It reports p50, p95, p99 and worst for CPU encode/submit, the GPU interval from compute start through marker end (if the adapter supports timestamps), and completed batch wall time amortized over the three frames. The latter is a throughput estimate, not per-frame latency. Requested resource bytes exclude driver allocations, pipeline memory and measurement buffers. Window acquisition, present, vsync, resize, input, and loss or restart are not measured here. An offscreen result below 8.33 ms does not qualify Windows frame pacing.
 
+## Proposed next experiment: reusable trusted renderer
+
+**Status: proposal, not implemented or verified.** A renderer author should be able
+to run a fixed scene, replace its shader while frames continue, and compare timing
+and image evidence without embedding a particular application's scene or policy.
+Keep this as a trusted-host experiment; it does not define a guest GPU interface,
+rendering engine, or simulation-authority determinism contract. The existing
+[bird's-eye GPU direction](../../docs/public/roadmap.md#gpu-integration-direction)
+and [browser session ownership](../../packages/host-browser/README.md) describe distinct boundaries.
+
+- **Inputs and ownership:** Pin the fixture, dimensions, format, seed, frame/time
+  inputs, shader source and toolchain. A trusted renderer instance owns its device,
+  queue, pipelines, attachments and persistent geometry/uniform resources; retain
+  them across frames, upload only changed data, and report allocations and uploaded
+  bytes. Resize replaces size-dependent attachments only after safe retirement of
+  work using the old ones. On failure, loss or stop, reject new work and release
+  owned resources after in-flight use is safely resolved; never dispose a sibling's.
+- **Shader replacement:** Compile and validate a candidate asynchronously without
+  blocking the active pipeline. Associate each request with an instance generation
+  and monotonically increasing revision. Publish the newest successful compatible
+  pipeline at a frame boundary only if the instance is still active and the request
+  remains current; failed, stale or post-disposal completions cannot replace it.
+  Keep the last good pipeline on errors and retire superseded resources only after
+  submitted work no longer uses them. Begin with WGSL; evaluate WESL only when shared
+  shader modules justify its extra build dependency, with pinned compiler and output.
+- **Measurements:** Report separate CPU encode/submit and GPU pass intervals for
+  compute, scene and overlay when timestamp queries are supported, alongside warm-up,
+  sample count, backend, adapter and percentile distributions. If unavailable,
+  label GPU intervals unavailable and report CPU and completed-work wall time
+  separately; neither is a substitute GPU timestamp nor a presentation latency claim.
+- **Image evidence:** Render an offscreen fixed frame and preserve its image, shader
+  and fixture digests, adapter/backend/driver, dimensions, format and color-space
+  metadata. Repeat on the same pinned environment and compare against an explicit
+  golden with a declared per-channel tolerance and allowed differing-pixel count;
+  fail on mismatch and retain a difference image. Cross-device floating-point and
+  rasterization variation requires separately reviewed baselines or tolerances, not
+  an assumption of bit-identical output. Readback and comparison stay outside the
+  timed interval.
+
+Acceptance must exercise persistent-resource reuse, a successful replacement, a
+failed compile, reversed completion order, and completion after stop or device loss;
+verify the old image survives each rejected replacement and another instance keeps
+running. Exercise both timestamp-supported and unavailable paths, and demonstrate
+that an intentional visual change fails the image comparison. Report the actual
+adapter and environment; mock tests alone do not establish real GPU or window pacing.
+Portable Components remain a separate future profile: pin the imported interface
+and implementation, define explicit grants and resource/queue budgets, and prove
+denial, cancellation, device loss and independent disposal before exposing GPU
+work to guests. This experiment supplies no such grant.
+
 ## Local receipt — 2026-12-11
 
 Windows x64, RTX 3060, NVIDIA 617.42, Vulkan, optimized build with the locked dependencies:

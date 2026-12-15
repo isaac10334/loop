@@ -34,10 +34,12 @@ $cli = .\scripts\build-cli.ps1
 
 Rust compilation on Windows requires MSVC/Windows SDK; native windows require WebView2. Browser execution uses the browser kit and a local browser, not Tao/Wry. The [quick start](quickstart.md) documents reviewed packed dependencies and an outside-checkout consumer.
 
-The `@loop-kit/*` packages are not yet published to npm. Until publication, **do not use an unqualified `bun add @loop-kit/host-browser` as a working installation instruction**. The newer host-kit CLI requires a source build; local tarball overrides are an explicit preview technique, not proof of public npm installation.
+## Published packages versus CLI channel
 
-## Compatibility before the next release
+Three separate publication facts apply today:
 
-Published `loop-host 0.1.0` lacks APIs required by the current CLI implementation. Use the source/packed route above for the host-kit preview; do not combine a current CLI source archive with that older registry crate. Local Cargo path patches do not prove public installation. Maintainers can follow the [coordinated release instructions](../../RELEASING.md); no new version has been published by these docs.
+- **npm (`0.1.0`)**: `@loop-kit/capabilities`, `@loop-kit/host`, `@loop-kit/ui`, `@loop-kit/host-browser`, and `@loop-kit/component-polyengine` are published at `0.1.0`.
+- **crates.io (`0.1.1`)**: `loop-core`, `loop-captp`, and `loop-host` are published at `0.1.1`. (`loop-cli` on crates.io is an unrelated crate; Loop's CLI is `publish = false`.)
+- **GitHub Releases (`v0.1.0`)**: The latest published Windows CLI ZIP is still `v0.1.0`, which predates `--template game` (native `wgpu` game host) and `--kit` host-kit commands. Use the `0.1.1` source build above (`scripts/build-cli.ps1` or `scripts/install-dev.ps1`) until a `v0.1.1` CLI release is published.
 
-See [language and runtime support](compatibility.md) for guest/host distinctions and [CLI/config reference](cli.md) for source-build commands.
+See [language and runtime support](compatibility.md) for guest/host distinctions, [quick start](quickstart.md) for the exact external Rust game host commands, and [CLI/config reference](cli.md) for command details.

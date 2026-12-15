@@ -1,5 +1,7 @@
 # Decisions
 
+- **Programmable change (2026-12-13, design direction):** Default to whole objects. Pinned providers may expose finer selectors. Upstream tracking and promotion policy vary by target. Support previewing sets of variants before acceptance; never infer compatibility from pairwise success. The [variant protocol](specs/workspace/variant-protocol.md) proposes mechanisms, not an implemented transaction guarantee.
+
 - **Workspace ownership (2026-12-13, design direction):** A filesystem is a derived view, not the unit of change. [Object-level variants](specs/derived-workspace-and-meta-graph.md) let a fork follow its upstream without merging an entire workspace. Each project or object names its accepted writer; Git is one adapter. Runs belong to workspaces, not UI sessions or a required Cloud account. Hosts own execution attempts and grant authority independently of data access.
 
 - **TypeScript first-class:** capability and host APIs work in ordinary JS/TS applications without a component runtime.

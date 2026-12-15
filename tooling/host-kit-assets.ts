@@ -10,13 +10,13 @@ for(const glob of ['crates/loop-cli/host-tools/**/*.ts','crates/loop-cli/templat
  if(path.includes('/node_modules/')||path.includes('\\node_modules\\'))continue;
  sources[path.replaceAll('\\','/')]=sha(new Uint8Array(await Bun.file(resolve(root,path)).arrayBuffer()));
 }
-for(const [source,target] of [['contracts/host-kit-protocol-golden.json','protocol-golden.json'],['scripts/manage.ps1','manage.ps1'],['rust-toolchain.toml','rust-toolchain.toml'],['contracts/application/wit/application.wit','application.wit']]) {
+for(const [source,target] of [['contracts/host-kit-protocol-golden.json','protocol-golden.json'],['scripts/manage.ps1','manage.ps1'],['rust-toolchain.toml','rust-toolchain.toml'],['contracts/application/wit/application.wit','application.wit'],['contracts/game/wit/game.wit','game.wit']]) {
  const bytes=await Bun.file(resolve(root,source!)).bytes();
  sources[source!]=sha(bytes);
  await Bun.write(resolve(root,'crates/loop-cli/assets',target!),bytes);
 }
 const artifacts:Record<string,{bytes:number;sha256:string}>={};
-for(const path of ['host-tools/dist/worker.js','assets/skills.mjs','assets/protocol-golden.json','assets/manage.ps1','assets/rust-toolchain.toml','assets/application.wit']) {const bytes=new Uint8Array(await Bun.file(resolve(root,'crates/loop-cli',path)).arrayBuffer());artifacts[path]={bytes:bytes.length,sha256:sha(bytes)};}
+for(const path of ['host-tools/dist/worker.js','assets/skills.mjs','assets/protocol-golden.json','assets/manage.ps1','assets/rust-toolchain.toml','assets/application.wit','assets/game.wit']) {const bytes=new Uint8Array(await Bun.file(resolve(root,'crates/loop-cli',path)).arrayBuffer());artifacts[path]={bytes:bytes.length,sha256:sha(bytes)};}
 for await(const path of new Bun.Glob('templates/**/*').scan({cwd:resolve(root,'crates/loop-cli'),onlyFiles:true})) {
  const portable=path.replaceAll('\\','/');
  const bytes=await Bun.file(resolve(root,'crates/loop-cli',path)).bytes();

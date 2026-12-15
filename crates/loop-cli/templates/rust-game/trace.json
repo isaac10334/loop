@@ -1,0 +1,10 @@
+[
+  { "advance": 15 },
+  { "nudgeMarker": 75 },
+  { "adjustSpeed": 10 },
+  { "setPaused": true },
+  { "advance": 15 },
+  { "setPaused": false },
+  { "nudgeMarker": -25 },
+  { "advance": 18 }
+]

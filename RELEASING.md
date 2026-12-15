@@ -80,31 +80,32 @@ replace a previously published prerelease: advance its sequence. Use the
    dry-run and explicit publication process. Version edits and successful local
    checks do not authorize publishing, tagging, pushing or workflow dispatch.
 
-## Published versus prepared (checked November 11, 2026)
+## Published versus prepared (verified December 13, 2026)
 
-Read-only checks of all nine package endpoints at
-[the npm registry](https://registry.npmjs.org/) returned HTTP 404. This establishes
-neither scope ownership nor permission to publish. Recheck before a release.
-[crates.io](https://crates.io/api/v1/crates/loop-host) serves non-yanked `loop-host`
-0.1.0, and the [latest Windows CLI release](https://api.github.com/repos/isaac10334/loop/releases/latest)
-is v0.1.0. The [published host source](https://docs.rs/crate/loop-host/0.1.0/source/src/lib.rs)
-lacks the `native_kit` and `document_runtime` modules used by current source.
-The [v0.1.0 CLI](https://github.com/isaac10334/loop/blob/v0.1.0/crates/loop-cli/src/main.rs)
-lacks the current typed host-kit commands. Neither published artifact establishes
-current host-kit support. This repository's CLI is `publish = false`;
-[the similarly named crates.io CLI](https://crates.io/api/v1/crates/loop-cli) is an
-unrelated project, not an installation route for Loop Kit.
+Direct read-only registry checks establish three separate facts that must never
+be conflated:
 
-The prepared Rust source is now versioned **0.1.1**, with the CLI's exact host
-dependency and Cargo.lock updated together. This version is not yet published;
-0.1.1 is the minimum next release, subject to API review choosing a higher version.
-New legacy projects derive their host version from the CLI version; do not change
-WIT, source, profile or npm versions merely to match the Rust release.
-Publish the new host crate first, verify the extracted CLI against that actual
-registry crate without a local patch, then run checkout-free create/run/build and
-relocation tests before releasing the matching Windows CLI. Paired local archives,
-local `--host-source` tests and a passing workspace build do not prove this gate.
-See [workflow setup](.github/WORKFLOWS.md) for human account and GitHub configuration.
+1. **npm (`registry.npmjs.org`)**: All five public packages are published at
+   **`0.1.0`** (with prior `0.0.0-stage` entries): `@loop-kit/capabilities`,
+   `@loop-kit/host`, `@loop-kit/ui`, `@loop-kit/host-browser`, and
+   `@loop-kit/component-polyengine`.
+2. **crates.io (`crates.io/api/v1/crates/*`)**: All three publishable Rust
+   crates are published and non-yanked at **`0.1.1`**: `loop-core`,
+   `loop-captp`, and `loop-host` (`loop-host` also retains `0.1.0`).
+   This repository's `loop-cli` is `publish = false`; [the similarly named
+   crates.io `loop-cli` 0.2.0](https://crates.io/api/v1/crates/loop-cli) is an
+   unrelated project, not an installation route for Loop Kit.
+3. **GitHub Releases (`isaac10334/loop`) vs local workspace**: The latest
+   published Windows CLI release on GitHub is still **`v0.1.0`** (published
+   September 10, 2026), which lacks the current host-kit, toolchain/DAG, and
+   Rust game host commands. The local workspace in `Cargo.toml` is prepared at
+   **`0.1.1`**.
+
+Publishing a matching Windows CLI release still requires the clean-runner
+release gate in `.github/workflows/release.yml` and explicit human dispatch.
+Paired local archives, local `--host-source` tests, and a passing workspace
+build do not prove or perform a release. See [workflow setup](.github/WORKFLOWS.md)
+for human account and GitHub configuration.
 
 ## CLI bootstrap and development channel
 

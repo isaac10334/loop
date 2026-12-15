@@ -1,0 +1,73 @@
+name: Windows Clean-Room CLI Gate
+on:
+  pull_request:
+    paths:
+      - 'crates/**'
+      - 'scripts/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - '.github/workflows/windows-clean-room.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows-clean-room:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v6
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.3.14'
+      - name: Install Rust 1.98.0 + wasm32-wasip2
+        run: |
+          rustup toolchain install 1.98.0 --target wasm32-wasip2
+          if ($LASTEXITCODE -ne 0) { throw 'Rust toolchain setup failed.' }
+      - name: Frozen Bun install and Rust CLI release build
+        run: |
+          bun install --frozen-lockfile
+          if ($LASTEXITCODE -ne 0) { throw 'Frozen Bun install failed.' }
+          $cli = ./scripts/build-cli.ps1 -Release
+          if ($LASTEXITCODE -ne 0) { throw 'CLI release build failed.' }
+          $hash = (Get-FileHash -LiteralPath $cli -Algorithm SHA256).Hash.ToLowerInvariant()
+          $ver = & $cli --version
+          New-Item -ItemType Directory -Force -Path target/clean-room-receipts | Out-Null
+          @{ binary = $cli; version = $ver; sha256 = $hash; runner = 'windows-latest' } | ConvertTo-Json | Set-Content -LiteralPath target/clean-room-receipts/cli.json -Encoding UTF8
+          Write-Host "Built $ver ($hash)"
+      - name: Relocated CLI smoke and installer lifecycle
+        run: |
+          ./scripts/test-cli.ps1 -Binary target/release/loop.exe
+          ./scripts/package-release.ps1
+          ./scripts/test-install.ps1 -ArchivePath target/release-assets/loop-windows-x64.zip
+      # Online CI preparation only: fetch the exact generated lockfiles, not the
+      # host workspace's potentially different dependency versions. The smoke
+      # tests below still exercise their own frozen/offline paths.
+      - name: Warm generated Rust starter lockfiles
+        run: |
+          $warmRoot = Join-Path $env:RUNNER_TEMP 'loop-locked-starters'
+          New-Item -ItemType Directory -Force -Path $warmRoot | Out-Null
+          foreach ($template in @('component', 'game')) {
+            $project = Join-Path $warmRoot "warm-$template"
+            & ./target/release/loop.exe create $project --template $template --language rust --yes
+            if ($LASTEXITCODE -ne 0) { throw "Failed to generate $template starter for cache warming." }
+            $lock = Join-Path $project 'component/Cargo.lock'
+            $before = (Get-FileHash -LiteralPath $lock -Algorithm SHA256).Hash
+            & cargo +1.98.0 fetch --locked --manifest-path (Join-Path $project 'component/Cargo.toml')
+            if ($LASTEXITCODE -ne 0) { throw "Locked Cargo fetch failed for $template starter." }
+            if ((Get-FileHash -LiteralPath $lock -Algorithm SHA256).Hash -ne $before) { throw "$template lockfile changed during cache warming." }
+            Write-Host "Warmed $template starter lock SHA-256 $before"
+          }
+      - name: External Rust starter and hostile clean-room game-host matrix (headless)
+        run: |
+          ./scripts/test-offline-rust-starter.ps1 -Binary target/release/loop.exe
+          ./scripts/test-windows-game-host.ps1 -Binary target/release/loop.exe -ReceiptOut target/clean-room-receipts/game-host-matrix.json
+      - name: Upload redacted clean-room receipts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-clean-room-receipts
+          path: target/clean-room-receipts/

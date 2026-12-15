@@ -8,6 +8,7 @@ and package contracts before relying on a proposal.
 
 | Order | Spec | Exit evidence |
 | --- | --- | --- |
+| Workspace change protocol | [Composition and authoritative replay](workspace/variant-protocol.md) | Proposed. Executable example: three individually valid changes violate a shared constraint. |
 | Composition/design lane | [CLI host kits](host-kits.md), [proposed projects/help](host-kits-examples.md) | Explicit typed composition, trusted-config protocol, independent instances and optional skill catalog. Component application claims still require G1/G2. |
 | 1 | [Async document runtime](async-document-runtime.md) | Same Rust Component bytes suspend on a granted document in browser and Wasmtime; denial/lifetime tests pass. |
 | 2 | [Foreground development](foreground-development.md) | File edit/build/replace loop preserves its editor and rejects stale output. |

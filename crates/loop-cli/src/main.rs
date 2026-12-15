@@ -6,6 +6,7 @@ mod config_process;
 mod dag_host;
 mod dev;
 mod ez;
+mod game_host;
 mod kit_commands;
 mod manage;
 mod meta_graph_host;
@@ -87,14 +88,14 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
-    /// Create a legacy application, or opt into a typed-config host kit.
+    /// Create a Rust game host (`--template game --language rust`), desktop starter (`--template desktop`), component, or TS host kit (`--kit`).
     Create(CreateOptions),
     /// Add a source component to an existing workspace.
     Add {
         #[command(subcommand)]
         command: Add,
     },
-    /// Build sources and run, or explicitly select trusted host configuration.
+    /// Build sources and run (native wgpu viewport or `--headless` replay for Rust game hosts, or trusted host config).
     Run {
         #[arg(default_value = ".")]
         path: PathBuf,
@@ -107,10 +108,43 @@ enum Command {
         /// Build Rust project sources with a prepared Cargo cache or vendor directory, without downloads.
         #[arg(long, conflicts_with = "config")]
         offline: bool,
+        /// Record explicit operator consent for pinned Rust build tools (cargo/rustc SHA-256).
+        #[arg(long, conflicts_with = "config")]
+        approve_tools: bool,
+        /// Scoped replay / checkpoint identifier (1..=32 ASCII alphanumeric/hyphen/underscore).
+        #[arg(long, default_value = "default")]
+        scope: String,
+        /// Optional pinned brush asset JSON path (defaults to assets/brush.json for game projects).
+        #[arg(long)]
+        brush: Option<PathBuf>,
+        /// Expected SHA-256 hex digest of the pinned brush asset (fails closed on mismatch).
+        #[arg(long)]
+        brush_sha256: Option<String>,
+        /// Optional deterministic input trace JSON path (defaults to assets/trace.json).
+        #[arg(long)]
+        trace: Option<PathBuf>,
+        /// Optional scoped checkpoint JSON to restore before replaying the trace.
+        #[arg(long)]
+        checkpoint: Option<PathBuf>,
+        /// Optional path to write a non-overwriting scoped checkpoint JSON after replay.
+        #[arg(long)]
+        save_checkpoint: Option<PathBuf>,
+        /// Run the native wgpu two-viewport resize/dispose/restart lifecycle smoke test.
+        #[arg(long)]
+        smoke: bool,
+        /// Run the borderless 1920x1080 frame-time tail benchmark (`direct` or `hud`).
+        #[arg(long, value_parser = ["direct", "hud"])]
+        measure: Option<String>,
+        /// Capture a native GPU screenshot (PNG) from the live wgpu viewport.
+        #[arg(long)]
+        screenshot: Option<PathBuf>,
+        /// Optional hold duration in milliseconds for headless managed instances (used for stop/sibling checks).
+        #[arg(long)]
+        hold_ms: Option<u64>,
         #[command(flatten)]
         kit: KitSelectors,
     },
-    /// Produce a component or a relocatable host-kit application bundle.
+    /// Produce a component, verified Rust game build DAG receipt, or relocatable host-kit bundle.
     Build {
         #[arg(default_value = ".")]
         path: PathBuf,
@@ -119,6 +153,9 @@ enum Command {
         /// Build Rust sources using their lockfiles and local Cargo dependencies only.
         #[arg(long, conflicts_with = "config")]
         offline: bool,
+        /// Record explicit operator consent for pinned Rust build tools (cargo/rustc SHA-256).
+        #[arg(long, conflicts_with = "config")]
+        approve_tools: bool,
         #[command(flatten)]
         kit: KitSelectors,
     },
@@ -320,6 +357,13 @@ fn reject_unselected_kit_flags(kit: &KitSelectors) -> Result<()> {
     }
     Ok(())
 }
+fn is_game_project(path: &Path) -> bool {
+    path.is_dir()
+        && dev::Manifest::read(path)
+            .ok()
+            .is_some_and(|m| m.item_type == "game")
+}
+
 fn legacy_selection(path: &Path, operation: &str) -> Result<()> {
     if path.is_dir() && path.join("loop.config.ts").exists() {
         if !path.join("loop.toml").exists() {
@@ -387,7 +431,7 @@ fn dispatch(command: Command) -> Result<()> {
                         && matches!(options.legacy.language, Some(dev::Language::Rust))
                     {
                         bail!(
-                            "E_CONFIG_FLAGS: --kit native selects a TypeScript host. For the Rust Component desktop starter use `loop create <path> --template desktop --language rust --yes` (WebView2 presentation)."
+                            "E_CONFIG_FLAGS: --kit native selects a TypeScript host. For the Rust native wgpu game host use `loop create <path> --template game --language rust --yes`. For the Rust Component desktop starter use `loop create <path> --template desktop --language rust --yes` (WebView2 presentation)."
                         );
                     }
                     bail!("E_CONFIG_FLAGS: --kit cannot be combined with legacy create flags");
@@ -424,12 +468,27 @@ fn dispatch(command: Command) -> Result<()> {
             path,
             release,
             offline,
+            approve_tools,
             kit,
         } => {
             if tasks::use_kit(&path, "build", &kit)? {
                 let mut req = request("build", path, kit);
                 req.release = release;
                 execute_kit(req)
+            } else if is_game_project(&path) {
+                let receipt =
+                    game_host::build_game_project(&path, release, offline, approve_tools)?;
+                if kit.json {
+                    println!("{}", serde_json::to_string(&receipt)?);
+                } else {
+                    println!(
+                        "Built {} (sha256: {})\nReceipt: {}",
+                        receipt.component_path,
+                        receipt.component_sha256,
+                        game_host::build_receipt_path(&path.canonicalize()?).display()
+                    );
+                }
+                Ok(())
             } else {
                 println!(
                     "Built {}",
@@ -444,6 +503,17 @@ fn dispatch(command: Command) -> Result<()> {
             actions,
             writable,
             offline,
+            approve_tools,
+            scope,
+            brush,
+            brush_sha256,
+            trace,
+            checkpoint,
+            save_checkpoint,
+            smoke,
+            measure,
+            screenshot,
+            hold_ms,
             kit,
         } => {
             if tasks::use_kit(&path, "run", &kit)? {
@@ -457,6 +527,41 @@ fn dispatch(command: Command) -> Result<()> {
                     );
                 }
                 execute_kit(request("run", path, kit))
+            } else if is_game_project(&path) {
+                let measure_mode = measure.as_deref().map(|m| match m {
+                    "direct" => game_host::MeasureMode::Direct,
+                    _ => game_host::MeasureMode::Hud,
+                });
+                let instance = kit.instance.unwrap_or_else(|| {
+                    if headless {
+                        "headless".to_string()
+                    } else {
+                        "native".to_string()
+                    }
+                });
+                let receipt = game_host::run_game_project(game_host::GameRunOptions {
+                    project_root: path,
+                    headless,
+                    offline,
+                    approve_tools,
+                    instance,
+                    scope,
+                    brush,
+                    brush_sha256,
+                    trace,
+                    checkpoint,
+                    save_checkpoint,
+                    smoke,
+                    measure: measure_mode,
+                    screenshot,
+                    hold_ms,
+                })?;
+                if kit.json {
+                    println!("{}", serde_json::to_string(&receipt)?);
+                } else {
+                    println!("{}", serde_json::to_string_pretty(&receipt)?);
+                }
+                Ok(())
             } else {
                 legacy_run(path, headless, actions, writable, offline)
             }

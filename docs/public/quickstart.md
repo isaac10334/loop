@@ -1,4 +1,44 @@
-# Build a browser counter
+# Quickstart: external Rust game host (Windows) and browser counter
+
+Start with an external Rust game hosted directly by the Windows Loop CLI (`0.1.1`)—no repository clone, no `--host-source` override, and no JavaScript prerequisite.
+
+## 1. Create, inspect, build, and run a native Rust game host
+
+Prerequisites: Windows 11 x64, Rust `1.98.0` with `wasm32-wasip2`, MSVC Build Tools, a Vulkan-capable GPU for the native viewport (headless replay runs without a GPU), and the `0.1.1` Loop CLI (`loop` or `loop-dev`).
+
+```powershell
+# 1. Scaffold an external Rust fixed-step Component game (works in paths with spaces)
+loop create my-game --template game --language rust --yes
+
+# 2. Inspect manifest, lockfile hashes, and pinned tools inertly (executes nothing)
+loop inspect my-game --json
+
+# 3. Approve pinned Rust tools (cargo/rustc SHA-256) and run the build DAG
+loop build my-game --approve-tools
+
+# 4. Run the real native wgpu viewport + keyboard-accessible semantic Loop UI
+#    Right-click viewport to capture pointer; Escape or focus loss releases; Tab navigates HUD
+loop run my-game
+
+# 5. Replay the exact input trace headlessly from a scoped checkpoint
+loop run my-game --headless --scope run-1 --trace my-game/assets/trace-prefix.json --save-checkpoint my-game/.loop/cp.json
+loop run my-game --headless --scope run-1 --checkpoint my-game/.loop/cp.json --trace my-game/assets/trace-suffix.json
+
+# 6. Offline frozen replay (no downloads, verifies Cargo.lock & build DAG cache)
+loop run my-game --offline --headless --scope run-1
+
+# 7. Stop a named running instance without disturbing siblings
+loop stop native --root my-game --json
+```
+
+> **Choosing the right template:**
+> - `--template game --language rust --yes`: Native `wgpu` viewport + semantic Loop UI + fixed-step Rust Component + headless replay (no WebView2, no JS).
+> - `--template desktop --language rust --yes`: WebView2 (`wry`) desktop starter.
+> - `--kit native`: TypeScript `@loop-kit/host-native` host-kit starter (requires Bun/JS).
+
+---
+
+## 2. Build a browser counter (TypeScript host kit)
 
 Run a small TypeScript application with an editable increment amount, keyboard and
 pointer controls, and a provider that owns the count. The official browser kit

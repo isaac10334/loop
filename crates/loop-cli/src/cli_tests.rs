@@ -11,6 +11,7 @@ fn legacy_run_defaults_remain_unchanged() {
             writable,
             offline,
             kit,
+            ..
         } => {
             assert_eq!(path, PathBuf::from("."));
             assert!(!headless);
