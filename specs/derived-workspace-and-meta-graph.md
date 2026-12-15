@@ -3,7 +3,9 @@
 **Implemented:** local graph ingestion, partial filesystem views and file-level
 reconciliation against one event head. **Design direction:** the object model
 below. The proposed algorithms and acceptance cases are not v1 behavior or a
-new wire format. See [architecture](../ARCHITECTURE.md#workspace-engine) and
+new wire format. For selection, sharing, conflict handling and authoritative
+replay, use the [variant protocol](workspace/variant-protocol.md). See also
+[architecture](../ARCHITECTURE.md#workspace-engine) and
 [open choices](../QUESTIONS.md#workspace-change-policy).
 
 ## Observable outcome

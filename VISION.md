@@ -68,6 +68,10 @@ layers today, not a mandate for premature package renames):
    impact across consumers and accept related revisions together without
    merging unrelated workspaces. Loop-native history is append-only. GitHub,
    file services and custom APIs are adapters, not mandatory infrastructure.
+   Start with whole objects and allow domain providers to expose finer edits.
+   Let users [preview combinations](specs/workspace/variant-protocol.md) and
+   set upstream update policies per target. Local predictions remain provisional
+   until the accepted writer validates the combined result.
 4. **Antifragile, "alive" software lifecycle & embeddable marketplace:**
    Loop aims for an **antifragile**, transparent development lifecycle rather
    than static, fragile repos: live presence/claiming metadata above the
@@ -335,3 +339,5 @@ problem. These guardrails keep the codebase from decaying into spaghetti:
 - **2026-12-13:** Defined graph, workspace, view, host and variant; clarified
   fork updates, per-object authority, workspace-owned runs, daily Harness use,
   reusable verification evidence and recovery before Cloud adoption.
+- **2026-12-13:** Selected programmable granularity, target-specific upstream
+  policies and composition previews with separate authoritative validation.
