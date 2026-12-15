@@ -72,8 +72,10 @@ test('ui changes propagate through every consuming public renderer/runtime',()=>
   for(const dependent of names.filter(name=>name!=='@loop-kit/ui'))expect(names.indexOf('@loop-kit/ui')).toBeLessThan(names.indexOf(dependent));
 });
 test('a previously released dependent needs a new version before publication',()=>{
-  const plan=releaseRequirements(['@loop-kit/capabilities'],{'@loop-kit/host':'0.1.0'});
+  const current=ordered().find(pkg=>pkg.name==='@loop-kit/host')!.version;
+  const plan=releaseRequirements(['@loop-kit/capabilities'],{'@loop-kit/host':current});
   const host=plan.find(pkg=>pkg.name==='@loop-kit/host')!;
   expect(host.versionUpdateRequired).toBe(true);
-  expect(host.minimumSuggestedVersion).toBe('0.1.1');
+  const [major, minor, patch] = current.split('.');
+  expect(host.minimumSuggestedVersion).toBe(`${major}.${minor}.${parseInt(patch!,10)+1}`);
 });
