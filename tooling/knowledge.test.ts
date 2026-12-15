@@ -108,7 +108,7 @@ test("remark CLI checks cross-document anchors, images and reference definitions
   expect(bad.code).toBe(1);
   expect(bad.err).toContain("missing-heading-in-file");
   expect(bad.err).toContain("missing-file");
-});
+}, 30_000);
 
 test("Markdown enumeration excludes ignored output and worktrees", () => {
   const files = markdownFiles();

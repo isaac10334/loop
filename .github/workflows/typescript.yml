@@ -20,6 +20,11 @@ on:
       - 'bun.lock'
       - 'tsconfig*.json'
       - '.github/workflows/typescript.yml'
+permissions:
+  contents: read
+concurrency:
+  group: typescript-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   verify:
     runs-on: windows-latest

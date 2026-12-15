@@ -7,11 +7,18 @@ published compatibility](../RELEASING.md).
 
 ## Current run policy
 
-All repository workflows currently use **manual `workflow_dispatch` only**,
-including TypeScript verification, knowledge checks and website deployment.
-Pushing code or opening a PR does not automatically run CI. Dispatch verification
-explicitly when needed; this temporary run policy does not waive release checks
-or change branch-protection/ruleset settings.
+Publication is manual. TypeScript and knowledge checks also run on matching PRs
+and main pushes; the Windows clean room runs on matching PRs. Check the actual
+jobs for the reviewed SHA rather than assuming every green PR exercised Rust.
+
+For existing packages, run `pwsh -NoProfile -File scripts/setup-publishers.ps1`
+to preview the upstream bindings. Add `-Apply` in a private interactive terminal
+for registry setup; use `-Registry npm` or `-Registry crates` to retry one side.
+The helper adds missing bindings, leaves conflicts for review, and never publishes.
+Use a temporary crates.io token scoped only to Trusted Publishing for the three
+crates, revoke it promptly, and complete npm browser login and 2FA locally. Never
+paste credentials into chat. Check each verified line. Configure GitHub environments
+separately with required reviewers and only the `main` branch allowed.
 
 ## Agent development
 
@@ -24,7 +31,7 @@ and the separately configured main-branch ruleset; release workflows are unchang
 ## npm packages
 
 The manual [npm workflow](workflows/npm-publish.yml) defaults to `publish: false`.
-It prepares all nine packages, npm-dry-runs every archive and uploads checksums and
+It prepares all five public packages, npm-dry-runs every archive and uploads checksums and
 a plan. Only `publish: true` starts the `npm` environment-protected publication job;
 that job publishes the plan's selected packages in dependency order. A successful
 dry run does not test OIDC authorization or establish registry version availability.
@@ -64,8 +71,8 @@ inputs; this job alone does not establish native-window or guest conformance.
 Only `publish: true`, successful verification and approval of the `crates`
 environment admit the publication job. Both jobs check out the same dispatch SHA.
 
-A human owner of `loop-host` must sign in to crates.io through GitHub, verify their
-email and confirm crate ownership. Open `loop-host` → Settings → Trusted Publishing
+A human owner must sign in to crates.io through GitHub, verify their email and
+confirm ownership. For `loop-core`, `loop-captp` and `loop-host`, open Settings → Trusted Publishing
 → Add → GitHub and configure these exact fields:
 
 | crates.io GitHub field | Value |
@@ -97,14 +104,14 @@ See [crates.io's trusted-publishing guidance](https://crates.io/docs/trusted-pub
 and its [official documentation source](https://github.com/rust-lang/crates.io/blob/main/svelte/src/routes/docs/trusted-publishing/+page.svelte).
 Local dry runs cannot verify the registry configuration or GitHub environment approval.
 
-Publish `loop-host` **0.1.1 or the higher reviewed matching version first**, then run
-the extracted CLI's registry-only check and checkout-free lifecycle tests before
-[Release Windows CLI](workflows/release.yml). Prepared 0.1.1 source is not a
-published artifact. The CLI's exact host dependency and generated legacy hosts use
-the coordinated version. Existing published host/CLI 0.1.0 lacks current host-kit
-support; it cannot be overwritten. The Windows workflow checks Cargo, builds embedded
-host tools, packages `loop-windows-x64.zip`, tests installer/bootstrap and the
-published host, then creates a GitHub release using [release notes](release-notes.md).
+Publish `loop-core`, `loop-captp` and `loop-host` in that order before releasing
+the matching Windows CLI. The [Windows release workflow](workflows/release.yml)
+defaults to a dry run: check Cargo, build embedded host tools, package the ZIP,
+test installer/bootstrap and build a checkout-free app with the published host.
+Inspect the `verified-cli` artifact. On the same reviewed main revision dispatch
+again with `publish: true`. Only the final job can write a release. It verifies
+the archive checksum without checking out source and publishes that run's ZIP
+with [release notes](release-notes.md).
 Its dispatch version must match the source and name an unused `v<version>` tag.
 A local paired-crate test is not a substitute for the registry-only release check.
 
