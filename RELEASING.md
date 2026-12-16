@@ -138,9 +138,11 @@ order, minimum patch suggestions and missing version updates relative to `--base
 A dirty tree or unchanged previously released version makes `readyToPublish` false;
 the publishing workflow refuses that plan. Breaking changes still require a
 manual major/minor decision. `SHA256SUMS` accompanies the tarballs.
-The helper packs and npm-dry-runs **all five** public packages, even when `--base` selects
-only a subset for publication. `dryRunOrder` records that full validation inventory;
-`publishOrder` records only the changed/dependent selection. Both dry run and actual
+The helper packs and consumer-tests **all five** public packages. Use `--base`
+for a partial release. `publishOrder` lists the changed/dependent selection;
+`dryRunOrder` excludes selected versions still needing a bump. npm can reject
+an already published version even during a dry run. Failed dry runs leave no
+ready plan. On a ready plan the two orders match. Both dry run and actual
 publish explicitly target `https://registry.npmjs.org`. A dry run does not authenticate
 OIDC, check account authority, reserve a name or prove that a version is unpublished.
 `readyToPublish` is a local planning gate, not registry authorization or compatibility proof.
