@@ -1,8 +1,7 @@
 # Using and releasing Loop Kit
 
-Install public packages with `bun add @loop-kit/host @loop-kit/capabilities` once
-the first npm release is published. The five public npm packages currently have
-version 0.1.0: `@loop-kit/capabilities`, `@loop-kit/host`, `@loop-kit/ui`,
+Install public packages with `bun add @loop-kit/host @loop-kit/capabilities`.
+The five public npm packages are `@loop-kit/capabilities`, `@loop-kit/host`, `@loop-kit/ui`,
 `@loop-kit/host-browser`, and `@loop-kit/component-polyengine` (while
 `@loop-kit/host-native`, `@loop-kit/scripting`, and `@loop-kit/workspace` are
 `private: true`). The three publishable Rust crates are `loop-core`, `loop-captp`,
@@ -80,32 +79,34 @@ replace a previously published prerelease: advance its sequence. Use the
    dry-run and explicit publication process. Version edits and successful local
    checks do not authorize publishing, tagging, pushing or workflow dispatch.
 
-## Published versus prepared (verified December 13, 2026)
+## Published versus prepared
 
-Direct read-only registry checks establish three separate facts that must never
-be conflated:
+Checked December 16, 2026: npm `latest` is **0.1.1** for all five public packages
+above. The three crates are **0.1.1**, non-yanked on crates.io. The Windows x64
+[GitHub release v0.1.1](https://github.com/isaac10334/loop/releases/tag/v0.1.1)
+includes the game starter, but predates the separate `authored-game` world in
+[#84](https://github.com/isaac10334/loop/pull/84). Identify development binaries
+by source revision and SHA-256, not just `loop --version`.
 
-1. **npm (`registry.npmjs.org`)**: All five public packages are published at
-   **`0.1.0`** (with prior `0.0.0-stage` entries): `@loop-kit/capabilities`,
-   `@loop-kit/host`, `@loop-kit/ui`, `@loop-kit/host-browser`, and
-   `@loop-kit/component-polyengine`.
-2. **crates.io (`crates.io/api/v1/crates/*`)**: All three publishable Rust
-   crates are published and non-yanked at **`0.1.1`**: `loop-core`,
-   `loop-captp`, and `loop-host` (`loop-host` also retains `0.1.0`).
-   This repository's `loop-cli` is `publish = false`; [the similarly named
-   crates.io `loop-cli` 0.2.0](https://crates.io/api/v1/crates/loop-cli) is an
-   unrelated project, not an installation route for Loop Kit.
-3. **GitHub Releases (`isaac10334/loop`) vs local workspace**: The latest
-   published Windows CLI release on GitHub is still **`v0.1.0`** (published
-   September 10, 2026), which lacks the current host-kit, toolchain/DAG, and
-   Rust game host commands. The local workspace in `Cargo.toml` is prepared at
-   **`0.1.1`**.
+### Host-first Windows release
 
-Publishing a matching Windows CLI release still requires the clean-runner
-release gate in `.github/workflows/release.yml` and explicit human dispatch.
-Paired local archives, local `--host-source` tests, and a passing workspace
-build do not prove or perform a release. See [workflow setup](.github/WORKFLOWS.md)
-for human account and GitHub configuration.
+1. Review the exact source, version pins, package contents and locked workspace
+   checks. Run [Publish Rust crates](.github/workflows/publish-host.yml) with
+   `publish: false`. It packages core and CapTP; its host check alone does not
+   prove a fresh registry consumer. Verify `cargo package --locked -p loop-host`
+   against the published core before promoting the host.
+2. After explicit approval, use the same reviewed `main` revision with
+   `publish: true`. The workflow skips existing non-yanked versions and orders
+   core before host. Verify the exact host is available from crates.io.
+3. Run [Release Windows CLI](.github/workflows/release.yml) with `version` equal
+   to the CLI manifest version (no `v`) and `publish: false`. Review the ZIP,
+   checksum and clean runner tests, including `scripts/test-release.ps1` against
+   the published host. Only a separate approved `publish: true` run on the same
+   `main` revision creates the GitHub release. It rebuilds and tests its own ZIP.
+
+A local `--host-source` override is not registry proof. The binary ships via
+GitHub, not `cargo publish`: [the crate named loop-cli](https://crates.io/crates/loop-cli)
+is unrelated. See [workflow setup](.github/WORKFLOWS.md) for account requirements.
 
 ## CLI bootstrap and development channel
 
@@ -114,13 +115,6 @@ Bun/Cargo bootstrap and separate `loop-dev` install/update commands are document
 in [Windows development setup](crates/loop-cli/WINDOWS.md#development-checkout-no-installed-loop-required).
 The development installer does not replace stable `loop.exe` or use `loop upgrade`.
 Do not use `cargo install loop-cli`: this CLI is not published on crates.io.
-
-Read-only checks on November 18, 2026 reconfirmed GitHub latest CLI v0.1.0 and
-crates.io host 0.1.0 at the endpoints above. A prebuilt stable CLI remains useful
-for its legacy application path, but cannot bootstrap current host-kit development.
-Publishing current support still requires the host-first release gate above and
-the human registry/GitHub setup in [workflow setup](.github/WORKFLOWS.md).
-No publishing or external configuration is performed by the development scripts.
 
 ## Inspect a release
 
@@ -151,56 +145,14 @@ deliberately, regenerate `bun.lock`, then rerun.
 Automatic semver inference cannot establish API compatibility; dependent patch
 releases require review even when an existing range still accepts the new version.
 
-## First-time bootstrap + OIDC setup
-
-1. **Local bootstrap (`v0.1`)**: Sign in locally with `npm login` and
-   `cargo login`, then run `pwsh -File scripts/publish-v01.ps1 -Execute`
-   (or `-CratesOnly` / `-NpmOnly`). The script verifies Rust and npm artifacts,
-   publishes `loop-core`, `loop-captp`, and `loop-host` in dependency order
-   (waiting for `loop-core` index propagation), and publishes the five public
-   npm tarballs in `release-plan.json` order. Both steps are idempotent and skip
-   versions already live on crates.io or npm.
-2. **Optional one-time OIDC Trusted Publisher binding**:
-   - On npmjs.com, for each of the five public packages, open **Package →
-     Settings → Trusted publishing → Add trusted publisher → GitHub Actions**,
-     set workflow `npm-publish.yml`, environment `npm`, and enable **Allow npm
-     publish**.
-   - On crates.io, for `loop-core`, `loop-captp`, and `loop-host`, bind GitHub
-     Actions workflow `publish-host.yml` and environment `crates`.
-   - In GitHub **Settings → Environments**, create `npm` and `crates` with
-     required reviewers.
-3. **Ongoing releases**: Bump versions with `bun run release:bump <version>`
-   (plus `cargo check --workspace` to refresh `Cargo.lock` and
-   `bun run release:prepare`), commit/push, and dispatch
-   `.github/workflows/publish-host.yml` and `.github/workflows/npm-publish.yml`
-   with `publish: true` after reviewing their dry-run runs.
-
 ## Explicit npm publication
 
-A human maintainer must first sign in to npm, verify their email, enable 2FA,
-and confirm ownership/admin access to the `loop-kit` organization and write access
-for all five public packages. GitHub repository access does not grant npm access;
-an npm 404 does not prove scope ownership. If package settings are unavailable before
-first publication, bootstrap the reviewed tarballs interactively with that maintainer's
-npm account, in the plan's dependency order, using public access and its selected tag.
-Do not store an npm token in GitHub or this repository. Bootstrap is a real publication,
-not a dry run: the same versions cannot subsequently be published by OIDC.
+Follow the [trusted publisher setup](.github/WORKFLOWS.md) for **each** selected
+package, including the protected `npm` environment and direct publication permission.
+A maintainer must verify scope ownership, email, 2FA and write access; a 404 proves
+no entitlement. Never put an npm token in this repository. Set `base` to the last
+published npm source revision and review the selected order before approving.
 
-For every package, open npm → package → Settings → Trusted publishing → Add trusted
-publisher → GitHub Actions. Set the repository owner (for example, `<owner>`), repository
-name (for example, `<repo>`), and workflow filename
-`npm-publish.yml` (not its full path), environment `npm`, and enable **Allow npm publish**
-(the default staged-publish permission alone is insufficient for this workflow).
-In GitHub → repository Settings → Environments, create `npm`, add required reviewers
-and restrict allowed release branches/tags. Confirm these protection features are
-available for the repository's plan. A maintainer must configure both services;
-these instructions and a dry-run dispatch do not configure either one.
-
-According to [npm's trusted-publishing documentation](https://docs.npmjs.com/trusted-publishers/),
-new publisher configurations must complete their first successful publish within two
-days or be recreated. After a successful OIDC release, require 2FA/disallow tokens in
-npm Publishing access and retire any old automation tokens. No account or repository
-settings are changed by release preparation.
 The manual workflow defaults to **dry run**, uploads reviewable artifacts, and
 publishes only when its `publish` input is explicitly true and the environment
 review allows it. It uses hosted Linux, npm >=11.5.1, Node 24, `id-token: write`
@@ -211,19 +163,15 @@ push-triggered release job. Rust releases remain independent.
 
 ## Canary route
 
-Set all five public package versions to `0.1.1-canary.<sequence>` and update internal
-workspace dependencies to `workspace:0.1.1-canary.<sequence>` in a release change.
+Set all five public package versions to `0.1.2-canary.<sequence>` and update internal
+workspace dependencies to `workspace:0.1.2-canary.<sequence>` in a release change.
 Regenerate the lockfile and run release preparation. The plan selects `canary`;
 the workflow publishes to that tag. Consumers explicitly install
 `@loop-kit/host@canary`. Stable releases keep plain semver and use `latest`.
 Canary builds are explicit release actions, not every commit. Never promote by
 silently reusing or overwriting a prerelease version.
 
-## Before the first npm release
-
-Station temporarily uses reviewed, checksum-pinned package tarballs through root
-overrides. Public dependency declarations remain semver. After npm publication,
-remove those overrides/artifacts and regenerate Station's lockfile.
+## Reviewing unpublished changes
 
 For CI pinned to Git source, run
 `bun tooling/git-artifacts.ts <repo-git-url> <full-sha> <output>`.
@@ -231,14 +179,14 @@ It fetches that exact revision into an isolated temporary checkout, installs wit
 the frozen lockfile, runs release preparation and writes a remote revision receipt.
 It fails if the revision is unavailable remotely or lacks the packaging scripts;
 it never substitutes local dirty source. Upload the resulting artifacts from CI
-and use those reviewed tarballs in Station's portable overrides. Bare monorepo Git
+and use those reviewed tarballs in temporary consumer overrides. Bare monorepo Git
 dependencies cannot select five npm package roots, so do not point every package
 at the repository root or commit developer filesystem paths.
 
 ## Local development and documentation
 
-In Station run `bun run repo link on <Loop checkout>`, `bun run repo link watch`,
-then restart Station development after generated dependency output changes.
+In a consumer that provides the link helper, run `bun run repo link on <Loop checkout>`, `bun run repo link watch`,
+then restart development after generated dependency output changes.
 `repo link status --json` verifies entries and actual paths; `repo link off`
 restores the frozen install. Bun links never belong in committed manifests.
 
