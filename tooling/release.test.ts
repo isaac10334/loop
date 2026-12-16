@@ -1,5 +1,5 @@
 import { test, expect } from 'bun:test';
-import { releaseRequirements, dryRunPublishArgs, registry } from './release';
+import { affectsAllPackages, publishChecks, releaseRequirements, dryRunPublishArgs, registry } from './release';
 import { ordered, root } from './packages';
 import { join } from 'node:path';
 test('host publication is explicit and OIDC is isolated behind the protected environment',async()=>{
@@ -78,4 +78,18 @@ test('a previously released dependent needs a new version before publication',()
   expect(host.versionUpdateRequired).toBe(true);
   const [major, minor, patch] = current.split('.');
   expect(host.minimumSuggestedVersion).toBe(`${major}.${minor}.${parseInt(patch!,10)+1}`);
+});
+
+test('partial patches do not republish unchanged SDKs or hide missing bumps', () => {
+  for (const path of ['tooling/release.ts', 'tooling/release.test.ts', '.github/release-notes.md', '.github/workflows/windows-clean-room.yml']) {
+    expect(affectsAllPackages(path)).toBe(false);
+  }
+  for (const path of ['bun.lock', 'tooling/packages.ts', 'scripts/check-typescript-packages.ts']) {
+    expect(affectsAllPackages(path)).toBe(true);
+  }
+  const selection = releaseRequirements(['@loop-kit/host']);
+  expect(publishChecks(selection)).toEqual(['@loop-kit/host', '@loop-kit/host-browser']);
+  const blocked = releaseRequirements(['@loop-kit/host'], {'@loop-kit/host': selection[0]!.version});
+  expect(blocked[0]!.versionUpdateRequired).toBe(true);
+  expect(publishChecks(blocked)).toEqual(['@loop-kit/host-browser']);
 });
