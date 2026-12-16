@@ -49,6 +49,8 @@ const MAX_BRUSH_BYTES: u64 = 16 * 1024;
 const MAX_TRACE_BYTES: u64 = 256 * 1024;
 // Fuel bounds guest computation, not compilation or time blocked in a host import.
 const CALL_FUEL: u64 = 500_000_000;
+// Init, restore and edits can rebuild the whole scene before the viewport call.
+const SCENE_REBUILD_FUEL: u64 = 8_000_000_000;
 const MAX_COMPONENT_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_TRACE_COMMANDS: usize = 4096;
 
@@ -240,7 +242,7 @@ impl GameComponentRuntime {
     }
 
     pub fn init(&mut self, gain: i32) -> Result<SceneState> {
-        self.store.set_fuel(CALL_FUEL)?;
+        self.store.set_fuel(SCENE_REBUILD_FUEL)?;
         let state = self
             .instance
             .loopkit_game_simulation()
@@ -251,7 +253,7 @@ impl GameComponentRuntime {
     }
 
     pub fn restore(&mut self, state: SceneState) -> Result<SceneState> {
-        self.store.set_fuel(CALL_FUEL)?;
+        self.store.set_fuel(SCENE_REBUILD_FUEL)?;
         let restored = self
             .instance
             .loopkit_game_simulation()
@@ -262,7 +264,7 @@ impl GameComponentRuntime {
     }
 
     pub fn step(&mut self, cmd: GameCommand) -> Result<SceneState> {
-        self.store.set_fuel(CALL_FUEL)?;
+        self.store.set_fuel(SCENE_REBUILD_FUEL)?;
         let next = self
             .instance
             .loopkit_game_simulation()
