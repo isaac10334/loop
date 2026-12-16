@@ -11,7 +11,7 @@ Loop Kit is an experimental SDK and runtime architecture for building software o
 
 The core idea is straightforward: define capabilities as explicit typed contracts, wire concrete providers at the host boundary, acquire resources inside a scope with deterministic cleanup, and keep UI semantics decoupled from whatever renderer draws them. The same contracts are meant to span ordinary in-process TypeScript and WebAssembly Component Model guests without locking your application into one host, one renderer, or a pile of ambient global singletons.
 
-> **Honest status:** Loop Kit is pre-alpha and **not quite usable yet** as a drop-in library. The TypeScript packages are not published to npm (source builds only for now), the TypeScript runtime and the Rust Wasmtime host/CLI are still two separate implementation paths rather than one unified bridge, and much of the broader vision (full polyglot component composition, renderer ecosystem, engine adapters) is still in progress. Check the [capability support matrix](docs/public/support.md) for what actually works and is tested today versus what is still proposed.
+> **Pre-alpha:** [Install the SDK or Windows CLI](docs/public/installation.md). The TypeScript runtime and Rust Wasmtime host remain separate implementations. Check the [capability support matrix](docs/public/support.md) before relying on a particular bridge, renderer or guest profile.
 
 ---
 
@@ -61,10 +61,10 @@ await host.dispose();
 
 ## Trying it from source
 
-Since packages are not published to npm yet, running from a local checkout with [Bun](https://bun.sh/) is the best way to kick the tires:
+To try changes beyond the published packages, build from a checkout with [Bun](https://bun.sh/):
 
 ```powershell
-bun install
+bun install --frozen-lockfile
 bun run build
 bun run typecheck
 bun test

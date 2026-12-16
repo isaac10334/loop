@@ -9,9 +9,10 @@
 
 **Baseline:** `origin/main` at `7fb5747` (9 TypeScript packages totaling 3,651
 source LOC / 1,965 test LOC; 2 Rust crates totaling 6,261 source LOC / 460
-integration-test LOC). No `@loop-kit/*` package is published to npm yet
-([installation](../docs/public/installation.md)), so pre-0.1 consolidation
-carries zero external registry breakage.
+integration-test LOC). The counts, proposed removals and pre-publication
+assumptions below apply only to that revision. Packages have since shipped;
+check [current ownership](../ARCHITECTURE.md) and the [version policy](../RELEASING.md#version-bump-policy)
+before changing any public surface.
 
 ## Decision summary
 
