@@ -66,12 +66,21 @@ export interface CheckpointStore<S> {
   rollback(): number | undefined;
 }
 
+/**
+ * Promote a snapshot of the submitted draft. Validation receives a separate copy,
+ * not a mutable staging area. A concurrent commit, rollback or revocation invalidates
+ * pending validation. Rollback restores owned state only, never external I/O.
+ * Use trusted grants and a faithful clone that isolates all mutable data (no shared
+ * memory). Treat the live state as read-only; edit a draft instead.
+ */
 export function createCheckpointStore<S>(
   schemaVersion: number,
   initialState: S,
   clone: (s: S) => S = s => structuredClone(s),
 ): CheckpointStore<S> {
   let generation = 1;
+  // Unlike the public generation, this token never rolls back.
+  let revision = Symbol();
   let state = clone(initialState);
   const history: Array<{ generation: number; state: S }> = [];
   return {
@@ -95,21 +104,29 @@ export function createCheckpointStore<S>(
       grant: AttenuatedGrant,
       validateCommit?: (candidate: S) => void | Promise<void>,
     ): Promise<number> {
-      if (grant.revoked) throw new Error('E_GRANT_REVOKED: grant has been revoked');
-      if (!grant.hasRight('promote')) {
-        throw new Error('E_UNAUTHORIZED_PROMOTION: grant lacks required promote right');
+      const started = revision;
+      const { baseGeneration, schemaVersion: schema } = draft;
+      function checkCommit() {
+        if (grant.revoked) throw new Error('E_GRANT_REVOKED: grant has been revoked');
+        if (!grant.hasRight('promote')) {
+          throw new Error('E_UNAUTHORIZED_PROMOTION: grant lacks required promote right');
+        }
+        if (schema !== schemaVersion) {
+          throw new Error(`E_SCHEMA_MISMATCH: draft schema v${schema} != v${schemaVersion}`);
+        }
+        if (baseGeneration !== generation || started !== revision) {
+          throw new Error(`E_STALE_GENERATION: draft base ${baseGeneration} is no longer current`);
+        }
       }
-      if (draft.schemaVersion !== schemaVersion) {
-        throw new Error(`E_SCHEMA_MISMATCH: draft schema v${draft.schemaVersion} != v${schemaVersion}`);
-      }
-      if (draft.baseGeneration !== generation) {
-        throw new Error(`E_STALE_GENERATION: draft base ${draft.baseGeneration} != current ${generation}`);
-      }
-      if (validateCommit) {
-        await validateCommit(draft.candidateState);
-      }
-      history.push({ generation, state: clone(state) });
-      state = clone(draft.candidateState);
+      checkCommit();
+      const candidate = clone(draft.candidateState);
+      if (validateCommit) await validateCommit(clone(candidate));
+      const previous = clone(state);
+      // No await or caller code between the final check and the owned writes.
+      checkCommit();
+      history.push({ generation, state: previous });
+      state = candidate;
+      revision = Symbol();
       generation += 1;
       return generation;
     },
@@ -118,6 +135,7 @@ export function createCheckpointStore<S>(
       if (!prev) return undefined;
       state = prev.state;
       generation = prev.generation;
+      revision = Symbol();
       return generation;
     },
   };
