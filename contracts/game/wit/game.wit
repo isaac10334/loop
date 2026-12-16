@@ -30,3 +30,29 @@ interface simulation {
 world game-app {
     export simulation;
 }
+
+/// Opt-in indexed triangles. Left handed, +Y up, linear RGB, radians.
+/// The host owns all resources and accepts a full mesh only on revision changes.
+interface viewport {
+    type xyz = tuple<f32, f32, f32>;
+    record vertex { position: xyz, normal: xyz, color: xyz }
+    record mesh { vertices: list<vertex>, indices: list<u32> }
+    record camera { eye: xyz, target: xyz, fov-y: f32 }
+    record frame {
+        tick: u64,
+        revision: u64,
+        camera: camera,
+        sun: xyz,
+        sky: xyz,
+        mesh: option<mesh>,
+    }
+    /// Bits 0..11: W A S D Space Shift E R Left Right Up Down. Released: all zero.
+    set-input: func(held: u32, pressed: u32, dx: f32, dy: f32, elapsed-ms: u32);
+    /// The revision is scoped to this instance. None requests the initial mesh.
+    render: func(resident: option<u64>) -> frame;
+}
+
+world authored-game {
+    export simulation;
+    export viewport;
+}

@@ -1,0 +1,256 @@
+//! External CLI proof, not an in-process host mock. Requires Rust 1.98.0,
+//! wasm32-wasip2 and the starter's locked Cargo dependencies cached offline.
+//! Run: cargo test -p loop-cli --test authored_game -- --ignored --nocapture
+//! Set LOOP_TEST_BINARY to test a relocated CLI; native smoke is separately opt-in.
+use serde_json::Value;
+use std::{
+    fs,
+    path::Path,
+    process::{Command, Output},
+};
+
+fn cli(root: &Path, args: &[&str]) -> Output {
+    Command::new(
+        std::env::var_os("LOOP_TEST_BINARY").unwrap_or_else(|| env!("CARGO_BIN_EXE_loop").into()),
+    )
+    .current_dir(root)
+    .env_remove("LOOP_HOST_SOURCE")
+    .args(args)
+    .output()
+    .unwrap()
+}
+
+fn ok(output: Output) -> Output {
+    assert!(output.status.success(), "{output:?}");
+    output
+}
+
+fn json(root: &Path, args: &[&str]) -> Value {
+    serde_json::from_slice(&ok(cli(root, args)).stdout).unwrap()
+}
+
+fn denied(root: &Path, args: &[&str], code: &str) {
+    let output = cli(root, args);
+    assert!(!output.status.success(), "{output:?}");
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains(code),
+        "expected {code}: {output:?}"
+    );
+}
+
+fn fixture() -> tempfile::TempDir {
+    let work = tempfile::tempdir().unwrap();
+    ok(cli(
+        work.path(),
+        &[
+            "create",
+            "authored-game",
+            "--template",
+            "game",
+            "--language",
+            "rust",
+            "--yes",
+        ],
+    ));
+    let root = work.path().join("authored-game");
+    let manifest = root.join("loop.toml");
+    let original = fs::read_to_string(&manifest).unwrap();
+    assert!(original.contains("loopkit:game/game-app@0.1.0"));
+    fs::write(
+        manifest,
+        original.replace(
+            "loopkit:game/game-app@0.1.0",
+            "loopkit:game/authored-game@0.1.0",
+        ),
+    )
+    .unwrap();
+    // Exercise the shipped WIT, never replace it with a checkout-specific copy.
+    assert_eq!(
+        fs::read(root.join("component/wit/game.wit")).unwrap(),
+        include_bytes!("../../../contracts/game/wit/game.wit")
+    );
+    fs::write(
+        root.join("component/src/lib.rs"),
+        include_str!("../../../tests/fixtures/authored-game/lib.rs"),
+    )
+    .unwrap();
+    for (name, trace) in [
+        ("empty", "[]"),
+        ("edit", r#"[{"nudgeMarker":125}]"#),
+        ("stale", r#"[{"nudgeMarker":125},{"adjustSpeed":-1}]"#),
+        ("invalid", r#"[{"adjustSpeed":-2}]"#),
+    ] {
+        fs::write(root.join(format!("assets/{name}.json")), trace).unwrap();
+    }
+    work
+}
+
+fn replay(root: &Path, trace: &str, extra: &[&str]) -> Value {
+    let receipt = json(
+        root,
+        &[
+            &[
+                "run",
+                ".",
+                "--headless",
+                "--offline",
+                "--approve-tools",
+                "--scope",
+                "authored",
+                "--trace",
+                trace,
+            ][..],
+            extra,
+        ]
+        .concat(),
+    );
+    // The named instance's stop receipt is replaced by the next run.
+    stopped(&receipt);
+    receipt
+}
+
+fn authored(receipt: &Value) -> &Value {
+    let scene = &receipt["authoredScene"];
+    let hash = scene["meshSha256"].as_str().expect("authored mesh digest");
+    assert_eq!(hash.len(), 64);
+    assert!(hash.bytes().all(|b| b.is_ascii_hexdigit()));
+    assert!(scene["revision"].is_u64());
+    scene
+}
+
+fn stopped(receipt: &Value) {
+    let path = receipt["stopReceipt"].as_str().expect("stop receipt path");
+    let stop: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+    assert_eq!(stop["instance"], receipt["instance"]);
+    assert_eq!(stop["epoch"], receipt["epoch"]);
+}
+
+#[test]
+#[ignore = "external Rust guest build; needs pinned toolchain, WASI target and offline Cargo cache"]
+fn authored_edit_replay_and_scoped_restart() {
+    let work = fixture();
+    let root = work.path().join("authored-game");
+    let before = replay(
+        &root,
+        "assets/empty.json",
+        &["--save-checkpoint", "before.json"],
+    );
+    let edited = replay(
+        &root,
+        "assets/edit.json",
+        &["--save-checkpoint", "edited.json"],
+    );
+    assert_eq!(authored(&before)["revision"], 1);
+    assert_eq!(authored(&edited)["revision"], 126);
+    assert_ne!(
+        authored(&before)["meshSha256"],
+        authored(&edited)["meshSha256"]
+    );
+    assert_eq!(before["componentSha256"], edited["componentSha256"]);
+
+    let resumed = replay(&root, "assets/edit.json", &["--checkpoint", "before.json"]);
+    let restarted = replay(&root, "assets/empty.json", &["--checkpoint", "edited.json"]);
+    let repeated = replay(&root, "assets/edit.json", &[]);
+    for receipt in [&resumed, &restarted, &repeated] {
+        assert_eq!(authored(receipt), authored(&edited));
+        assert_eq!(receipt["stateSha256"], edited["stateSha256"]);
+        assert_eq!(receipt["scene"], edited["scene"]);
+    }
+    let args = [
+        "run",
+        ".",
+        "--headless",
+        "--offline",
+        "--approve-tools",
+        "--trace",
+        "assets/empty.json",
+    ];
+    denied(
+        &root,
+        &[
+            &args[..],
+            &["--scope", "other", "--checkpoint", "edited.json"],
+        ]
+        .concat(),
+        "E_CHECKPOINT_SCOPE",
+    );
+    denied(
+        &root,
+        &[
+            &args[..],
+            &["--scope", "authored", "--save-checkpoint", "edited.json"],
+        ]
+        .concat(),
+        "E_CHECKPOINT_EXISTS",
+    );
+    // The host must validate guest output, not silently retain or draw bad geometry.
+    for (trace, code) in [
+        ("assets/stale.json", "E_SCENE_REVISION"),
+        ("assets/invalid.json", "E_SCENE_INDEX"),
+    ] {
+        denied(
+            &root,
+            &[
+                "run",
+                ".",
+                "--headless",
+                "--offline",
+                "--approve-tools",
+                "--scope",
+                "authored",
+                "--trace",
+                trace,
+            ],
+            code,
+        );
+    }
+}
+
+#[cfg(windows)]
+#[test]
+#[ignore = "opt-in real Windows GPU/window lifecycle and screenshot; requires offline Rust guest cache"]
+fn authored_native_smoke() {
+    let work = fixture();
+    let root = work.path().join("authored-game");
+    let initial = replay(&root, "assets/empty.json", &[]);
+    let edited = replay(
+        &root,
+        "assets/edit.json",
+        &["--save-checkpoint", "edited.json"],
+    );
+    let capture = |trace: &str, png: &str, extra: &[&str], expected: &Value| {
+        let args = [
+            "run",
+            ".",
+            "--offline",
+            "--smoke",
+            "--scope",
+            "authored",
+            "--trace",
+            trace,
+            "--screenshot",
+            png,
+        ];
+        let receipt = json(&root, &[&args[..], extra].concat());
+        assert_eq!(receipt["mode"], "native");
+        assert_eq!(receipt["stoppedBy"], "smoke-complete");
+        assert_eq!(receipt["screenshotCaptured"], true);
+        assert!(receipt["framesPresented"].as_u64().unwrap() > 0);
+        assert_eq!(authored(&receipt), authored(expected));
+        assert_eq!(receipt["stateSha256"], expected["stateSha256"]);
+        stopped(&receipt);
+        let bytes = fs::read(root.join(png)).unwrap();
+        assert!(bytes.starts_with(b"\x89PNG\r\n\x1a\n"));
+        bytes
+    };
+    let before = capture("assets/empty.json", "before.png", &[], &initial);
+    let after = capture("assets/edit.json", "after.png", &[], &edited);
+    let restart = capture(
+        "assets/empty.json",
+        "restart.png",
+        &["--checkpoint", "edited.json"],
+        &edited,
+    );
+    assert!(before != after, "occluder edit was not presented");
+    assert!(after == restart, "restored scene pixels changed");
+}

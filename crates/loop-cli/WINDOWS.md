@@ -51,6 +51,14 @@ loop stop native --root my-game --json
 
 `--template game --language rust` creates an external fixed-step Rust Wasm Component with two independently disposable modes: a real native `wgpu` viewport with keyboard-accessible semantic Loop UI (right-click to capture pointer, `Escape` or focus loss to release, `Tab` for HUD controls), and deterministic headless replay from scoped checkpoints. It never falls back to a web window and requires no JavaScript tooling or `--host-source` override.
 
+#### Supply your own game scene
+
+Use the `game` starter and keep `host = "embedded"`. Set `bindings = "loopkit:game/authored-game@0.1.0"` in `loop.toml` and select `world: "authored-game"` in `wit_bindgen::generate!`. Implement both `simulation::Guest` and `viewport::Guest` in the same Component. See the [WIT contract](../../contracts/game/wit/game.wit) and [external fixture](../../tests/fixtures/authored-game/lib.rs). The original `game-app` world still uses the sample workload. A mismatch between world and viewport export fails the build.
+
+`render(resident)` returns the current simulation tick, camera, lighting and mesh revision. Return a complete mesh for the initial frame or a newer revision, and `none` for an unchanged revision. A new viewport or restart has no resident resources. The host validates before upload and releases the buffers with that viewport. It rejects decreasing ticks or revisions, invalid indices, non-finite values, degenerate cameras and oversized meshes. Use 3–200,000 vertices and 3–600,000 indices in triangles; coordinates within ±1,000,000, unit normals and sun direction, linear RGB in 0–1 and vertical FOV in 0.25–2.6 radians. Authored guest linear memory is limited to 64 MiB per memory. The guest has no device access.
+
+Click the viewport or press Enter to capture. Escape and blur clear input. Before each live `advance(0)`, `set-input` receives held keys, press edges, relative pointer deltas (±4096) and elapsed milliseconds (0–100). Released input is all zero. Trace playback sends simulation commands instead of live input. Both modes validate scene updates and report `authoredScene` with camera, lighting, revision and mesh SHA-256. Use `--headless --save-checkpoint <file>` and restore in either mode with `--checkpoint <file>` and the same scope, brush and Component. The scoped checkpoint stores simulation state, not buffers; regenerate the mesh on restore.
+
 ### WebView2 desktop starter (`--template desktop`)
 
 ```powershell

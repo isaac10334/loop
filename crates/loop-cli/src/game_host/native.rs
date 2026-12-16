@@ -36,7 +36,12 @@ pub(crate) fn run_native_window(
         backends: wgpu::Backends::VULKAN,
         ..wgpu::InstanceDescriptor::new_without_display_handle()
     });
+    // Compile once, outside the viewport lifecycle deadline. Each open still
+    // creates a fresh, independently disposable Component store.
+    let component =
+        GameComponentRuntime::compile(&config.component_path, &config.component_sha256)?;
     let mut app = App {
+        component,
         gpu,
         windows: [None, None],
         started: false,
@@ -50,6 +55,7 @@ pub(crate) fn run_native_window(
         screenshot_captured: false,
         stopped_by: "window-closed".to_string(),
         final_scene: None,
+        authored_scene: serde_json::Value::Null,
         adapter_name: String::new(),
         total_frames: 0,
     };
@@ -84,6 +90,7 @@ pub(crate) fn run_native_window(
         "screenshotCaptured": app.screenshot_captured,
         "stoppedBy": app.stopped_by,
         "scene": scene,
+        "authoredScene": app.authored_scene,
         "stateSha256": state_sha256,
         "benchmark": app.measured_report,
     });
@@ -91,6 +98,7 @@ pub(crate) fn run_native_window(
 }
 
 struct App {
+    component: wasmtime::component::Component,
     gpu: wgpu::Instance,
     windows: [Option<Viewport>; 2],
     started: bool,
@@ -104,6 +112,7 @@ struct App {
     screenshot_captured: bool,
     stopped_by: String,
     final_scene: Option<SceneState>,
+    authored_scene: serde_json::Value,
     adapter_name: String,
     total_frames: u64,
 }
@@ -119,10 +128,17 @@ struct Viewport {
     commands: Option<std::vec::IntoIter<GameCommand>>,
     frames: u64,
     resized_frames: u64,
+    last_input: Instant,
 }
 
 impl Viewport {
     fn update_title(&self) {
+        if self.runtime.is_authored() {
+            self.gpu
+                .window
+                .set_title("Loop — Click or Enter to capture · Esc to release");
+            return;
+        }
         self.gpu.window.set_title(if self.scene.paused {
             "Loop Native Game Host (wgpu) — Paused"
         } else {
@@ -138,6 +154,7 @@ impl Viewport {
             self.gpu.window.set_cursor_visible(true);
         }
         self.input.set_capture(false);
+        self.last_input = Instant::now();
     }
 
     fn capture(&mut self) {
@@ -153,15 +170,35 @@ impl Viewport {
             Ok(()) => {
                 self.gpu.window.set_cursor_visible(false);
                 self.input.set_capture(true);
+                self.last_input = Instant::now();
             }
             Err(error) => eprintln!("pointer capture unavailable: {error}"),
         }
     }
 
     fn draw(&mut self, screenshot: Option<&std::path::Path>) -> Result<bool> {
-        let start = Instant::now();
+        let now = Instant::now();
         let command = match &mut self.commands {
             Some(commands) => commands.next(),
+            None if self.runtime.is_authored() => {
+                let (held, pressed, dx, dy) = self.input.take_authored();
+                let elapsed_ms = if self.interactive && self.input.is_captured() {
+                    now.duration_since(self.last_input).as_millis().min(100) as u32
+                } else {
+                    0
+                };
+                // Smoke exercises lifecycle, never live input. Uncaptured live frames still
+                // advance exactly once, with a zero-duration, empty input snapshot.
+                let (held, pressed, dx, dy) = if self.interactive {
+                    (held, pressed, dx, dy)
+                } else {
+                    (0, 0, 0.0, 0.0)
+                };
+                if self.interactive {
+                    self.runtime.set_input(held, pressed, dx, dy, elapsed_ms)?;
+                }
+                Some(GameCommand::Advance(0))
+            }
             None => {
                 let (dx, _) = self.input.take_delta();
                 let pointer = (dx * 2.0).clamp(-1000.0, 1000.0) as i32;
@@ -173,9 +210,22 @@ impl Viewport {
                 Some(GameCommand::Advance(base_step + pointer))
             }
         };
+        self.last_input = now;
         if let Some(cmd) = command {
             self.scene = self.runtime.step(cmd)?;
         }
+        self.present(screenshot, now)
+    }
+
+    fn refresh_scene(&mut self) -> Result<()> {
+        if let Some(frame) = self.runtime.frame(self.scene.tick)? {
+            self.gpu.set_scene(&frame);
+        }
+        Ok(())
+    }
+
+    fn present(&mut self, screenshot: Option<&std::path::Path>, start: Instant) -> Result<bool> {
+        self.refresh_scene()?;
         if self.with_hud {
             let hud_interactive =
                 self.interactive && self.commands.is_none() && !self.input.is_captured();
@@ -187,7 +237,7 @@ impl Viewport {
             self.gpu.draw(
                 &self.scene,
                 start.elapsed(),
-                |ctx| hud.show(ctx),
+                |ctx| hud.show(ctx, self.runtime.is_authored()),
                 screenshot
             )?,
             Frame::Presented
@@ -198,9 +248,12 @@ impl Viewport {
             } else {
                 Vec::new()
             };
-            for cmd in actions {
-                self.scene = self.runtime.step(cmd)?;
-                self.update_title();
+            if self.commands.is_none() && self.interactive {
+                for cmd in actions {
+                    self.scene = self.runtime.step(cmd)?;
+                    self.refresh_scene()?;
+                    self.update_title();
+                }
             }
             self.frames += 1;
             if self.gpu.window.inner_size() == RESIZED {
@@ -261,10 +314,12 @@ impl App {
             gpu.window.scale_factor(),
             workload::VERTEX_BYTES + workload::INDEX_BYTES
         );
-        let mut runtime =
-            GameComponentRuntime::load(&self.config.component_path, &self.config.component_sha256)?;
-        let scene = runtime.init(self.config.brush_gain)?;
-        let view = Viewport {
+        let mut runtime = GameComponentRuntime::instantiate(&self.component)?;
+        let scene = match self.config.restore.clone() {
+            Some(state) => runtime.restore(state)?,
+            None => runtime.init(self.config.brush_gain)?,
+        };
+        let mut view = Viewport {
             gpu,
             input: Input::default(),
             hud: Hud::default(),
@@ -275,7 +330,13 @@ impl App {
             commands: self.config.trace.clone().map(Vec::into_iter),
             frames: 0,
             resized_frames: 0,
+            last_input: Instant::now(),
         };
+        // Present authored init/restore without advancing the simulation. Subsequent
+        // live redraws each perform one Advance; traces present one command per redraw.
+        if view.runtime.is_authored() {
+            view.present(None, Instant::now())?;
+        }
         view.update_title();
         view.gpu.window.request_redraw();
         self.windows[slot] = Some(view);
@@ -284,7 +345,10 @@ impl App {
 
     fn close(&mut self, slot: usize) -> Result<()> {
         if let Some(mut view) = self.windows[slot].take() {
-            self.final_scene = Some(view.scene.clone());
+            if slot == 0 {
+                self.final_scene = Some(view.scene.clone());
+                self.authored_scene = view.runtime.scene_receipt();
+            }
             self.total_frames += view.frames;
             view.release();
             view.gpu
@@ -350,7 +414,15 @@ impl App {
         );
         let frames = |slot: usize| self.windows[slot].as_ref().map_or(0, |v| v.frames);
         match stage {
-            Stage::Warmup if frames(0) >= 8 && frames(1) >= 8 => {
+            Stage::Warmup
+                if frames(0) >= 8
+                    && frames(1) >= 8
+                    && self
+                        .windows
+                        .iter()
+                        .flatten()
+                        .all(|v| v.commands.as_ref().is_none_or(|c| c.len() == 0)) =>
+            {
                 let first = self.windows[0].as_ref().unwrap();
                 ensure!(first.gpu.drew_hud(), "semantic HUD did not draw meshes");
                 let _ = first.gpu.window.request_inner_size(RESIZED);
@@ -369,7 +441,12 @@ impl App {
                 self.open(event, 0)?;
                 self.smoke.as_mut().unwrap().stage = Stage::Restart;
             }
-            Stage::Restart if frames(0) >= 12 => {
+            Stage::Restart
+                if frames(0) >= 12
+                    && self.windows[0]
+                        .as_ref()
+                        .is_some_and(|v| v.commands.as_ref().is_none_or(|c| c.len() == 0)) =>
+            {
                 let first = self.windows[0].as_ref().unwrap();
                 ensure!(first.gpu.drew_hud(), "restarted viewport HUD did not draw");
                 ensure!(
@@ -456,11 +533,13 @@ impl ApplicationHandler for App {
             }
             WindowEvent::MouseInput {
                 state: ElementState::Pressed,
-                button: MouseButton::Right,
+                button,
                 ..
-            } if !hud_consumed => {
+            } => {
                 if let Some(view) = self.windows[slot].as_mut()
                     && view.interactive
+                    && ((!hud_consumed && button == MouseButton::Right)
+                        || (view.runtime.is_authored() && button == MouseButton::Left))
                 {
                     view.capture();
                 }
@@ -475,7 +554,18 @@ impl ApplicationHandler for App {
                     if pressed && code == KeyCode::Escape {
                         view.release();
                     }
-                    if !hud_consumed || !pressed {
+                    if pressed
+                        && code == KeyCode::Enter
+                        && view.interactive
+                        && view.runtime.is_authored()
+                    {
+                        view.capture();
+                    }
+                    if view.runtime.is_authored() {
+                        if view.interactive && view.input.is_captured() {
+                            view.input.key(code, pressed);
+                        }
+                    } else if !hud_consumed || !pressed {
                         view.input.key(code, pressed);
                     }
                 }
@@ -484,7 +574,14 @@ impl ApplicationHandler for App {
                 let want_shot = slot == 0
                     && !self.screenshot_captured
                     && self.config.screenshot.is_some()
-                    && self.windows[slot].as_ref().is_some_and(|v| v.frames == 6);
+                    && self.windows[slot].as_ref().is_some_and(|view| {
+                        match &view.commands {
+                            // The command selected by this draw is the LAST command.
+                            // Exhausted/empty traces also remain eligible if acquisition retries.
+                            Some(commands) => commands.len() <= 1,
+                            None => view.frames >= 6,
+                        }
+                    });
                 let shot_path = want_shot
                     .then_some(self.config.screenshot.as_deref())
                     .flatten();

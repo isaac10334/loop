@@ -11,6 +11,7 @@ use winit::{dpi::PhysicalSize, event::WindowEvent, window::Window};
 use super::{
     SceneState,
     hud_gpu::{HudGpu, HudTarget},
+    scene_gpu::SceneGpu,
     window_metrics::Samples,
     workload::{DEPTH, Workload},
     write_png_rgba,
@@ -25,6 +26,7 @@ pub(crate) struct Presentation {
     surface: gpu::Surface<'static>,
     depth: Option<gpu::TextureView>,
     workload: Workload,
+    authored: Option<SceneGpu>,
     hud: Option<HudGpu>,
     samples: Option<Samples>,
     config: gpu::SurfaceConfiguration,
@@ -88,6 +90,7 @@ impl Presentation {
             surface,
             depth: None,
             workload,
+            authored: None,
             hud,
             samples,
             config,
@@ -117,8 +120,28 @@ impl Presentation {
         self.configure();
     }
 
+    /// Select authored rendering for this viewport; legacy callers never call this.
+    /// Geometry stays resident until its revision changes; other values update each frame.
+    pub(crate) fn set_scene(&mut self, frame: &super::scene::Frame) {
+        let authored = self
+            .authored
+            .get_or_insert_with(|| SceneGpu::new(&self.device, self.config.format));
+        authored.set_scene(
+            &self.device,
+            &self.queue,
+            frame,
+            self.config.width as f32 / self.config.height.max(1) as f32,
+        );
+    }
+
     fn configure(&mut self) {
         self.surface.configure(&self.device, &self.config);
+        if let Some(authored) = &mut self.authored {
+            authored.resize(
+                &self.queue,
+                self.config.width as f32 / self.config.height.max(1) as f32,
+            );
+        }
         self.depth = Some(
             self.device
                 .create_texture(&gpu::TextureDescriptor {
@@ -184,16 +207,22 @@ impl Presentation {
         };
         let encode_start = Instant::now();
         let timing = self.samples.as_ref().and_then(|samples| samples.stamp());
-        self.workload.update_scene(
-            &self.queue,
-            scene.phase_seconds(),
-            scene.marker_offset_f32(),
-            scene.speed_milli as f32 / 15.0,
-            scene.paused,
-        );
+        if self.authored.is_none() {
+            self.workload.update_scene(
+                &self.queue,
+                scene.phase_seconds(),
+                scene.marker_offset_f32(),
+                scene.speed_milli as f32 / 15.0,
+                scene.paused,
+            );
+        }
         let color = frame.texture.create_view(&Default::default());
         let mut encoder = self.device.create_command_encoder(&Default::default());
-        self.workload.encode(&mut encoder, &color, depth, timing);
+        if let Some(authored) = &self.authored {
+            authored.encode(&mut encoder, &color, depth, timing);
+        } else {
+            self.workload.encode(&mut encoder, &color, depth, timing);
+        }
         let callbacks = self.hud.as_mut().map_or_else(Vec::new, |hud| {
             hud.encode(
                 HudTarget {
@@ -258,15 +287,21 @@ impl Presentation {
             .depth
             .as_ref()
             .context("depth attachment missing for screenshot")?;
-        self.workload.update_scene(
-            &self.queue,
-            scene.phase_seconds(),
-            scene.marker_offset_f32(),
-            scene.speed_milli as f32 / 15.0,
-            scene.paused,
-        );
+        if self.authored.is_none() {
+            self.workload.update_scene(
+                &self.queue,
+                scene.phase_seconds(),
+                scene.marker_offset_f32(),
+                scene.speed_milli as f32 / 15.0,
+                scene.paused,
+            );
+        }
         let mut encoder = self.device.create_command_encoder(&Default::default());
-        self.workload.encode(&mut encoder, &color, depth, None);
+        if let Some(authored) = &self.authored {
+            authored.encode(&mut encoder, &color, depth, None);
+        } else {
+            self.workload.encode(&mut encoder, &color, depth, None);
+        }
         let callbacks = self.hud.as_mut().map_or_else(Vec::new, |hud| {
             hud.encode(
                 HudTarget {

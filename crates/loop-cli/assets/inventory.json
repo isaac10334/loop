@@ -28,8 +28,8 @@
       "sha256": "bd183ce1377c0920c469744131895440c926303b2a8d53e9cc5c2a9fbf10ee39"
     },
     "assets/game.wit": {
-      "bytes": 763,
-      "sha256": "862f5877ff299a51bc0d75ef070e0196aefa17bed463beb3e51273fb41740193"
+      "bytes": 1677,
+      "sha256": "290a75ccb4acf466e896cc8608b48266c5362b6476b4c1c6035e8010fdae2a24"
     },
     "templates/typescript/app.ts": {
       "bytes": 1568,
