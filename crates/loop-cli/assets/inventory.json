@@ -90,7 +90,7 @@
   },
   "sources": {
     "contracts/application/wit/application.wit": "bd183ce1377c0920c469744131895440c926303b2a8d53e9cc5c2a9fbf10ee39",
-    "contracts/game/wit/game.wit": "862f5877ff299a51bc0d75ef070e0196aefa17bed463beb3e51273fb41740193",
+    "contracts/game/wit/game.wit": "290a75ccb4acf466e896cc8608b48266c5362b6476b4c1c6035e8010fdae2a24",
     "contracts/host-kit-protocol-golden.json": "1b3c10a202a03f0604be7490dc12110dd947f7ea4caa241641b4099aede16a41",
     "crates/loop-cli/host-tools/browser-assets.ts": "cb9fb5aa2777616f02ebed723b2b12bca9c64a993f64de965d76d73b82e28308",
     "crates/loop-cli/host-tools/browser-live.ts": "7d24008931a13a8a52d0230a66dcc8427c229556f6152eca567b3d752262d894",

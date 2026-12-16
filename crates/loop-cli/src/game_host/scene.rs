@@ -8,6 +8,15 @@ use exports::loopkit::game::viewport::{Mesh, Xyz};
 
 const MAX_VERTICES: usize = 200_000;
 const MAX_INDICES: usize = 600_000;
+// Exactly the packed GPU representation: xyz, normal, color and u32 indices.
+const MAX_MESH_BYTES: usize = 9_600_000;
+
+fn packed_bytes(mesh: &Mesh) -> usize {
+    mesh.vertices
+        .len()
+        .saturating_mul(size_of::<[f32; 9]>())
+        .saturating_add(mesh.indices.len().saturating_mul(size_of::<u32>()))
+}
 
 fn components(v: Xyz) -> [f32; 3] {
     [v.0, v.1, v.2]
@@ -28,7 +37,8 @@ fn validate_mesh(mesh: &Mesh) -> Result<String> {
     ensure!(
         (3..=MAX_VERTICES).contains(&n)
             && (3..=MAX_INDICES).contains(&count)
-            && count.is_multiple_of(3),
+            && count.is_multiple_of(3)
+            && packed_bytes(mesh) <= MAX_MESH_BYTES,
         "E_SCENE_BUDGET: invalid mesh size ({n} vertices, {count} indices)"
     );
     let mut hash = Sha256::new();
@@ -60,6 +70,7 @@ pub(super) struct Resident {
     revision: Option<u64>,
     tick: u64,
     mesh_hash: String,
+    mesh_bytes: usize,
     receipt: Value,
 }
 
@@ -99,10 +110,12 @@ impl Resident {
         );
         if let Some(mesh) = &frame.mesh {
             self.mesh_hash = validate_mesh(mesh)?;
+            self.mesh_bytes = packed_bytes(mesh);
         }
         self.tick = tick;
         self.revision = Some(frame.revision);
         self.receipt = json!({"tick": tick, "revision": frame.revision, "meshSha256": self.mesh_hash,
+            "meshBytes": self.mesh_bytes,
             "eye": c.eye, "target": c.target, "fovY": c.fov_y, "sun": frame.sun, "sky": frame.sky});
         Ok(())
     }
@@ -125,6 +138,7 @@ impl GameComponentRuntime {
         elapsed_ms: u32,
     ) -> Result<()> {
         if let Some(app) = &self.authored {
+            self.store.set_fuel(super::CALL_FUEL)?;
             app.loopkit_game_viewport()
                 .call_set_input(&mut self.store, held, pressed, dx, dy, elapsed_ms)
                 .map_err(|e| anyhow::anyhow!("viewport input: {e:#}"))?;
@@ -135,6 +149,7 @@ impl GameComponentRuntime {
         let Some(app) = &self.authored else {
             return Ok(None);
         };
+        self.store.set_fuel(super::CALL_FUEL)?;
         let frame = app
             .loopkit_game_viewport()
             .call_render(&mut self.store, self.resident.revision)
@@ -185,6 +200,7 @@ mod tests {
         a.accept(&frame, 2).unwrap();
         assert!(b.accept(&frame, 2).is_err());
         let good = a.receipt.clone();
+        assert_eq!(good["meshBytes"], 3 * 36 + 3 * 4);
         for revision in [1, 3] {
             frame.revision = revision;
             assert!(a.accept(&frame, 2).is_err());

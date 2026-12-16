@@ -28,7 +28,7 @@ use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeMap,
     fs,
-    io::Write,
+    io::{Read, Write},
     path::{Path, PathBuf},
     process::{Command, Stdio},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
@@ -47,6 +47,9 @@ wasmtime::component::bindgen!({
 const RUST_TOOLCHAIN: &str = "1.98.0";
 const MAX_BRUSH_BYTES: u64 = 16 * 1024;
 const MAX_TRACE_BYTES: u64 = 256 * 1024;
+// Fuel bounds guest computation, not compilation or time blocked in a host import.
+const CALL_FUEL: u64 = 500_000_000;
+const MAX_COMPONENT_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_TRACE_COMMANDS: usize = 4096;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -175,15 +178,14 @@ impl GameComponentRuntime {
     }
 
     fn compile(component_path: &Path, expected_sha256: &str) -> Result<Component> {
-        let bytes = fs::read(component_path)
-            .with_context(|| format!("read game component {}", component_path.display()))?;
+        let bytes = read_bounded(component_path, MAX_COMPONENT_BYTES)?;
         let actual_sha256 = sha256_bytes(&bytes);
         ensure!(
             actual_sha256.eq_ignore_ascii_case(expected_sha256),
             "E_COMPONENT_CHECKSUM_MISMATCH: expected {expected_sha256}, found {actual_sha256}"
         );
         let mut config = Config::new();
-        config.wasm_component_model(true);
+        config.wasm_component_model(true).consume_fuel(true);
         let engine = Engine::new(&config).map_err(|e| anyhow::anyhow!("create engine: {e:#}"))?;
         Component::from_binary(&engine, &bytes)
             .map_err(|e| anyhow::anyhow!("compile game Wasm Component in Wasmtime: {e:#}"))
@@ -200,6 +202,10 @@ impl GameComponentRuntime {
             HostState {
                 limits: wasmtime::StoreLimitsBuilder::new()
                     .memory_size(64 * 1024 * 1024)
+                    .memories(2)
+                    .instances(32)
+                    .tables(8)
+                    .table_elements(65_536)
                     .build(),
                 wasi: WasiCtxBuilder::new().build(),
                 table: ResourceTable::new(),
@@ -208,11 +214,9 @@ impl GameComponentRuntime {
         let has_viewport = component
             .get_export_index(None, "loopkit:game/viewport@0.1.0")
             .is_some();
-        // Cap guest linear memory before WIT list lifting; scene budgets separately
-        // constrain what can be validated and uploaded. Preserve legacy limits.
-        if has_viewport {
-            store.limiter(|state| &mut state.limits);
-        }
+        // Apply before instantiation, including start functions and legacy guests.
+        store.limiter(|state| &mut state.limits);
+        store.set_fuel(CALL_FUEL)?;
         // Both interfaces must refer to the very same Component instance.
         let raw = linker
             .instantiate(&mut store, component)
@@ -236,6 +240,7 @@ impl GameComponentRuntime {
     }
 
     pub fn init(&mut self, gain: i32) -> Result<SceneState> {
+        self.store.set_fuel(CALL_FUEL)?;
         let state = self
             .instance
             .loopkit_game_simulation()
@@ -246,6 +251,7 @@ impl GameComponentRuntime {
     }
 
     pub fn restore(&mut self, state: SceneState) -> Result<SceneState> {
+        self.store.set_fuel(CALL_FUEL)?;
         let restored = self
             .instance
             .loopkit_game_simulation()
@@ -256,6 +262,7 @@ impl GameComponentRuntime {
     }
 
     pub fn step(&mut self, cmd: GameCommand) -> Result<SceneState> {
+        self.store.set_fuel(CALL_FUEL)?;
         let next = self
             .instance
             .loopkit_game_simulation()
@@ -266,6 +273,7 @@ impl GameComponentRuntime {
     }
 
     pub fn snapshot(&mut self) -> Result<SceneState> {
+        self.store.set_fuel(CALL_FUEL)?;
         let state = self
             .instance
             .loopkit_game_simulation()
@@ -275,11 +283,31 @@ impl GameComponentRuntime {
     }
 
     pub fn render_hud_json(&mut self, interactive: bool) -> Result<String> {
-        self.instance
+        self.store.set_fuel(CALL_FUEL)?;
+        let hud = self
+            .instance
             .loopkit_game_simulation()
             .call_render_hud_json(&mut self.store, interactive)
-            .map_err(|e| anyhow::anyhow!("call render-hud-json: {e:#}"))
+            .map_err(|e| anyhow::anyhow!("call render-hud-json: {e:#}"))?;
+        ensure!(hud.len() <= 256 * 1024, "E_HUD_BUDGET: HUD exceeds 256 KiB");
+        Ok(hud)
     }
+}
+
+fn read_bounded(path: &Path, limit: u64) -> Result<Vec<u8>> {
+    let file = fs::File::open(path).with_context(|| format!("open {}", path.display()))?;
+    ensure!(
+        file.metadata()?.is_file(),
+        "E_GAME_FILE: expected regular file"
+    );
+    let mut bytes = Vec::new();
+    file.take(limit + 1).read_to_end(&mut bytes)?;
+    ensure!(
+        bytes.len() as u64 <= limit,
+        "E_GAME_BUDGET: {} exceeds {limit} bytes",
+        path.display()
+    );
+    Ok(bytes)
 }
 
 pub fn sha256_bytes(bytes: &[u8]) -> String {
@@ -292,8 +320,10 @@ pub fn sha256_bytes(bytes: &[u8]) -> String {
 }
 
 pub fn sha256_file(path: &Path) -> Result<String> {
-    let bytes = fs::read(path).with_context(|| format!("hash file {}", path.display()))?;
-    Ok(sha256_bytes(&bytes))
+    let mut file = fs::File::open(path).with_context(|| format!("hash file {}", path.display()))?;
+    let mut digest = Sha256::new();
+    std::io::copy(&mut file, &mut digest)?;
+    Ok(format!("{:x}", digest.finalize()))
 }
 
 pub fn validate_scope(scope: &str) -> Result<()> {
@@ -317,7 +347,7 @@ pub fn read_pinned_brush(
         meta.len() <= MAX_BRUSH_BYTES,
         "E_BRUSH_TOO_LARGE: brush exceeds {MAX_BRUSH_BYTES} bytes"
     );
-    let bytes = fs::read(path).with_context(|| format!("read brush {}", path.display()))?;
+    let bytes = read_bounded(path, MAX_BRUSH_BYTES)?;
     let actual = sha256_bytes(&bytes);
     if let Some(expected) = expected_sha256 {
         ensure!(
@@ -342,7 +372,7 @@ pub fn read_trace(path: &Path) -> Result<Vec<GameCommand>> {
         meta.len() <= MAX_TRACE_BYTES,
         "E_TRACE_TOO_LARGE: trace exceeds {MAX_TRACE_BYTES} bytes"
     );
-    let bytes = fs::read(path).with_context(|| format!("read trace {}", path.display()))?;
+    let bytes = read_bounded(path, MAX_TRACE_BYTES)?;
     let commands: Vec<GameCommand> = serde_json::from_slice(&bytes)
         .with_context(|| format!("parse trace {}", path.display()))?;
     ensure!(
@@ -410,7 +440,22 @@ fn probe_tool(
     Option<String>,
     Option<String>,
 ) {
-    let path = find_executable_on_path(tool);
+    // Hash the selected compiler and Cargo, not two copies of a rustup shim.
+    // A standalone installation still has to report the exact pinned release.
+    let path = find_executable_on_path("rustup")
+        .and_then(|rustup| {
+            Command::new(rustup)
+                .args(["which", "--toolchain", RUST_TOOLCHAIN, tool])
+                .env("RUSTUP_AUTO_INSTALL", "0")
+                .stdin(Stdio::null())
+                .output()
+                .ok()
+        })
+        .filter(|output| output.status.success())
+        .and_then(|output| String::from_utf8(output.stdout).ok())
+        .map(|s| PathBuf::from(s.trim()))
+        .filter(|p| p.is_absolute() && p.is_file())
+        .or_else(|| find_executable_on_path(tool).and_then(|p| p.canonicalize().ok()));
     let Some(exe) = path else {
         return (
             None,
@@ -492,7 +537,17 @@ pub fn inspect_game_tools(project_root: &Path) -> Result<Vec<PinnedToolInfo>> {
         if tool == "rustc" {
             rustc_path = path.clone();
         }
-        let approved_entry = approvals.as_ref().and_then(|a| a.tools.get(tool));
+        let pinned = version
+            .as_deref()
+            .is_some_and(|v| v.split_whitespace().take(2).eq([tool, RUST_TOOLCHAIN]));
+        let diag = diag.or_else(|| {
+            (!pinned || sha256.is_none())
+                .then(|| format!("expected hashable {tool} {RUST_TOOLCHAIN}"))
+        });
+        let approved_entry = approvals
+            .as_ref()
+            .filter(|a| a.schema_version == 1 && a.toolchain == RUST_TOOLCHAIN)
+            .and_then(|a| a.tools.get(tool));
         let approved_sha256 = approved_entry.map(|e| e.sha256.clone());
         let checksum_match = match (&sha256, &approved_sha256) {
             (Some(actual), Some(expected)) => Some(actual.eq_ignore_ascii_case(expected)),
@@ -501,7 +556,7 @@ pub fn inspect_game_tools(project_root: &Path) -> Result<Vec<PinnedToolInfo>> {
         infos.push(PinnedToolInfo {
             id: tool.to_string(),
             toolchain: RUST_TOOLCHAIN.to_string(),
-            available: path.is_some() && version.is_some(),
+            available: pinned && sha256.is_some(),
             path: path.map(|p| p.display().to_string()),
             version,
             sha256,
@@ -600,7 +655,7 @@ fn verify_approved_tools(project_root: &Path, auto_approve: bool) -> Result<Vec<
                     project_root.display(),
                 );
             }
-            if info.checksum_match == Some(false) {
+            if info.checksum_match != Some(true) {
                 bail!(
                     "E_TOOL_CHECKSUM_MISMATCH: pinned tool `{}` sha256 changed (approved {}, actual {}); re-verify and re-approve before building",
                     info.id,
@@ -749,8 +804,18 @@ pub fn build_game_project(
             args.push("--release");
         }
         eprintln!("[loop-dag / compile-component] cargo {}", args.join(" "));
-        let mut cmd = Command::new("cargo");
+        let tool_path = |id: &str| {
+            tool_infos
+                .iter()
+                .find(|info| info.id == id)
+                .and_then(|info| info.path.as_deref())
+                .context("E_TOOL_MISSING: missing verified path")
+        };
+        let mut cmd = Command::new(tool_path("cargo")?);
         cmd.args(&args)
+            .env("RUSTC", tool_path("rustc")?)
+            .env_remove("RUSTC_WRAPPER")
+            .env_remove("RUSTC_WORKSPACE_WRAPPER")
             .current_dir(&source)
             .stdin(Stdio::null())
             .env("RUSTUP_TOOLCHAIN", RUST_TOOLCHAIN)
@@ -785,7 +850,7 @@ pub fn build_game_project(
 
     // DAG Step 4: verify compiled Component in Wasmtime
     let t3 = Instant::now();
-    let component_sha256 = sha256_file(&expected_wasm)?;
+    let component_sha256 = sha256_bytes(&read_bounded(&expected_wasm, MAX_COMPONENT_BYTES)?);
     let mut rt = GameComponentRuntime::load(&expected_wasm, &component_sha256)?;
     ensure!(
         rt.is_authored() == (manifest.bindings == AUTHORED),
@@ -823,9 +888,8 @@ pub fn build_game_project(
     Ok(receipt)
 }
 
-pub fn inspect_game_project(project_root: &Path) -> Result<Value> {
+pub fn inspect_game_project(project_root: &Path, manifest: &crate::dev::Manifest) -> Result<Value> {
     let dir = project_root.canonicalize()?;
-    let manifest = crate::dev::Manifest::read(&dir)?;
     let lock_path = dir.join("component/Cargo.lock");
     let lock_sha256 = lock_path
         .is_file()
@@ -876,6 +940,7 @@ pub fn inspect_game_project(project_root: &Path) -> Result<Value> {
         "bindings": manifest.bindings,
         "host": manifest.host,
         "hostVersion": manifest.host_version,
+        "embeddedHostVersion": env!("CARGO_PKG_VERSION"),
         "modes": ["native", "headless"],
         "componentLockSha256": lock_sha256,
         "brushSha256": brush_sha256,
@@ -892,6 +957,8 @@ pub struct InstanceGuard {
     epoch: String,
     epoch_dir: PathBuf,
     lock_file: PathBuf,
+    // Serialize acquisition and stale-lock recovery, even across CLI processes.
+    _owner: fs::File,
     stopped_by: String,
     disposed: bool,
 }
@@ -900,6 +967,7 @@ impl InstanceGuard {
     pub fn acquire(project_root: &Path, mode: &str, instance_id: &str) -> Result<Self> {
         ensure!(
             !instance_id.is_empty()
+                && !instance_id.ends_with('.')
                 && instance_id.len() <= 64
                 && instance_id.bytes().all(|b| b.is_ascii_lowercase()
                     || b.is_ascii_digit()
@@ -912,22 +980,40 @@ impl InstanceGuard {
             .join(mode)
             .join(instance_id);
         fs::create_dir_all(&inst_dir)?;
+        let owner = fs::File::options()
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(inst_dir.join("game.owner"))?;
+        owner
+            .try_lock()
+            .context("E_INSTANCE_BUSY: game instance already reserved")?;
         let lock_file = inst_dir.join("active.lock");
         if lock_file.is_file() {
             // Check if owning PID in the locked epoch's launch.json is still alive; otherwise reclaim stale lock cleanly.
-            let locked_epoch = fs::read_to_string(&lock_file).unwrap_or_default();
-            let stale = fs::read_to_string(inst_dir.join(locked_epoch.trim()).join("launch.json"))
-                .ok()
-                .and_then(|s| serde_json::from_str::<Value>(&s).ok())
-                .and_then(|v| v["pid"].as_u64())
-                .is_some_and(|pid| !is_pid_running(pid as u32));
-            if !stale {
-                bail!(
-                    "E_INSTANCE_BUSY: instance `{instance_id}` ({mode}) is already active; choose a distinct --instance id or stop it with `loop stop {instance_id} --root \"{}\"`",
-                    project_root.display()
-                );
-            }
-            let _ = fs::remove_file(&lock_file);
+            let locked_epoch = fs::read_to_string(&lock_file)?;
+            ensure!(
+                locked_epoch.starts_with("e-")
+                    && locked_epoch[2..]
+                        .bytes()
+                        .all(|b| b.is_ascii_digit() || b == b'-'),
+                "E_INSTANCE_BUSY: invalid reservation"
+            );
+            let record = inst_dir.join(&locked_epoch).join("launch.json");
+            let mut old: Value = serde_json::from_slice(&read_bounded(&record, 65536)?)?;
+            ensure!(
+                old["kind"] == "game"
+                    && old["epoch"] == locked_epoch
+                    && old["pid"]
+                        .as_u64()
+                        .and_then(|p| u32::try_from(p).ok())
+                        .is_some_and(|pid| !is_pid_running(pid)),
+                "E_INSTANCE_BUSY: cannot confirm stale game owner"
+            );
+            old["state"] = json!("stopped");
+            old["stoppedBy"] = json!("stale-owner");
+            fs::write(record, serde_json::to_vec_pretty(&old)?)?;
+            fs::remove_file(&lock_file)?;
         }
         let epoch = format!("e-{}-{}", unix_now_millis(), std::process::id());
         let epoch_dir = inst_dir.join(&epoch);
@@ -945,19 +1031,27 @@ impl InstanceGuard {
             "state": "active",
             "startedAtUnix": unix_now(),
         });
-        fs::write(
-            epoch_dir.join("launch.json"),
-            serde_json::to_vec_pretty(&launch)?,
-        )?;
-        fs::write(&lock_file, &epoch)?;
+        let mut reservation =
+            fs::File::create_new(&lock_file).context("E_INSTANCE_BUSY: game reservation exists")?;
+        if let Err(error) = reservation.write_all(epoch.as_bytes()).and_then(|()| {
+            fs::write(
+                epoch_dir.join("launch.json"),
+                serde_json::to_vec_pretty(&launch)?,
+            )
+        }) {
+            drop(reservation);
+            fs::remove_file(&lock_file)?;
+            return Err(error.into());
+        }
         Ok(Self {
+            _owner: owner,
             project_root: project_root.to_path_buf(),
             mode: mode.to_string(),
             instance_id: instance_id.to_string(),
             epoch,
             epoch_dir,
             lock_file,
-            stopped_by: "normal-exit".to_string(),
+            stopped_by: "aborted".to_string(),
             disposed: false,
         })
     }
@@ -1000,8 +1094,12 @@ impl InstanceGuard {
             "stoppedBy": self.stopped_by,
             "stoppedAtUnix": stopped_at,
         });
-        let _ = fs::write(&launch_path, serde_json::to_vec_pretty(&launch)?);
-        let _ = fs::remove_file(&self.lock_file);
+        ensure!(
+            fs::read_to_string(&self.lock_file)? == self.epoch,
+            "E_INSTANCE: reservation changed"
+        );
+        fs::write(&launch_path, serde_json::to_vec_pretty(&launch)?)?;
+        fs::remove_file(&self.lock_file)?;
         let receipt_dir = self.project_root.join(".loop/receipts");
         fs::create_dir_all(&receipt_dir)?;
         let receipt_path = receipt_dir.join(format!("stop-{}.json", self.instance_id));
@@ -1036,15 +1134,15 @@ fn is_pid_running(pid: u32) -> bool {
             .stdin(Stdio::null())
             .output()
             .map(|o| {
-                let text = String::from_utf8_lossy(&o.stdout);
-                text.contains(&pid.to_string())
+                !o.status.success() || String::from_utf8_lossy(&o.stdout).contains(&pid.to_string())
             })
-            .unwrap_or(false)
+            .unwrap_or(true)
     }
     #[cfg(not(windows))]
     {
+        // No reliable process probe here. Never reclaim an uncertain owner.
         let _ = pid;
-        false
+        true
     }
 }
 
@@ -1090,7 +1188,8 @@ pub fn run_game_project(options: GameRunOptions) -> Result<Value> {
 
     let restore = if let Some(cp_path) = &options.checkpoint {
         let cp: ScopedCheckpoint = serde_json::from_slice(
-            &fs::read(cp_path).with_context(|| format!("read checkpoint {}", cp_path.display()))?,
+            &read_bounded(cp_path, 64 * 1024)
+                .with_context(|| format!("read checkpoint {}", cp_path.display()))?,
         )
         .with_context(|| format!("parse checkpoint {}", cp_path.display()))?;
         ensure!(
@@ -1358,6 +1457,23 @@ mod tests {
         assert!(validate_scope("").is_err());
         assert!(validate_scope("../escape").is_err());
         assert!(validate_scope("a b").is_err());
+    }
+
+    #[test]
+    fn exclusive_game_reservation_survives_contention_and_releases_on_error() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let acquire = |id| InstanceGuard::acquire(dir.path(), "native", id);
+        for invalid in [".", "..", "a.", "../escape"] {
+            assert!(acquire(invalid).is_err());
+        }
+        let first = acquire("a")?;
+        assert!(acquire("a").is_err());
+        let second = acquire("b")?;
+        drop(first);
+        acquire("a")?.dispose()?;
+        assert!(acquire("b").is_err());
+        second.dispose()?;
+        Ok(())
     }
 
     #[test]

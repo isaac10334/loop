@@ -66,10 +66,14 @@ impl viewport::Guest for Game {
 
     fn render(resident: Option<u64>) -> Frame {
         let state = <Self as simulation::Guest>::snapshot();
+        if state.speed_milli == -4 {
+            // A non-terminating export must exhaust its call budget.
+            loop { std::hint::spin_loop(); }
+        }
         let revision = if state.speed_milli == -1 {
             0 // Deliberate regression after a valid frame.
         } else {
-            1 + state.marker_offset_milli as u64 + u64::from(state.speed_milli == -2)
+            1 + state.marker_offset_milli as u64 + u64::from(state.speed_milli <= -2)
         };
         // Moving the foreground screen exposes a contrasting triangle behind it.
         let x = state.marker_offset_milli as f32 / 100.0;
@@ -106,7 +110,9 @@ impl viewport::Guest for Game {
                     color: (1., 0.6, 0.),
                 },
             ],
-            indices: if state.speed_milli == -2 {
+            indices: if state.speed_milli == -3 {
+                vec![0; 600_003]
+            } else if state.speed_milli == -2 {
                 vec![0, 1, 99]
             } else {
                 vec![0, 1, 2, 3, 4, 5]
