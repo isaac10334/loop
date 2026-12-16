@@ -44,6 +44,8 @@ impl Hud {
         egui::Window::new("Loop Semantic HUD")
             .id(Id::unique("loop-game-semantic-hud"))
             .title_bar(!authored)
+            // Restored and replayed scenes must not depend on elapsed wall time.
+            .fade_in(!authored)
             .default_pos(egui::pos2(16., 16.))
             .resizable(false)
             .collapsible(false)

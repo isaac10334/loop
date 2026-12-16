@@ -417,6 +417,7 @@ impl App {
             Stage::Warmup
                 if frames(0) >= 8
                     && frames(1) >= 8
+                    && (self.config.screenshot.is_none() || self.screenshot_captured)
                     && self
                         .windows
                         .iter()
@@ -576,9 +577,9 @@ impl ApplicationHandler for App {
                     && self.config.screenshot.is_some()
                     && self.windows[slot].as_ref().is_some_and(|view| {
                         match &view.commands {
-                            // The command selected by this draw is the LAST command.
-                            // Exhausted/empty traces also remain eligible if acquisition retries.
-                            Some(commands) => commands.len() <= 1,
+                            // Capture after the last command, not during it. Let the
+                            // HUD settle its layout even on a zero-command restore.
+                            Some(commands) => commands.len() == 0 && view.frames >= 6,
                             None => view.frames >= 6,
                         }
                     });
