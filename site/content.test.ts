@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { pages } from './content';
 import { support } from './support';
@@ -20,9 +20,28 @@ test('publication is a finite public allowlist, never internal repository discov
 });
 test('application-first navigation keeps source release status explicit', () => {
   expect(pages.slice(0, 4).map(p => p.id)).toEqual(['index', 'installation', 'quickstart', 'concepts']);
-  expect(page('installation').markdown).toContain('v0.1.0');
-  expect(page('installation').markdown).toContain('published at `0.1.0`');
-  expect(page('installation').markdown).toContain('published at `0.1.1`');
+  // Pin public channels independently of workspace versions on a release branch.
+  const installation = page('installation').markdown;
+  expect(installation).toContain('published Windows CLI is **v0.1.1**');
+  expect(installation).toContain('**npm (`0.1.1`)**: `@loop-kit/capabilities`');
+  expect(installation).toContain('**crates.io (`0.1.1`)**: `loop-core`');
+  expect(installation).toContain('The crate named `loop-cli` is unrelated.');
+  expect(installation).toContain('To supply your own scene through `authored-game`, build from a revision');
+  const landing = readFileSync(resolve(import.meta.dir, 'index.html'), 'utf8');
+  const router = llmsText(pages, new URL('https://example.com/loop/'));
+  for (const text of [landing, router]) {
+    expect(text).toContain('v0.1.1');
+    expect(text).toContain('authored-game');
+    expect(text).not.toContain('v0.1.0');
+  }
+  const guide = page('quickstart').markdown;
+  for (const command of ['loop create ticker --kit headless --yes', 'loop inspect ticker --json',
+    'loop create my-game --template game --language rust --yes', 'loop build my-game --approve-tools']) {
+    expect(landing).toContain(command);
+    expect(guide).toContain(command);
+  }
+  expect(guide).toContain('loop run ticker --config loop.config.ts --target service --instance service-local --trust-local-config');
+  expect(guide).toContain('loop stop service-local --root ticker --target service');
   const rendered = renderMarkdown(page('index').markdown, page('index'), pages);
   const shell = documentShell(page('index'), pages, rendered.html, rendered.headings, 'test');
   expect(shell).toContain('Current source guide');
