@@ -13,6 +13,15 @@ thread_local! {
     }) };
 }
 
+// Simulate the same finite rebuild in either export of the debug guest.
+fn rebuild(phase: i32) -> i32 {
+    let mut value = phase as u32;
+    for _ in 0..5_000_000 {
+        value = std::hint::black_box(value.wrapping_mul(31).wrapping_add(1));
+    }
+    (value % 1000) as i32
+}
+
 struct Game;
 
 impl simulation::Guest for Game {
@@ -43,6 +52,8 @@ impl simulation::Guest for Game {
             Command::Advance(delta) => state.phase_milli += delta,
             Command::NudgeMarker(delta) => state.marker_offset_milli += delta,
             // Negative speeds are intentional hostile-output test modes.
+            Command::AdjustSpeed(-6) => loop { std::hint::spin_loop(); },
+            Command::AdjustSpeed(-7) => state.phase_milli = rebuild(state.phase_milli),
             Command::AdjustSpeed(mode) => state.speed_milli = mode,
             Command::SetPaused(value) => state.paused = value,
             Command::TogglePaused => state.paused = !state.paused,
@@ -57,6 +68,9 @@ impl simulation::Guest for Game {
     }
 
     fn render_hud_json(_: bool) -> String {
+        if Self::snapshot().speed_milli == -5 {
+            return "{".into();
+        }
         r#"{"type":"column","key":"hud","children":[{"type":"text","key":"status","text":"Authored triangle"}]}"#.into()
     }
 }
@@ -66,6 +80,9 @@ impl viewport::Guest for Game {
 
     fn render(resident: Option<u64>) -> Frame {
         let state = <Self as simulation::Guest>::snapshot();
+        if state.speed_milli == -8 {
+            std::hint::black_box(rebuild(state.phase_milli));
+        }
         if state.speed_milli == -4 {
             // A non-terminating export must exhaust its call budget.
             loop { std::hint::spin_loop(); }

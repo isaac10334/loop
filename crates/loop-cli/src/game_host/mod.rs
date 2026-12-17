@@ -1070,6 +1070,30 @@ impl InstanceGuard {
         self.epoch_dir.join("stop.request")
     }
 
+    fn check_replay(&mut self) -> Result<()> {
+        let reason = if self.stop_request_path().try_exists()? {
+            "loop-stop"
+        } else if crate::dev::cancellation_requested() {
+            "ctrl-c"
+        } else {
+            return Ok(());
+        };
+        self.set_stopped_by(reason);
+        bail!("E_REPLAY_INTERRUPTED: {reason} before checkpoint commit")
+    }
+
+    fn replay_steps(
+        &mut self,
+        commands: &[GameCommand],
+        mut apply: impl FnMut(GameCommand) -> Result<()>,
+    ) -> Result<()> {
+        for &cmd in commands {
+            self.check_replay()?;
+            apply(cmd)?;
+        }
+        self.check_replay()
+    }
+
     pub fn set_stopped_by(&mut self, reason: impl Into<String>) {
         self.stopped_by = reason.into();
     }
@@ -1230,18 +1254,24 @@ pub fn run_game_project(options: GameRunOptions) -> Result<Value> {
         let commands = read_trace(&trace_path)?;
         let mut runtime =
             GameComponentRuntime::load(Path::new(&build.component_path), &build.component_sha256)?;
+        guard.check_replay()?;
         if let Some(state) = restore {
             runtime.restore(state)?;
         } else {
             runtime.init(brush.gain)?;
         }
+        guard.check_replay()?;
         let mut scene = runtime.snapshot()?;
         runtime.frame(scene.tick)?;
-        for cmd in &commands {
-            scene = runtime.step(*cmd)?;
+        let mut peak_step_fuel = 0;
+        guard.replay_steps(&commands, |cmd| {
+            scene = runtime.step(cmd)?;
+            peak_step_fuel = peak_step_fuel.max(SCENE_REBUILD_FUEL - runtime.store.get_fuel()?);
             runtime.frame(scene.tick)?;
-        }
-        let hud_json = runtime.render_hud_json(true)?;
+            Ok(())
+        })?;
+        let hud: Value = serde_json::from_str(&runtime.render_hud_json(true)?)
+            .context("E_HUD_JSON: invalid replay HUD")?;
         let state_sha256 = sha256_bytes(&serde_json::to_vec(&scene)?);
 
         if let Some(save_path) = &options.save_checkpoint {
@@ -1253,8 +1283,12 @@ pub fn run_game_project(options: GameRunOptions) -> Result<Value> {
                 scene: scene.clone(),
                 state_sha256: state_sha256.clone(),
             };
-            save_checkpoint_noclobber(save_path, &cp)?;
+            save_checkpoint_noclobber(save_path, &cp, || guard.check_replay())?;
+        } else {
+            guard.check_replay()?;
         }
+        // A stop during the optional hold ends a completed replay. It cannot
+        // roll back an already published checkpoint.
 
         let mut stopped_by = "replay-complete".to_string();
         if let Some(hold_ms) = options.hold_ms {
@@ -1288,7 +1322,8 @@ pub fn run_game_project(options: GameRunOptions) -> Result<Value> {
             "authoredScene": runtime.scene_receipt(),
             "scene": scene,
             "stateSha256": state_sha256,
-            "hud": serde_json::from_str::<Value>(&hud_json)?,
+            "peakStepFuel": peak_step_fuel,
+            "hud": hud,
             "stoppedBy": stopped_by,
             "stopReceipt": stop_receipt.display().to_string(),
         }))
@@ -1341,7 +1376,11 @@ pub fn run_game_project(options: GameRunOptions) -> Result<Value> {
     }
 }
 
-pub fn save_checkpoint_noclobber(path: &Path, checkpoint: &ScopedCheckpoint) -> Result<()> {
+fn save_checkpoint_noclobber(
+    path: &Path,
+    checkpoint: &ScopedCheckpoint,
+    before_commit: impl FnOnce() -> Result<()>,
+) -> Result<()> {
     let parent = path
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
@@ -1350,6 +1389,7 @@ pub fn save_checkpoint_noclobber(path: &Path, checkpoint: &ScopedCheckpoint) -> 
     let mut temp = tempfile::NamedTempFile::new_in(parent)?;
     temp.write_all(&serde_json::to_vec_pretty(checkpoint)?)?;
     temp.flush()?;
+    before_commit()?;
     temp.persist_noclobber(path).map_err(|e| {
         anyhow::anyhow!(
             "E_CHECKPOINT_EXISTS: refusing to overwrite existing checkpoint {}: {}",
@@ -1491,6 +1531,25 @@ mod tests {
     }
 
     #[test]
+    fn stop_between_steps_prevents_the_next_refuel() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let mut guard = InstanceGuard::acquire(dir.path(), "headless", "test")?;
+        let stop = guard.stop_request_path();
+        let mut completed = 0;
+        let err = guard
+            .replay_steps(&[GameCommand::Advance(1); 3], |_| {
+                completed += 1;
+                fs::write(&stop, b"stop")?;
+                Ok(())
+            })
+            .unwrap_err();
+        assert_eq!(completed, 1);
+        assert!(err.to_string().contains("E_REPLAY_INTERRUPTED"));
+        assert_eq!(guard.stopped_by, "loop-stop");
+        Ok(())
+    }
+
+    #[test]
     fn checkpoint_refuses_overwrite() -> Result<()> {
         let dir = tempfile::tempdir()?;
         let p = dir.path().join("cp.json");
@@ -1502,8 +1561,17 @@ mod tests {
             scene: SceneState::default(),
             state_sha256: "c".repeat(64),
         };
-        save_checkpoint_noclobber(&p, &cp)?;
-        let err = save_checkpoint_noclobber(&p, &cp).unwrap_err();
+        let mut guard = InstanceGuard::acquire(dir.path(), "headless", "test")?;
+        let err = save_checkpoint_noclobber(&p, &cp, || {
+            fs::write(guard.stop_request_path(), b"stop")?;
+            guard.check_replay()
+        })
+        .unwrap_err();
+        assert!(err.to_string().contains("E_REPLAY_INTERRUPTED"));
+        assert!(!p.exists());
+        assert_eq!(fs::read_dir(dir.path())?.count(), 1); // .loop, not a staged file
+        save_checkpoint_noclobber(&p, &cp, || Ok(()))?;
+        let err = save_checkpoint_noclobber(&p, &cp, || Ok(())).unwrap_err();
         assert!(err.to_string().contains("E_CHECKPOINT_EXISTS"));
         Ok(())
     }
