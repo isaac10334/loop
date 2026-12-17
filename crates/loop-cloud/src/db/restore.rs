@@ -211,7 +211,7 @@ impl MetadataDb {
                     return Err(invalid());
                 }
             }
-            return pg.restore(bundle, issue_admin_token);
+            return pg.restore(bundle, admin_hash);
         }
         let mut conn = self.sqlite()?;
         let tx = conn.transaction().map_err(sql_error)?;

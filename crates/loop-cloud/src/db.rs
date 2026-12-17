@@ -640,8 +640,9 @@ impl MetadataDb {
     ) -> Result<Vec<ForkEdge>, CloudError> {
         let mut seen = std::collections::HashSet::new();
         let mut edges = Vec::new();
+        let mut remaining = 8 * 1024 * 1024usize;
         while edges.len() < 32 && seen.insert(rec.release_id.clone()) {
-            edges.push(ForkEdge {
+            let edge = ForkEdge {
                 release_id: rec.release_id,
                 project_slug: rec.project_slug,
                 digest: rec.digest,
@@ -649,7 +650,14 @@ impl MetadataDb {
                 version: rec.version,
                 org_slug: rec.org_slug,
                 forked_from_digest: rec.forked_from_digest.clone(),
-            });
+            };
+            let size = serde_json::to_vec(&edge)
+                .map_err(|e| CloudError::Internal(e.to_string()))?
+                .len();
+            remaining = remaining
+                .checked_sub(size)
+                .ok_or_else(|| CloudError::BadRequest("lineage exceeds metadata budget".into()))?;
+            edges.push(edge);
             let Some(digest) = rec.forked_from_digest else {
                 break;
             };

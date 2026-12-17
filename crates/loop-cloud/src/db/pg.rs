@@ -38,6 +38,25 @@ const CHECK_SCHEMA: &str = "
            forked_from_digest,provenance_json,created_at FROM components LIMIT 0;
     SELECT seq,org_id,kind,payload_json,event_hash,created_at FROM truth_events LIMIT 0;
     SELECT org_id,actor,action,target,outcome,created_at FROM audit_events LIMIT 0;
+    DO $$ BEGIN
+        -- A column-name probe alone accepts incompatible auth types and tenant
+        -- constraint drift. Check definitions, not just constraint names.
+        IF pg_typeof((SELECT scopes_json FROM api_tokens LIMIT 0)) <> 'jsonb'::regtype
+            OR pg_typeof((SELECT revoked FROM api_tokens LIMIT 0)) <> 'boolean'::regtype
+            OR EXISTS (
+                SELECT 1 FROM (VALUES
+                    ('orgs'::regclass, 'UNIQUE (slug)'),
+                    ('api_tokens'::regclass, 'UNIQUE (token_hash)'),
+                    ('projects'::regclass, 'UNIQUE (org_id, slug)'),
+                    ('components'::regclass, 'PRIMARY KEY (release_id)'),
+                    ('components'::regclass, 'UNIQUE (release_order)'),
+                    ('components'::regclass, 'FOREIGN KEY (org_id, project_id, visibility) REFERENCES projects(org_id, id, visibility)')
+                ) AS required(rel, definition)
+                WHERE NOT EXISTS (SELECT 1 FROM pg_constraint c WHERE c.conrelid = required.rel
+                    AND c.convalidated AND pg_get_constraintdef(c.oid) = required.definition)
+            ) THEN RAISE EXCEPTION 'incompatible registry schema';
+        END IF;
+    END $$;
 ";
 
 impl Pg {
@@ -390,8 +409,8 @@ impl Pg {
     pub(super) fn restore(
         &self,
         bundle: &CloudExportBundle,
-        issue: bool,
-    ) -> Result<Option<String>> {
+        admin_hash: Option<&str>,
+    ) -> Result<()> {
         self.run(async |db| {
             let tx = db.transaction().await?;
             let id = &bundle.org.id;
@@ -424,13 +443,11 @@ impl Pg {
                 )
                 .await?;
             }
-            let credential = if issue {
-                Some(token(&tx, id, "restore-admin", &["admin".into()]).await?.1)
-            } else {
-                None
-            };
+            if let Some(hash) = admin_hash {
+                insert_token_hash(&tx, id, "restore-admin", &["admin".into()], hash).await?;
+            }
             tx.commit().await?;
-            Ok(credential)
+            Ok(())
         })
     }
 
@@ -494,16 +511,27 @@ async fn token(
     label: &str,
     scopes: &[String],
 ) -> Result<(String, String)> {
-    let raw = format!("lc_{}", random_hex::<32>()?);
+    let raw = super::new_api_token()?;
     let hash = sha256_hex(raw.as_bytes());
-    let id = make_id("tok", &hash);
+    let id = insert_token_hash(db, org, label, scopes, &hash).await?;
+    Ok((id, raw))
+}
+
+async fn insert_token_hash(
+    db: &impl GenericClient,
+    org: &str,
+    label: &str,
+    scopes: &[String],
+    hash: &str,
+) -> Result<String> {
+    let id = make_id("tok", hash);
     db.execute(
         "INSERT INTO api_tokens(id, org_id, label, token_hash, scopes_json,
                 created_at) VALUES($1, $2, $3, $4, $5, $6)",
         &[&id, &org, &label, &hash, &json!(scopes), &now_secs()],
     )
     .await?;
-    Ok((id, raw))
+    Ok(id)
 }
 
 async fn org(db: &impl GenericClient, id: &str) -> Result<OrgRecord> {
