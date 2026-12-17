@@ -38,6 +38,50 @@ loop stop native --root my-game --json
 
 ---
 
+## Run a headless service
+
+Use the Windows v0.1.1 CLI and Bun 1.3.14 for this TypeScript example. The
+`headless` kit starts a service that stays running. The Rust game's `--headless`
+flag replays a trace and exits. Neither route needs a window.
+
+From a directory outside any workspace, create a new project. Inspecting it does
+not execute the configuration or install dependencies.
+
+```powershell
+loop create ticker --kit headless --yes
+loop inspect ticker --json
+```
+
+Review `ticker/loop.config.ts`, `ticker/src/app.ts` and the dependencies in
+`ticker/package.json`. This starter pins `@loop-kit/host` and
+`@loop-kit/capabilities` at `0.1.0`. Keep the generated pins for this example.
+Install without lifecycle scripts and inspect the new `bun.lock` before use:
+
+```powershell
+cd ticker
+bun install --ignore-scripts
+# After reviewing the lock:
+bun install --frozen-lockfile --ignore-scripts
+cd ..
+```
+
+The configuration and application run with your user permissions, outside a
+sandbox. Only after reviewing them, grant trust for this run:
+
+```powershell
+loop run ticker --config loop.config.ts --target service --instance service-local --trust-local-config
+```
+
+Expect `Headless application ready` and a message every five seconds. In another
+terminal in the **parent** of `ticker`, stop that instance:
+
+```powershell
+loop stop service-local --root ticker --target service
+```
+
+The first command exits and the messages stop. Without `--trust-local-config`
+a new project refuses to run with `E_CONFIG_TRUST`. See [headless composition](composition.md#run-without-a-window) for service ownership and cleanup.
+
 ## 2. Build a browser counter (TypeScript host kit)
 
 Run a small TypeScript application with an editable increment amount, keyboard and
@@ -48,8 +92,9 @@ the DOM adapter.
 ## Prerequisites
 
 This is a **source-build and reviewed-pack preview**. Use Bun 1.3.14, npm, `tar`,
-a browser and a current source-built Loop CLI. The published Windows CLI may not
-have config-mode commands; follow [installation](installation.md) first. The
+a browser and a current source-built Loop CLI. The Windows v0.1.1 CLI includes
+config commands, but this example checks a matching source build and packs.
+Follow [installation](installation.md) first. The
 commands below use PowerShell from the Loop checkout root. They do not publish
 packages or open a native window.
 

@@ -20,6 +20,16 @@ try {
   assert(await page.getByRole('heading', { level: 1 }).textContent() === 'Build softwarefrom swappable parts.', 'landing expresses product direction');
   assert(await page.locator('.hero-install').textContent().then(text => text.includes('install.ps1')), 'landing includes direct CLI install command');
   assert(await page.locator('.hero-console').textContent().then(text => text.includes('--kit headless')), 'landing preserves the real headless CLI route');
+  const examples = page.locator('.hero-console pre');
+  const commands = (await examples.innerText()).split('\n').filter(line => line.startsWith('$ '));
+  assert(JSON.stringify(commands) === JSON.stringify([
+    '$ loop create my-game --template game --language rust --yes',
+    '$ loop inspect my-game --json', '$ loop build my-game --approve-tools',
+    '$ loop run my-game --headless --scope run-1', '$ loop run my-game',
+    '$ loop create ticker --kit headless --yes', '$ loop inspect ticker --json',
+  ]), 'published CLI examples separate Rust replay and service scaffolding');
+  assert((await page.locator('[data-install-panel="windows"]').innerText()).includes('v0.1.1') &&
+    (await page.locator('.preview-note').innerText()).includes('authored-game'), 'Windows starter and source-only authored world are identified');
   assert(await page.locator('html').getAttribute('data-theme') === 'dark', 'landing defaults to dark');
   assert(await page.locator('.mechanism-scene image').count() === 2 && (await page.request.get(origin + '/assets/kinetic-gear.svg')).ok(), 'VectorCraft gear artwork loaded');
   assert(await page.locator('.hero-object, .stage-grid, .section-index, .stage-note, .card-number, em').count() === 0, 'rings, grids, eyebrows and cursive typography removed');
@@ -88,12 +98,24 @@ try {
   for (const surface of await page.locator('.reveal').all()) { await surface.scrollIntoViewIfNeeded(); await surface.evaluate(el => new Promise(resolve => setTimeout(resolve, 950))); }
   await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
   await page.screenshot({ path: root + '/home-desktop.png', fullPage: true });
+  const section = page.locator('.source-section');
+  await section.screenshot({ path: root + '/cli-desktop.png' });
+  await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
   await page.locator('.theme-toggle').click();
   await page.waitForFunction(() => document.documentElement.dataset.theme === 'light');
   await page.evaluate(() => Promise.all(document.getAnimations().filter(a => a.effect?.pseudoElement?.includes('view-transition')).map(a => a.finished.catch(() => {}))));
   assert(await page.locator('.theme-planet').count() === 1, 'theme switch preserves the orbital icon');
   assert(await demo.locator('html').getAttribute('data-theme') === 'light', 'embedded demo follows landing theme');
+  assert(await section.evaluate(el => getComputedStyle(el).opacity === '1'), 'light capture includes CLI examples');
   await page.screenshot({ path: root + '/home-light.png', fullPage: true });
+  await section.screenshot({ path: root + '/cli-light.png' });
+  await section.getByRole('link', { name: 'Run and stop the service' }).click();
+  await page.waitForURL('**/docs/quickstart.html#run-a-headless-service');
+  assert(await page.locator('article #run-a-headless-service').isVisible(), 'service link resolves to a visible heading');
+  const guide = await page.locator('article').innerText();
+  assert(guide.includes('loop run ticker --config loop.config.ts --target service --instance service-local --trust-local-config') &&
+    guide.includes('loop stop service-local --root ticker --target service') && guide.includes('E_CONFIG_TRUST'), 'service guide covers trust, launch and matching shutdown');
+  await page.goto(origin + '/', { waitUntil: 'networkidle' });
   await page.reload({ waitUntil: 'networkidle' });
   assert(await page.locator('html').getAttribute('data-theme') === 'light', 'theme persists after reload');
   await page.locator('.theme-toggle').focus(); await page.keyboard.press('Enter');
@@ -134,6 +156,8 @@ try {
   for (const surface of await page.locator('.reveal').all()) { await surface.scrollIntoViewIfNeeded(); await surface.evaluate(el => new Promise(resolve => setTimeout(resolve, 950))); }
   await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
   await page.screenshot({ path: root + '/home-mobile.png', fullPage: true });
+  assert(await examples.evaluate(el => el.scrollWidth <= el.clientWidth), 'mobile CLI commands wrap without horizontal scrolling');
+  await section.screenshot({ path: root + '/cli-mobile.png' });
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.reload({ waitUntil: 'networkidle' });
   assert(await page.locator('.reveal').evaluateAll(elements => elements.every(el => getComputedStyle(el).opacity === '1')), 'reduced motion keeps every section visible');
