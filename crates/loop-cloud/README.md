@@ -2,7 +2,7 @@
 
 Managed and self-hostable **Loop Cloud v1** platform:
 
-- **Single-node storage**: SQLite and local content-addressed blobs with server-side SHA-256 verification. Do not rely on PostgreSQL or S3 settings for remote durability; see [#66](https://github.com/isaac10334/loop/issues/66).
+- **Single-writer registry**: SQLite and local CAS by default, or PostgreSQL and signed S3-compatible object storage together. Both verify SHA-256. See the [managed storage proof and recovery guide](../../deploy/README.md). No managed build workers, webhooks or replicas.
 - **Tenant Isolation**: org/project accounts, SHA-256-hashed scoped API tokens, strict per-tenant authorization *even for known digests*, and HMAC-SHA256-verified GitHub App webhook ingress.
 - **Meta-Graph Truth Ledger & Export/Import**: appends `loop-core::meta_graph::TruthEvent` records on publish/fork and supports full portable `export` / `import` bundles between independent Loop Cloud instances.
 - **Bounded Cloud Build & Sandbox Preview Executor**: durable idempotent job ledger with lease generation, cancellation, and crash recovery, plus sandboxed Wasm Component preview via `loop-host` with fuel/memory/byte budgets and zero ambient credentials.

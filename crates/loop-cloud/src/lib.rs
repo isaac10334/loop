@@ -5,6 +5,7 @@ pub mod api;
 pub mod blob;
 pub mod db;
 pub mod executor;
+mod remote;
 pub mod types;
 
 use crate::api::{CloudState, build_router};
@@ -38,29 +39,46 @@ impl CloudService {
             return Err(CloudError::BadRequest("empty admin token".into()));
         }
         config.allow_open_signup &= loopback && config.admin_token.is_none();
-        std::fs::create_dir_all(&config.data_dir)
-            .map_err(|e| CloudError::Internal(e.to_string()))?;
-
-        let db = match &config.db_backend {
-            DbBackendConfig::Sqlite { path } => MetadataDb::open_sqlite(path)?,
-            DbBackendConfig::Postgres { url: _ } => {
-                // Single-binary default falls back to local SQLite mirror when compiled without
-                // external Postgres driver; Postgres reversible SQL migrations live in
-                // `migrations/postgres/` for managed deployments.
-                MetadataDb::open_sqlite(&config.data_dir.join("cloud.sqlite"))?
-            }
-        };
-        let _recovered = db.recover_in_flight_jobs()?;
-
-        let blobs: Arc<dyn BlobStore> = match &config.blob_backend {
-            BlobBackendConfig::LocalCas { dir } => Arc::new(LocalCasStore::new(dir)?),
-            BlobBackendConfig::S3Compatible {
-                endpoint,
-                bucket,
-                prefix,
-                local_cache_dir,
-            } => Arc::new(S3BlobStore::new(endpoint, bucket, prefix, local_cache_dir)?),
-        };
+        let (db, blobs): (MetadataDb, Arc<dyn BlobStore>) =
+            match (&config.db_backend, &config.blob_backend) {
+                (DbBackendConfig::Sqlite { path }, BlobBackendConfig::LocalCas { dir }) => {
+                    if path.as_os_str().is_empty() || dir.as_os_str().is_empty() {
+                        return Err(CloudError::BadRequest(
+                            "local paths must not be empty".into(),
+                        ));
+                    }
+                    std::fs::create_dir_all(&config.data_dir)
+                        .map_err(|e| CloudError::Internal(e.to_string()))?;
+                    let db = MetadataDb::open_sqlite(path)?;
+                    let blobs = LocalCasStore::new(dir)?;
+                    db.recover_in_flight_jobs()?;
+                    (db, Arc::new(blobs))
+                }
+                (
+                    DbBackendConfig::Postgres { url },
+                    BlobBackendConfig::S3Compatible {
+                        endpoint,
+                        bucket,
+                        prefix,
+                        local_cache_dir,
+                    },
+                ) => {
+                    config.allow_open_signup = false;
+                    if config.admin_token.is_none() {
+                        return Err(CloudError::BadRequest(
+                            "managed registry requires an operator token".into(),
+                        ));
+                    }
+                    let blobs = S3BlobStore::new(endpoint, bucket, prefix, local_cache_dir)?;
+                    let db = MetadataDb::open_postgres(url, &blobs.namespace())?;
+                    (db, Arc::new(blobs))
+                }
+                _ => {
+                    return Err(CloudError::BadRequest(
+                        "pair SQLite with local CAS or PostgreSQL with S3".into(),
+                    ));
+                }
+            };
 
         Ok(Self {
             state: Arc::new(CloudState { config, db, blobs }),
