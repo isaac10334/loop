@@ -633,6 +633,11 @@ async fn create_build(
     if !principal.has_scope("build") {
         return Err(CloudError::Forbidden("token lacks 'build' scope".into()));
     }
+    if req.wasm_base64.is_some() && !principal.has_scope("write") {
+        return Err(CloudError::Forbidden(
+            "artifact publication requires 'write' scope".into(),
+        ));
+    }
     validate_wit_world(&req.wit_world)?;
     let project = state
         .db
@@ -683,6 +688,11 @@ async fn list_builds(
     headers: HeaderMap,
 ) -> Result<Json<serde_json::Value>, CloudError> {
     let principal = require_auth(&state, &headers)?;
+    if !principal.has_scope("read") && !principal.has_scope("build") {
+        return Err(CloudError::Forbidden(
+            "job access requires 'read' or 'build' scope".into(),
+        ));
+    }
     let jobs = state.db.list_build_jobs(&principal.org_id)?;
     Ok(Json(serde_json::json!({ "jobs": jobs })))
 }
@@ -693,6 +703,11 @@ async fn get_build(
     Path(job_id): Path<String>,
 ) -> Result<Json<serde_json::Value>, CloudError> {
     let principal = require_auth(&state, &headers)?;
+    if !principal.has_scope("read") && !principal.has_scope("build") {
+        return Err(CloudError::Forbidden(
+            "job access requires 'read' or 'build' scope".into(),
+        ));
+    }
     let job = state.db.get_build_job(&principal.org_id, &job_id)?;
     Ok(Json(serde_json::json!({ "job": job })))
 }
@@ -835,7 +850,15 @@ async fn export_org(
 struct ImportReq {
     bundle: CloudExportBundle,
     #[serde(default)]
-    issue_admin_token: bool,
+    issue_admin_token: Option<RestoreAdmin>,
+}
+
+// A tagged object in the existing boolean slot fails closed on older servers.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum RestoreAdmin {
+    Server(bool),
+    Prepared { sha256: String },
 }
 
 async fn import_org(
@@ -859,9 +882,22 @@ async fn import_org(
             "export bundle checksum mismatch".into(),
         ));
     }
-    let token = state
+    let (token, hash) = match req.issue_admin_token {
+        Some(RestoreAdmin::Server(true)) => {
+            let secret = crate::db::new_api_token()?;
+            let hash = sha256_hex(secret.as_bytes());
+            (Some(secret), Some(hash))
+        }
+        Some(RestoreAdmin::Prepared { sha256 }) => {
+            validate_digest(&sha256)
+                .map_err(|_| CloudError::BadRequest("invalid recovery digest".into()))?;
+            (None, Some(sha256.to_ascii_lowercase()))
+        }
+        _ => (None, None),
+    };
+    state
         .db
-        .restore(&bundle, state.blobs.as_ref(), req.issue_admin_token)
+        .restore(&bundle, state.blobs.as_ref(), hash.as_deref())
         .inspect_err(|_| {
             state
                 .db

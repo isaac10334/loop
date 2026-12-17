@@ -230,6 +230,42 @@ async fn tenant_isolation_tamper_rejection_and_dashboard_served() {
 }
 
 #[tokio::test]
+async fn build_visibility_and_publication_require_independent_grants() {
+    let dir = tempdir().unwrap();
+    let svc = CloudService::open(CloudConfig::local_default(dir.path())).unwrap();
+    let app = svc.router();
+    let (org, _, _) = svc.state.db.create_org("private", "Private").unwrap();
+    let db = &svc.state.db;
+    let (_, builder) = db
+        .create_token(&org.id, "builder", &["build".into()])
+        .unwrap();
+    let body = serde_json::json!({"org_slug":"private", "project_slug":"default", "source_name":"secret", "idempotency_key":"one", "wit_world":"sample", "wasm_base64": BASE64.encode(minimal_wasm_bytes(b'B'))});
+    let (status, _) = send_json(
+        &app,
+        Method::POST,
+        "/api/v1/builds",
+        Some(&builder),
+        None,
+        Some(body),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert!(db.list_build_jobs(&org.id).unwrap().is_empty());
+    assert!(db.list_truth_events(&org.id).unwrap().is_empty());
+    for scopes in [vec![], vec!["write".into()]] {
+        let (_, token) = db.create_token(&org.id, "restricted", &scopes).unwrap();
+        for path in ["/api/v1/builds", "/api/v1/builds/unknown"] {
+            assert_eq!(
+                send_json(&app, Method::GET, path, Some(&token), None, None)
+                    .await
+                    .0,
+                StatusCode::FORBIDDEN
+            );
+        }
+    }
+}
+
+#[tokio::test]
 async fn restart_safe_build_recovery_and_export_import_roundtrip() {
     let dir_a = tempdir().unwrap();
     let wasm = minimal_wasm_bytes(0x55);
@@ -580,6 +616,75 @@ async fn private_fork_and_restore_keep_distinct_releases_and_destination_authori
     let admin = Some(("x-loop-admin-token", "test-destination"));
     let restored = CloudService::open(cfg.clone()).unwrap();
     let mut invalid: CloudExportBundle = serde_json::from_value(bundle.clone()).unwrap();
+    // Recompute both checksums: transport integrity is not lineage validation.
+    for fault in [
+        "self",
+        "digest",
+        "visibility",
+        "legacy-world",
+        "legacy-pin",
+        "legacy-digest",
+    ] {
+        let mut bad = invalid.clone();
+        let child = &mut bad.components[1];
+        let event = &mut bad.truth_events[1];
+        match fault {
+            "self" => {
+                child.forked_from_release_id = Some(child.release_id.clone());
+                event.payload["forked_from_release_id"] = json!(child.release_id);
+            }
+            "digest" => {
+                child.forked_from_digest = Some("0".repeat(64));
+                event.payload["forked_from_digest"] = json!(child.forked_from_digest);
+            }
+            "visibility" => {
+                child.visibility = "public".into();
+                bad.projects
+                    .iter_mut()
+                    .find(|p| p.id == child.project_id)
+                    .unwrap()
+                    .visibility = "public".into();
+            }
+            _ => {
+                child.forked_from_release_id = None;
+                event.payload.as_object_mut().unwrap().remove("release_id");
+                if fault != "legacy-pin" {
+                    event
+                        .payload
+                        .as_object_mut()
+                        .unwrap()
+                        .remove("forked_from_release_id");
+                }
+                if fault == "legacy-digest" {
+                    child.forked_from_digest = Some("invalid".into());
+                    event.payload["forked_from_digest"] = json!("invalid");
+                } else if fault == "legacy-world" {
+                    event.payload["wit_world"] = json!("different");
+                }
+            }
+        }
+        event.event_hash = sha256_hex(
+            format!(
+                "{}:{}:{}:{}",
+                org.id, digest, event.created_at, event.payload
+            )
+            .as_bytes(),
+        );
+        bad.bundle_sha256.clear();
+        bad.bundle_sha256 = sha256_hex(&serde_json::to_vec(&bad).unwrap());
+        let (status, _) = send_json(
+            &restored.router(),
+            Method::POST,
+            "/api/v1/import",
+            None,
+            admin,
+            Some(json!({"bundle":bad})),
+        )
+        .await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{fault}");
+        assert!(!restored.state.blobs.exists(&digest));
+        assert!(restored.state.db.get_org_by_id(&org.id).is_err());
+    }
     let mut missing = invalid.clone();
     missing.truth_events.clear();
     missing.bundle_sha256.clear();

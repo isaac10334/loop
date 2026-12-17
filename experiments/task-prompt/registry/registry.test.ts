@@ -103,6 +103,40 @@ test('private registry: two independent processes pin bytes, revocation and disc
     const restored = await get(fresh);
     expect(restored.status).toBe(200);
     expect(createHash('sha256').update(await restored.bytes()).digest('hex')).toBe(digest);
+
+    // Commit the restore but lose its reply. The client must already own the secret.
+    const lost = await startServer('lost-reply', key);
+    let forwarded = 0;
+    let sentAuth: string | null = 'no request';
+    const proxy = Bun.serve({ hostname: '127.0.0.1', port: 0, async fetch(req) {
+      sentAuth = req.headers.get('authorization');
+      if (req.method !== 'POST') return new Response('rejected', { status: 401 });
+      const response = await fetch(lost.url + '/api/v1/import', {
+        method: 'POST', headers: { 'content-type': 'application/json', 'x-loop-admin-token': key }, body: await req.text(),
+      });
+      if (response.ok) forwarded++;
+      await response.body?.cancel();
+      return new Response('upstream response lost', { status: 502 });
+    }});
+    try {
+      const run = async (...args: string[]) => {
+        const p = Bun.spawn([cli, 'cloud', ...args, '--url', proxy.url.href], {
+          cwd: dir, env: { ...process.env, USERPROFILE: dir, HOME: dir, LOOP_CLOUD_TOKEN: undefined, LOOP_CLOUD_URL: undefined },
+          stdout: 'ignore', stderr: 'ignore',
+        });
+        children.add(p); const code = await p.exited; children.delete(p); return code;
+      };
+      expect(await run('import', 'backup.json', '--admin-token', key, '--token-out', 'prepared')).not.toBe(0);
+      expect(forwarded).toBe(1);
+      const recovery = readFileSync(join(dir, 'prepared'), 'utf8');
+      const authenticated = await fetch(`${lost.url}/api/v1/blobs/${digest}`, { headers: { authorization: `Bearer ${recovery}` } });
+      expect(authenticated.status).toBe(200);
+      expect(createHash('sha256').update(await authenticated.bytes()).digest('hex')).toBe(digest);
+      await Bun.write(join(dir, '.loop', 'cloud-auth.json'), JSON.stringify({ url: lost.url, token: recovery }));
+      sentAuth = 'no request';
+      expect(await run('fetch', digest, '--out', 'discard.wasm')).not.toBe(0);
+      expect(sentAuth).toBeNull();
+    } finally { proxy.stop(true); }
   } finally {
     for (const child of children) { child.kill(); await child.exited; }
     rmSync(dir, { recursive: true, force: true });

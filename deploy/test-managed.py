@@ -222,6 +222,13 @@ def proof():
             api(a, '/api/v1/builds', 403, owner, {'org_slug':'studio', 'project_slug':'default',
                 'idempotency_key':'deny', 'source_name':'fixture', 'wit_world':'test'})
             assert stores.sql('SELECT count(*) FROM build_jobs') == '0'
+            stores.sql('ALTER TABLE components DROP CONSTRAINT release_project')
+            api(a, '/healthz', 500)
+            stores.sql('ALTER TABLE components ADD CONSTRAINT release_project FOREIGN KEY (org_id, project_id, visibility) REFERENCES projects(org_id, id, visibility)')
+            stores.sql('ALTER TABLE api_tokens ALTER COLUMN scopes_json TYPE json USING scopes_json::json')
+            api(a, '/healthz', 500)
+            stores.sql('ALTER TABLE api_tokens ALTER COLUMN scopes_json TYPE jsonb USING scopes_json::jsonb')
+            api(a, '/healthz')
             stores.sql('ALTER TABLE truth_events RENAME TO old_events')
             api(a, '/healthz', 500)
         with stores.service(reject='PostgreSQL operation failed'):
@@ -246,9 +253,10 @@ def proof():
     with ExitStack() as stack:
         fresh = Backends(stack)
         with fresh.service() as c:
-            restore = {'bundle':bundle,'issue_admin_token':True}
+            restored = 'lc_' + secrets.token_hex(32)
+            restore = {'bundle':bundle,'issue_admin_token':{'sha256': hashlib.sha256(restored.encode()).hexdigest()}}
             api(c, '/api/v1/import', 403, body=restore, admin=stores.operator)
-            restored = api(c, '/api/v1/import', body=restore, admin=fresh.operator)['token']
+            assert not api(c, '/api/v1/import', body=restore, admin=fresh.operator).get('token')
             api(c, '/api/v1/import', 409, body=restore, admin=fresh.operator)
             api(c, blob, 401, owner)
             assert api(c, releases, token=restored)['components'] == [fork, original]

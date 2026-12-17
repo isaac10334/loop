@@ -147,17 +147,35 @@ fn load_creds(url: Option<String>, token: Option<String>) -> (String, Option<Str
     let saved: Option<CloudCredentials> = std::fs::read_to_string(credentials_path())
         .ok()
         .and_then(|s| serde_json::from_str(&s).ok());
-    let resolved_url = url
-        .or_else(|| std::env::var("LOOP_CLOUD_URL").ok())
-        .or_else(|| saved.as_ref().map(|c| c.url.clone()))
-        .unwrap_or_else(|| "http://127.0.0.1:8787".to_string());
+    let configured = std::env::var("LOOP_CLOUD_URL").ok();
+    let default_url = configured
+        .as_deref()
+        .or_else(|| saved.as_ref().map(|c| c.url.as_str()))
+        .unwrap_or("http://127.0.0.1:8787")
+        .trim_end_matches('/');
+    let base = url
+        .as_deref()
+        .unwrap_or(default_url)
+        .trim_end_matches('/')
+        .to_string();
     let resolved_token = token
-        .or_else(|| std::env::var("LOOP_CLOUD_TOKEN").ok())
-        .or_else(|| saved.map(|c| c.token));
-    (
-        resolved_url.trim_end_matches('/').to_string(),
-        resolved_token,
-    )
+        .or_else(|| {
+            (base == default_url)
+                .then(|| std::env::var("LOOP_CLOUD_TOKEN").ok())
+                .flatten()
+        })
+        .or_else(|| {
+            saved
+                .filter(|c| c.url.trim_end_matches('/') == base)
+                .map(|c| c.token)
+        });
+    (base, resolved_token)
+}
+
+fn registry_client() -> Result<reqwest::Client> {
+    Ok(reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()?)
 }
 
 pub fn run(command: CloudCommand) -> Result<()> {
@@ -240,7 +258,7 @@ async fn run_async(command: CloudCommand) -> Result<()> {
         } => {
             let base = url.trim_end_matches('/').to_string();
             let final_token = if let Some(org_slug) = bootstrap_org {
-                let client = reqwest::Client::new();
+                let client = registry_client()?;
                 let resp = client
                     .post(format!("{base}/api/v1/orgs"))
                     .json(&serde_json::json!({
@@ -297,7 +315,7 @@ async fn run_async(command: CloudCommand) -> Result<()> {
             let bytes = std::fs::read(&wasm)
                 .with_context(|| format!("failed to read {}", wasm.display()))?;
             let expected = sha256_hex(&bytes);
-            let client = reqwest::Client::new();
+            let client = registry_client()?;
             let resp = client
                 .post(format!("{base}/api/v1/components"))
                 .bearer_auth(&tok)
@@ -328,7 +346,7 @@ async fn run_async(command: CloudCommand) -> Result<()> {
             token,
         } => {
             let (base, tok) = load_creds(url, token);
-            let client = reqwest::Client::new();
+            let client = registry_client()?;
             let mut req = client.get(format!("{base}/api/v1/blobs/{digest}"));
             if let Some(t) = tok {
                 req = req.bearer_auth(t);
@@ -364,7 +382,7 @@ async fn run_async(command: CloudCommand) -> Result<()> {
             token,
         } => {
             let (base, tok) = load_creds(url, token);
-            let client = reqwest::Client::new();
+            let client = registry_client()?;
             let mut req = client.get(format!("{base}/api/v1/components"));
             if !query.is_empty() {
                 req = req.query(&[("q", query)]);
@@ -396,7 +414,7 @@ async fn run_async(command: CloudCommand) -> Result<()> {
         } => {
             let (base, tok) = load_creds(url, token);
             let tok = tok.context("not authenticated; pass --token or run `loop cloud login`")?;
-            let client = reqwest::Client::new();
+            let client = registry_client()?;
             let mut req = client.post(format!("{base}/api/v1/components/{digest}/fork"));
             if let Some(id) = release_id {
                 req = req.query(&[("release_id", id)]);
@@ -427,7 +445,7 @@ async fn run_async(command: CloudCommand) -> Result<()> {
         } => {
             let (base, tok) = load_creds(url, token);
             let tok = tok.context("not authenticated; pass --token or run `loop cloud login`")?;
-            let client = reqwest::Client::new();
+            let client = registry_client()?;
             let resp = client
                 .post(format!("{base}/api/v1/export"))
                 .bearer_auth(&tok)
@@ -453,7 +471,7 @@ async fn run_async(command: CloudCommand) -> Result<()> {
             use std::io::Write;
             let base = url.trim_end_matches('/');
             let bundle_val: serde_json::Value = serde_json::from_slice(&std::fs::read(&bundle)?)?;
-            let mut output = if let Some(path) = token_out {
+            let credential = if let Some(path) = token_out {
                 let mut options = std::fs::OpenOptions::new();
                 options.write(true).create_new(true);
                 #[cfg(unix)]
@@ -461,35 +479,30 @@ async fn run_async(command: CloudCommand) -> Result<()> {
                     use std::os::unix::fs::OpenOptionsExt;
                     options.mode(0o600);
                 }
-                Some(
-                    options
-                        .open(path)
-                        .context("reserve new token file before importing")?,
-                )
+                let mut file = options
+                    .open(path)
+                    .context("reserve new token file before importing")?;
+                let secret = loop_cloud::db::new_api_token()?;
+                file.write_all(secret.as_bytes())?;
+                file.sync_all()?;
+                serde_json::json!({"sha256": loop_cloud::blob::sha256_hex(secret.as_bytes())})
             } else {
                 if !data_only {
                     bail!("choose --token-out or --data-only");
                 }
-                None
+                serde_json::json!(false)
             };
-            let resp = reqwest::Client::builder().redirect(reqwest::redirect::Policy::none()).build()?
+            let resp = registry_client()?
                 .post(format!("{base}/api/v1/import"))
                 .header("x-loop-admin-token", admin_token)
-                .json(&serde_json::json!({"bundle": bundle_val, "issue_admin_token": output.is_some()}))
-                .send().await?;
+                .json(&serde_json::json!({"bundle": bundle_val, "issue_admin_token": credential}))
+                .send()
+                .await?;
             let status = resp.status();
             if !status.is_success() {
                 bail!("import failed ({status})");
             }
             let val: serde_json::Value = resp.json().await?;
-            if let Some(file) = output.as_mut() {
-                let token = val["token"]
-                    .as_str()
-                    .filter(|t| !t.is_empty())
-                    .context("destination did not issue a tenant token; check restore state")?;
-                file.write_all(token.as_bytes())?;
-                file.sync_all()?;
-            }
             println!(
                 "Restored {} components and {} events",
                 val["imported_components"], val["imported_events"]
