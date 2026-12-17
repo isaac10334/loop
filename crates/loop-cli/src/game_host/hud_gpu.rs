@@ -1,7 +1,7 @@
 use winit::{event::WindowEvent, window::Window};
 
 pub(crate) struct HudTarget<'a> {
-    pub window: &'a Window,
+    pub window: Option<&'a Window>,
     pub device: &'a wgpu::Device,
     pub queue: &'a wgpu::Queue,
     pub color: &'a wgpu::TextureView,
@@ -10,22 +10,24 @@ pub(crate) struct HudTarget<'a> {
 
 pub(crate) struct HudGpu {
     context: egui::Context,
-    state: egui_winit::State,
+    state: Option<egui_winit::State>,
     renderer: egui_wgpu::Renderer,
     pub(crate) drew_meshes: bool,
 }
 
 impl HudGpu {
-    pub fn new(window: &Window, device: &wgpu::Device, color: wgpu::TextureFormat) -> Self {
+    pub fn new(window: Option<&Window>, device: &wgpu::Device, color: wgpu::TextureFormat) -> Self {
         let context = egui::Context::default();
-        let state = egui_winit::State::new(
-            context.clone(),
-            egui::ViewportId::ROOT,
-            window,
-            Some(window.scale_factor() as f32),
-            window.theme(),
-            Some(device.limits().max_texture_dimension_2d as usize),
-        );
+        let state = window.map(|window| {
+            egui_winit::State::new(
+                context.clone(),
+                egui::ViewportId::ROOT,
+                window,
+                Some(window.scale_factor() as f32),
+                window.theme(),
+                Some(device.limits().max_texture_dimension_2d as usize),
+            )
+        });
         let renderer = egui_wgpu::Renderer::new(device, color, Default::default());
         Self {
             context,
@@ -36,7 +38,9 @@ impl HudGpu {
     }
 
     pub fn event(&mut self, window: &Window, event: &WindowEvent) -> bool {
-        self.state.on_window_event(window, event).consumed
+        self.state
+            .as_mut()
+            .is_some_and(|state| state.on_window_event(window, event).consumed)
     }
 
     pub fn encode(
@@ -53,10 +57,21 @@ impl HudGpu {
             color,
             size,
         } = target;
-        let input = self.state.take_egui_input(window);
+        let input = match (self.state.as_mut(), window) {
+            (Some(state), Some(window)) => state.take_egui_input(window),
+            _ => egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(size[0] as f32, size[1] as f32),
+                )),
+                time: Some(0.0),
+                ..Default::default()
+            },
+        };
         let mut output = self.context.run_pass(input, show);
-        self.state
-            .handle_platform_output(window, output.platform_output);
+        if let (Some(state), Some(window)) = (self.state.as_mut(), window) {
+            state.handle_platform_output(window, output.platform_output);
+        }
         let primitives = self
             .context
             .tessellate(output.shapes, output.pixels_per_point);

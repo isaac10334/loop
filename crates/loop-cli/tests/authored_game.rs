@@ -387,6 +387,185 @@ fn interrupt_replay(root: &Path) {
     assert_eq!(stop["stoppedBy"], "loop-stop");
 }
 
+// The hosted clean-room job skips the authored_native_smoke group: GPU
+// availability is a separate prerequisite, not part of state-only replay.
+#[cfg(windows)]
+#[test]
+#[ignore = "windowless Vulkan hardware and offline Rust guest cache"]
+fn authored_native_smoke_offscreen() {
+    use sha2::{Digest, Sha256};
+    let work = fixture();
+    let root = work.path().join("authored-game");
+    let baseline = replay(
+        &root,
+        "assets/edit.json",
+        &["--save-checkpoint", "edit.json"],
+    );
+    assert!(baseline["capture"].is_null());
+    let trace_hash = format!(
+        "{:x}",
+        Sha256::digest(fs::read(root.join("assets/edit.json")).unwrap())
+    );
+    let receipt = replay(
+        &root,
+        "assets/edit.json",
+        &[
+            "--offscreen",
+            "shot",
+            "--capture-ticks",
+            "0,1@801x480",
+            "--trace-sha256",
+            &trace_hash,
+        ],
+    );
+    assert_eq!(receipt["stateSha256"], baseline["stateSha256"]);
+    let manifest: Value =
+        serde_json::from_slice(&fs::read(root.join("shot/frames.json")).unwrap()).unwrap();
+    assert_eq!(receipt["capture"], manifest);
+    assert_eq!(manifest["source"]["traceSha256"], trace_hash);
+    assert_eq!(manifest["backend"], "Vulkan");
+    let frames = manifest["frames"].as_array().unwrap();
+    assert_eq!(frames.len(), 2);
+    for (index, frame) in frames.iter().enumerate() {
+        assert_eq!(frame["tick"], index);
+        assert_eq!(frame["frameId"], index);
+        assert_eq!(frame["authoredScene"]["tick"], index);
+        let bytes = fs::read(root.join(format!("shot/tick-{index}.png"))).unwrap();
+        assert_eq!(frame["pngSha256"], format!("{:x}", Sha256::digest(&bytes)));
+    }
+    assert_eq!(frames[1]["authoredScene"], baseline["authoredScene"]);
+    let restored = replay(
+        &root,
+        "assets/empty.json",
+        &[
+            "--checkpoint",
+            "edit.json",
+            "--offscreen",
+            "restored",
+            "--capture-ticks",
+            "1@801x480",
+        ],
+    );
+    assert_eq!(
+        restored["capture"]["frames"][0]["pngSha256"],
+        frames[1]["pngSha256"]
+    );
+    // An edit on an unselected tick still replaces the resident geometry.
+    fs::write(
+        root.join("assets/gap.json"),
+        r#"[{"nudgeMarker":125},{"advance":0}]"#,
+    )
+    .unwrap();
+    let gap = replay(
+        &root,
+        "assets/gap.json",
+        &["--offscreen", "gap", "--capture-ticks", "2@801x480"],
+    );
+    assert_eq!(
+        gap["capture"]["frames"][0]["pngSha256"],
+        frames[1]["pngSha256"]
+    );
+    for (trace, ticks, path, extra, error) in [
+        ("edit", "1", "shot", &[][..], "E_CAPTURE_EXISTS"),
+        (
+            "edit",
+            "1",
+            ".loop/receipts/reserved",
+            &[][..],
+            "E_CAPTURE_OUTPUT",
+        ),
+        ("edit", "0,5", "missing", &[][..], "E_CAPTURE_MISSING"),
+        ("stale", "0,1", "stale", &[][..], "E_SCENE_REVISION"),
+        (
+            "edit",
+            "0",
+            "pin",
+            &["--trace-sha256", "bad"][..],
+            "E_CAPTURE_TRACE",
+        ),
+        ("bad-hud", "0", "invalid", &[][..], "E_HUD_JSON"),
+    ] {
+        denied(
+            &root,
+            &[
+                &[
+                    "run",
+                    ".",
+                    "--offline",
+                    "--headless",
+                    "--trace",
+                    &format!("assets/{trace}.json"),
+                    "--offscreen",
+                    path,
+                    "--capture-ticks",
+                    ticks,
+                ][..],
+                extra,
+            ]
+            .concat(),
+            error,
+        );
+        if path != "shot" {
+            assert!(!root.join(path).exists());
+        }
+    }
+    assert_eq!(
+        serde_json::from_slice::<Value>(&fs::read(root.join("shot/frames.json")).unwrap()).unwrap(),
+        manifest
+    );
+    // A valid leaf can commit semantically yet emit no overlay geometry.
+    let source = root.join("component/src/lib.rs");
+    let original = fs::read_to_string(&source).unwrap();
+    let modified = original.replace(
+        "fn render_hud_json(_: bool) -> String {",
+        r##"fn render_hud_json(_: bool) -> String {
+        if Self::snapshot().speed_milli == -5 {
+            return r#"{"type":"text","key":"status","text":"Ready"}"#.into();
+        }
+        if Self::snapshot().marker_offset_milli == 125 {
+            STATE.with(|cell| cell.borrow_mut().marker_offset_milli += 10);
+        }"##,
+    );
+    assert_ne!(original, modified);
+    fs::write(source, modified).unwrap();
+    denied(
+        &root,
+        &[
+            "run",
+            ".",
+            "--offline",
+            "--headless",
+            "--trace",
+            "assets/bad-hud.json",
+            "--offscreen",
+            "absent",
+            "--capture-ticks",
+            "1",
+            "--capture-hud",
+        ],
+        "E_CAPTURE_HUD",
+    );
+    assert!(!root.join("absent").exists());
+    denied(
+        &root,
+        &[
+            "run",
+            ".",
+            "--offline",
+            "--headless",
+            "--trace",
+            "assets/edit.json",
+            "--offscreen",
+            "mutated",
+            "--capture-ticks",
+            "1",
+            "--capture-hud",
+        ],
+        "E_CAPTURE_STATE",
+    );
+    assert!(!root.join("mutated").exists());
+}
+
 #[cfg(windows)]
 #[test]
 #[ignore = "opt-in real Windows GPU/window lifecycle and screenshot; requires offline Rust guest cache"]
@@ -434,4 +613,150 @@ fn authored_native_smoke() {
     );
     assert!(before != after, "occluder edit was not presented");
     assert!(after == restart, "restored scene pixels changed");
+}
+
+// Read only the host encoder's single IDAT with stored DEFLATE blocks and
+// filter 0. Fail on encoding changes rather than comparing compressed bytes.
+#[cfg(windows)]
+fn shot_pixels(png: &[u8], width: usize, height: usize) -> Vec<u8> {
+    assert_eq!(&png[..8], b"\x89PNG\r\n\x1a\n");
+    assert_eq!(&png[16..20], &(width as u32).to_be_bytes());
+    assert_eq!(&png[20..24], &(height as u32).to_be_bytes());
+    assert_eq!(&png[24..29], &[8, 6, 0, 0, 0]);
+    assert_eq!(&png[37..43], b"IDAT\x78\x01");
+    let mut data = &png[43..];
+    let mut raw = Vec::new();
+    loop {
+        let last = data[0];
+        assert!(last <= 1);
+        let len = u16::from_le_bytes([data[1], data[2]]);
+        assert_eq!(!len, u16::from_le_bytes([data[3], data[4]]));
+        raw.extend_from_slice(&data[5..5 + usize::from(len)]);
+        data = &data[5 + usize::from(len)..];
+        if last == 1 {
+            break;
+        }
+    }
+    let stride = width * 4 + 1;
+    assert_eq!(raw.len(), stride * height);
+    raw.chunks_exact(stride)
+        .flat_map(|row| {
+            assert_eq!(row[0], 0);
+            &row[1..]
+        })
+        .copied()
+        .collect()
+}
+
+#[cfg(windows)]
+#[test]
+#[ignore = "real Windows Vulkan surface with COPY_SRC, 1x scale, offline Rust guest cache"]
+fn authored_native_smoke_surface_parity() {
+    let work = fixture();
+    let root = work.path().join("authored-game");
+    let receipt = replay(
+        &root,
+        "assets/edit.json",
+        &[
+            "--offscreen",
+            "both",
+            "--capture-ticks",
+            "0,1",
+            "--capture-hud",
+        ],
+    );
+    let resized = replay(
+        &root,
+        "assets/edit.json",
+        &[
+            "--offscreen",
+            "small",
+            "--capture-ticks",
+            "1@800x480",
+            "--capture-hud",
+        ],
+    );
+    for (trace, name, tick, w, h, frame) in [
+        (
+            "empty",
+            "both",
+            0,
+            960,
+            540,
+            &receipt["capture"]["frames"][0],
+        ),
+        (
+            "edit",
+            "both",
+            1,
+            960,
+            540,
+            &receipt["capture"]["frames"][1],
+        ),
+        (
+            "edit",
+            "small",
+            1,
+            800,
+            480,
+            &resized["capture"]["frames"][0],
+        ),
+    ] {
+        let trace_path = format!("assets/{trace}.json");
+        let png = format!("{name}-{tick}.png");
+        let mut args = vec![
+            "run",
+            ".",
+            "--offline",
+            "--scope",
+            "authored",
+            "--smoke",
+            "--trace",
+            &trace_path,
+            "--screenshot",
+            &png,
+        ];
+        if w == 800 {
+            args.push("--screenshot-after-resize");
+        }
+        let native = json(&root, &args);
+        assert_eq!(
+            native["surfaceCopied"], true,
+            "not an independent surface sample"
+        );
+        assert_eq!(native["adapter"], receipt["capture"]["adapter"]);
+        assert_eq!(native["stateSha256"], frame["stateSha256"]);
+        assert_eq!(authored(&native), &frame["authoredScene"]);
+        assert_ne!(frame["rgbaSha256"], frame["sceneRgbaSha256"]);
+        let off = shot_pixels(
+            &fs::read(root.join(format!("{name}/tick-{tick}.png"))).unwrap(),
+            w,
+            h,
+        );
+        let live = shot_pixels(&fs::read(root.join(png)).unwrap(), w, h);
+        // At the center the foreground must uncover the yellow triangle.
+        let center = (h / 2 * w + w / 2) * 4;
+        let pixel = &off[center..center + 3];
+        assert_eq!(
+            pixel[0] > 200 && pixel[1] > 140 && pixel[2] < 130,
+            tick == 1,
+            "wrong occluder: {pixel:?}"
+        );
+        let mut changed = 0;
+        for (i, (a, b)) in off
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(live.as_chunks::<4>().0)
+            .enumerate()
+        {
+            if a != b {
+                assert!(i % w < 160 && i / w < 64, "scene mismatch at {i}");
+                assert!(a.iter().zip(b).all(|(x, y)| x.abs_diff(*y) <= 1));
+                changed += 1;
+            }
+        }
+        assert!(changed <= 128);
+        eprintln!("{w}x{h} tick {tick}: {changed} HUD pixels within one level, exact scene");
+    }
 }

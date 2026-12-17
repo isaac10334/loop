@@ -3,8 +3,8 @@ use super::{GameComponentRuntime, Result, Value, ensure, json};
 use sha2::{Digest, Sha256};
 
 wasmtime::component::bindgen!({ world: "authored-game", path: "assets/game.wit" });
-pub(crate) use exports::loopkit::game::viewport::Frame;
-use exports::loopkit::game::viewport::{Mesh, Xyz};
+use exports::loopkit::game::viewport::Xyz;
+pub(crate) use exports::loopkit::game::viewport::{Frame, Mesh};
 
 const MAX_VERTICES: usize = 200_000;
 const MAX_INDICES: usize = 600_000;
