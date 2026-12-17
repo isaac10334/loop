@@ -1,5 +1,45 @@
 # Browser runtime receipts
 
+## Retained controls and windowed notes
+
+Build the packages with `bun run build`, then run
+`node tooling/host-browser/retained-chrome.mjs`. Provide `PLAYWRIGHT_MODULE`
+(an installed Playwright entry file) and `CHROME_EXECUTABLE` if the defaults
+are unavailable. Set `NOTES_SCREENSHOT` to a new PNG path for a capture.
+The [browser fixture](retained-page.ts) uses public package exports and an
+in-memory collection. It does not install a browser or start a server.
+
+The trusted application gives `createWindowedList` its own scrolling element,
+fixed row height, count, a row factory and an inverse key index. The root needs
+a definite height, no padding and `overflow: auto`. Each row is a keyed `row`
+or `column`. The host positions the rows and sets their accessible position and
+count. The app owns edits and the key index. Keep a `nextEvent()` read running,
+apply `change` to the model and call `refresh()`. The next frame discards queued
+events from the previous revision. Call `dispose()` or abort the supplied signal
+to release the observer, listeners and pending frames.
+
+- Only intersecting rows, up to three neighbors on each side by default and
+  one focused row outside that window are mounted. `overscan` accepts 0–16.
+  Extent is capped at 16 million CSS pixels. A window must still fit the
+  512-node, 16-level and 64 KiB limits. Invalid data does not advance revision.
+- Focus a row to navigate with arrows, Page Up, Page Down, Home or End.
+  Tab enters the editor. Keys inside native controls stay native. Use `focus(i)`
+  for zero-based offscreen navigation. The host never receives the full list.
+- This check covers 10,000 seeded records, a wheel scroll, resize, native undo,
+  selection, repeated teardown and Chrome DevTools Protocol composition matched
+  against a plain input. It does not exercise an OS input method or a screen
+  reader. Chrome's accessibility tree and DOM position attributes are both
+  checked. Retention across different parents depends on browser support for
+  `moveBefore`. Older engines fall back to focus and selection restoration.
+
+The final 60 refreshes report structural, text and attribute mutations, live
+counts, frame bytes and nearest-rank p50/p95/p99/max milliseconds. `syncMs`
+includes row lookup and validation. `throughRafMs` includes the wait for the
+animation callback, not display latency. Use a comparable workload before
+attributing timing differences to the renderer.
+
+## Component and host acceptance
+
 Run `bun tooling/host-browser/acceptance.ts` after building the current lead-owned
 `contracts/document-tool` guests. It bundles public package roots, translates via
 the public `@polyengine/translator` API, hashes Component/plan/adapters/output,

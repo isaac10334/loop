@@ -1,4 +1,5 @@
 /** Trusted semantic DOM mapping. Frame data never becomes HTML, CSS, URLs or callbacks. */
+import { retainedDom } from "./retained.js";
 import type { HostPlugin, Host, Scope } from "@loop-kit/host";
 import {
   RecordingSurface,
@@ -33,6 +34,8 @@ export function validateDomFrame(value: unknown): UiFrame {
     seen.add(v);
     const proto = Object.getPrototypeOf(v);
     if (proto !== Object.prototype && proto !== null && !(Array.isArray(v) && proto === Array.prototype)) throw new TypeError("Exotic frame object");
+    if (Array.isArray(v) && (v.length > 10000 || Object.keys(v).length !== v.length ||
+      Object.keys(v).some((key, index) => key !== String(index)))) throw new TypeError("Expected dense frame array");
     if (Object.getOwnPropertySymbols(v).length) throw new TypeError("Symbol frame property");
     for (const [key, descriptor] of Object.entries(Object.getOwnPropertyDescriptors(v))) {
       if (Array.isArray(v) && key === "length") continue;
@@ -48,6 +51,7 @@ export function validateDomFrame(value: unknown): UiFrame {
     if (!supported.has(node.type)) throw new TypeError("Unsupported DOM element");
     // Asset/provider icon resolution is a separate authority boundary, not an implicit URL loader.
     if (node.icon && typeof node.icon !== "string") throw new TypeError("Resource icons need an explicit reviewed resolver");
+    if (node.options !== undefined && !Array.isArray(node.options)) throw new TypeError("Invalid select options");
     node.children?.forEach(visit);
   }
   visit(frame.root);
@@ -78,81 +82,18 @@ export function createDomSurface(options: { readonly root: HTMLElement; readonly
   const doc = root.ownerDocument, view = doc.defaultView;
   if (!view) throw new Error("Root has no browsing context");
   const recording = new RecordingSurface();
-  let closed = false, sequence = 0, pendingEventReads = 0;
-  let listeners: (() => void)[] = [];
+  let closed = false, rendering = false, sequence = 0, pendingEventReads = 0;
   const frames = new Map<number, () => void>();
   const liveChannels = new Set<LiveReadoutChannel>();
-  let readoutTargets = new Map<string, { readonly element: HTMLElement; readonly textNode: Text }>();
-  let nodeTypes = new Map<string, string>();
-  const clearListeners = () => { for (const remove of listeners.splice(0)) remove(); };
   function event(e: UiEvent) { recording.event(e); sequence = e.sequence; }
-  function listen(element: HTMLElement, type: string, fn: EventListener) {
-    element.addEventListener(type, fn); listeners.push(() => element.removeEventListener(type, fn));
-  }
-  function build(
-    node: UiNode,
-    revision: number,
-    nextTargets: Map<string, { readonly element: HTMLElement; readonly textNode: Text }>,
-    nextTypes: Map<string, string>,
-  ): HTMLElement {
-    const tags: Record<string, string> = { text: "span", metric: "output", button: "button", popover: "button", input: "input", range: "input", toggle: "input", select: "select", list: "ul", tree: "ul", table: "div" };
-    const element = doc.createElement(tags[node.type] ?? "div");
-    element.dataset.loopKey = node.key;
-    nextTypes.set(node.key, node.type);
-    if (node.label) element.setAttribute("aria-label", node.label);
-    if (node.loading) element.setAttribute("aria-busy", "true");
-    if (node.type === "row" || node.type === "column") element.dataset.layout = node.type;
-    if (node.type === "tree") element.setAttribute("role", "tree");
-    if (node.type === "table") element.setAttribute("role", "table");
-    const disabled = !!(node.disabled || node.loading);
-    const emit = (type: UiEvent["type"], value?: UiEvent["value"]) => {
-      // Detached old nodes cannot synthesize events into a new frame; errors are denials, not DOM exceptions.
-      try { event({ revision, sequence: sequence + 1, key: node.key, type, ...(value === undefined ? {} : { value }) }); } catch { /* stale/disabled/full */ }
-    };
-    if (["button", "popover"].includes(node.type)) {
-      (element as HTMLButtonElement).type = "button"; (element as HTMLButtonElement).disabled = disabled;
-      listen(element, "click", () => emit("activate")); // Native button handles keyboard + pointer without duplicate key handlers.
+  const dom = retainedDom(root, payload => {
+    try { event({ ...payload, sequence: sequence + 1 }); } catch { /* stale, disabled or full */ }
+  });
+  function readout(key: string) {
+    const entry = dom.get(key);
+    if (entry?.readout && entry.text) {
+      return { element: entry.element, textNode: entry.text, generation: entry.readout };
     }
-    if (node.type === "input" || node.type === "toggle") {
-      const input = element as HTMLInputElement; input.type = node.type === "toggle" ? "checkbox" : "text"; input.disabled = disabled;
-      if (node.type === "toggle") input.checked = node.value === true; else { input.value = typeof node.value === "string" ? node.value : ""; input.maxLength = 4096; }
-      listen(input, "change", () => emit("change", node.type === "toggle" ? input.checked : input.value));
-    }
-    if (node.type === "range") {
-      const input = element as HTMLInputElement;
-      input.type = "range";
-      input.min = String(node.min);
-      input.max = String(node.max);
-      input.step = String(node.step);
-      input.value = String(node.value);
-      input.disabled = disabled;
-      listen(input, "change", () => emit("change", input.valueAsNumber));
-    }
-    if (node.type === "select") {
-      const select = element as HTMLSelectElement; select.disabled = disabled;
-      for (const option of node.options ?? []) { const el = doc.createElement("option"); el.value = option.value; el.textContent = option.label; select.append(el); }
-      if (typeof node.value === "string") select.value = node.value;
-      listen(select, "change", () => emit("change", select.value));
-    }
-    if (!["input", "range", "toggle", "select"].includes(node.type)) {
-      const textNode = doc.createTextNode(node.text ?? (typeof node.icon === "string" ? node.icon : ""));
-      element.append(textNode);
-      if ((node.type === "metric" || node.type === "text") && !(node.children?.length)) {
-        nextTargets.set(node.key, { element, textNode });
-      }
-    }
-    for (const child of node.children ?? []) {
-      const item = build(child, revision, nextTargets, nextTypes);
-      if (["list", "tree", "table"].includes(node.type)) {
-        item.tabIndex = child.disabled || child.loading ? -1 : 0;
-        item.setAttribute("role", node.type === "tree" ? "treeitem" : node.type === "table" ? "row" : "listitem");
-        const select = () => emit("select", child.key);
-        listen(item, "click", select);
-        listen(item, "keydown", e => { const key = (e as KeyboardEvent).key; if (key === "Enter" || key === " ") { e.preventDefault(); select(); } });
-      }
-      element.append(item);
-    }
-    return element;
   }
   function createLiveReadout(channelOptions?: LiveReadoutOptions): LiveReadoutChannel {
     if (closed) throw new Error("Surface disposed");
@@ -166,7 +107,8 @@ export function createDomSurface(options: { readonly root: HTMLElement; readonly
     mediaQuery?.addEventListener?.("change", onMotionChange);
     const effectiveMaxHz = () => reducedMotion ? Math.min(opts.maxHz, opts.reducedMotionMaxHz) : opts.maxHz;
     const now = () => (typeof view!.performance?.now === "function" ? view!.performance.now() : Date.now());
-    const buffer = new Map<string, LiveReadoutPatch>();
+    const buffer = new Map<string, { patch: LiveReadoutPatch; target: symbol | undefined }>();
+    const enqueue = (patch: LiveReadoutPatch) => buffer.set(patch.key, { patch, target: readout(patch.key)?.generation });
     let channelClosed = false;
     let rafId: number | undefined;
     let timerId: number | undefined;
@@ -178,9 +120,9 @@ export function createDomSurface(options: { readonly root: HTMLElement; readonly
       lastFlush = now();
       const pending = [...buffer.values()];
       buffer.clear();
-      for (const patch of pending) {
-        const target = readoutTargets.get(patch.key);
-        if (!target) {
+      for (const { patch, target: original } of pending) {
+        const target = readout(patch.key);
+        if (!target || target.generation !== original) {
           droppedUpdates++;
           continue;
         }
@@ -215,7 +157,7 @@ export function createDomSurface(options: { readonly root: HTMLElement; readonly
     };
 
     const assertTargetAllowed = (key: string) => {
-      if (nodeTypes.has(key) && !readoutTargets.has(key)) {
+      if (dom.get(key) && !readout(key)) {
         throw new TypeError(`Live readout target must be a leaf metric or text node: ${key}`);
       }
     };
@@ -241,7 +183,7 @@ export function createDomSurface(options: { readonly root: HTMLElement; readonly
         } else if (buffer.size >= opts.maxKeys) {
           throw new TypeError("Live readout key buffer budget exceeded");
         }
-        buffer.set(clean.key, clean);
+        enqueue(clean);
         schedule();
       },
       updateMany(patches) {
@@ -260,7 +202,7 @@ export function createDomSurface(options: { readonly root: HTMLElement; readonly
         }
         for (const clean of validated) {
           if (buffer.has(clean.key)) coalescedUpdates++;
-          buffer.set(clean.key, clean);
+          enqueue(clean);
         }
         schedule();
       },
@@ -285,37 +227,27 @@ export function createDomSurface(options: { readonly root: HTMLElement; readonly
   const surface: DomSurface = {
     get frame() { return recording.frame; }, event,
     createLiveReadout,
-    inspect: () => ({ closed, listeners: listeners.length, pendingEventReads, pendingFrames: frames.size, liveChannels: liveChannels.size }),
+    inspect: () => ({ closed, listeners: dom.listeners, pendingEventReads, pendingFrames: frames.size, liveChannels: liveChannels.size }),
     render(value) {
       if (closed) throw new Error("Surface disposed");
-      const frame = validateDomFrame(value);
-      // Build first: invalid data cannot partially change the visible tree or advance revision.
-      const oldListeners = listeners; listeners = [];
-      const nextTargets = new Map<string, { readonly element: HTMLElement; readonly textNode: Text }>();
-      const nextTypes = new Map<string, string>();
-      let tree: HTMLElement;
-      try { tree = build(frame.root, frame.revision, nextTargets, nextTypes); recording.render(frame); }
-      catch (error) { clearListeners(); listeners = oldListeners; throw error; }
-      for (const remove of oldListeners) remove();
-      readoutTargets = nextTargets;
-      nodeTypes = nextTypes;
-      const active = doc.activeElement as HTMLElement | null;
-      const key = active && root.contains(active) ? active.dataset.loopKey : undefined;
-      const selection = active?.tagName === "INPUT" && (active as HTMLInputElement).type === "text" ? [(active as HTMLInputElement).selectionStart, (active as HTMLInputElement).selectionEnd] : undefined;
-      root.replaceChildren(tree);
-      if (key) {
-        const next = Array.from(root.querySelectorAll<HTMLElement>("[data-loop-key]")).find(el => el.dataset.loopKey === key);
-        next?.focus();
-        if (next?.tagName === "INPUT" && (next as HTMLInputElement).type === "text" && selection) (next as HTMLInputElement).setSelectionRange(selection[0] ?? 0, selection[1] ?? 0);
-      }
+      if (rendering) throw new Error("Reentrant DOM commit");
+      rendering = true;
+      try {
+        const frame = validateDomFrame(value);
+        // Validate both data and monotonic revision before the first DOM write.
+        recording.render(frame);
+        dom.commit(frame);
+      } finally { rendering = false; }
+      // Disabled or deleted controls can dispatch blur synchronously during commit.
+      if (closed) return Promise.resolve();
       return new Promise<void>(resolve => { const id = view.requestAnimationFrame(() => { frames.delete(id); resolve(); }); frames.set(id, resolve); });
     },
     nextEvent: () => { pendingEventReads++; return recording.nextEvent().finally(() => { pendingEventReads--; }); },
     dispose() {
       if (closed) return; closed = true;
-      signal?.removeEventListener("abort", abort); recording.dispose(); clearListeners();
+      signal?.removeEventListener("abort", abort); recording.dispose(); dom.dispose();
       for (const channel of [...liveChannels]) channel.dispose();
-      liveChannels.clear(); readoutTargets.clear(); nodeTypes.clear();
+      liveChannels.clear();
       for (const [id, resolve] of frames) { view.cancelAnimationFrame(id); resolve(); } frames.clear(); root.replaceChildren();
     },
   };
