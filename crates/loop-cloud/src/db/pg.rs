@@ -237,7 +237,11 @@ impl Pg {
     }
 
     pub(super) fn projects(&self, id: &str) -> Result<Vec<ProjectRecord>> {
-        self.run(async |db| projects(db, id).await)
+        self.run(async |db| {
+            let sql = format!("{PROJECTS} LIMIT 1001");
+            let rows = db.query_raw(&sql, [Some(id), None]).await?;
+            bounded_rows(rows, |r| project_record(r, id), "project list too large").await
+        })
     }
 
     pub(super) fn create_project(
@@ -323,7 +327,6 @@ impl Pg {
         project: Option<&str>,
     ) -> Result<Vec<ComponentRecord>> {
         self.run(async |db| {
-            use futures::TryStreamExt;
             let query = format!(
                 "{RELEASES}
                 WHERE (c.org_id=$1 OR c.visibility='public')
@@ -334,23 +337,12 @@ impl Pg {
             );
             let args = [caller, org, project, q];
             let rows = db.query_raw(&query, args.iter()).await?;
-            tokio::pin!(rows);
-            let mut results = Vec::new();
-            let mut remaining = 8 * 1024 * 1024usize;
-            while let Some(row) = rows.try_next().await? {
-                let record = release(&row)?;
-                let length = serde_json::to_vec(&record)
-                    .map_err(|_| CloudError::Integrity("invalid release".into()))?
-                    .len();
-                if results.len() == 1000 || length > remaining {
-                    return Err(CloudError::BadRequest(
-                        "catalog too large; narrow the search by org, project or name".into(),
-                    ));
-                }
-                remaining -= length;
-                results.push(record);
-            }
-            Ok(results)
+            bounded_rows(
+                rows,
+                release,
+                "catalog too large; narrow the search by org, project or name",
+            )
+            .await
         })
     }
 
@@ -460,6 +452,31 @@ impl Pg {
             Ok(())
         })
     }
+}
+
+// Ordinary v1 list responses cannot indicate truncation. Reject the whole
+// response instead of silently omitting records or buffering unbounded rows.
+async fn bounded_rows<T: serde::Serialize>(
+    rows: tokio_postgres::RowStream,
+    decode: impl Fn(&Row) -> Result<T>,
+    message: &str,
+) -> Result<Vec<T>> {
+    use futures::TryStreamExt;
+    tokio::pin!(rows);
+    let mut results = Vec::new();
+    let mut remaining = 8 * 1024 * 1024usize;
+    while let Some(row) = rows.try_next().await? {
+        let record = decode(&row)?;
+        let length = serde_json::to_vec(&record)
+            .map_err(|_| CloudError::Integrity("invalid registry record".into()))?
+            .len();
+        if results.len() == 1000 || length > remaining {
+            return Err(CloudError::BadRequest(message.into()));
+        }
+        remaining -= length;
+        results.push(record);
+    }
+    Ok(results)
 }
 
 async fn insert_org(db: &impl GenericClient, org: &OrgRecord) -> Result<()> {

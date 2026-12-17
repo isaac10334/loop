@@ -194,6 +194,17 @@ def proof():
             api(a, '/api/v1/orgs', 403, body=org)
             owner = api(a, '/api/v1/orgs', 201, body=org, admin=stores.operator)['token']
             other = api(a, '/api/v1/orgs', 201, body={**org, 'slug':'foreign'}, admin=stores.operator)['token']
+            assert len(api(a, '/api/v1/orgs', token=owner)['projects']) == 1
+            stores.sql("""INSERT INTO projects(id,org_id,slug,visibility,description,created_at)
+                SELECT 'large-'||n, o.id, 'large-'||n, 'private', repeat('x',1000000), 1
+                FROM orgs o, generate_series(1,9) AS n WHERE o.slug='foreign'""")
+            api(a, '/api/v1/orgs', 400, other)  # aggregate > 8 MiB; never truncate
+            api(a, '/api/v1/export', 400, other, {'org_slug':'foreign'})
+            stores.sql("""INSERT INTO projects(id,org_id,slug,visibility,created_at)
+                SELECT 'many-'||n, o.id, 'many-'||n, 'private', 1
+                FROM orgs o, generate_series(1,1000) AS n WHERE o.slug='studio'""")
+            api(a, '/api/v1/orgs', 400, owner)  # 1,001 projects, small bodies
+            assert len(api(a, '/api/v1/export', token=owner, body={'org_slug':'studio'})['projects']) == 1001
             client = api(a, '/api/v1/tokens', 201, owner, {'label':'reader','scopes':['read']})
             original = api(a, releases, 201, owner, publish)['component']
             assert original['digest'] == digest

@@ -85,7 +85,19 @@ pub fn build_router(state: Arc<CloudState>) -> Router {
                     let Ok(_permit) = permit else {
                         return StatusCode::SERVICE_UNAVAILABLE.into_response();
                     };
-                    next.run(request).await
+                    // Bound the entire body read, not just inactivity between
+                    // chunks. Do not cancel a database commit with this timer.
+                    let (parts, body) = request.into_parts();
+                    let body = if parts.method == axum::http::Method::POST {
+                        match read_body(body, std::time::Duration::from_secs(10)).await {
+                            Ok(body) => body,
+                            Err(status) => return status.into_response(),
+                        }
+                    } else {
+                        body
+                    };
+                    next.run(axum::extract::Request::from_parts(parts, body))
+                        .await
                 }
             },
         ))
@@ -93,6 +105,41 @@ pub fn build_router(state: Arc<CloudState>) -> Router {
         router
     };
     router.with_state(state)
+}
+
+async fn read_body(
+    body: axum::body::Body,
+    limit: std::time::Duration,
+) -> Result<axum::body::Body, StatusCode> {
+    let read = axum::body::to_bytes(body, 2 * 1024 * 1024);
+    let bytes = tokio::time::timeout(limit, read)
+        .await
+        .map_err(|_| StatusCode::REQUEST_TIMEOUT)?
+        .map_err(|_| StatusCode::PAYLOAD_TOO_LARGE)?;
+    Ok(axum::body::Body::from(bytes))
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn managed_body_read_has_a_deadline_and_size_limit() {
+    use axum::body::{Body, Bytes};
+    use std::time::Duration;
+    let pending = futures::stream::pending::<Result<Bytes, std::io::Error>>();
+    assert_eq!(
+        read_body(Body::from_stream(pending), Duration::from_millis(5))
+            .await
+            .unwrap_err(),
+        StatusCode::REQUEST_TIMEOUT
+    );
+    assert_eq!(
+        read_body(
+            Body::from(vec![0; 2 * 1024 * 1024 + 1]),
+            Duration::from_secs(1)
+        )
+        .await
+        .unwrap_err(),
+        StatusCode::PAYLOAD_TOO_LARGE
+    );
 }
 
 fn extract_bearer(headers: &HeaderMap) -> Option<String> {
