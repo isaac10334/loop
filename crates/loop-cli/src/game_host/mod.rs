@@ -1349,6 +1349,14 @@ pub fn run_game_project(options: GameRunOptions) -> Result<Value> {
         })?;
         let hud: Value = serde_json::from_str(&runtime.render_hud_json(true)?)
             .context("E_HUD_JSON: invalid replay HUD")?;
+        // The interactive HUD is a separate guest call even without a HUD overlay.
+        // Never publish a checkpoint or capture for state the guest has since changed.
+        if runtime.is_authored() {
+            ensure!(
+                runtime.snapshot()? == scene,
+                "E_CAPTURE_STATE: final HUD changed simulation state"
+            );
+        }
         let state_sha256 = sha256_bytes(&serde_json::to_vec(&scene)?);
 
         if let Some(save_path) = &options.save_checkpoint {

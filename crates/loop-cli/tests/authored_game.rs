@@ -564,6 +564,30 @@ fn authored_native_smoke_offscreen() {
         "E_CAPTURE_STATE",
     );
     assert!(!root.join("mutated").exists());
+    // Only the final interactive HUD mutates, after the sampled frame has passed.
+    fs::write(root.join("component/src/lib.rs"), original.replace(
+        "fn render_hud_json(_: bool) -> String {",
+        "fn render_hud_json(interactive: bool) -> String { if interactive { STATE.with(|cell| cell.borrow_mut().marker_offset_milli += 10); }",
+    )).unwrap();
+    for overlay in [false, true] {
+        let mut args = vec![
+            "run",
+            ".",
+            "--offline",
+            "--headless",
+            "--trace",
+            "assets/edit.json",
+            "--offscreen",
+            "final-hud",
+            "--capture-ticks",
+            "1",
+        ];
+        if overlay {
+            args.push("--capture-hud");
+        }
+        denied(&root, &args, "E_CAPTURE_STATE");
+        assert!(!root.join("final-hud").exists());
+    }
 }
 
 #[cfg(windows)]
