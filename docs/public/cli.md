@@ -1,6 +1,6 @@
 # CLI and configuration reference
 
-These host-kit commands describe the **source-built preview**. The latest public Windows v0.1.0 release is a legacy CLI; see [installation](installation.md). Check `loop --help` on the binary you actually invoke.
+The Windows v0.1.1 release includes host-kit commands and the game starter. For the separate `authored-game` world, use a compatible [source build](installation.md). Check `loop --help` on the binary you actually invoke.
 
 ## Rust game host and desktop commands (no JS prerequisite)
 

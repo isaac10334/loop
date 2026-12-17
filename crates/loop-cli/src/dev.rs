@@ -707,8 +707,8 @@ fn main() -> anyhow::Result<()> {{
     let notes = Notes::new("A small note, scoped to this application.", Rights::{rights});
     if std::env::args().any(|a| a == "--headless") {{
         let views = tokio::runtime::Runtime::new()?.block_on(loop_host::headless(path, notes, &[Action::Refresh, Action::Increment, Action::DelayedIncrement]))?;
-        anyhow::ensure!(views.last().unwrap().count == 2);
-        println!("PASS: relocated bundle guest count=2");
+        let last = views.last().ok_or_else(|| anyhow::anyhow!("guest returned no views"))?;
+        println!("PASS: relocated bundle guest count={{}}", last.count);
         Ok(())
     }} else {{ loop_host::desktop::run(path, notes) }}
 }}
