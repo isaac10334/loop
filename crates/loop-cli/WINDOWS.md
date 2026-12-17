@@ -133,9 +133,7 @@ This is not a dependency installer or a network sandbox for trusted builds.
 > native code on your computer; component capability restrictions do not sandbox
 > the development tools.
 
-Generated hosts use an exact version of `loop-host` from crates.io. For host
-development, use `--host-source <checkout>` or `LOOP_HOST_SOURCE`. User-owned hosts
-live in `host/`; generated hosts live in `.loop/host/`.
+New desktop projects from CLI 0.2.0 pin `loop-host = 0.2.0` exactly. Packaging and user-host builds require that version on crates.io. Before it is published, pass `--host-source <checkout>` at project creation for local testing only. This is not a portable release. Generated-host runs use the embedded runtime; existing projects retain their saved host versions. User-owned hosts live in `host/`; generated hosts live in `.loop/host/`.
 
 ## Upgrade and uninstall
 

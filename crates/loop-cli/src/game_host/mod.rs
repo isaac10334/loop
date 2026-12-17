@@ -960,6 +960,16 @@ pub fn inspect_game_project(project_root: &Path, manifest: &crate::dev::Manifest
     }))
 }
 
+// Readers in other processes must never see a partially rewritten lifecycle record.
+fn publish_record(path: &Path, record: &Value) -> Result<()> {
+    let mut file =
+        tempfile::NamedTempFile::new_in(path.parent().context("missing record directory")?)?;
+    file.write_all(&serde_json::to_vec_pretty(record)?)?;
+    file.flush()?;
+    file.persist(path)?;
+    Ok(())
+}
+
 pub struct InstanceGuard {
     project_root: PathBuf,
     mode: String,
@@ -1022,12 +1032,19 @@ impl InstanceGuard {
             );
             old["state"] = json!("stopped");
             old["stoppedBy"] = json!("stale-owner");
-            fs::write(record, serde_json::to_vec_pretty(&old)?)?;
+            publish_record(&record, &old)?;
             fs::remove_file(&lock_file)?;
         }
-        let epoch = format!("e-{}-{}", unix_now_millis(), std::process::id());
-        let epoch_dir = inst_dir.join(&epoch);
-        fs::create_dir_all(&epoch_dir)?;
+        let mut stamp = unix_now_millis();
+        let (epoch, epoch_dir) = loop {
+            let epoch = format!("e-{stamp}-{}", std::process::id());
+            let dir = inst_dir.join(&epoch);
+            match fs::create_dir(&dir) {
+                Ok(()) => break (epoch, dir),
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => stamp += 1,
+                Err(e) => return Err(e.into()),
+            }
+        };
         let pid = std::process::id();
         let launch = json!({
             "schemaVersion": 1,
@@ -1041,17 +1058,21 @@ impl InstanceGuard {
             "state": "active",
             "startedAtUnix": unix_now(),
         });
-        let mut reservation =
-            fs::File::create_new(&lock_file).context("E_INSTANCE_BUSY: game reservation exists")?;
-        if let Err(error) = reservation.write_all(epoch.as_bytes()).and_then(|()| {
-            fs::write(
-                epoch_dir.join("launch.json"),
-                serde_json::to_vec_pretty(&launch)?,
-            )
-        }) {
-            drop(reservation);
+        // A crash before lock publication leaves no active candidate for stop.
+        // Afterwards the reservation always points to a complete, recoverable record.
+        let record = epoch_dir.join("launch.json");
+        let mut pending = launch.clone();
+        pending["state"] = json!("preparing");
+        publish_record(&record, &pending)?;
+        let mut reservation = tempfile::NamedTempFile::new_in(&inst_dir)?;
+        reservation.write_all(epoch.as_bytes())?;
+        reservation.flush()?;
+        reservation
+            .persist_noclobber(&lock_file)
+            .context("E_INSTANCE_BUSY: game reservation exists")?;
+        if let Err(error) = publish_record(&record, &launch) {
             fs::remove_file(&lock_file)?;
-            return Err(error.into());
+            return Err(error);
         }
         Ok(Self {
             _owner: owner,
@@ -1132,7 +1153,9 @@ impl InstanceGuard {
             fs::read_to_string(&self.lock_file)? == self.epoch,
             "E_INSTANCE: reservation changed"
         );
-        fs::write(&launch_path, serde_json::to_vec_pretty(&launch)?)?;
+        publish_record(&launch_path, &launch)?;
+        // The owner file stays locked until disposal returns. A failed receipt
+        // must not leave a stopped epoch blocking the next acquisition.
         fs::remove_file(&self.lock_file)?;
         let receipt_dir = self.project_root.join(".loop/receipts");
         fs::create_dir_all(&receipt_dir)?;
@@ -1146,8 +1169,12 @@ impl InstanceGuard {
             "stoppedBy": self.stopped_by,
             "stoppedAtUnix": stopped_at,
         });
-        fs::write(&receipt_path, serde_json::to_vec_pretty(&receipt)?)?;
-        Ok(receipt_path)
+        // Keep the legacy last-stop path for old readers, but return immutable
+        // evidence scoped to the actual target and epoch, even for equal IDs.
+        let canonical = self.epoch_dir.join("stop.json");
+        publish_record(&canonical, &receipt)?;
+        publish_record(&receipt_path, &receipt)?;
+        Ok(canonical)
     }
 }
 
@@ -1625,6 +1652,63 @@ mod tests {
         acquire("a")?.dispose()?;
         assert!(acquire("b").is_err());
         second.dispose()?;
+        Ok(())
+    }
+
+    #[test]
+    fn receipt_failure_does_not_block_future_acquisition() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let receipts = dir.path().join(".loop/receipts");
+        let first = InstanceGuard::acquire(dir.path(), "native", "blocked")?;
+        fs::write(&receipts, "not a directory")?;
+        assert!(first.dispose().is_err());
+        fs::remove_file(receipts)?;
+        InstanceGuard::acquire(dir.path(), "native", "blocked")?.dispose()?;
+        Ok(())
+    }
+
+    #[test]
+    fn same_name_targets_keep_their_own_stop_receipts() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let native = InstanceGuard::acquire(dir.path(), "native", "shared")?;
+        let headless = InstanceGuard::acquire(dir.path(), "headless", "shared")?;
+        let first = native.dispose()?;
+        let second = headless.dispose()?;
+        assert_ne!(first, second);
+        for (path, expected) in [(first, "native"), (second, "headless")] {
+            let receipt: Value = serde_json::from_slice(&fs::read(path)?)?;
+            assert_eq!(receipt["mode"], expected);
+        }
+        Ok(())
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn recover_after_process_exit_without_drop() -> Result<()> {
+        const ROOT: &str = "LOOP_TEST_CRASH_GAME_ROOT";
+        if let Some(root) = std::env::var_os(ROOT) {
+            let _owner = InstanceGuard::acquire(Path::new(&root), "native", "crash")?;
+            std::process::exit(42);
+        }
+        let dir = tempfile::tempdir()?;
+        let status = Command::new(std::env::current_exe()?)
+            .args([
+                "--exact",
+                "game_host::tests::recover_after_process_exit_without_drop",
+            ])
+            .env(ROOT, dir.path())
+            .status()?;
+        assert_eq!(status.code(), Some(42));
+        let instance = dir.path().join(".loop/instances/native/crash");
+        let epoch = fs::read_to_string(instance.join("active.lock"))?;
+        let previous = instance.join(epoch).join("launch.json");
+        let mut launch: Value = serde_json::from_slice(&fs::read(&previous)?)?;
+        // Also model interruption immediately after lock publication.
+        launch["state"] = json!("preparing");
+        publish_record(&previous, &launch)?;
+        InstanceGuard::acquire(dir.path(), "native", "crash")?.dispose()?;
+        let old: Value = serde_json::from_slice(&fs::read(previous)?)?;
+        assert_eq!(old["stoppedBy"], "stale-owner");
         Ok(())
     }
 
