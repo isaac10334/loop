@@ -1,6 +1,6 @@
 # Portable Terraform starter for Loop Cloud managed backing storage & container env.
 # Provisions an encrypted, versioned S3 bucket for CAS blobs and outputs
-# ready-to-wire environment variables for ECS, Cloud Run, Kubernetes, or Nomad.
+# partial storage settings for ECS, Cloud Run, Kubernetes, or Nomad.
 
 terraform {
   required_version = ">= 1.6"
@@ -95,7 +95,7 @@ output "container_image" {
 }
 
 output "container_env" {
-  description = "Environment variable map for your container orchestrator (ECS, Kubernetes, Nomad). Wire LOOP_CLOUD_ADMIN_TOKEN and LOOP_CLOUD_GITHUB_WEBHOOK_SECRET from your secrets manager."
+  description = "Environment variable map for your container orchestrator (ECS, Kubernetes, Nomad). Wire LOOP_CLOUD_ADMIN_TOKEN and LOOP_CLOUD_S3_ACCESS_KEY_ID / LOOP_CLOUD_S3_SECRET_ACCESS_KEY from a secrets manager. Protect state: contains the database URL."
   sensitive   = true
   value = {
     LOOP_CLOUD_BIND       = "0.0.0.0:8787"
@@ -103,5 +103,7 @@ output "container_env" {
     LOOP_CLOUD_DB_URL     = var.db_url
     LOOP_CLOUD_BLOB_STORE = "s3://${aws_s3_bucket.loop_cloud_blobs.bucket}"
     LOOP_CLOUD_IMAGE_TAG  = var.image_tag
+    LOOP_CLOUD_S3_REGION  = var.region
+    LOOP_CLOUD_S3_ENDPOINT = "https://s3.${var.region}.amazonaws.com"
   }
 }

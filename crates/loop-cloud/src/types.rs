@@ -12,7 +12,7 @@ pub const DEFAULT_FUEL_LIMIT: u64 = 1_000_000;
 pub const DEFAULT_MEMORY_LIMIT_BYTES: u64 = 16 * 1024 * 1024;
 
 /// Configuration for running a Loop Cloud instance (single-binary self-host or managed).
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct CloudConfig {
     pub bind_addr: String,
     pub data_dir: PathBuf,
@@ -40,13 +40,13 @@ impl CloudConfig {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub enum DbBackendConfig {
     Sqlite { path: PathBuf },
     Postgres { url: String },
 }
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub enum BlobBackendConfig {
     LocalCas {
         dir: PathBuf,
@@ -57,6 +57,31 @@ pub enum BlobBackendConfig {
         prefix: String,
         local_cache_dir: PathBuf,
     },
+}
+
+impl std::fmt::Debug for CloudConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CloudConfig")
+            .field("db_backend", &self.db_backend)
+            .field("blob_backend", &self.blob_backend)
+            .finish_non_exhaustive()
+    }
+}
+impl std::fmt::Debug for DbBackendConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Sqlite { .. } => "Sqlite",
+            Self::Postgres { .. } => "Postgres",
+        })
+    }
+}
+impl std::fmt::Debug for BlobBackendConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::LocalCas { .. } => "LocalCas",
+            Self::S3Compatible { .. } => "S3Compatible",
+        })
+    }
 }
 
 #[derive(Debug, Error)]

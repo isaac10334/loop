@@ -1,7 +1,5 @@
-//! SQLite-backed metadata & Meta-Graph truth ledger store for Loop Cloud v1.
-//!
-//! SQLite owns the active schema. PostgreSQL migrations are a separate deployment gate.
-
+//! Registry metadata and truth ledger. A managed connection never opens SQLite.
+mod pg;
 mod restore;
 
 use crate::blob::sha256_hex;
@@ -59,6 +57,51 @@ pub struct PublishInput<'a> {
     pub provenance: &'a serde_json::Value,
 }
 
+impl PublishInput<'_> {
+    fn event(&self, release_id: &str, now: i64) -> (&'static str, serde_json::Value, String) {
+        // Append Meta-Graph TruthEvent.
+        let event_payload = serde_json::json!({
+            "digest": self.digest,
+            "release_id": release_id,
+            "project_id": self.project_id,
+            "forked_from_release_id": self.forked_from_release_id,
+            "name": self.name,
+            "version": self.version,
+            "wit_world": self.wit_world,
+            "forked_from_digest": self.forked_from_digest,
+        });
+        let payload_str = serde_json::to_string(&event_payload).unwrap();
+        let event_hash = sha256_hex(
+            format!("{}:{}:{}:{}", self.org_id, self.digest, now, payload_str).as_bytes(),
+        );
+        let kind = if self.forked_from_digest.is_some() {
+            "component.forked"
+        } else {
+            "component.published"
+        };
+        (kind, event_payload, event_hash)
+    }
+}
+impl<'a> From<&'a ComponentRecord> for PublishInput<'a> {
+    fn from(c: &'a ComponentRecord) -> Self {
+        Self {
+            org_id: &c.org_id,
+            project_id: &c.project_id,
+            digest: &c.digest,
+            name: &c.name,
+            version: &c.version,
+            wit_world: &c.wit_world,
+            wit_source: &c.wit_source,
+            requested_capabilities: &c.requested_capabilities,
+            visibility: &c.visibility,
+            size_bytes: c.size_bytes,
+            forked_from_digest: c.forked_from_digest.as_deref(),
+            forked_from_release_id: c.forked_from_release_id.as_deref(),
+            provenance: &c.provenance,
+        }
+    }
+}
+
 pub struct BuildJobInput<'a> {
     pub org_id: &'a str,
     pub project_id: &'a str,
@@ -69,13 +112,44 @@ pub struct BuildJobInput<'a> {
     pub memory_limit_bytes: u64,
 }
 
-/// Thread-safe SQLite metadata & Meta-Graph truth store.
+enum Backend {
+    Local(Mutex<Connection>),
+    Managed(Box<pg::Pg>),
+}
+
 pub struct MetadataDb {
-    conn: Mutex<Connection>,
-    backend_label: &'static str,
+    backend: Backend,
 }
 
 impl MetadataDb {
+    pub(crate) fn open_postgres(url: &str, namespace: &str) -> Result<Self, CloudError> {
+        Ok(Self {
+            backend: Backend::Managed(Box::new(pg::Pg::open(url, namespace)?)),
+        })
+    }
+    fn sqlite(&self) -> Result<std::sync::MutexGuard<'_, Connection>, CloudError> {
+        match &self.backend {
+            Backend::Local(conn) => conn
+                .lock()
+                .map_err(|_| CloudError::Internal("database unavailable".into())),
+            Backend::Managed(_) => Err(CloudError::Forbidden(
+                "builds and webhooks disabled on managed registry".into(),
+            )),
+        }
+    }
+    pub(crate) fn is_managed(&self) -> bool {
+        matches!(self.backend, Backend::Managed(_))
+    }
+
+    pub(crate) fn check_ready(&self) -> Result<(), CloudError> {
+        match &self.backend {
+            Backend::Local(_) => self
+                .sqlite()?
+                .query_row("SELECT 1", [], |_| Ok(()))
+                .map_err(sql_error),
+            Backend::Managed(pg) => pg.ready(),
+        }
+    }
     pub fn open_sqlite(path: &Path) -> Result<Self, CloudError> {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent).map_err(|e| CloudError::Internal(e.to_string()))?;
@@ -100,19 +174,21 @@ impl MetadataDb {
         }
         tx.commit().map_err(sql_error)?;
         Ok(Self {
-            conn: Mutex::new(conn),
-            backend_label: "sqlite",
+            backend: Backend::Local(Mutex::new(conn)),
         })
     }
 
     pub fn backend_name(&self) -> &'static str {
-        self.backend_label
+        match &self.backend {
+            Backend::Local(_) => "sqlite",
+            Backend::Managed(_) => "postgres",
+        }
     }
 
     /// Recover any in-flight build jobs left in `running` state after a crash/restart
     /// by incrementing their lease generation and marking them `queued` for reconciliation.
     pub fn recover_in_flight_jobs(&self) -> Result<usize, CloudError> {
-        let conn = self.conn.lock().unwrap();
+        let conn = self.sqlite()?;
         let now = now_secs();
         let count = conn
             .execute(
@@ -134,7 +210,11 @@ impl MetadataDb {
         display_name: &str,
     ) -> Result<(OrgRecord, String, String), CloudError> {
         validate_slug(slug)?;
-        let mut guard = self.conn.lock().unwrap();
+
+        if let Backend::Managed(pg) = &self.backend {
+            return pg.create_org(slug, display_name);
+        }
+        let mut guard = self.sqlite()?;
         let conn = guard.transaction().map_err(sql_error)?;
         let now = now_secs();
         let id = make_id("org", slug);
@@ -187,7 +267,10 @@ impl MetadataDb {
 
     pub fn authenticate_token(&self, raw_token: &str) -> Result<AuthPrincipal, CloudError> {
         let token_hash = sha256_hex(raw_token.as_bytes());
-        let conn = self.conn.lock().unwrap();
+        if let Backend::Managed(pg) = &self.backend {
+            return pg.authenticate(&token_hash);
+        }
+        let conn = self.sqlite()?;
         let row = conn
             .query_row(
                 "SELECT t.id, t.org_id, o.slug, t.scopes_json, t.revoked
@@ -231,12 +314,20 @@ impl MetadataDb {
         label: &str,
         scopes: &[String],
     ) -> Result<(String, String), CloudError> {
-        let conn = self.conn.lock().unwrap();
+        if let Backend::Managed(pg) = &self.backend {
+            return pg.issue(org_id, label, scopes);
+        }
+
+        let conn = self.sqlite()?;
         insert_token(&conn, org_id, label, scopes)
     }
 
     pub fn revoke_token(&self, org_id: &str, token_id: &str) -> Result<bool, CloudError> {
-        let conn = self.conn.lock().unwrap();
+        if let Backend::Managed(pg) = &self.backend {
+            return pg.revoke(org_id, token_id);
+        }
+
+        let conn = self.sqlite()?;
         let changed = conn
             .execute(
                 "UPDATE api_tokens SET revoked = 1 WHERE id = ?1 AND org_id = ?2",
@@ -247,7 +338,11 @@ impl MetadataDb {
     }
 
     pub fn get_org_by_id(&self, org_id: &str) -> Result<OrgRecord, CloudError> {
-        Self::org(&self.conn.lock().unwrap(), org_id)
+        if let Backend::Managed(pg) = &self.backend {
+            return pg.org(org_id);
+        }
+
+        Self::org(&*self.sqlite()?, org_id)
     }
 
     fn org(conn: &Connection, org_id: &str) -> Result<OrgRecord, CloudError> {
@@ -269,7 +364,11 @@ impl MetadataDb {
     }
 
     pub fn list_projects(&self, org_id: &str) -> Result<Vec<ProjectRecord>, CloudError> {
-        Self::projects(&self.conn.lock().unwrap(), org_id)
+        if let Backend::Managed(pg) = &self.backend {
+            return pg.projects(org_id);
+        }
+
+        Self::projects(&*self.sqlite()?, org_id)
     }
 
     fn projects(conn: &Connection, org_id: &str) -> Result<Vec<ProjectRecord>, CloudError> {
@@ -311,7 +410,11 @@ impl MetadataDb {
                 "visibility must be 'private' or 'public'".into(),
             ));
         }
-        let conn = self.conn.lock().unwrap();
+
+        if let Backend::Managed(pg) = &self.backend {
+            return pg.create_project(org_id, slug, visibility, description);
+        }
+        let conn = self.sqlite()?;
         let now = now_secs();
         let id = make_id("prj", &format!("{org_slug}/{slug}"));
         conn.execute(
@@ -342,7 +445,11 @@ impl MetadataDb {
         org_id: &str,
         project_slug: &str,
     ) -> Result<ProjectRecord, CloudError> {
-        let conn = self.conn.lock().unwrap();
+        if let Backend::Managed(pg) = &self.backend {
+            return pg.project(org_id, project_slug);
+        }
+
+        let conn = self.sqlite()?;
         conn.query_row(
             "SELECT p.id, p.org_id, o.slug, p.slug, p.visibility, p.description, p.created_at
              FROM projects p JOIN orgs o ON o.id = p.org_id
@@ -369,32 +476,18 @@ impl MetadataDb {
         &self,
         input: PublishInput<'_>,
     ) -> Result<(ComponentRecord, i64), CloudError> {
-        let mut guard = self.conn.lock().unwrap();
+        if let Backend::Managed(pg) = &self.backend {
+            return pg.publish(&input);
+        }
+
+        let mut guard = self.sqlite()?;
         let conn = guard.transaction().map_err(sql_error)?;
         let now = now_secs();
         let release_id = random_hex::<16>()?;
         insert_release(&conn, &input, &release_id, now)?;
 
-        // Append Meta-Graph TruthEvent.
-        let event_payload = serde_json::json!({
-            "digest": input.digest,
-            "release_id": release_id,
-            "project_id": input.project_id,
-            "forked_from_release_id": input.forked_from_release_id,
-            "name": input.name,
-            "version": input.version,
-            "wit_world": input.wit_world,
-            "forked_from_digest": input.forked_from_digest,
-        });
-        let payload_str = serde_json::to_string(&event_payload).unwrap();
-        let event_hash = sha256_hex(
-            format!("{}:{}:{}:{}", input.org_id, input.digest, now, payload_str).as_bytes(),
-        );
-        let kind = if input.forked_from_digest.is_some() {
-            "component.forked"
-        } else {
-            "component.published"
-        };
+        let (kind, payload, event_hash) = input.event(&release_id, now);
+        let payload_str = payload.to_string();
         conn.execute(
             "INSERT INTO truth_events (org_id, kind, payload_json, event_hash, created_at)
              VALUES (?1, ?2, ?3, ?4, ?5)",
@@ -418,7 +511,11 @@ impl MetadataDb {
         org_filter: Option<&str>,
         project_filter: Option<&str>,
     ) -> Result<Vec<ComponentRecord>, CloudError> {
-        let conn = self.conn.lock().unwrap();
+        if let Backend::Managed(pg) = &self.backend {
+            return pg.list(caller_org_id, query, org_filter, project_filter);
+        }
+
+        let conn = self.sqlite()?;
         let mut stmt = conn
             .prepare(
                 "SELECT c.digest, c.org_id, o.slug, c.project_id, p.slug, c.name, c.version,
@@ -475,7 +572,11 @@ impl MetadataDb {
         digest: &str,
         release_id: Option<&str>,
     ) -> Result<ComponentRecord, CloudError> {
-        let conn = self.conn.lock().unwrap();
+        if let Backend::Managed(pg) = &self.backend {
+            return pg.get(caller_org_id, digest, release_id, false);
+        }
+
+        let conn = self.sqlite()?;
         if let Some(rec) = query_visible_release(&conn, caller_org_id, digest, release_id)? {
             return Ok(rec);
         }
@@ -503,9 +604,13 @@ impl MetadataDb {
         digest: &str,
         release_id: Option<&str>,
     ) -> Result<ComponentRecord, CloudError> {
+        if let Backend::Managed(pg) = &self.backend {
+            return pg.get(Some(org), digest, release_id, true);
+        }
+
         let source = self.get_release_authorized(Some(org), digest, release_id)?;
         if release_id.is_none() {
-            let conn = self.conn.lock().unwrap();
+            let conn = self.sqlite()?;
             let ambiguous: bool = conn.query_row(
                 "SELECT EXISTS(SELECT 1 FROM components WHERE digest = ?1 AND (org_id = ?2 OR visibility = 'public') AND release_id != ?3)",
                 params![digest, org, source.release_id], |row| row.get(0),
@@ -535,8 +640,9 @@ impl MetadataDb {
     ) -> Result<Vec<ForkEdge>, CloudError> {
         let mut seen = std::collections::HashSet::new();
         let mut edges = Vec::new();
+        let mut remaining = 8 * 1024 * 1024usize;
         while edges.len() < 32 && seen.insert(rec.release_id.clone()) {
-            edges.push(ForkEdge {
+            let edge = ForkEdge {
                 release_id: rec.release_id,
                 project_slug: rec.project_slug,
                 digest: rec.digest,
@@ -544,7 +650,14 @@ impl MetadataDb {
                 version: rec.version,
                 org_slug: rec.org_slug,
                 forked_from_digest: rec.forked_from_digest.clone(),
-            });
+            };
+            let size = serde_json::to_vec(&edge)
+                .map_err(|e| CloudError::Internal(e.to_string()))?
+                .len();
+            remaining = remaining
+                .checked_sub(size)
+                .ok_or_else(|| CloudError::BadRequest("lineage exceeds metadata budget".into()))?;
+            edges.push(edge);
             let Some(digest) = rec.forked_from_digest else {
                 break;
             };
@@ -562,7 +675,11 @@ impl MetadataDb {
     }
 
     pub fn list_truth_events(&self, org_id: &str) -> Result<Vec<TruthEventRecord>, CloudError> {
-        Self::events(&self.conn.lock().unwrap(), org_id)
+        if let Backend::Managed(pg) = &self.backend {
+            return pg.snapshot(org_id).map(|s| s.truth_events);
+        }
+
+        Self::events(&*self.sqlite()?, org_id)
     }
 
     fn events(conn: &Connection, org_id: &str) -> Result<Vec<TruthEventRecord>, CloudError> {
@@ -593,7 +710,11 @@ impl MetadataDb {
         &self,
         org_id: &str,
     ) -> Result<crate::types::CloudExportBundle, CloudError> {
-        let mut conn = self.conn.lock().unwrap();
+        if let Backend::Managed(pg) = &self.backend {
+            return pg.snapshot(org_id);
+        }
+
+        let mut conn = self.sqlite()?;
         let tx = conn.transaction().map_err(sql_error)?;
         let snapshot = crate::types::CloudExportBundle {
             schema_version: 1,
@@ -610,7 +731,11 @@ impl MetadataDb {
     }
 
     pub fn list_org_components(&self, org_id: &str) -> Result<Vec<ComponentRecord>, CloudError> {
-        Self::components(&self.conn.lock().unwrap(), org_id)
+        if let Backend::Managed(pg) = &self.backend {
+            return pg.snapshot(org_id).map(|s| s.components);
+        }
+
+        Self::components(&*self.sqlite()?, org_id)
     }
 
     fn components(conn: &Connection, org_id: &str) -> Result<Vec<ComponentRecord>, CloudError> {
@@ -636,7 +761,7 @@ impl MetadataDb {
         &self,
         input: BuildJobInput<'_>,
     ) -> Result<(BuildJobRecord, bool), CloudError> {
-        let conn = self.conn.lock().unwrap();
+        let conn = self.sqlite()?;
         let existing = conn
             .query_row(
                 "SELECT id, org_id, project_id, idempotency_key, source_name, wit_world,
@@ -696,7 +821,7 @@ impl MetadataDb {
         artifact_digest: Option<&str>,
         log_append: &str,
     ) -> Result<BuildJobRecord, CloudError> {
-        let conn = self.conn.lock().unwrap();
+        let conn = self.sqlite()?;
         let now = now_secs();
         let changed = conn
             .execute(
@@ -734,7 +859,7 @@ impl MetadataDb {
         org_id: &str,
         job_id: &str,
     ) -> Result<BuildJobRecord, CloudError> {
-        let conn = self.conn.lock().unwrap();
+        let conn = self.sqlite()?;
         let now = now_secs();
         let changed = conn
             .execute(
@@ -762,7 +887,7 @@ impl MetadataDb {
     }
 
     pub fn list_build_jobs(&self, org_id: &str) -> Result<Vec<BuildJobRecord>, CloudError> {
-        let conn = self.conn.lock().unwrap();
+        let conn = self.sqlite()?;
         let mut stmt = conn
             .prepare(
                 "SELECT id, org_id, project_id, idempotency_key, source_name, wit_world,
@@ -779,7 +904,7 @@ impl MetadataDb {
     }
 
     pub fn get_build_job(&self, org_id: &str, job_id: &str) -> Result<BuildJobRecord, CloudError> {
-        let conn = self.conn.lock().unwrap();
+        let conn = self.sqlite()?;
         conn.query_row(
             "SELECT id, org_id, project_id, idempotency_key, source_name, wit_world,
                     status, lease_generation, artifact_digest, fuel_limit, memory_limit_bytes,
@@ -799,7 +924,7 @@ impl MetadataDb {
         event_type: &str,
         payload_sha256: &str,
     ) -> Result<bool, CloudError> {
-        let conn = self.conn.lock().unwrap();
+        let conn = self.sqlite()?;
         let now = now_secs();
         let inserted = conn
             .execute(
@@ -819,7 +944,11 @@ impl MetadataDb {
         target: &str,
         outcome: &str,
     ) {
-        if let Ok(conn) = self.conn.lock() {
+        if let Backend::Managed(pg) = &self.backend {
+            let _ = pg.audit(org_id, actor, action, target, outcome);
+            return;
+        }
+        if let Ok(conn) = self.sqlite() {
             let _ = conn.execute(
                 "INSERT INTO audit_events (org_id, actor, action, target, outcome, created_at)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6)",

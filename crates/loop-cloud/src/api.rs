@@ -51,7 +51,7 @@ impl IntoResponse for CloudError {
 }
 
 pub fn build_router(state: Arc<CloudState>) -> Router {
-    Router::new()
+    let router = Router::new()
         .route("/", get(serve_dashboard))
         .route("/dashboard", get(serve_dashboard))
         .route("/healthz", get(healthz))
@@ -73,8 +73,73 @@ pub fn build_router(state: Arc<CloudState>) -> Router {
         .route("/api/v1/webhooks/github", post(github_webhook))
         .route("/api/v1/export", post(export_org))
         .route("/api/v1/import", post(import_org))
-        .layer(CorsLayer::permissive())
-        .with_state(state)
+        .layer(CorsLayer::permissive());
+    // Admit before reading bodies or scheduling blocking storage work. Do not
+    // queue unlimited requests behind the single PostgreSQL session.
+    let router = if state.db.is_managed() {
+        let permits = Arc::new(tokio::sync::Semaphore::new(8));
+        router.layer(axum::middleware::from_fn(
+            move |request: axum::extract::Request, next: axum::middleware::Next| {
+                let permit = permits.clone().try_acquire_owned();
+                async move {
+                    let Ok(_permit) = permit else {
+                        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+                    };
+                    // Bound the entire body read, not just inactivity between
+                    // chunks. Do not cancel a database commit with this timer.
+                    let (parts, body) = request.into_parts();
+                    let body = if parts.method == axum::http::Method::POST {
+                        match read_body(body, std::time::Duration::from_secs(10)).await {
+                            Ok(body) => body,
+                            Err(status) => return status.into_response(),
+                        }
+                    } else {
+                        body
+                    };
+                    next.run(axum::extract::Request::from_parts(parts, body))
+                        .await
+                }
+            },
+        ))
+    } else {
+        router
+    };
+    router.with_state(state)
+}
+
+async fn read_body(
+    body: axum::body::Body,
+    limit: std::time::Duration,
+) -> Result<axum::body::Body, StatusCode> {
+    let read = axum::body::to_bytes(body, 2 * 1024 * 1024);
+    let bytes = tokio::time::timeout(limit, read)
+        .await
+        .map_err(|_| StatusCode::REQUEST_TIMEOUT)?
+        .map_err(|_| StatusCode::PAYLOAD_TOO_LARGE)?;
+    Ok(axum::body::Body::from(bytes))
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn managed_body_read_has_a_deadline_and_size_limit() {
+    use axum::body::{Body, Bytes};
+    use std::time::Duration;
+    let pending = futures::stream::pending::<Result<Bytes, std::io::Error>>();
+    assert_eq!(
+        read_body(Body::from_stream(pending), Duration::from_millis(5))
+            .await
+            .unwrap_err(),
+        StatusCode::REQUEST_TIMEOUT
+    );
+    assert_eq!(
+        read_body(
+            Body::from(vec![0; 2 * 1024 * 1024 + 1]),
+            Duration::from_secs(1)
+        )
+        .await
+        .unwrap_err(),
+        StatusCode::PAYLOAD_TOO_LARGE
+    );
 }
 
 fn extract_bearer(headers: &HeaderMap) -> Option<String> {
@@ -128,8 +193,12 @@ async fn serve_dashboard() -> Html<&'static str> {
     Html(DASHBOARD_HTML)
 }
 
-async fn healthz(State(state): State<Arc<CloudState>>) -> Json<serde_json::Value> {
-    Json(serde_json::json!({
+async fn healthz(
+    State(state): State<Arc<CloudState>>,
+) -> Result<Json<serde_json::Value>, CloudError> {
+    state.db.check_ready()?;
+    state.blobs.check_ready()?;
+    Ok(Json(serde_json::json!({
         "status": "ok",
         "service": "loop-cloud",
         "version": env!("CARGO_PKG_VERSION"),
@@ -137,7 +206,7 @@ async fn healthz(State(state): State<Arc<CloudState>>) -> Json<serde_json::Value
             "db": state.db.backend_name(),
             "blobs": state.blobs.backend_name(),
         }
-    }))
+    })))
 }
 
 #[derive(Deserialize)]
@@ -769,9 +838,20 @@ async fn export_org(
     }
     let mut bundle = state.db.snapshot(&principal.org_id)?;
     let mut seen = std::collections::BTreeSet::new();
+    let started = std::time::Instant::now();
     for c in &bundle.components {
         if seen.insert(&c.digest) {
+            if state.db.is_managed() && started.elapsed().as_secs() >= 30 {
+                return Err(CloudError::Internal(
+                    "portable export deadline exceeded".into(),
+                ));
+            }
             let raw = state.blobs.get(&c.digest)?;
+            if raw.len() as u64 != c.size_bytes {
+                return Err(CloudError::Integrity(
+                    "artifact size differs from release".into(),
+                ));
+            }
             bundle.blobs.push(ExportedBlob {
                 digest: c.digest.clone(),
                 bytes_base64: BASE64.encode(&raw),
@@ -780,6 +860,13 @@ async fn export_org(
     }
     let canonical =
         serde_json::to_string(&bundle).map_err(|e| CloudError::Internal(e.to_string()))?;
+    // Keep room for the checksum and import request envelope under Axum's
+    // default 2 MiB JSON body limit.
+    if state.db.is_managed() && canonical.len() + 256 > 2 * 1024 * 1024 {
+        return Err(CloudError::BadRequest(
+            "portable export exceeds import limit".into(),
+        ));
+    }
     bundle.bundle_sha256 = sha256_hex(canonical.as_bytes());
     Ok(Json(bundle))
 }

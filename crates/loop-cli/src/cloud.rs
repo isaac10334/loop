@@ -17,13 +17,13 @@ pub enum CloudCommand {
         bind: String,
         #[arg(long, env = "LOOP_CLOUD_DATA_DIR", default_value = "./loop-cloud-data")]
         data_dir: PathBuf,
-        #[arg(long, env = "LOOP_CLOUD_DB_URL")]
+        #[arg(long, env = "LOOP_CLOUD_DB_URL", hide_env_values = true)]
         db_url: Option<String>,
-        #[arg(long, env = "LOOP_CLOUD_BLOB_STORE")]
+        #[arg(long, env = "LOOP_CLOUD_BLOB_STORE", hide_env_values = true)]
         blob_store: Option<String>,
-        #[arg(long, env = "LOOP_CLOUD_ADMIN_TOKEN")]
+        #[arg(long, env = "LOOP_CLOUD_ADMIN_TOKEN", hide_env_values = true)]
         admin_token: Option<String>,
-        #[arg(long, env = "LOOP_CLOUD_GITHUB_WEBHOOK_SECRET")]
+        #[arg(long, env = "LOOP_CLOUD_GITHUB_WEBHOOK_SECRET", hide_env_values = true)]
         github_webhook_secret: Option<String>,
     },
     /// Save Loop Cloud endpoint and Bearer token (or bootstrap a new org on a local server).
@@ -200,10 +200,15 @@ async fn run_async(command: CloudCommand) -> Result<()> {
             if let Some(url) = db_url {
                 if url.starts_with("postgres://") || url.starts_with("postgresql://") {
                     cfg.db_backend = DbBackendConfig::Postgres { url };
-                } else if let Some(path) = url.strip_prefix("sqlite://") {
+                } else if let Some(path) = url
+                    .strip_prefix("sqlite://")
+                    .filter(|v| !v.trim().is_empty())
+                {
                     cfg.db_backend = DbBackendConfig::Sqlite {
                         path: PathBuf::from(path),
                     };
+                } else {
+                    bail!("invalid database URL: use sqlite:// with a path or postgres://");
                 }
             }
             if let Some(store) = blob_store {
@@ -211,16 +216,35 @@ async fn run_async(command: CloudCommand) -> Result<()> {
                     let (bucket, prefix) = rest.split_once('/').unwrap_or((rest, ""));
                     cfg.blob_backend = BlobBackendConfig::S3Compatible {
                         endpoint: std::env::var("LOOP_CLOUD_S3_ENDPOINT")
-                            .unwrap_or_else(|_| "https://s3.amazonaws.com".into()),
+                            .context("set LOOP_CLOUD_S3_ENDPOINT for S3 storage")?,
                         bucket: bucket.to_string(),
                         prefix: prefix.to_string(),
                         local_cache_dir: data_dir.join("s3-cache"),
                     };
-                } else if let Some(path) = store.strip_prefix("local://") {
+                } else if let Some(path) = store
+                    .strip_prefix("local://")
+                    .filter(|v| !v.trim().is_empty())
+                {
                     cfg.blob_backend = BlobBackendConfig::LocalCas {
                         dir: PathBuf::from(path),
                     };
+                } else {
+                    bail!("invalid blob store: use local:// with a path or s3://bucket/prefix");
                 }
+            }
+            if matches!(&cfg.blob_backend, BlobBackendConfig::LocalCas { .. })
+                && [
+                    "LOOP_CLOUD_S3_ENDPOINT",
+                    "LOOP_CLOUD_S3_REGION",
+                    "LOOP_CLOUD_S3_ACCESS_KEY_ID",
+                    "LOOP_CLOUD_S3_SECRET_ACCESS_KEY",
+                ]
+                .iter()
+                .any(|key| std::env::var_os(key).is_some_and(|v| !v.is_empty()))
+            {
+                bail!(
+                    "S3 settings require PostgreSQL and S3 storage URLs; refusing local fallback"
+                );
             }
             loop_cloud::serve(cfg)
                 .await

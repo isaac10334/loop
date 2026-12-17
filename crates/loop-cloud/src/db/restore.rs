@@ -192,7 +192,28 @@ impl MetadataDb {
         admin_hash: Option<&str>,
     ) -> Result<(), CloudError> {
         let blobs = validate(bundle)?;
-        let mut conn = self.conn.lock().unwrap();
+        if let super::Backend::Managed(pg) = &self.backend {
+            // No transaction spans network object transfers. Upload only validated,
+            // content-addressed bytes; a conflict can leave unreferenced objects.
+            let started = std::time::Instant::now();
+            if blobs.len() > 64 {
+                return Err(CloudError::BadRequest(
+                    "portable import exceeds 64 objects".into(),
+                ));
+            }
+            for (digest, bytes) in blobs {
+                if started.elapsed().as_secs() >= 30 {
+                    return Err(CloudError::Internal(
+                        "portable import deadline exceeded".into(),
+                    ));
+                }
+                if store.put(&bytes)? != digest {
+                    return Err(invalid());
+                }
+            }
+            return pg.restore(bundle, admin_hash);
+        }
+        let mut conn = self.sqlite()?;
         let tx = conn.transaction().map_err(sql_error)?;
         let org = &bundle.org;
         tx.execute(
@@ -209,26 +230,7 @@ impl MetadataDb {
             } else {
                 c.release_id.clone()
             };
-            insert_release(
-                &tx,
-                &PublishInput {
-                    org_id: &org.id,
-                    project_id: &c.project_id,
-                    digest: &c.digest,
-                    name: &c.name,
-                    version: &c.version,
-                    wit_world: &c.wit_world,
-                    wit_source: &c.wit_source,
-                    requested_capabilities: &c.requested_capabilities,
-                    visibility: &c.visibility,
-                    size_bytes: c.size_bytes,
-                    forked_from_digest: c.forked_from_digest.as_deref(),
-                    forked_from_release_id: c.forked_from_release_id.as_deref(),
-                    provenance: &c.provenance,
-                },
-                &id,
-                c.created_at,
-            )?;
+            insert_release(&tx, &PublishInput::from(c), &id, c.created_at)?;
         }
         // Sequence numbers order all tenants on this instance. Preserve original
         // positions if available, otherwise append in source order without rehashing.
