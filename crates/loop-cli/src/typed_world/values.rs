@@ -99,8 +99,15 @@ pub(super) fn transfer_limit(func: &ComponentFunc) -> Result<usize> {
     }
     let mut left = 4096;
     let mut factor = 1;
+    // Fixed aggregates can repeat long field names even without a list.
+    // Count these independently from the list-element amplification factor.
+    let mut fixed = 0;
     for ty in func.results() {
-        shape(ty, 0, &mut left, &mut factor)?;
+        fixed += shape(ty, 0, &mut left, &mut factor)?;
+        ensure!(
+            fixed <= 8192 && factor <= 8192,
+            "E_WIT_BUDGET: result schema expansion too large"
+        );
     }
     Ok(4 * 1024 * 1024 / factor)
 }
