@@ -49,6 +49,19 @@ Use `validateBrowserAssetManifest`, `syncBrowserAssetDigests`, `verifyBrowserAss
 without relaxing byte-level SHA-256 verification, and `composeBrowserPlugins({shell, renderer, plugins})`
 to share shell-before-renderer plugin ordering across CLI and dev configs.
 
+`createDomSurface({root, signal})` retains nodes by key and semantic type across
+validated frames. The root is exclusive. A changed type starts a new control.
+An unchanged model value leaves the focused text draft alone. During composition,
+the browser owns the text. Render the committed model after blur to accept or
+reject the draft. Read events continuously: a new revision invalidates queued
+events. Dispose the owner to close reads and cancel pending frames.
+
+Use `createWindowedList` for a separate fixed-height scrolling root. The host
+looks up only visible rows, overscan and at most one focused row. It sends the
+same bounded semantic frames, not a new list protocol. See the
+[indexed notes example](../../tooling/host-browser/README.md#retained-controls-and-windowed-notes)
+for keyboard behavior, budgets and the Chrome check.
+
 `createDomSurface(...).createLiveReadout({maxHz?, reducedMotionMaxHz?, live?, maxKeys?, signal?})`
 provides a focus-safe high-frequency (1–240 Hz) telemetry seam that patches existing leaf
 `metric` and `text` nodes in-place via `Text.data`, coalesces bursts, respects
