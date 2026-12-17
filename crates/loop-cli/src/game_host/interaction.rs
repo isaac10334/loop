@@ -13,6 +13,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+pub(super) mod profile;
+
 const MAX_FRAMES: usize = 2048;
 const MAX_SAMPLES: usize = 32;
 const MAX_MANIFEST: u64 = 4 * 1024 * 1024;
@@ -39,8 +41,16 @@ impl Snapshot {
         Ok(())
     }
     pub(super) fn advance(&self, runtime: &mut GameComponentRuntime) -> Result<SceneState> {
+        self.advance_observed(runtime, || {})
+    }
+    pub(super) fn advance_observed(
+        &self,
+        runtime: &mut GameComponentRuntime,
+        sent: impl FnOnce(),
+    ) -> Result<SceneState> {
         self.validate()?;
         runtime.set_input(self.held, self.pressed, self.dx, self.dy, self.elapsed_ms)?;
+        sent();
         runtime.step(GameCommand::Advance(0))
     }
 }
@@ -118,7 +128,9 @@ fn checkpoint(config: &NativeRunConfig, scene: SceneState) -> Result<ScopedCheck
 pub(super) struct Recorder {
     destination: PathBuf,
     staging: tempfile::TempDir,
-    count: usize,
+    pub(super) count: usize,
+    pub(super) capture: bool,
+    pub(super) profile: Option<profile::Series>,
     every: usize,
     script: Option<Vec<Snapshot>>,
     initial: Option<SceneState>,
@@ -133,7 +145,16 @@ impl Recorder {
         let count = flags
             .record_frames
             .context("E_INTERACTION_LIMIT: specify --record-frames")?;
-        let every = flags.sample_every.unwrap_or(1);
+        let capture = flags.profile_authored != Some(super::ProfileMode::NoCapture);
+        ensure!(
+            capture || flags.sample_every.is_none(),
+            "E_PROFILE_MODE: --sample-every requires capture"
+        );
+        let every = if capture {
+            flags.sample_every.unwrap_or(1)
+        } else {
+            MAX_FRAMES
+        };
         limits(count, every)?;
         let script = if let Some(path) = &flags.input_script {
             let data = loop_core::json::decode_strict_json(&read_bounded(path, 512 * 1024)?)?;
@@ -156,6 +177,8 @@ impl Recorder {
             destination,
             staging,
             count,
+            capture,
+            profile: flags.profile_authored.map(|_| profile::Series::default()),
             every,
             script,
             initial: None,
@@ -188,8 +211,8 @@ impl Recorder {
         let i = self.frames.len();
         ensure!(i < self.count, "E_INTERACTION_LIMIT: unexpected redraw");
         let input = self.script.as_ref().map_or_else(live, |inputs| inputs[i]);
-        let path =
-            sampled(i, self.count, self.every).then(|| self.staging.path().join(filename(i)));
+        let path = (self.capture && sampled(i, self.count, self.every))
+            .then(|| self.staging.path().join(filename(i)));
         Ok((input, path))
     }
     pub(super) fn presented(
@@ -212,7 +235,7 @@ impl Recorder {
             state.tick > previous_tick && &runtime.snapshot()? == state,
             "E_INTERACTION_STATE: expected advancing tick and pure render at frame {i}"
         );
-        let png_sha256 = if sampled(i, self.count, self.every) {
+        let png_sha256 = if self.capture && sampled(i, self.count, self.every) {
             Some(sha256_file(&self.staging.path().join(filename(i)))?)
         } else {
             None
@@ -262,19 +285,44 @@ impl Recorder {
             bytes.len() as u64 <= MAX_MANIFEST,
             "E_INTERACTION_LIMIT: manifest too large"
         );
-        fs::write(self.staging.path().join("interaction.json"), &bytes)?;
+        let profile = self
+            .profile
+            .map(|p| {
+                p.write(
+                    self.staging.path(),
+                    &timeline,
+                    self.capture,
+                    config.restore.is_some(),
+                )
+            })
+            .transpose()?;
+        // A no-capture profile is not a replayable pixel recording.
+        let pin = if self.capture {
+            fs::write(self.staging.path().join("interaction.json"), &bytes)?;
+            Some(sha256_bytes(&bytes))
+        } else {
+            None
+        };
         fs::write(
             self.staging.path().join("final.json"),
             serde_json::to_vec_pretty(&last)?,
         )?;
+        ensure!(
+            self.start.elapsed() <= DEADLINE,
+            "E_INTERACTION_TIMEOUT: finalizing recording exceeded 90s"
+        );
         guard.check_replay()?;
         offscreen::publish_new(self.staging, &self.destination)
             .context("E_INTERACTION_OUTPUT: publish new directory")?;
-        Ok(json!({
-            "manifestSha256":sha256_bytes(&bytes), "source":source, "frames":self.count,
+        let mut receipt = json!({
+            "manifestSha256":pin, "source":source, "frames":self.count,
             "samples":timeline.frames.iter().filter(|f|f.png_sha256.is_some()).count(),
-            "surfaceCopied":true, "hud":false, "stoppedBy":"recording-complete"
-        }))
+            "surfaceCopied":self.capture, "hud":false, "stoppedBy":"recording-complete"
+        });
+        if let Some(profile) = profile {
+            receipt["profile"] = profile;
+        }
+        Ok(receipt)
     }
 }
 

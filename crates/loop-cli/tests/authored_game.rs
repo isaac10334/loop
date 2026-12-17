@@ -788,6 +788,24 @@ fn authored_native_smoke_surface_parity() {
 #[test]
 fn conflicting_interaction_modes_never_reach_project_dispatch() {
     let root = tempfile::tempdir().unwrap();
+    denied(
+        root.path(),
+        &[
+            "run",
+            ".",
+            "--profile-authored",
+            "no-capture",
+            "--sample-every",
+            "2",
+            "--input-script",
+            "absent",
+            "--record-interaction",
+            "out",
+            "--record-frames",
+            "2",
+        ],
+        "E_PROFILE_MODE",
+    );
     for extra in [
         "--record-interaction out --record-frames 1 --replay-interaction take",
         "--headless --replay-interaction take --offscreen out --capture-ticks 1",
@@ -798,6 +816,9 @@ fn conflicting_interaction_modes_never_reach_project_dispatch() {
         "--record-frames 1",
         "--input-script x",
         "--sample-every 5",
+        "--profile-authored no-capture",
+        "--record-interaction out --record-frames 1 --profile-authored capture",
+        "--profile-authored capture --input-script x --record-interaction out --record-frames 1 --measure direct",
         "--replay-interaction take",
     ] {
         let args = ["run", "."]
@@ -809,6 +830,194 @@ fn conflicting_interaction_modes_never_reach_project_dispatch() {
         assert!(output.stdout.is_empty());
     }
     assert_eq!(fs::read_dir(root.path()).unwrap().count(), 0);
+}
+
+#[cfg(windows)]
+#[test]
+#[ignore = "real Windows Vulkan authored timing, input, transfers and capture overhead"]
+fn authored_native_smoke_profile() {
+    use sha2::{Digest, Sha256};
+    let work = fixture();
+    let root = work.path().join("authored-game");
+    let start = replay(
+        &root,
+        "assets/empty.json",
+        &["--save-checkpoint", "start.json"],
+    );
+    let mut runs = Vec::new();
+    for (dir, moving, capture) in [
+        ("still", false, false),
+        ("moving", true, false),
+        ("captured", true, true),
+    ] {
+        let inputs:Vec<_>=(0..12).map(|i| {
+            let held=match i {0..=2=>8,3..=5=>1,9..=11=>2,_=>0};
+            serde_json::json!({"held":if moving {held}else{0},"pressed":if moving && i==6{64}else{0},"dx":0,"dy":0,"elapsedMs":16})
+        }).collect();
+        fs::write(
+            root.join("script.json"),
+            serde_json::to_vec(&inputs).unwrap(),
+        )
+        .unwrap();
+        let args = [
+            "run",
+            ".",
+            "--offline",
+            "--scope",
+            "authored",
+            "--checkpoint",
+            "start.json",
+            "--record-interaction",
+            dir,
+            "--record-frames",
+            "12",
+            "--input-script",
+            "script.json",
+            "--profile-authored",
+            if capture { "capture" } else { "no-capture" },
+            "--json",
+        ];
+        let out = root.join(dir);
+        if !moving {
+            let mut bad = args.to_vec();
+            bad.extend(["--sample-every", "2"]);
+            denied(&root, &bad, "E_PROFILE_MODE");
+            assert!(!out.exists());
+        }
+        let receipt = json(&root, &args);
+        let raw = fs::read_to_string(out.join("frames.jsonl")).unwrap();
+        let p: Value =
+            serde_json::from_slice(&fs::read(out.join("profile.json")).unwrap()).unwrap();
+        assert_eq!(receipt["interaction"]["profile"], p);
+        assert_eq!(p["initial"]["stateSha256"], start["stateSha256"]);
+        assert_eq!(
+            p["framesSha256"],
+            format!("{:x}", Sha256::digest(raw.as_bytes()))
+        );
+        assert_eq!(p["restored"], true);
+        assert_eq!(p["initialUpload"]["vertexBytes"], 216);
+        assert_eq!(p["initialUpload"]["indexBytes"], 24);
+        assert_eq!(p["geometryBytes"], if moving { 960 } else { 0 });
+        assert_eq!(p["geometryBuffersCreated"], if moving { 8 } else { 0 });
+        assert_eq!(p["uniformBytes"], 12 * 112);
+        assert_eq!(p["skippedPresents"], 0);
+        assert_eq!(p["simulationMs"], 192);
+        assert_eq!(p["capturedFrames"], if capture { 12 } else { 0 });
+        assert_eq!(p["milliseconds"]["copyPngSampled"].is_object(), capture);
+        assert_eq!(receipt["surfaceCopied"], capture);
+        assert_eq!(out.join("interaction.json").exists(), capture);
+        assert_eq!(out.join("frame-0000.png").exists(), capture);
+        let rows: Vec<Value> = raw
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        assert_eq!(rows.len(), 12);
+        let mut latencies = Vec::new();
+        for (i, row) in rows.iter().enumerate() {
+            assert_eq!(row["frameId"], i);
+            assert_eq!(row["tick"], i + 1);
+            assert_eq!(row["authoredScene"]["tick"], i + 1);
+            assert_eq!(row["input"]["pressed"], inputs[i]["pressed"]);
+            let w = &row["work"];
+            let update = moving && (3..=6).contains(&i);
+            assert_eq!(w["witMeshPayloadBytes"], if update { 240 } else { 0 });
+            assert_eq!(w["upload"]["vertexBytes"], if update { 216 } else { 0 });
+            assert_eq!(w["upload"]["indexBytes"], if update { 24 } else { 0 });
+            assert_eq!(w["upload"]["uniformBytes"], 112);
+            assert!(w["guestLinearPeakBytes"].as_u64().unwrap() > 0);
+            assert_eq!(row["timing"]["copyPngUs"].as_u64().unwrap() > 0, capture);
+            if i > 0 {
+                assert_eq!(
+                    rows[i - 1]["authoredScene"]["meshSha256"]
+                        != row["authoredScene"]["meshSha256"],
+                    update
+                );
+                assert_eq!(
+                    rows[i - 1]["authoredScene"]["eye"] != row["authoredScene"]["eye"],
+                    moving && !(3..9).contains(&i)
+                );
+            }
+            latencies.push(row["inputToPresentUs"].as_u64().unwrap());
+        }
+        latencies.sort_unstable();
+        for (key, index) in [("p50", 5), ("p95", 11), ("p99", 11), ("worst", 11)] {
+            assert_eq!(
+                p["milliseconds"]["inputToPresent"][key],
+                latencies[index] as f64 / 1000.0
+            );
+        }
+        let missing = rows
+            .iter()
+            .filter(|r| r["work"]["gpuSceneMs"].is_null())
+            .count();
+        assert_eq!(p["missingGpuSamples"], missing);
+        assert_eq!(p["milliseconds"]["gpuScene"].is_null(), missing == 12);
+        assert_eq!(p["finalStateSha256"], receipt["stateSha256"]);
+        eprintln!("{dir}: {}", p["milliseconds"]);
+        runs.push(rows);
+    }
+    // Neither timing queries nor the extra observations may change the public
+    // recording. Compare actual submitted PNG digests, then verify both takes.
+    let plain = json(
+        &root,
+        &[
+            "run",
+            ".",
+            "--offline",
+            "--scope",
+            "authored",
+            "--checkpoint",
+            "start.json",
+            "--record-interaction",
+            "plain",
+            "--record-frames",
+            "12",
+            "--input-script",
+            "script.json",
+            "--json",
+        ],
+    );
+    assert!(plain["interaction"]["profile"].is_null());
+    for dir in ["plain", "captured"] {
+        let manifest = fs::read(root.join(dir).join("interaction.json")).unwrap();
+        let data: Value = serde_json::from_slice(&manifest).unwrap();
+        let ordinary = data["frames"].as_array().unwrap();
+        assert_eq!(ordinary.len(), runs[2].len());
+        for (a, b) in ordinary.iter().zip(&runs[2]) {
+            for key in ["input", "tick", "stateSha256", "authoredScene", "pngSha256"] {
+                assert_eq!(a[key], b[key]);
+            }
+        }
+        let pin = format!("{:x}", Sha256::digest(&manifest));
+        let verified = json(
+            &root,
+            &[
+                "run",
+                ".",
+                "--offline",
+                "--scope",
+                "authored",
+                "--headless",
+                "--replay-interaction",
+                dir,
+                "--interaction-sha256",
+                &pin,
+                "--json",
+            ],
+        );
+        assert_eq!(verified["samplesVerified"], 12);
+        assert_eq!(verified["stateSha256"], plain["stateSha256"]);
+    }
+    for (left, right) in runs[1].iter().zip(&runs[2]) {
+        assert_eq!(left["authoredScene"], right["authoredScene"]);
+        assert_eq!(left["stateSha256"], right["stateSha256"]);
+    }
+    let restored = replay(
+        &root,
+        "assets/empty.json",
+        &["--checkpoint", "moving/final.json"],
+    );
+    assert_eq!(restored["stateSha256"], runs[1][11]["stateSha256"]);
 }
 
 #[cfg(windows)]

@@ -89,49 +89,19 @@ impl Samples {
         {
             let stride = if self.with_hud { 3 } else { 2 };
             let count = measured * stride;
-            let bytes = u64::from(count) * 8;
-            let resolve = buffer(
-                device,
-                bytes,
-                gpu::BufferUsages::QUERY_RESOLVE | gpu::BufferUsages::COPY_SRC,
-            );
-            let readback = buffer(
-                device,
-                bytes,
-                gpu::BufferUsages::MAP_READ | gpu::BufferUsages::COPY_DST,
-            );
-            let mut commands = device.create_command_encoder(&Default::default());
-            commands.resolve_query_set(queries, 0..count, &resolve, 0);
-            commands.copy_buffer_to_buffer(&resolve, 0, &readback, 0, Some(bytes));
-            queue.submit([commands.finish()]);
-            let period_ms = f64::from(queue.get_timestamp_period()) / 1_000_000.0;
-            let (marker_values, hud_values) = read(device, &readback, |mapped| {
-                let timestamps: Vec<u64> = mapped
-                    .as_chunks::<8>()
-                    .0
-                    .iter()
-                    .map(|bytes| u64::from_le_bytes(*bytes))
-                    .collect();
-                let delta = |start: u64, end: u64| {
-                    if start == 0 || end == 0 {
-                        return None;
-                    }
-                    end.checked_sub(start).map(|ticks| ticks as f64 * period_ms)
-                };
-                let marker_values = timestamps
+            let (timestamps, period_ms) = resolve(device, queue, queries, count)?;
+            let marker_values = timestamps
+                .chunks_exact(stride as usize)
+                .map(|frame| delta(frame[0], frame[1], period_ms))
+                .collect::<Option<Vec<_>>>();
+            let hud_values = if self.with_hud {
+                timestamps
                     .chunks_exact(stride as usize)
-                    .map(|frame| delta(frame[0], frame[1]))
-                    .collect::<Option<Vec<_>>>();
-                let hud_values = if self.with_hud {
-                    timestamps
-                        .chunks_exact(stride as usize)
-                        .map(|frame| delta(frame[0], frame[2]))
-                        .collect::<Option<Vec<_>>>()
-                } else {
-                    None
-                };
-                (marker_values, hud_values)
-            })?;
+                    .map(|frame| delta(frame[0], frame[2], period_ms))
+                    .collect::<Option<Vec<_>>>()
+            } else {
+                None
+            };
             marker = marker_values.map(summary);
             hud = hud_values.map(summary);
         }
@@ -149,6 +119,46 @@ impl Samples {
             "gpu_compute_through_hud_ms": hud,
         }))
     }
+}
+
+pub(super) fn resolve(
+    device: &gpu::Device,
+    queue: &gpu::Queue,
+    queries: &gpu::QuerySet,
+    count: u32,
+) -> Result<(Vec<u64>, f64)> {
+    let bytes = u64::from(count) * 8;
+    let resolve = buffer(
+        device,
+        bytes,
+        gpu::BufferUsages::QUERY_RESOLVE | gpu::BufferUsages::COPY_SRC,
+    );
+    let readback = buffer(
+        device,
+        bytes,
+        gpu::BufferUsages::MAP_READ | gpu::BufferUsages::COPY_DST,
+    );
+    let mut commands = device.create_command_encoder(&Default::default());
+    commands.resolve_query_set(queries, 0..count, &resolve, 0);
+    commands.copy_buffer_to_buffer(&resolve, 0, &readback, 0, Some(bytes));
+    queue.submit([commands.finish()]);
+    let period_ms = f64::from(queue.get_timestamp_period()) / 1_000_000.0;
+    let timestamps = read(device, &readback, |mapped| {
+        mapped
+            .as_chunks::<8>()
+            .0
+            .iter()
+            .map(|bytes| u64::from_le_bytes(*bytes))
+            .collect::<Vec<_>>()
+    })?;
+    Ok((timestamps, period_ms))
+}
+
+pub(super) fn delta(start: u64, end: u64, period_ms: f64) -> Option<f64> {
+    if start == 0 || end == 0 {
+        return None;
+    }
+    end.checked_sub(start).map(|ticks| ticks as f64 * period_ms)
 }
 
 fn buffer(device: &gpu::Device, size: u64, usage: gpu::BufferUsages) -> gpu::Buffer {
@@ -197,7 +207,7 @@ fn read<T>(device: &gpu::Device, buffer: &gpu::Buffer, f: impl FnOnce(&[u8]) -> 
             timeout: Some(TIMEOUT),
         })
         .context("wait for timestamp readback")?;
-    rx.recv()
+    rx.recv_timeout(TIMEOUT)
         .context("timestamp readback channel closed")?
         .context("map timestamp readback buffer")?;
     let mapped = slice

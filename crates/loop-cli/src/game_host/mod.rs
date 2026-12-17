@@ -8,6 +8,7 @@ mod hud_gpu;
 mod input;
 #[cfg(windows)]
 mod interaction;
+mod memory;
 #[cfg(windows)]
 mod native;
 #[cfg(windows)]
@@ -159,7 +160,7 @@ pub struct ScopedCheckpoint {
 }
 
 struct HostState {
-    limits: wasmtime::StoreLimits,
+    limits: memory::Tracked,
     wasi: WasiCtx,
     table: ResourceTable,
 }
@@ -210,7 +211,8 @@ impl GameComponentRuntime {
                     .instances(32)
                     .tables(8)
                     .table_elements(65_536)
-                    .build(),
+                    .build()
+                    .into(),
                 wasi: WasiCtxBuilder::new().build(),
                 table: ResourceTable::new(),
             },
@@ -1217,6 +1219,12 @@ fn is_pid_running(pid: u32) -> bool {
     }
 }
 
+#[derive(clap::ValueEnum, Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProfileMode {
+    NoCapture,
+    Capture,
+}
+
 #[derive(clap::Args, Debug, Default)]
 pub struct CaptureFlags {
     /// Capture a native GPU screenshot (PNG) from the live wgpu viewport.
@@ -1252,6 +1260,9 @@ pub struct CaptureFlags {
     /// Drive a native recording with one authored input snapshot per redraw instead of live input.
     #[arg(long, requires = "record_interaction")]
     pub input_script: Option<PathBuf>,
+    /// Profile each scripted authored frame in the recording directory, with or without PNGs.
+    #[arg(long, value_enum, requires_all = ["record_interaction", "input_script"])]
+    pub profile_authored: Option<ProfileMode>,
     /// Headlessly restore and compare a recorded interaction, including all sampled pixels.
     #[arg(long, requires = "headless", conflicts_with_all = [
         "offscreen", "config", "smoke", "measure", "trace", "screenshot", "checkpoint",

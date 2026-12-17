@@ -112,6 +112,34 @@ The host samples frame 0, every Nth frame and the last frame. The initial view i
 
 Use `--checkpoint` to begin from an existing scoped state. `final.json` is directly usable as a new checkpoint. A missed presentation, stop or rendering failure before publication leaves no completed directory. The parent must exist outside `.loop`. `E_INTERACTION_COMMITTED` means the directory was published but instance disposal failed. Inspect the output before retrying. To return to ordinary play, omit the recording flags.
 
+### Profile a moving authored scene
+
+Use the same script and starting state twice to see what capturing pixels costs. `--measure direct` and `--measure hud` run a separate 1080p benchmark without authored input. A rising tick there does not necessarily mean that anything moved. For authored scenes, read `gpu_authored_scene_ms` and `gpu_authored_through_hud_ms`. The older compute-through-marker and HUD keys remain aliases for compatibility.
+
+Start with the triangle project above. This PowerShell example generates 32 steps: D moves the camera without replacing geometry, W slides the foreground triangle, E edits its position, and A returns the camera. The control sends the same elapsed time without any keys. Use fresh output names.
+
+```powershell
+$moving = foreach ($i in 0..31) {
+    $key = if ($i -lt 8) { 8 } elseif ($i -lt 16) { 1 } elseif ($i -ge 24) { 2 } else { 0 }
+    $edge = if ($i -eq 16) { 64 } else { 0 }
+    @{ held=$key; pressed=$edge; dx=0; dy=0; elapsedMs=16 }
+}
+$moving | ConvertTo-Json | Set-Content -Encoding ascii moving.json
+$moving | ForEach-Object { @{ held=0; pressed=0; dx=0; dy=0; elapsedMs=16 } } | ConvertTo-Json | Set-Content -Encoding ascii still.json
+'[]' | Set-Content -Encoding ascii empty.json
+loop run . --offline --scope view --headless --trace empty.json --save-checkpoint start.json
+$base = 'run', '.', '--offline', '--scope', 'view', '--checkpoint', 'start.json', '--record-frames', '32', '--json'
+loop @base --input-script still.json --record-interaction control --profile-authored no-capture
+loop @base --input-script moving.json --record-interaction motion --profile-authored no-capture
+loop @base --input-script moving.json --record-interaction pictures --profile-authored capture
+```
+
+Compare `profile.json` and `frames.jsonl` in the three directories. Match `frameId`, input, tick, camera, state and mesh digests between the moving runs before comparing timing. Expect nine geometry updates (2,160 bytes) in each moving run and none in the control. Each run uploads 112 uniform bytes per step. `initialUpload` counts the restored mesh separately. `capture` also produces the replayable recording above. `no-capture` skips readback and PNG work entirely, so it has no interaction manifest and rejects `--sample-every`. Both save `final.json` for restore.
+
+- The report gives nearest-rank p50, p95, p99 and worst in milliseconds, excluding initialization. Use longer scripts for tail measurements. Above 32 frames, use a capture stride that keeps the total at or below 32 samples. `copyPng` includes zero cost on uncaptured frames. `copyPngSampled` includes only the `capturedFrames` samples and is null without capture.
+- `work` reports CPU intervals in nanoseconds. `renderLiftNs` includes the guest render and WIT conversion together. `witMeshPayloadBytes` counts logical vertex and index data, excluding ABI metadata. `upload` counts bytes supplied to wgpu and geometry buffers created by each scene update. It excludes resize or surface reconfiguration writes, readback buffers and driver traffic. `submit` is part of `encodeSubmit`. `postPresent` includes state checks and sample hashing after CPU present returns. `betweenInputs` includes host pacing.
+- `gpuSceneMs` uses timestamp pairs around the authored pass. Unsupported or invalid samples are null and excluded from percentiles. Check `timestampQueries` and `missingGpuSamples`. Missed CPU presentations abort the recording. The display's dropped frames and input-to-photon time are unknown. `peakWorkingSetBytes` is the largest process sample after a step. `guestLinearPeakBytes` tracks the largest single guest linear memory, not total RAM or GPU usage.
+
 ### WebView2 desktop starter (`--template desktop`)
 
 ```powershell

@@ -83,6 +83,11 @@ impl viewport::Guest for Game {
             let direction = i32::from(held & 8 != 0) - i32::from(held & 2 != 0);
             s.phase_milli = (s.phase_milli + direction * elapsed_ms as i32 + dx.round() as i32)
                 .clamp(-1200, 1200);
+            // W moves the foreground body in small steps. E makes a discrete
+            // edit. Both change geometry, while A/D only move the camera.
+            if held & 1 != 0 && elapsed_ms != 0 {
+                s.marker_offset_milli = (s.marker_offset_milli + 1).min(500);
+            }
             if pressed & 64 != 0 {
                 s.marker_offset_milli = (s.marker_offset_milli + 100).min(500);
             }

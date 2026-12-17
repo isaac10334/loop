@@ -38,6 +38,7 @@ egui = { version = "=0.38.0", features = ["default_fonts"] }
 egui-wgpu = { version = "=0.38.0", default-features = false }
 egui-winit = { version = "=0.38.0", default-features = false }
 pollster = "0.4"
+windows-sys = { version = "=0.61.2", features = ["Win32_System_ProcessStatus", "Win32_System_Threading"] }
 wgpu = { version = "=30.0.1", default-features = false, features = ["std", "vulkan", "wgsl"] }
 winit = { version = "=0.30.13", default-features = false, features = ["rwh_06"] }
 

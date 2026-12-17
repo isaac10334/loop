@@ -3,6 +3,16 @@ use wgpu::{self as gpu, util::DeviceExt};
 
 use super::{scene, workload::DEPTH};
 
+/// Buffer payloads handed to wgpu, not resident sizes or physical bus traffic.
+#[derive(Default, Clone, Copy, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct Upload {
+    pub vertex_bytes: usize,
+    pub index_bytes: usize,
+    pub uniform_bytes: usize,
+    pub geometry_buffers_created: usize,
+}
+
 pub(crate) struct SceneGpu {
     mesh_pipeline: gpu::RenderPipeline,
     sky_pipeline: gpu::RenderPipeline,
@@ -125,7 +135,8 @@ impl SceneGpu {
         queue: &gpu::Queue,
         frame: &scene::Frame,
         aspect: f32,
-    ) {
+    ) -> Upload {
+        let mut upload = Upload::default();
         if self.revision != Some(frame.revision) {
             self.vertices = None;
             self.indices = None;
@@ -159,6 +170,9 @@ impl SceneGpu {
                     contents: bytemuck::cast_slice(&mesh.indices),
                     usage: gpu::BufferUsages::INDEX,
                 }));
+                upload.vertex_bytes = size_of_val(packed.as_slice());
+                upload.index_bytes = size_of_val(mesh.indices.as_slice());
+                upload.geometry_buffers_created = 2;
                 self.index_count = mesh.indices.len() as u32;
             }
             self.revision = Some(frame.revision);
@@ -189,6 +203,8 @@ impl SceneGpu {
             [distance, self.encode_gamma, 0.0, 0.0],
         ];
         queue.write_buffer(&self.uniform, 0, bytemuck::cast_slice(&self.data));
+        upload.uniform_bytes = size_of_val(&self.data);
+        upload
     }
 
     pub(crate) fn resize(&mut self, queue: &gpu::Queue, aspect: f32) {
