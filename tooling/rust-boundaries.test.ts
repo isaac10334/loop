@@ -24,6 +24,13 @@ describe('all declared Cargo graph boundaries (no active metadata filtering)',()
   expect(result.edges.some(e=>e.from==='loop-cli' && e.to==='loop-host' && e.features.includes('desktop'))).toBe(true);
   expect(result.edges.some(e=>e.to==='wry' && e.optional && e.target==='cfg(windows)')).toBe(true);
  });
+ test('the host can import CapTP only as a native test dependency',()=>{
+  const result=inspectRustBoundaries(resolve(import.meta.dir,'..'));
+  const edges=result.edges.filter(e=>e.from==='loop-host' && e.to==='loop-captp');
+  expect(edges.map(e=>[e.kind,e.target,e.features])).toEqual([
+   ['dev-dependencies','cfg(not(target_family = "wasm"))',['iroh-transport']],
+  ]);
+ });
  test('portable headless with inward local helper',()=>expect(fixture('[dependencies]\nhelper={path="../helper"}\n').violations).toEqual([]));
  for (const kind of ['dependencies','build-dependencies','dev-dependencies']) for (const target of ['', 'target.\'cfg(target_os = "never")\'.'])
   test(`rejects hidden renamed optional ${target}${kind}`,()=>{
@@ -60,6 +67,7 @@ describe('all declared Cargo graph boundaries (no active metadata filtering)',()
   const reviewed={...policy,devExceptions:[{owner:'core',dependency:'outer',reason:'Reviewed test harness only'}]};
   expect(fixture('[dev-dependencies]\nouter={path="../outer"}\n',{policy:reviewed}).violations).toEqual([]);
   rejects(fixture('[dependencies]\nouter={path="../outer"}\n',{policy:reviewed}),'crate-edge');
+  rejects(fixture('[build-dependencies]\nouter={path="../outer"}\n',{policy:reviewed}),'crate-edge');
   rejects(fixture('',{helper:'[dev-dependencies]\nouter={path="../outer"}\n',policy:reviewed}),'crate-edge');
  });
  for (const activation of ['"dep:wry"','"wry"','"enabled"'] ) test(`native default activation ${activation}`,()=>{
