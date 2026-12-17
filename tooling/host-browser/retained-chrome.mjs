@@ -47,6 +47,16 @@ try {
   assert.deepEqual(native.map(e => e[0]), ['compositionstart', 'input', 'input', 'compositionend']);
   assert(native.slice(0, 3).every(e => e[1]));
   receipt.contracts = await evaluate(() => notesProof.contracts());
+  for (const [name, setup] of [['fallback', () => notesProof.fallbackEdit()], ['shadow', () => notesProof.shadowEdit()]]) {
+    const finishEdit = await page.evaluateHandle(setup);
+    try {
+      await page.keyboard.type('local draft');
+      receipt[name] = await finishEdit.evaluate(done => done());
+      assert.equal(receipt[name].draft, 'local draft');
+      assert.deepEqual(receipt[name].selection, [1, 5, 'backward']);
+    } finally { await finishEdit.dispose(); }
+  }
+  assert.deepEqual(receipt.shadow.keys, ['note-0', 'note-20', 'note-21']);
   await evaluate(() => notesProof.composeAndDisable());
   await compose();
   assert.equal(await evaluate(() => finishDisable()), 'recovered');

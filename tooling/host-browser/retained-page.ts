@@ -95,6 +95,70 @@ async function contracts() {
   return surface.inspect();
 }
 
+// The driver types a real draft between setup and the returned continuation.
+function fallbackEdit() {
+  const panel = createDomSurface({ root });
+  const show = (revision: number, right: boolean, disabled = false) => {
+    const branch = h("row", { key: "branch" }, title("draft", disabled));
+    return panel.render({ revision, root: h("column", { key: "stage" },
+      h("column", { key: "left" }, right ? null : branch),
+      h("column", { key: "right" }, right ? branch : null)) });
+  };
+  void show(0, false);
+  const destination = root.querySelector<HTMLElement>('[data-loop-key="right"]')!;
+  // Force only this move down the non-atomic path, without changing a prototype.
+  Object.defineProperty(destination, "moveBefore", { value: undefined });
+  const editor = root.querySelector("input")!, branch = editor.parentElement!;
+  editor.focus();
+  editor.select();
+  return async () => {
+    let refocused = false;
+    editor.addEventListener("focus", () => { refocused = true; }, { once: true });
+    editor.setSelectionRange(1, 5, "backward");
+    await show(1, true);
+    check(branch.parentElement === destination && editor.parentElement === branch, "Nested branch was not retained");
+    check(refocused && document.activeElement === editor, "Fallback move did not restore focus");
+    const result = { draft: editor.value, selection: [editor.selectionStart, editor.selectionEnd, editor.selectionDirection] };
+    await show(2, true, true);
+    check(editor.disabled && editor.value === "draft" && document.activeElement !== editor, "Disabled editor retained a draft");
+    panel.dispose();
+    clean(panel.inspect());
+    return result;
+  };
+}
+
+function shadowEdit() {
+  const host = document.body.appendChild(document.createElement("div"));
+  const shadow = host.attachShadow({ mode: "closed" });
+  const scroller = shadow.appendChild(document.createElement("div"));
+  Object.assign(scroller.style, { height: "88px", overflow: "auto" });
+  const windowed = createWindowedList({ root: scroller, key: "shadow", label: "Shadow notes", rowHeight: 44, overscan: 0,
+    count: () => notes.length, indexOf: key => positions.get(key) ?? -1,
+    row: i => h("row", { key: notes[i]!.key }, h("input", { key: `field-${i}`, label: "Title", value: "draft" })),
+    onError: error => { throw error; } });
+  const editor = scroller.querySelector("input")!;
+  editor.focus({ preventScroll: true });
+  editor.select();
+  return async () => {
+    check(document.activeElement === host && shadow.activeElement === editor, "Expected shadow-retargeted focus");
+    editor.setSelectionRange(1, 5, "backward");
+    await windowed.refresh();
+    check(editor.value === "local draft", "Shadow refresh reset a focused draft");
+    scroller.scrollTop = 44 * 20;
+    await windowed.refresh();
+    check(shadow.activeElement === editor && scroller.contains(editor), "Shadow scroll unmounted the focused editor");
+    const result = { draft: editor.value, selection: [editor.selectionStart, editor.selectionEnd, editor.selectionDirection],
+      keys: windowed.frame!.root.children!.map(row => row.key) };
+    editor.blur();
+    await windowed.refresh();
+    check(!editor.isConnected && windowed.inspect().mounted === 2, "Shadow blur did not release the pinned row");
+    windowed.dispose();
+    clean(windowed.inspect());
+    host.remove();
+    return result;
+  };
+}
+
 const notes = Array.from({ length: 10_000 }, (_, index) => ({ key: `note-${index}`, title: `Observation ${index + 1}` }));
 const positions = new Map<string, number>();
 function index() { positions.clear(); notes.forEach((note, i) => positions.set(note.key, i)); }
@@ -230,7 +294,7 @@ function composeAndDisable() {
     return result;
   };
 }
-Object.assign(globalThis, { notesProof: { contracts, composeAndDisable, list, select, bounds, reorder, stress, teardown,
+Object.assign(globalThis, { notesProof: { contracts, fallbackEdit, shadowEdit, composeAndDisable, list, select, bounds, reorder, stress, teardown,
   retained: () => original === document.activeElement && find("edit-note-3") === original,
   pulse: async () => { updates++; await list.refresh(); return original.value; },
 } });

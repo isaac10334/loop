@@ -1,6 +1,7 @@
 /** Fixed-height lists for trusted browser applications. No callbacks cross the frame boundary. */
 import type { UiNode } from "@loop-kit/ui";
 import { createDomSurface, validateDomFrame, type DomSurface } from "./dom.js";
+import { activeIn } from "./retained.js";
 
 /** The host supplies an exclusive, vertically scrolling root and a stable, indexed data source. */
 export interface WindowedListOptions {
@@ -75,7 +76,7 @@ export function createWindowedList(options: WindowedListOptions): WindowedList {
     const end = Math.min(count, Math.ceil((top + viewport) / height) + overscan);
     if (end - begin > 511) throw new RangeError("List exceeds frame budget");
     const indices = Array.from({ length: end - begin }, (_, i) => begin + i);
-    const active = root.ownerDocument.activeElement;
+    const active = activeIn(root);
     // Preserve the old editor until target.focus() dispatches its change. The
     // focusout refresh then releases this one-row exception.
     if (active) {

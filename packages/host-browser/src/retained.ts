@@ -24,7 +24,14 @@ function attribute(el: HTMLElement, name: string, value: string | undefined) {
   } else if (previous !== value) el.setAttribute(name, value);
 }
 
-function patch(entry: Entry, previous: Entry | undefined, composing: boolean) {
+/** The document reports the shadow host, not the focused control inside it. */
+export function activeIn(root: HTMLElement): Element | null {
+  const scope = (root.getRootNode?.() ?? root.ownerDocument) as Document | ShadowRoot;
+  const active = scope.activeElement;
+  return active && root.contains(active) ? active : null;
+}
+
+function patch(entry: Entry, previous: Entry | undefined, composing: boolean, focused: boolean) {
   const { element: el, node, text, parent } = entry;
   const disabled = !!(node.disabled || node.loading);
   const role = parent && roles[parent.type];
@@ -42,7 +49,7 @@ function patch(entry: Entry, previous: Entry | undefined, composing: boolean) {
   const control = el as HTMLInputElement | HTMLButtonElement | HTMLSelectElement;
   // Some browsers defer implicit blur on disable until after the next commit.
   // End ownership now, while the old control cannot publish into the new revision.
-  if (disabled && el.ownerDocument.activeElement === control) control.blur();
+  if (disabled && focused) control.blur();
   if (control.disabled !== disabled) control.disabled = disabled;
   if (node.type === "select") {
     const select = el as HTMLSelectElement;
@@ -72,7 +79,7 @@ function patch(entry: Entry, previous: Entry | undefined, composing: boolean) {
     const input = el as HTMLInputElement;
     const value = typeof node.value === "string" ? node.value : "";
     entry.model = composing ? previous?.model ?? "" : value;
-    if (!composing && (previous?.model !== value || el.ownerDocument.activeElement !== input) && input.value !== value) {
+    if (!composing && (previous?.model !== value || !focused || disabled) && input.value !== value) {
       input.value = value;
     }
   }
@@ -151,8 +158,10 @@ export function retainedDom(root: HTMLElement, send: (event: Omit<UiEvent, "sequ
     get listeners() { return events.length; },
     get(key: string) { return entries.get(key); },
     commit(frame: UiFrame) {
-      const active = doc.activeElement as HTMLInputElement | null;
-      const key = active && root.contains(active) ? active.dataset.loopKey : undefined;
+      // Moving an ancestor without moveBefore can blur its editor before we
+      // patch the descendant. Keep the original focus identity for this commit.
+      const active = activeIn(root) as HTMLInputElement | null;
+      const key = active?.dataset.loopKey;
       const selection = key && active?.type === "text" ? [active.selectionStart, active.selectionEnd, active.selectionDirection] as const : undefined;
       const next = new Map<string, Entry>();
       function plan(node: UiNode, parent?: UiNode) {
@@ -178,7 +187,7 @@ export function retainedDom(root: HTMLElement, send: (event: Omit<UiEvent, "sequ
           const entry = next.get(node.key)!;
           const old = entries.get(node.key);
           if (node.disabled || node.loading) composing.delete(entry.element);
-          patch(entry, old?.element === entry.element ? old : undefined, composing.has(entry.element));
+          patch(entry, old?.element === entry.element ? old : undefined, composing.has(entry.element), entry.element === active);
           if (disposed) return;
           // Even atomic moves can discard Chrome's native undo stack. Leave
           // the focused branch in place and move its siblings around it.
@@ -199,7 +208,7 @@ export function retainedDom(root: HTMLElement, send: (event: Omit<UiEvent, "sequ
         entries = next;
         revision = frame.revision;
         const focused = key && entries.get(key)?.element;
-        if (focused && doc.activeElement !== focused) {
+        if (focused && activeIn(root) !== focused) {
           focused.focus({ preventScroll: true });
           if (selection && (focused as HTMLInputElement).type === "text") {
             (focused as HTMLInputElement).setSelectionRange(selection[0], selection[1], selection[2] ?? "none");
