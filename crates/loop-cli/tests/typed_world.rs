@@ -159,6 +159,33 @@ fn oracle_distinguishes_adjacent_double_results() {
 }
 
 #[test]
+fn oracle_preserves_the_sign_of_zero() {
+    for ty in ["f32", "f64"] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        setup(
+            root,
+            MANIFEST,
+            &format!(
+                "package example:checks@1.0.0; world validator {{ export sample: func() -> {ty}; }}"
+            ),
+        );
+        let module = format!(
+            r#"(component
+            (core module $m (func (export "sample") (result {ty}) {ty}.const -0.0))
+            (core instance $i (instantiate $m))
+            (func (export "sample") (result {ty}) (canon lift (core func $i "sample"))))"#
+        );
+        fs::write(root.join("candidate.wasm"), wat::parse_str(module).unwrap()).unwrap();
+        let cases = r#"[{"call":{"export":"sample","args":{}},"expect":-0.0}]"#;
+        fs::write(root.join("cases.json"), cases).unwrap();
+        assert_eq!(receipt(ok(root, ORACLE))["passed"], true);
+        fs::write(root.join("cases.json"), cases.replace("-0.0", "0.0")).unwrap();
+        denied(root, ORACLE, "E_WIT_MISMATCH");
+    }
+}
+
+#[test]
 fn adapter_imports_are_never_authority() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
@@ -198,6 +225,55 @@ fn adapter_imports_are_never_authority() {
         fs::write(&cases, bad).unwrap();
         denied(root, ORACLE, "duplicate JSON key");
     }
+}
+
+#[test]
+fn trap_imports_are_checked_before_initialization_and_post_return() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    setup(
+        root,
+        &format!("{MANIFEST}wasi = \"trap\"\n"),
+        "package example:checks@1.0.0; world validator { export check: func() -> u32; }",
+    );
+    fs::write(
+        root.join("cases.json"),
+        r#"[{"call":{"export":"check","args":{}},"expect":7}]"#,
+    )
+    .unwrap();
+    // The scalar export needs no transfer budget reduction of its own. Pass
+    // only an empty list, so a missing guard would still be safe to exercise.
+    let module = r#"(component
+      (import "wasi:example/adapter@0.2.0" (instance $adapter
+        (export "write" (func (param "data" (list (tuple u8 u8)))))))
+      (core module $mem (memory (export "memory") 1))
+      (core instance $memory (instantiate $mem))
+      (alias core export $memory "memory" (core memory $bytes))
+      (core func $write (canon lower (func $adapter "write") (memory $bytes)))
+      (core module $m
+        (import "" "write" (func $write (param i32 i32)))
+        (func $deny i32.const 0 i32.const 0 call $write)
+        (func (export "check") (result i32) i32.const 7)
+        (func (export "post") (param i32) call $deny))
+      (core instance $i (instantiate $m (with "" (instance (export "write" (func $write))))))
+      (alias core export $i "post" (core func $post))
+      (func (export "check") (result u32)
+        (canon lift (core func $i "check") (post-return $post))))"#;
+    let write = |text: &str| {
+        fs::write(root.join("candidate.wasm"), wat::parse_str(text).unwrap()).unwrap();
+    };
+    let start = module.replace("(func $deny ", "(start $deny) (func $deny ");
+    let unused = module.replace("(param i32) call $deny", "(param i32)");
+    for text in [module, &start, &unused] {
+        write(text);
+        denied(root, ORACLE, "E_WIT_BUDGET: compound trap import");
+    }
+    // A byte list remains linkable, but cleanup still has no WASI authority.
+    // Wasmtime may reject leaving the instance before entering the stub.
+    write(&unused.replace("(tuple u8 u8)", "u8"));
+    assert_eq!(receipt(ok(root, ORACLE))["passed"], true);
+    write(&module.replace("(tuple u8 u8)", "u8"));
+    denied(root, ORACLE, "E_WIT_TRAP");
 }
 
 const PROJECT_WIT: &str = r#"package example:checks@1.0.0;

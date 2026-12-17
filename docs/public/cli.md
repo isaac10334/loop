@@ -46,7 +46,7 @@ max_fuel = 30000000
 wasi = "trap"
 ```
 
-`grants = "none"` gives the guest no host capabilities. The world must declare no imports. The default `wasi = "deny"` also rejects any imports in the binary. Use `"trap"` only when the Rust adapter retains unused WASI imports. The host dummies out those imports: calling one traps, even for a clock read. Neither mode supplies files, environment variables, network access or Notes. **Build only trusted projects.** Cargo and build scripts run as you. `--offline` freezes Cargo resolution and requires a prepared lockfile and dependency cache. It does not sandbox build scripts.
+`grants = "none"` gives the guest no host capabilities. The world must declare no imports. The default `wasi = "deny"` also rejects any imports in the binary. Use `"trap"` only when the Rust adapter retains unused WASI imports. Before instantiation, the host rejects unsupported import shapes, including lists whose elements require extra aggregate allocations. Calling any admitted import traps, even for a clock read. Neither mode supplies files, environment variables, network access or Notes. **Build only trusted projects.** Cargo and build scripts run as you. `--offline` freezes Cargo resolution and requires a prepared lockfile and dependency cache. It does not sandbox build scripts.
 
 Save `{"export":"check","args":{"count":41}}` as `call.json`. For an independent check, save this as `cases.json`:
 

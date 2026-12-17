@@ -321,6 +321,9 @@ impl Program {
             .map_err(|err| anyhow::anyhow!("E_WIT_COMPONENT: compilation failed: {err:#}"))?;
         let mut linker = Linker::new(&engine);
         if matches!(contract.wasi, Wasi::Trap) {
+            // Dynamic trap stubs lift parameters before denying the call. Check
+            // every stub, even unused ones, before any guest initializer runs.
+            values::check_trap_imports(&component)?;
             linker
                 .define_unknown_imports_as_traps(&component)
                 .map_err(|err| {
@@ -337,7 +340,7 @@ impl Program {
         })
     }
 
-    fn invoke(&self, call: &Call, reference: Option<&Value>) -> Result<(Value, Option<Value>)> {
+    fn invoke(&self, call: &Call, reference: Option<&Value>) -> Result<(Value, Option<bool>)> {
         active()?;
         ensure!(
             self.allowed.contains(&call.export),
@@ -355,7 +358,7 @@ impl Program {
             .build();
         let mut store = Store::new(self.component.engine(), limits);
         store.limiter(|limits| limits);
-        store.set_hostcall_fuel(4 * 1024 * 1024);
+        store.set_hostcall_fuel(values::TRANSFER_BYTES);
         store.set_fuel(self.fuel)?;
         store.set_epoch_deadline(1);
         active()?;
@@ -376,6 +379,8 @@ impl Program {
         }
         .context("E_WIT_EXPORT: not a function")?;
         let ty = func.ty(&store);
+        // This can only tighten the stub-safe ceiling. Wasmtime 48 runs
+        // post-return inside Func::call with the same store settings.
         store.set_hostcall_fuel(values::transfer_limit(&ty)?);
         let args =
             values::args(&ty, &call.args).context("E_WIT_INPUT: typed arguments rejected")?;
@@ -394,7 +399,7 @@ impl Program {
         active()?;
         Ok((
             json!({"call":call,"result":result,"fuelUsed":consumed}),
-            expected,
+            expected.map(|reference| reference == results),
         ))
     }
 }
@@ -490,7 +495,7 @@ pub fn oracle(
         let (observed, expected) = program
             .invoke(&case.call, Some(&case.expect))
             .with_context(|| format!("case {index}"))?;
-        let same = Some(&observed["result"]) == expected.as_ref();
+        let same = expected.context("E_WIT_CASES: missing comparison")?;
         passed &= same;
         let row = json!({"index":index,"passed":same,"observation":observed,"expect":case.expect});
         size += serde_json::to_vec(&row)?.len();
