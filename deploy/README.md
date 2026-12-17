@@ -76,7 +76,7 @@ terraform output -json container_env
 | `LOOP_CLOUD_DATA_DIR` | `/var/lib/loop-cloud` | Base directory for local state and CAS blobs. |
 | `LOOP_CLOUD_DB_URL` | `sqlite:///var/lib/loop-cloud/cloud.sqlite` | Database URL (`sqlite:///...` or `postgres://...`). |
 | `LOOP_CLOUD_BLOB_STORE` | `local:///var/lib/loop-cloud/blobs` | CAS blob store URL (`local:///...` or `s3://...`). |
-| `LOOP_CLOUD_ADMIN_TOKEN` | _(unset)_ | Bearer token for administrative API operations. |
+| `LOOP_CLOUD_ADMIN_TOKEN` | _(unset)_ | Instance secret for `X-Loop-Admin-Token`. Setting it disables anonymous signup. Never send it as a tenant bearer token. |
 | `LOOP_CLOUD_GITHUB_WEBHOOK_SECRET` | _(unset)_ | HMAC secret for verifying incoming GitHub webhooks. |
 
 ## 3. Backup, Export, and Import

@@ -1,6 +1,8 @@
 //! SQLite-backed metadata & Meta-Graph truth ledger store for Loop Cloud v1.
 //!
-//! Reversible PostgreSQL migrations live in `migrations/postgres/` with identical schema.
+//! SQLite owns the active schema. PostgreSQL migrations are a separate deployment gate.
+
+mod restore;
 
 use crate::blob::sha256_hex;
 use crate::types::{
@@ -30,6 +32,17 @@ fn make_id(prefix: &str, seed: &str) -> String {
     format!("{prefix}_{}", &hash[..16])
 }
 
+fn random_hex<const N: usize>() -> Result<String, CloudError> {
+    let mut bytes = [0; N];
+    getrandom::fill(&mut bytes)
+        .map_err(|_| CloudError::Internal("OS randomness unavailable".into()))?;
+    Ok(hex::encode(bytes))
+}
+
+fn sql_error(error: rusqlite::Error) -> CloudError {
+    CloudError::Internal(error.to_string())
+}
+
 pub struct PublishInput<'a> {
     pub org_id: &'a str,
     pub project_id: &'a str,
@@ -41,6 +54,7 @@ pub struct PublishInput<'a> {
     pub requested_capabilities: &'a [String],
     pub visibility: &'a str,
     pub size_bytes: u64,
+    pub forked_from_release_id: Option<&'a str>,
     pub forked_from_digest: Option<&'a str>,
     pub provenance: &'a serde_json::Value,
 }
@@ -66,9 +80,25 @@ impl MetadataDb {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent).map_err(|e| CloudError::Internal(e.to_string()))?;
         }
-        let conn = Connection::open(path).map_err(|e| CloudError::Internal(e.to_string()))?;
-        conn.execute_batch(SQLITE_SCHEMA)
-            .map_err(|e| CloudError::Internal(e.to_string()))?;
+        let mut conn = Connection::open(path).map_err(sql_error)?;
+        conn.pragma_update(None, "foreign_keys", true)
+            .map_err(sql_error)?;
+        let tx = conn
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .map_err(sql_error)?;
+        match tx
+            .query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))
+            .map_err(sql_error)?
+        {
+            0 | 1 => {
+                tx.execute_batch(SQLITE_SCHEMA).map_err(sql_error)?;
+                tx.execute_batch(include_str!("../migrations/sqlite/002_releases.sql"))
+                    .map_err(sql_error)?;
+            }
+            2 => (),
+            _ => return Err(CloudError::Internal("unsupported registry schema".into())),
+        }
+        tx.commit().map_err(sql_error)?;
         Ok(Self {
             conn: Mutex::new(conn),
             backend_label: "sqlite",
@@ -104,7 +134,8 @@ impl MetadataDb {
         display_name: &str,
     ) -> Result<(OrgRecord, String, String), CloudError> {
         validate_slug(slug)?;
-        let conn = self.conn.lock().unwrap();
+        let mut guard = self.conn.lock().unwrap();
+        let conn = guard.transaction().map_err(sql_error)?;
         let now = now_secs();
         let id = make_id("org", slug);
         conn.execute(
@@ -119,32 +150,18 @@ impl MetadataDb {
             }
         })?;
 
-        let raw_token = format!(
-            "lc_{}",
-            sha256_hex(format!("tok:{id}:{now}:{slug}").as_bytes())
-        );
-        let token_hash = sha256_hex(raw_token.as_bytes());
-        let token_id = make_id("tok", &token_hash);
-        let scopes = vec![
-            "read".to_string(),
-            "write".to_string(),
-            "build".to_string(),
-            "export".to_string(),
-            "admin".to_string(),
-        ];
-        conn.execute(
-            "INSERT INTO api_tokens (id, org_id, label, token_hash, scopes_json, revoked, created_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, 0, ?6)",
-            params![
-                token_id,
-                id,
-                "bootstrap-admin",
-                token_hash,
-                serde_json::to_string(&scopes).unwrap(),
-                now
+        let (token_id, raw_token) = insert_token(
+            &conn,
+            &id,
+            "bootstrap-admin",
+            &[
+                "read".into(),
+                "write".into(),
+                "build".into(),
+                "export".into(),
+                "admin".into(),
             ],
-        )
-        .map_err(|e| CloudError::Internal(e.to_string()))?;
+        )?;
 
         // Create default project so org is immediately usable.
         let proj_id = make_id("prj", &format!("{slug}/default"));
@@ -155,6 +172,7 @@ impl MetadataDb {
         )
         .map_err(|e| CloudError::Internal(e.to_string()))?;
 
+        conn.commit().map_err(sql_error)?;
         Ok((
             OrgRecord {
                 id,
@@ -214,27 +232,7 @@ impl MetadataDb {
         scopes: &[String],
     ) -> Result<(String, String), CloudError> {
         let conn = self.conn.lock().unwrap();
-        let now = now_secs();
-        let raw_token = format!(
-            "lc_{}",
-            sha256_hex(format!("tok:{org_id}:{label}:{now}").as_bytes())
-        );
-        let token_hash = sha256_hex(raw_token.as_bytes());
-        let token_id = make_id("tok", &token_hash);
-        conn.execute(
-            "INSERT INTO api_tokens (id, org_id, label, token_hash, scopes_json, revoked, created_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, 0, ?6)",
-            params![
-                token_id,
-                org_id,
-                label,
-                token_hash,
-                serde_json::to_string(scopes).unwrap(),
-                now
-            ],
-        )
-        .map_err(|e| CloudError::Internal(e.to_string()))?;
-        Ok((token_id, raw_token))
+        insert_token(&conn, org_id, label, scopes)
     }
 
     pub fn revoke_token(&self, org_id: &str, token_id: &str) -> Result<bool, CloudError> {
@@ -249,7 +247,10 @@ impl MetadataDb {
     }
 
     pub fn get_org_by_id(&self, org_id: &str) -> Result<OrgRecord, CloudError> {
-        let conn = self.conn.lock().unwrap();
+        Self::org(&self.conn.lock().unwrap(), org_id)
+    }
+
+    fn org(conn: &Connection, org_id: &str) -> Result<OrgRecord, CloudError> {
         conn.query_row(
             "SELECT id, slug, display_name, created_at FROM orgs WHERE id = ?1",
             params![org_id],
@@ -268,7 +269,10 @@ impl MetadataDb {
     }
 
     pub fn list_projects(&self, org_id: &str) -> Result<Vec<ProjectRecord>, CloudError> {
-        let conn = self.conn.lock().unwrap();
+        Self::projects(&self.conn.lock().unwrap(), org_id)
+    }
+
+    fn projects(conn: &Connection, org_id: &str) -> Result<Vec<ProjectRecord>, CloudError> {
         let mut stmt = conn
             .prepare(
                 "SELECT p.id, p.org_id, o.slug, p.slug, p.visibility, p.description, p.created_at
@@ -365,36 +369,18 @@ impl MetadataDb {
         &self,
         input: PublishInput<'_>,
     ) -> Result<(ComponentRecord, i64), CloudError> {
-        let conn = self.conn.lock().unwrap();
+        let mut guard = self.conn.lock().unwrap();
+        let conn = guard.transaction().map_err(sql_error)?;
         let now = now_secs();
-        let caps_json = serde_json::to_string(input.requested_capabilities).unwrap();
-        let prov_json = serde_json::to_string(input.provenance).unwrap();
-        conn.execute(
-            "INSERT OR REPLACE INTO components
-             (digest, org_id, project_id, name, version, wit_world, wit_source,
-              requested_capabilities_json, visibility, size_bytes, forked_from_digest, provenance_json, created_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
-            params![
-                input.digest,
-                input.org_id,
-                input.project_id,
-                input.name,
-                input.version,
-                input.wit_world,
-                input.wit_source,
-                caps_json,
-                input.visibility,
-                input.size_bytes as i64,
-                input.forked_from_digest,
-                prov_json,
-                now
-            ],
-        )
-        .map_err(|e| CloudError::Internal(e.to_string()))?;
+        let release_id = random_hex::<16>()?;
+        insert_release(&conn, &input, &release_id, now)?;
 
         // Append Meta-Graph TruthEvent.
         let event_payload = serde_json::json!({
             "digest": input.digest,
+            "release_id": release_id,
+            "project_id": input.project_id,
+            "forked_from_release_id": input.forked_from_release_id,
             "name": input.name,
             "version": input.version,
             "wit_world": input.wit_world,
@@ -417,8 +403,10 @@ impl MetadataDb {
         .map_err(|e| CloudError::Internal(e.to_string()))?;
         let seq = conn.last_insert_rowid();
 
-        let rec = query_component_inner(&conn, input.org_id, input.digest)?
-            .ok_or_else(|| CloudError::Internal("published component missing".into()))?;
+        let rec =
+            query_visible_release(&conn, Some(input.org_id), input.digest, Some(&release_id))?
+                .ok_or_else(|| CloudError::Internal("published component missing".into()))?;
+        conn.commit().map_err(sql_error)?;
         Ok((rec, seq))
     }
 
@@ -435,12 +423,12 @@ impl MetadataDb {
             .prepare(
                 "SELECT c.digest, c.org_id, o.slug, c.project_id, p.slug, c.name, c.version,
                         c.wit_world, c.wit_source, c.requested_capabilities_json, c.visibility,
-                        c.size_bytes, c.forked_from_digest, c.provenance_json, c.created_at
+                        c.size_bytes, c.forked_from_digest, c.provenance_json, c.created_at, c.release_id, c.forked_from_release_id
                  FROM components c
                  JOIN orgs o ON o.id = c.org_id
                  JOIN projects p ON p.id = c.project_id
                  WHERE (c.visibility = 'public' OR c.org_id = COALESCE(?1, ''))
-                 ORDER BY c.created_at DESC",
+                 ORDER BY c.created_at DESC, c.rowid DESC",
             )
             .map_err(|e| CloudError::Internal(e.to_string()))?;
         let rows = stmt
@@ -478,30 +466,17 @@ impl MetadataDb {
         caller_org_id: Option<&str>,
         digest: &str,
     ) -> Result<ComponentRecord, CloudError> {
+        self.get_release_authorized(caller_org_id, digest, None)
+    }
+
+    pub fn get_release_authorized(
+        &self,
+        caller_org_id: Option<&str>,
+        digest: &str,
+        release_id: Option<&str>,
+    ) -> Result<ComponentRecord, CloudError> {
         let conn = self.conn.lock().unwrap();
-        // First check if caller's own org owns it.
-        if let Some(org_id) = caller_org_id
-            && let Some(rec) = query_component_inner(&conn, org_id, digest)?
-        {
-            return Ok(rec);
-        }
-        // Next check if a public copy exists.
-        let public_rec = conn
-            .query_row(
-                "SELECT c.digest, c.org_id, o.slug, c.project_id, p.slug, c.name, c.version,
-                        c.wit_world, c.wit_source, c.requested_capabilities_json, c.visibility,
-                        c.size_bytes, c.forked_from_digest, c.provenance_json, c.created_at
-                 FROM components c
-                 JOIN orgs o ON o.id = c.org_id
-                 JOIN projects p ON p.id = c.project_id
-                 WHERE c.digest = ?1 AND c.visibility = 'public'
-                 LIMIT 1",
-                params![digest],
-                row_to_component,
-            )
-            .optional()
-            .map_err(|e| CloudError::Internal(e.to_string()))?;
-        if let Some(rec) = public_rec {
+        if let Some(rec) = query_visible_release(&conn, caller_org_id, digest, release_id)? {
             return Ok(rec);
         }
         // Check if it exists privately under another tenant -> return Forbidden (never leak metadata!).
@@ -522,39 +497,75 @@ impl MetadataDb {
         )))
     }
 
+    pub(crate) fn parent_release(
+        &self,
+        org: &str,
+        digest: &str,
+        release_id: Option<&str>,
+    ) -> Result<ComponentRecord, CloudError> {
+        let source = self.get_release_authorized(Some(org), digest, release_id)?;
+        if release_id.is_none() {
+            let conn = self.conn.lock().unwrap();
+            let ambiguous: bool = conn.query_row(
+                "SELECT EXISTS(SELECT 1 FROM components WHERE digest = ?1 AND (org_id = ?2 OR visibility = 'public') AND release_id != ?3)",
+                params![digest, org, source.release_id], |row| row.get(0),
+            ).map_err(sql_error)?;
+            if ambiguous {
+                return Err(CloudError::Conflict(
+                    "multiple visible releases; pin the source release_id".into(),
+                ));
+            }
+        }
+        Ok(source)
+    }
+
     pub fn fork_lineage(
         &self,
         caller_org_id: Option<&str>,
         start_digest: &str,
     ) -> Result<Vec<ForkEdge>, CloudError> {
+        let first = self.get_component_authorized(caller_org_id, start_digest)?;
+        self.release_lineage(caller_org_id, first)
+    }
+
+    pub(crate) fn release_lineage(
+        &self,
+        caller: Option<&str>,
+        mut rec: ComponentRecord,
+    ) -> Result<Vec<ForkEdge>, CloudError> {
+        let mut seen = std::collections::HashSet::new();
         let mut edges = Vec::new();
-        let mut current = Some(start_digest.to_string());
-        let mut depth = 0;
-        while let Some(d) = current {
-            if depth >= 32 {
+        while edges.len() < 32 && seen.insert(rec.release_id.clone()) {
+            edges.push(ForkEdge {
+                release_id: rec.release_id,
+                project_slug: rec.project_slug,
+                digest: rec.digest,
+                name: rec.name,
+                version: rec.version,
+                org_slug: rec.org_slug,
+                forked_from_digest: rec.forked_from_digest.clone(),
+            });
+            let Some(digest) = rec.forked_from_digest else {
                 break;
+            };
+            match self.get_release_authorized(
+                caller,
+                &digest,
+                rec.forked_from_release_id.as_deref(),
+            ) {
+                Ok(parent) => rec = parent,
+                Err(CloudError::Forbidden(_) | CloudError::NotFound(_)) => break,
+                Err(e) => return Err(e),
             }
-            match self.get_component_authorized(caller_org_id, &d) {
-                Ok(rec) => {
-                    let next = rec.forked_from_digest.clone();
-                    edges.push(ForkEdge {
-                        digest: rec.digest,
-                        name: rec.name,
-                        version: rec.version,
-                        org_slug: rec.org_slug,
-                        forked_from_digest: next.clone(),
-                    });
-                    current = next;
-                }
-                Err(_) => break,
-            }
-            depth += 1;
         }
         Ok(edges)
     }
 
     pub fn list_truth_events(&self, org_id: &str) -> Result<Vec<TruthEventRecord>, CloudError> {
-        let conn = self.conn.lock().unwrap();
+        Self::events(&self.conn.lock().unwrap(), org_id)
+    }
+
+    fn events(conn: &Connection, org_id: &str) -> Result<Vec<TruthEventRecord>, CloudError> {
         let mut stmt = conn
             .prepare(
                 "SELECT seq, org_id, kind, payload_json, event_hash, created_at
@@ -578,17 +589,40 @@ impl MetadataDb {
             .map_err(|e| CloudError::Internal(e.to_string()))
     }
 
+    pub(crate) fn snapshot(
+        &self,
+        org_id: &str,
+    ) -> Result<crate::types::CloudExportBundle, CloudError> {
+        let mut conn = self.conn.lock().unwrap();
+        let tx = conn.transaction().map_err(sql_error)?;
+        let snapshot = crate::types::CloudExportBundle {
+            schema_version: 1,
+            exported_at: now_secs(),
+            org: Self::org(&tx, org_id)?,
+            projects: Self::projects(&tx, org_id)?,
+            components: Self::components(&tx, org_id)?,
+            truth_events: Self::events(&tx, org_id)?,
+            blobs: Vec::new(),
+            bundle_sha256: String::new(),
+        };
+        tx.commit().map_err(sql_error)?;
+        Ok(snapshot)
+    }
+
     pub fn list_org_components(&self, org_id: &str) -> Result<Vec<ComponentRecord>, CloudError> {
-        let conn = self.conn.lock().unwrap();
+        Self::components(&self.conn.lock().unwrap(), org_id)
+    }
+
+    fn components(conn: &Connection, org_id: &str) -> Result<Vec<ComponentRecord>, CloudError> {
         let mut stmt = conn
             .prepare(
                 "SELECT c.digest, c.org_id, o.slug, c.project_id, p.slug, c.name, c.version,
                         c.wit_world, c.wit_source, c.requested_capabilities_json, c.visibility,
-                        c.size_bytes, c.forked_from_digest, c.provenance_json, c.created_at
+                        c.size_bytes, c.forked_from_digest, c.provenance_json, c.created_at, c.release_id, c.forked_from_release_id
                  FROM components c
                  JOIN orgs o ON o.id = c.org_id
                  JOIN projects p ON p.id = c.project_id
-                 WHERE c.org_id = ?1 ORDER BY c.created_at ASC",
+                 WHERE c.org_id = ?1 ORDER BY c.rowid ASC",
             )
             .map_err(|e| CloudError::Internal(e.to_string()))?;
         let rows = stmt
@@ -793,44 +827,95 @@ impl MetadataDb {
             );
         }
     }
-
-    pub fn upsert_org_and_project_for_import(
-        &self,
-        org: &OrgRecord,
-        projects: &[ProjectRecord],
-    ) -> Result<(), CloudError> {
-        let conn = self.conn.lock().unwrap();
-        conn.execute(
-            "INSERT OR IGNORE INTO orgs (id, slug, display_name, created_at) VALUES (?1, ?2, ?3, ?4)",
-            params![org.id, org.slug, org.display_name, org.created_at],
-        )
-        .map_err(|e| CloudError::Internal(e.to_string()))?;
-        for p in projects {
-            conn.execute(
-                "INSERT OR IGNORE INTO projects (id, org_id, slug, visibility, description, created_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-                params![p.id, p.org_id, p.slug, p.visibility, p.description, p.created_at],
-            )
-            .map_err(|e| CloudError::Internal(e.to_string()))?;
-        }
-        Ok(())
-    }
 }
 
-fn query_component_inner(
+/// Generate a fresh secret, not a grant. Store it privately before submitting
+/// its digest to the destination operator's restore endpoint.
+pub fn new_api_token() -> Result<String, CloudError> {
+    Ok(format!("lc_{}", random_hex::<32>()?))
+}
+
+fn insert_token(
     conn: &Connection,
     org_id: &str,
+    label: &str,
+    scopes: &[String],
+) -> Result<(String, String), CloudError> {
+    let raw_token = new_api_token()?;
+    let id = insert_token_hash(
+        conn,
+        org_id,
+        label,
+        scopes,
+        &sha256_hex(raw_token.as_bytes()),
+    )?;
+    Ok((id, raw_token))
+}
+
+fn insert_token_hash(
+    conn: &Connection,
+    org_id: &str,
+    label: &str,
+    scopes: &[String],
+    token_hash: &str,
+) -> Result<String, CloudError> {
+    let now = now_secs();
+    let token_id = make_id("tok", token_hash);
+    conn.execute(
+        "INSERT INTO api_tokens (id, org_id, label, token_hash, scopes_json, revoked, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, 0, ?6)",
+        params![
+            token_id,
+            org_id,
+            label,
+            token_hash,
+            serde_json::to_string(scopes).unwrap(),
+            now
+        ],
+    )
+    .map_err(|e| CloudError::Internal(e.to_string()))?;
+    Ok(token_id)
+}
+
+fn insert_release(
+    conn: &Connection,
+    input: &PublishInput<'_>,
+    release_id: &str,
+    created_at: i64,
+) -> Result<(), CloudError> {
+    conn.execute(
+        "INSERT INTO components
+         (digest, org_id, project_id, name, version, wit_world, wit_source,
+          requested_capabilities_json, visibility, size_bytes, forked_from_digest, provenance_json, created_at,
+          release_id, forked_from_release_id)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
+        params![input.digest, input.org_id, input.project_id, input.name, input.version, input.wit_world,
+            input.wit_source, serde_json::to_string(input.requested_capabilities).unwrap(), input.visibility,
+            input.size_bytes, input.forked_from_digest, input.provenance.to_string(), created_at, release_id,
+            input.forked_from_release_id],
+    ).map_err(sql_error)?;
+    Ok(())
+}
+
+// Digest-only clients keep seeing the original release. Never substitute a
+// different release when a client pinned a specific catalog entry.
+fn query_visible_release(
+    conn: &Connection,
+    org_id: Option<&str>,
     digest: &str,
+    release_id: Option<&str>,
 ) -> Result<Option<ComponentRecord>, CloudError> {
     conn.query_row(
         "SELECT c.digest, c.org_id, o.slug, c.project_id, p.slug, c.name, c.version,
                 c.wit_world, c.wit_source, c.requested_capabilities_json, c.visibility,
-                c.size_bytes, c.forked_from_digest, c.provenance_json, c.created_at
+                c.size_bytes, c.forked_from_digest, c.provenance_json, c.created_at, c.release_id, c.forked_from_release_id
          FROM components c
          JOIN orgs o ON o.id = c.org_id
          JOIN projects p ON p.id = c.project_id
-         WHERE c.org_id = ?1 AND c.digest = ?2",
-        params![org_id, digest],
+         WHERE (c.org_id = ?1 OR c.visibility = 'public') AND c.digest = ?2
+           AND (?3 IS NULL OR c.release_id = ?3)
+         ORDER BY (c.org_id = ?1) DESC, c.rowid ASC LIMIT 1",
+        params![org_id, digest, release_id],
         row_to_component,
     )
     .optional()
@@ -841,6 +926,8 @@ fn row_to_component(r: &rusqlite::Row<'_>) -> rusqlite::Result<ComponentRecord> 
     let caps_str: String = r.get(9)?;
     let prov_str: String = r.get(13)?;
     Ok(ComponentRecord {
+        release_id: r.get(15)?,
+        forked_from_release_id: r.get(16)?,
         digest: r.get(0)?,
         org_id: r.get(1)?,
         org_slug: r.get(2)?,

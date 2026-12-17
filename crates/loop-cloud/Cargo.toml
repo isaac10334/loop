@@ -17,6 +17,7 @@ include = ["src/**", "migrations/**", "assets/**", "README.md", "LICENSE-MIT", "
 anyhow = "1"
 axum = { version = "0.8", features = ["json"] }
 base64 = "0.22"
+getrandom = "0.4"
 hex = "0.4"
 hmac = "0.12"
 loop-core = { path = "../loop-core", version = "=0.1.1" }
