@@ -20,6 +20,8 @@ docker compose -f deploy/docker-compose.yml up -d --build
 
 Stop the writer before copying the **entire** data directory or volume, including SQLite sidecars and blobs. Restore into an empty directory or volume with the same ownership. Check a known private release and its bytes before reopening access. The [Fly example](fly.toml) also uses local state and needs one machine and its original volume; it is not a managed deployment.
 
+Before upgrading SQLite, stop **all** older processes. Schema v3 fences unfinished legacy jobs as failed with unknown outcomes; inspect the catalog before deciding whether to use a new key. Restore the matching backup to roll back. See [retry an artifact job](../crates/loop-cloud/README.md#retry-an-artifact-job) for the recovery procedure and the two-process [worker safety proof](https://github.com/isaac10334/loop/issues/67). The test does not qualify production replicas.
+
 ## Remote registry
 
 Use a dedicated database with schema creation rights in `public`, a direct PostgreSQL connection (not transaction pooling), and an existing private bucket. Grant list on the selected prefix and get/put on its objects. Use an independent secret manager to inject the database URL, operator token and **both** S3 keys. Do not put secrets on command lines, in source, in build logs or in browser settings.

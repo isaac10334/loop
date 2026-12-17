@@ -1,4 +1,5 @@
 //! Registry metadata and truth ledger. A managed connection never opens SQLite.
+pub(crate) mod builds;
 mod pg;
 mod restore;
 
@@ -102,16 +103,6 @@ impl<'a> From<&'a ComponentRecord> for PublishInput<'a> {
     }
 }
 
-pub struct BuildJobInput<'a> {
-    pub org_id: &'a str,
-    pub project_id: &'a str,
-    pub idempotency_key: &'a str,
-    pub source_name: &'a str,
-    pub wit_world: &'a str,
-    pub fuel_limit: u64,
-    pub memory_limit_bytes: u64,
-}
-
 enum Backend {
     Local(Mutex<Connection>),
     Managed(Box<pg::Pg>),
@@ -160,17 +151,20 @@ impl MetadataDb {
         let tx = conn
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
             .map_err(sql_error)?;
-        match tx
+        let version = tx
             .query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))
-            .map_err(sql_error)?
-        {
-            0 | 1 => {
-                tx.execute_batch(SQLITE_SCHEMA).map_err(sql_error)?;
-                tx.execute_batch(include_str!("../migrations/sqlite/002_releases.sql"))
-                    .map_err(sql_error)?;
-            }
-            2 => (),
-            _ => return Err(CloudError::Internal("unsupported registry schema".into())),
+            .map_err(sql_error)?;
+        if !(0..=3).contains(&version) {
+            return Err(CloudError::Internal("unsupported registry schema".into()));
+        }
+        if version < 2 {
+            tx.execute_batch(SQLITE_SCHEMA).map_err(sql_error)?;
+            tx.execute_batch(include_str!("../migrations/sqlite/002_releases.sql"))
+                .map_err(sql_error)?;
+        }
+        if version < 3 {
+            tx.execute_batch(include_str!("../migrations/sqlite/003_build_leases.sql"))
+                .map_err(sql_error)?;
         }
         tx.commit().map_err(sql_error)?;
         Ok(Self {
@@ -183,25 +177,6 @@ impl MetadataDb {
             Backend::Local(_) => "sqlite",
             Backend::Managed(_) => "postgres",
         }
-    }
-
-    /// Recover any in-flight build jobs left in `running` state after a crash/restart
-    /// by incrementing their lease generation and marking them `queued` for reconciliation.
-    pub fn recover_in_flight_jobs(&self) -> Result<usize, CloudError> {
-        let conn = self.sqlite()?;
-        let now = now_secs();
-        let count = conn
-            .execute(
-                "UPDATE build_jobs
-                 SET status = 'queued',
-                     lease_generation = lease_generation + 1,
-                     logs = logs || '\n[recovery] lease reclaimed after server restart',
-                     updated_at = ?1
-                 WHERE status = 'running'",
-                params![now],
-            )
-            .map_err(|e| CloudError::Internal(e.to_string()))?;
-        Ok(count)
     }
 
     pub fn create_org(
@@ -482,9 +457,18 @@ impl MetadataDb {
 
         let mut guard = self.sqlite()?;
         let conn = guard.transaction().map_err(sql_error)?;
+        let result = Self::publish_in(&conn, &input)?;
+        conn.commit().map_err(sql_error)?;
+        Ok(result)
+    }
+
+    fn publish_in(
+        conn: &rusqlite::Transaction<'_>,
+        input: &PublishInput<'_>,
+    ) -> Result<(ComponentRecord, i64), CloudError> {
         let now = now_secs();
         let release_id = random_hex::<16>()?;
-        insert_release(&conn, &input, &release_id, now)?;
+        insert_release(conn, input, &release_id, now)?;
 
         let (kind, payload, event_hash) = input.event(&release_id, now);
         let payload_str = payload.to_string();
@@ -496,10 +480,8 @@ impl MetadataDb {
         .map_err(|e| CloudError::Internal(e.to_string()))?;
         let seq = conn.last_insert_rowid();
 
-        let rec =
-            query_visible_release(&conn, Some(input.org_id), input.digest, Some(&release_id))?
-                .ok_or_else(|| CloudError::Internal("published component missing".into()))?;
-        conn.commit().map_err(sql_error)?;
+        let rec = query_visible_release(conn, Some(input.org_id), input.digest, Some(&release_id))?
+            .ok_or_else(|| CloudError::Internal("published component missing".into()))?;
         Ok((rec, seq))
     }
 
@@ -757,103 +739,6 @@ impl MetadataDb {
             .map_err(|e| CloudError::Internal(e.to_string()))
     }
 
-    pub fn create_or_get_build_job(
-        &self,
-        input: BuildJobInput<'_>,
-    ) -> Result<(BuildJobRecord, bool), CloudError> {
-        let conn = self.sqlite()?;
-        let existing = conn
-            .query_row(
-                "SELECT id, org_id, project_id, idempotency_key, source_name, wit_world,
-                        status, lease_generation, artifact_digest, fuel_limit, memory_limit_bytes,
-                        logs, created_at, updated_at
-                 FROM build_jobs WHERE org_id = ?1 AND idempotency_key = ?2",
-                params![input.org_id, input.idempotency_key],
-                row_to_build_job,
-            )
-            .optional()
-            .map_err(|e| CloudError::Internal(e.to_string()))?;
-        if let Some(job) = existing {
-            return Ok((job, false));
-        }
-
-        let now = now_secs();
-        let id = make_id(
-            "bld",
-            &format!("{}:{}", input.org_id, input.idempotency_key),
-        );
-        conn.execute(
-            "INSERT INTO build_jobs
-             (id, org_id, project_id, idempotency_key, source_name, wit_world, status,
-              lease_generation, artifact_digest, fuel_limit, memory_limit_bytes, logs, created_at, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'running', 1, NULL, ?7, ?8, '[build] lease 1 acquired', ?9, ?9)",
-            params![
-                id,
-                input.org_id,
-                input.project_id,
-                input.idempotency_key,
-                input.source_name,
-                input.wit_world,
-                input.fuel_limit as i64,
-                input.memory_limit_bytes as i64,
-                now
-            ],
-        )
-        .map_err(|e| CloudError::Internal(e.to_string()))?;
-        let job = conn
-            .query_row(
-                "SELECT id, org_id, project_id, idempotency_key, source_name, wit_world,
-                        status, lease_generation, artifact_digest, fuel_limit, memory_limit_bytes,
-                        logs, created_at, updated_at
-                 FROM build_jobs WHERE id = ?1",
-                params![id],
-                row_to_build_job,
-            )
-            .map_err(|e| CloudError::Internal(e.to_string()))?;
-        Ok((job, true))
-    }
-
-    pub fn complete_build_job(
-        &self,
-        job_id: &str,
-        expected_lease: i64,
-        status: &str,
-        artifact_digest: Option<&str>,
-        log_append: &str,
-    ) -> Result<BuildJobRecord, CloudError> {
-        let conn = self.sqlite()?;
-        let now = now_secs();
-        let changed = conn
-            .execute(
-                "UPDATE build_jobs
-                 SET status = ?1, artifact_digest = ?2, logs = logs || '\n' || ?3, updated_at = ?4
-                 WHERE id = ?5 AND lease_generation = ?6 AND status IN ('queued', 'running')",
-                params![
-                    status,
-                    artifact_digest,
-                    log_append,
-                    now,
-                    job_id,
-                    expected_lease
-                ],
-            )
-            .map_err(|e| CloudError::Internal(e.to_string()))?;
-        if changed == 0 {
-            return Err(CloudError::Conflict(
-                "stale lease generation or job already finalized".into(),
-            ));
-        }
-        conn.query_row(
-            "SELECT id, org_id, project_id, idempotency_key, source_name, wit_world,
-                    status, lease_generation, artifact_digest, fuel_limit, memory_limit_bytes,
-                    logs, created_at, updated_at
-             FROM build_jobs WHERE id = ?1",
-            params![job_id],
-            row_to_build_job,
-        )
-        .map_err(|e| CloudError::Internal(e.to_string()))
-    }
-
     pub fn cancel_build_job(
         &self,
         org_id: &str,
@@ -864,7 +749,7 @@ impl MetadataDb {
         let changed = conn
             .execute(
                 "UPDATE build_jobs
-                 SET status = 'canceled', lease_generation = lease_generation + 1,
+                 SET status = 'canceled', attempt = NULL, expires_ms = NULL, lease_generation = lease_generation + 1,
                      logs = logs || '\n[cancel] canceled by tenant request', updated_at = ?1
                  WHERE id = ?2 AND org_id = ?3 AND status IN ('queued', 'running')",
                 params![now, job_id, org_id],

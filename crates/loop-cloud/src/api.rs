@@ -1,7 +1,7 @@
 //! HTTP API router for Loop Cloud v1 (registry, auth, builds, preview, webhooks, export/import, dashboard).
 
 use crate::blob::{BlobStore, sha256_hex, validate_digest};
-use crate::db::{BuildJobInput, MetadataDb, PublishInput};
+use crate::db::{MetadataDb, PublishInput, builds::Submission};
 use crate::executor::{run_sandbox_preview, validate_wasm_artifact, validate_wit_world};
 use crate::types::{
     AuthPrincipal, CloudConfig, CloudError, CloudExportBundle, DEFAULT_FUEL_LIMIT,
@@ -648,60 +648,38 @@ async fn create_build(
         .unwrap_or(DEFAULT_MEMORY_LIMIT_BYTES)
         .min(64 * 1024 * 1024);
 
-    let (job, created) = state.db.create_or_get_build_job(BuildJobInput {
-        org_id: &principal.org_id,
-        project_id: &project.id,
-        idempotency_key: &req.idempotency_key,
-        source_name: &req.source_name,
-        wit_world: &req.wit_world,
-        fuel_limit: fuel,
-        memory_limit_bytes: mem,
-    })?;
-    if !created {
-        return Ok((
-            StatusCode::OK,
-            Json(serde_json::json!({ "job": job, "idempotent_hit": true })),
-        ));
-    }
-
-    // If Wasm bytes are provided, validate, store in CAS, publish artifact, and complete build.
-    if let Some(b64) = req.wasm_base64 {
-        let bytes = BASE64
-            .decode(b64.trim())
-            .map_err(|e| CloudError::BadRequest(format!("invalid wasm_base64: {e}")))?;
-        validate_wasm_artifact(&bytes)?;
-        let digest = state.blobs.put(&bytes)?;
-        let _ = state.db.publish_component(PublishInput {
-            org_id: &principal.org_id,
-            project_id: &project.id,
-            digest: &digest,
-            name: &req.source_name,
-            version: "0.1.0-build",
-            wit_world: &req.wit_world,
-            wit_source: "",
-            requested_capabilities: &req.requested_capabilities,
-            visibility: &project.visibility,
-            size_bytes: bytes.len() as u64,
-            forked_from_digest: None,
-            forked_from_release_id: None,
-            provenance: &serde_json::json!({ "build_job_id": job.id }),
-        })?;
-        let finished = state.db.complete_build_job(
-            &job.id,
-            job.lease_generation,
-            "succeeded",
-            Some(&digest),
-            &format!("[build] verified artifact sha256:{digest} (zero ambient credentials)"),
-        )?;
-        return Ok((
-            StatusCode::CREATED,
-            Json(serde_json::json!({ "job": finished, "idempotent_hit": false })),
-        ));
-    }
-
+    let bytes = req
+        .wasm_base64
+        .as_deref()
+        .map(|b64| {
+            BASE64
+                .decode(b64.trim())
+                .map_err(|e| CloudError::BadRequest(format!("invalid wasm_base64: {e}")))
+        })
+        .transpose()?;
+    let input = Submission {
+        principal: &principal,
+        project: &project,
+        key: &req.idempotency_key,
+        source: &req.source_name,
+        world: &req.wit_world,
+        capabilities: &req.requested_capabilities,
+        fuel,
+        memory: mem,
+        bytes: bytes.as_deref(),
+    };
+    let (job, created, lease) = state.db.submit(&input)?;
+    let result = match lease {
+        Some(worker) => worker.run(&state.db, state.blobs.as_ref())?,
+        None => job,
+    };
     Ok((
-        StatusCode::CREATED,
-        Json(serde_json::json!({ "job": job, "idempotent_hit": false })),
+        if created {
+            StatusCode::CREATED
+        } else {
+            StatusCode::OK
+        },
+        Json(serde_json::json!({"job":result,"idempotent_hit":!created})),
     ))
 }
 

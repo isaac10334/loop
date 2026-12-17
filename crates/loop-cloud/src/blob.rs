@@ -60,15 +60,23 @@ impl BlobStore for LocalCasStore {
         }
         let digest = sha256_hex(bytes);
         let target = self.path_for(&digest)?;
-        if target.exists() {
-            return Ok(digest);
+        if !target.exists() {
+            // A retry may overlap the original writer, even across processes.
+            // Never let a writer truncate another's staging file or replace a winner.
+            use std::io::Write;
+            let io = |e: std::io::Error| CloudError::Internal(e.to_string());
+            let dir = target.parent().expect("CAS shard");
+            fs::create_dir_all(dir).map_err(io)?;
+            let mut tmp = tempfile::NamedTempFile::new_in(dir).map_err(io)?;
+            tmp.write_all(bytes).map_err(io)?;
+            tmp.as_file().sync_all().map_err(io)?;
+            match tmp.persist_noclobber(&target) {
+                Ok(_) => return Ok(digest),
+                Err(e) if e.error.kind() == std::io::ErrorKind::AlreadyExists => (),
+                Err(e) => return Err(io(e.error)),
+            }
         }
-        if let Some(parent) = target.parent() {
-            fs::create_dir_all(parent).map_err(|e| CloudError::Internal(e.to_string()))?;
-        }
-        let tmp = target.with_extension("tmp");
-        fs::write(&tmp, bytes).map_err(|e| CloudError::Internal(e.to_string()))?;
-        fs::rename(&tmp, &target).map_err(|e| CloudError::Internal(e.to_string()))?;
+        self.get(&digest)?;
         Ok(digest)
     }
 
@@ -77,7 +85,17 @@ impl BlobStore for LocalCasStore {
         if !path.exists() {
             return Err(CloudError::NotFound(format!("blob {digest} not found")));
         }
-        let bytes = fs::read(&path).map_err(|e| CloudError::Internal(e.to_string()))?;
+        use std::io::Read;
+        let mut bytes = Vec::new();
+        fs::File::open(path)
+            .and_then(|file| {
+                file.take((MAX_ARTIFACT_BYTES + 1) as u64)
+                    .read_to_end(&mut bytes)
+            })
+            .map_err(|e| CloudError::Internal(e.to_string()))?;
+        if bytes.len() > MAX_ARTIFACT_BYTES {
+            return Err(CloudError::Integrity("oversized local blob".into()));
+        }
         let actual = sha256_hex(&bytes);
         if actual != digest {
             return Err(CloudError::Integrity(format!(
@@ -90,6 +108,23 @@ impl BlobStore for LocalCasStore {
     fn exists(&self, digest: &str) -> bool {
         self.path_for(digest).map(|p| p.exists()).unwrap_or(false)
     }
+}
+
+#[test]
+fn oversized_winner_is_not_returned_or_overwritten() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = LocalCasStore::new(dir.path()).unwrap();
+    let digest = store.put(b"winner").unwrap();
+    let path = store.path_for(&digest).unwrap();
+    let size = MAX_ARTIFACT_BYTES as u64 + 1024;
+    fs::File::create(&path).unwrap().set_len(size).unwrap();
+    for err in [
+        store.get(&digest).unwrap_err(),
+        store.put(b"winner").unwrap_err(),
+    ] {
+        assert!(matches!(err, CloudError::Integrity(s) if s == "oversized local blob"));
+    }
+    assert_eq!(fs::metadata(path).unwrap().len(), size);
 }
 
 mod s3;

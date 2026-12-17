@@ -23,8 +23,8 @@ pub struct CloudService {
 }
 
 impl CloudService {
-    /// Open or initialize a Loop Cloud service from `CloudConfig` and recover
-    /// any in-flight build jobs left by a prior crash/restart.
+    /// Open or initialize storage without claiming work. Only an authorized
+    /// resubmission can recover an expired local artifact job.
     pub fn open(mut config: CloudConfig) -> Result<Self, CloudError> {
         // Anonymous bootstrap is a loopback-only convenience, never a pilot default.
         let loopback = config
@@ -51,7 +51,6 @@ impl CloudService {
                         .map_err(|e| CloudError::Internal(e.to_string()))?;
                     let db = MetadataDb::open_sqlite(path)?;
                     let blobs = LocalCasStore::new(dir)?;
-                    db.recover_in_flight_jobs()?;
                     (db, Arc::new(blobs))
                 }
                 (
