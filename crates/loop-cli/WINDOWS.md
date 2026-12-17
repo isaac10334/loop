@@ -85,6 +85,33 @@ The host stages `tick-<n>.png` and `frames.json` beside the requested new direct
 
 For an independent window comparison, run the same trace with `--smoke --screenshot native.png` **instead of** the headless and capture options. This explicitly opens real test windows. Add `--screenshot-after-resize` to compare at 800×480. Require `surfaceCopied: true` for parity evidence; otherwise the native screenshot is a second render, not a copy of the submitted surface. Compare the same adapter, size, 1× display scale and HUD selection. For the triangle fixture, require exact scene pixels and allow a difference of one level per channel on at most 128 HUD pixels (text blending). This is not a cross-driver pixel guarantee or a measurement of display latency.
 
+### Verify a native interaction against submitted pixels
+
+Use a source-built CLI with an external `authored-game` project, approved tools and a hardware Vulkan adapter. For a reproducible first run, the [triangle guest](../../tests/fixtures/authored-game/lib.rs) moves the camera with D, changes the occluder with E and returns with A. Run in PowerShell from the project directory. Use a new output name for every recording.
+
+```powershell
+@'
+[
+  {"held":8,"pressed":8,"dx":15.5,"dy":0,"elapsedMs":80},
+  {"held":0,"pressed":64,"dx":0,"dy":0,"elapsedMs":100},
+  {"held":2,"pressed":2,"dx":-16,"dy":0,"elapsedMs":80}
+]
+'@ | Set-Content -Encoding ascii inputs.json
+$run = loop run . --offline --scope view --record-interaction take --record-frames 3 --input-script inputs.json --json | ConvertFrom-Json
+$pin = $run.interaction.manifestSha256
+loop run . --offline --scope view --headless --replay-interaction take --interaction-sha256 $pin --json
+```
+
+Expect `surfaceCopied: true`, three verified frames, three verified samples and the original `stateSha256`. Inspect `frame-0000.png` and `frame-0001.png`: the colored foreground should expose the yellow triangle. Matching replay proves repeatability, not that the scene looks right. Keep the original manifest digest separately. Without a pin, replay compares the supplied files to each other and to a new render; it cannot establish their provenance.
+
+For live input, omit `--input-script`. Try `--record-frames 240 --sample-every 10`. Click or press Enter in the viewport to start. Escape or loss of focus releases the cursor and subsequent uncaptured steps send empty input. The host records the snapshots sent to the guest, not individual OS events. For a script, provide one object per frame (512 KiB maximum). `held` and `pressed` are 12-bit masks in [input adapter order](src/game_host/input.rs), `dx` and `dy` are relative motion in ±4096, and `elapsedMs` is 0–100. Each snapshot precedes one `Advance(0)`; the guest must advance the tick. Scripted time drives simulation, not wall-clock pacing.
+
+The host samples frame 0, every Nth frame and the last frame. The initial view is presented separately. Use 1–2048 steps and at most 32 samples. The 90-second recording budget includes waiting for capture, with checks between calls. The 960×540 scene must be nonuniform on sampled frames. The host copies the submitted BGRA sRGB surface before presentation, never the desktop. The HUD is off. Review scene content before sharing any pixels. Keep the project, brush, scope and rendering environment fixed. Exact PNG comparisons can fail across drivers; different adapter names fail explicitly.
+
+`interaction.json` contains the initial checkpoint, per-frame input time, cumulative simulated milliseconds, state digest, camera, mesh revision, lighting and sampled PNG digests. `inputToPresentUs` runs from taking the input snapshot to return from the CPU present call. It includes acquisition, encoding and submission, and synchronous readback and PNG writing when sampled. The nested `timing` fields report those phases in microseconds. These are neither GPU timestamps nor display latency. Verification replays state and scene data on every step and renders the selected ticks without a window. It does not reproduce the timings.
+
+Use `--checkpoint` to begin from an existing scoped state. `final.json` is directly usable as a new checkpoint. A missed presentation, stop or rendering failure before publication leaves no completed directory. The parent must exist outside `.loop`. `E_INTERACTION_COMMITTED` means the directory was published but instance disposal failed. Inspect the output before retrying. To return to ordinary play, omit the recording flags.
+
 ### WebView2 desktop starter (`--template desktop`)
 
 ```powershell

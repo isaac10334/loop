@@ -77,35 +77,48 @@ pub(super) struct Capture {
     lost: mpsc::Receiver<String>,
 }
 
+pub(super) fn stage(destination: &Path) -> Result<(PathBuf, tempfile::TempDir)> {
+    ensure!(
+        !destination.try_exists()?,
+        "E_CAPTURE_EXISTS: output must be a new directory"
+    );
+    let parent = destination
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let parent = parent
+        .canonicalize()
+        .context("E_CAPTURE_OUTPUT: expected an existing parent directory")?;
+    ensure!(
+        !parent
+            .components()
+            .any(|part| part.as_os_str().eq_ignore_ascii_case(".loop")),
+        "E_CAPTURE_OUTPUT: reserved host state directory"
+    );
+    let destination = parent.join(
+        destination
+            .file_name()
+            .context("E_CAPTURE_OUTPUT: expected new directory name")?,
+    );
+    let staging = tempfile::Builder::new()
+        .prefix(".loop-capture-")
+        .tempdir_in(parent)
+        .context("E_CAPTURE_OUTPUT: expected an existing parent directory")?;
+    Ok((destination, staging))
+}
+
 impl Capture {
+    pub(super) fn adapter_name(&self) -> &str {
+        &self.adapter.name
+    }
+
+    pub(super) fn last_png(&self) -> Option<&str> {
+        self.frames.last()?["pngSha256"].as_str()
+    }
+
     pub(super) fn new(destination: PathBuf, ticks: &str, with_hud: bool) -> Result<Self> {
         let shots = parse(ticks)?;
-        ensure!(
-            !destination.try_exists()?,
-            "E_CAPTURE_EXISTS: output must be a new directory"
-        );
-        let parent = destination
-            .parent()
-            .filter(|p| !p.as_os_str().is_empty())
-            .unwrap_or(Path::new("."));
-        let parent = parent
-            .canonicalize()
-            .context("E_CAPTURE_OUTPUT: expected an existing parent directory")?;
-        ensure!(
-            !parent
-                .components()
-                .any(|part| part.as_os_str().eq_ignore_ascii_case(".loop")),
-            "E_CAPTURE_OUTPUT: reserved host state directory"
-        );
-        let destination = parent.join(
-            destination
-                .file_name()
-                .context("E_CAPTURE_OUTPUT: expected new directory name")?,
-        );
-        let staging = tempfile::Builder::new()
-            .prefix(".loop-capture-")
-            .tempdir_in(parent)
-            .context("E_CAPTURE_OUTPUT: expected an existing parent directory")?;
+        let (destination, staging) = stage(&destination)?;
         let instance = gpu::Instance::new(gpu::InstanceDescriptor {
             backends: gpu::Backends::VULKAN,
             ..gpu::InstanceDescriptor::new_without_display_handle()
@@ -298,7 +311,7 @@ impl Capture {
 
 // std::fs::rename requests replacement on Windows. The output directory
 // must still be absent at the instant the same-volume rename takes effect.
-fn publish_new(staging: tempfile::TempDir, destination: &Path) -> Result<()> {
+pub(super) fn publish_new(staging: tempfile::TempDir, destination: &Path) -> Result<()> {
     use std::os::windows::ffi::OsStrExt;
     #[link(name = "kernel32")]
     unsafe extern "system" {
@@ -321,7 +334,7 @@ fn publish_new(staging: tempfile::TempDir, destination: &Path) -> Result<()> {
     Ok(())
 }
 
-fn validate_pixels(rgba: &[u8]) -> Result<()> {
+pub(super) fn validate_pixels(rgba: &[u8]) -> Result<()> {
     let mut pixels = rgba.as_chunks::<4>().0.iter();
     let first = pixels.next().context("E_CAPTURE_BLANK: no pixels")?;
     ensure!(

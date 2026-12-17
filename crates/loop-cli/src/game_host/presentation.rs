@@ -36,6 +36,8 @@ pub(crate) struct Presentation {
     lost: mpsc::Receiver<String>,
     pub(crate) adapter: String,
     pub(crate) window: Arc<Window>,
+    recording: bool,
+    pub(super) last_timing: Option<(super::interaction::Timing, Instant)>,
 }
 
 impl Presentation {
@@ -45,6 +47,7 @@ impl Presentation {
         measure: bool,
         with_hud: bool,
         capture: bool,
+        recording: bool,
     ) -> Result<Self> {
         let surface = instance.create_surface(Arc::clone(&window))?;
         let adapter = instance
@@ -84,6 +87,16 @@ impl Presentation {
         let mut config = surface
             .get_default_config(&adapter, size.width.max(1), size.height.max(1))
             .context("adapter does not support this surface")?;
+        if recording {
+            ensure!(
+                surface
+                    .get_capabilities(&adapter)
+                    .formats
+                    .contains(&gpu::TextureFormat::Bgra8UnormSrgb),
+                "E_INTERACTION_SURFACE: no BGRA sRGB format"
+            );
+            config.format = gpu::TextureFormat::Bgra8UnormSrgb;
+        }
         if capture
             && surface
                 .get_capabilities(&adapter)
@@ -109,6 +122,8 @@ impl Presentation {
             lost,
             adapter: info.name,
             window,
+            recording,
+            last_timing: None,
         };
         state.resize(size);
         Ok(state)
@@ -156,6 +171,13 @@ impl Presentation {
             &self.device,
             [self.config.width, self.config.height],
         ));
+    }
+
+    pub(super) fn recordable(&self) -> bool {
+        self.can_copy_surface()
+            && self.config.format == gpu::TextureFormat::Bgra8UnormSrgb
+            && [self.config.width, self.config.height] == [960, 540]
+            && self.window.inner_size() == PhysicalSize::new(960, 540)
     }
 
     pub(crate) fn can_copy_surface(&self) -> bool {
@@ -245,10 +267,30 @@ impl Presentation {
         let copy = self.config.usage.contains(gpu::TextureUsages::COPY_SRC);
         if let Some(path) = screenshot.filter(|_| copy) {
             let pixels = readback::rgba(&self.device, &self.queue, &frame.texture)?;
+            if self.recording {
+                super::offscreen::validate_pixels(&pixels)?;
+            }
             write_png_rgba(path, self.config.width, self.config.height, &pixels)?;
         }
+        let before_present = Instant::now();
         self.window.pre_present_notify();
         self.queue.present(frame);
+        if self.recording {
+            let presented = Instant::now();
+            self.last_timing = Some((
+                super::interaction::Timing {
+                    acquire_us: (encode_start - acquire_start).as_micros() as u64,
+                    encode_submit_us: (submitted - encode_start).as_micros() as u64,
+                    copy_png_us: if screenshot.is_some() && copy {
+                        (before_present - submitted).as_micros() as u64
+                    } else {
+                        0
+                    },
+                    present_call_us: (presented - before_present).as_micros() as u64,
+                },
+                presented,
+            ));
+        }
         if let Some(samples) = &mut self.samples {
             samples.record(
                 scene_work + (submitted - encode_start),
@@ -337,6 +379,11 @@ impl Presentation {
                 timeout: Some(Duration::from_secs(5)),
             })
             .context("await outstanding viewport GPU work")?;
+        // A loss delivered during the last submission has no next draw to
+        // observe it. Never publish a recording on that path.
+        if let Ok(lost) = self.lost.try_recv() {
+            bail!("GPU unavailable while closing viewport: {lost}");
+        }
         Ok(())
     }
 }
