@@ -502,7 +502,6 @@ export async function mountWorkbench(container: HTMLElement): Promise<WorkbenchH
   // Leave headroom under Loop UI's 512-node frame budget for grant controls.
   const pageSize = 30;
   let firstRow = 0;
-  const getSelected = () => state.catalog.find((c) => c.id === state.selectedId);
   const reset = (rows: CatalogComponent[], status: string) => {
     firstRow = 0;
     state.catalog = rows;
@@ -528,8 +527,8 @@ export async function mountWorkbench(container: HTMLElement): Promise<WorkbenchH
     controls.setBusy(true);
     state.previewReceipt = null;
     state.cloudStatus = "Contacting registry…";
-    render();
     try {
+      render();
       await action();
     } catch (error) {
       const message = error instanceof RegistryError ? error.message : "Offline or unreachable. No live result.";
@@ -559,7 +558,9 @@ export async function mountWorkbench(container: HTMLElement): Promise<WorkbenchH
     void perform(async () => reload(await controls.publishFile(), "Published"), true);
   }, { signal: controller.signal });
 
-  const buildMarketplaceTab = (): UiNode => {
+  // Only a committed, complete detail panel may authorize review actions.
+  let reviewSelection: CatalogComponent | undefined;
+  const renderMarketplace = (mode: "full" | "compact" | "blocked"): boolean => {
     const q = state.searchQuery.trim().toLowerCase();
     const filtered = state.catalog.filter(
       (c) =>
@@ -567,16 +568,20 @@ export async function mountWorkbench(container: HTMLElement): Promise<WorkbenchH
         c.name.toLowerCase().includes(q) ||
         c.witWorld.toLowerCase().includes(q),
     );
-    const selected = getSelected();
+    const visible = filtered.slice(firstRow, firstRow + pageSize);
+    const selected = visible.find(c => c.id === state.selectedId);
+    const blocked = mode === "blocked" || selected?.reviewBlocked;
     const compApprovals = selected ? state.approvals[selected.id] ?? {} : {};
 
     listKeyToCompId.clear();
-    const visible = filtered.slice(firstRow, firstRow + pageSize);
     const listItems: UiNode[] = visible.map((comp, idx) => {
       const itemKey = `comp-${idx}-${sanitizeKey(comp.id)}`;
       listKeyToCompId.set(itemKey, comp.id);
       const isSelected = comp.id === selected?.id;
       const prefix = isSelected ? "▶ " : "";
+      if (mode !== "full") {
+        return h("text", { key: itemKey, text: `${prefix}${clipText(comp.name, 80)} · ${comp.id}` });
+      }
       const capsLabel = comp.reviewBlocked ? "review unavailable" : comp.capabilities.length ? comp.capabilities.join(", ") : "none";
       return h("text", {
         key: itemKey,
@@ -584,7 +589,7 @@ export async function mountWorkbench(container: HTMLElement): Promise<WorkbenchH
       });
     });
 
-    const capControls: UiNode[] = (selected?.capabilities ?? []).map((capId, idx) => {
+    const capControls: UiNode[] = (blocked ? [] : selected?.capabilities ?? []).map((capId, idx) => {
       const approved = compApprovals[capId] === true;
       const safeIdx = `${idx}-${sanitizeKey(capId).slice(0, 32)}`;
       return h(
@@ -603,7 +608,7 @@ export async function mountWorkbench(container: HTMLElement): Promise<WorkbenchH
       );
     });
 
-    return h(
+    const tab = h(
       "column",
       { key: "marketplace-tab" },
       h(
@@ -647,10 +652,12 @@ export async function mountWorkbench(container: HTMLElement): Promise<WorkbenchH
           ? listItems
           : [h("text", { key: "empty-list", text: "No components match your filter." })]),
       ),
-      ...(selected && visible.includes(selected) && selected.reviewBlocked ? [h("text", {
+      ...(selected && blocked ? [h("text", {
         key: "review-blocked",
-        text: `Release ${selected.id} cannot be reviewed. Check for duplicate grants, more than 64 requests, blank or oversized labels.`,
-      })] : selected && visible.includes(selected) ? [h(
+        text: mode === "blocked"
+          ? `Release ${selected.id} cannot be reviewed. The complete review exceeds the display budget.`
+          : `Release ${selected.id} cannot be reviewed. Check grant count, duplicate or ambiguous IDs, and label limits.`,
+      })] : selected ? [h(
         "column",
         { key: "detail-panel" },
         h("text", {
@@ -700,6 +707,9 @@ export async function mountWorkbench(container: HTMLElement): Promise<WorkbenchH
           : []),
       )] : []),
     );
+    if (!commit(tab)) return false;
+    reviewSelection = blocked ? undefined : selected;
+    return true;
   };
 
   const buildPlaygroundTab = (): UiNode => {
@@ -815,15 +825,10 @@ export async function mountWorkbench(container: HTMLElement): Promise<WorkbenchH
     );
   };
 
-  const render = () => {
-    controls.root.hidden = state.activeTab !== "marketplace";
-    editorWrapEl.style.display = state.activeTab === "playground" ? "flex" : "none";
-    if (editorTextarea.value !== state.draftSource) {
-      editorTextarea.value = state.draftSource;
-    }
-
+  const encoder = new TextEncoder();
+  const commit = (tab: UiNode): boolean => {
     const frame: UiFrame = {
-      revision: revision++,
+      revision,
       root: h(
         "column",
         { key: "workbench-root" },
@@ -849,15 +854,44 @@ export async function mountWorkbench(container: HTMLElement): Promise<WorkbenchH
             tone: state.activeTab === "playground" ? "accent" : "default",
           }),
         ),
-        state.activeTab === "marketplace" ? buildMarketplaceTab() : buildPlaygroundTab(),
+        tab,
       ),
     };
-    surface.render(frame);
+    // Count the actual wire frame, including JSON escapes, keys and accessible labels.
+    if (encoder.encode(JSON.stringify(frame)).byteLength > 64 * 1024) return false;
+    try {
+      // DomSurface validates and commits synchronously. Its promise only waits for paint.
+      void surface.render(frame);
+    } catch (error) {
+      if (error instanceof TypeError) return false; // Other semantic limits (nodes, text).
+      throw error;
+    }
+    revision++;
+    return true;
+  };
+
+  const render = () => {
+    if (controller.signal.aborted) return;
+    controls.root.hidden = state.activeTab !== "marketplace";
+    editorWrapEl.style.display = state.activeTab === "playground" ? "flex" : "none";
+    if (editorTextarea.value !== state.draftSource) {
+      editorTextarea.value = state.draftSource;
+    }
+    reviewSelection = undefined;
+    if (state.activeTab === "marketplace") {
+      // Shrink list summaries first. Never shorten a permission or omit a grant
+      // while leaving the selected release actionable.
+      if (renderMarketplace("full") || renderMarketplace("compact") || renderMarketplace("blocked")) return;
+    } else if (commit(buildPlaygroundTab())) return;
+    commit(h("column", { key: "display-limit" },
+      h("text", { key: "display-error", text: "This view exceeds the display budget." }),
+      h("button", { key: "offline-btn", label: "Disconnect and use examples", text: "Use offline examples" }),
+    ));
   };
 
   editorTextarea.addEventListener("input", () => {
     state.draftSource = editorTextarea.value;
-  });
+  }, { signal: controller.signal });
 
   const handleEvent = async (event: UiEvent) => {
     if (busy || controller.signal.aborted) return;
@@ -874,6 +908,7 @@ export async function mountWorkbench(container: HTMLElement): Promise<WorkbenchH
 
     // Tab 1 events
     if (event.key === "offline-btn") {
+      state.activeTab = "marketplace";
       controls.clear();
       reset([...STATIC_CATALOG], "Offline examples · not a live registry");
       state.approvals = initialApprovals;
@@ -910,7 +945,7 @@ export async function mountWorkbench(container: HTMLElement): Promise<WorkbenchH
       return;
     }
     if (event.key.startsWith("cap-toggle-")) {
-      const selected = getSelected();
+      const selected = reviewSelection;
       if (!selected) return;
       const idxStr = event.key.slice("cap-toggle-".length).split("-")[0];
       const idx = Number(idxStr);
@@ -924,7 +959,7 @@ export async function mountWorkbench(container: HTMLElement): Promise<WorkbenchH
       return;
     }
     if (["run-preview-btn", "fork-registry-btn", "fetch-btn"].includes(event.key)) {
-      const selected = getSelected();
+      const selected = reviewSelection;
       if (!selected || selected.reviewBlocked) return;
       const approvals = state.approvals[selected.id] ?? {};
       if (selected.origin !== "cloud") {
@@ -951,7 +986,7 @@ export async function mountWorkbench(container: HTMLElement): Promise<WorkbenchH
       return;
     }
     if (event.key === "fork-playground-btn") {
-      const selected = getSelected();
+      const selected = reviewSelection;
       if (!selected || selected.origin === "cloud") return;
       const compApprovals = state.approvals[selected.id] ?? {};
       const grantedCaps = selected.capabilities.filter((c) => compApprovals[c] !== false);
@@ -1060,14 +1095,22 @@ export async function mountWorkbench(container: HTMLElement): Promise<WorkbenchH
     }
   })();
 
-  return {
+  const handle: WorkbenchHandle = {
     async dispose() {
+      // Abort clears credentials, cancels fetches and closes the event reader
+      // synchronously, before the browser can freeze this document.
       controller.abort("workbench-disposed");
+      reviewSelection = undefined;
       surface.dispose();
+      controls.root.remove();
+      surfaceHostEl.remove();
+      editorWrapEl.remove();
       await workbenchScope.revoke("workbench-disposed");
       await workbenchHost.dispose("workbench-disposed");
     },
   };
+  doc.defaultView?.addEventListener("pagehide", () => void handle.dispose(), { once: true, signal: controller.signal });
+  return handle;
 }
 
 // Auto-mount when #loop-workbench-root is present in the browser DOM.
@@ -1078,6 +1121,11 @@ if (typeof document !== "undefined") {
       void mountWorkbench(root);
     }
   };
+  // A bfcache restore does not fire DOMContentLoaded. Start a new offline
+  // workbench; never restore the previous client, approvals or write form.
+  window.addEventListener("pageshow", event => {
+    if (event.persisted) tryAutoMount();
+  });
   if (document.readyState === "loading") {
     document.addEventListener("DOMContentLoaded", tryAutoMount, { once: true });
   } else {

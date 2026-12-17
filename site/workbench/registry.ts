@@ -23,7 +23,10 @@ function strings(value: unknown): string[] {
   return value.map(text);
 }
 function canReview(labels: string[], caps: string[]): boolean {
+  // DOM text and accessible names can collapse whitespace. Never normalize
+  // distinct grant IDs into a single apparent permission.
   return caps.length <= 64 && new Set(caps).size === caps.length &&
+    caps.every(id => !/\s/u.test(id)) &&
     [...labels, ...caps].every(value => value.length <= 256 && value.trim().length > 0 && !/[\p{Cc}\p{Cf}]/u.test(value));
 }
 function release(value: unknown): Release {
@@ -151,7 +154,7 @@ export function registry(raw: string, token: string) {
     async publish(file: File, org: string, project: string, name: string, version: string, world: string, requested: string[]) {
       if (!file.size || file.size > 1024 * 1024) throw new RegistryError('Select a Wasm file up to 1 MiB.');
       if (!canReview([org, project, name, version, world], requested)) {
-        throw new RegistryError('Use nonblank labels up to 256 characters and at most 64 distinct capabilities.');
+        throw new RegistryError('Use nonblank labels up to 256 characters and at most 64 distinct capability IDs without whitespace.');
       }
       const bytes = await file.arrayBuffer();
       const digest = await hash(bytes);
