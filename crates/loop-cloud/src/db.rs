@@ -829,16 +829,38 @@ impl MetadataDb {
     }
 }
 
+/// Generate a fresh secret, not a grant. Store it privately before submitting
+/// its digest to the destination operator's restore endpoint.
+pub fn new_api_token() -> Result<String, CloudError> {
+    Ok(format!("lc_{}", random_hex::<32>()?))
+}
+
 fn insert_token(
     conn: &Connection,
     org_id: &str,
     label: &str,
     scopes: &[String],
 ) -> Result<(String, String), CloudError> {
+    let raw_token = new_api_token()?;
+    let id = insert_token_hash(
+        conn,
+        org_id,
+        label,
+        scopes,
+        &sha256_hex(raw_token.as_bytes()),
+    )?;
+    Ok((id, raw_token))
+}
+
+fn insert_token_hash(
+    conn: &Connection,
+    org_id: &str,
+    label: &str,
+    scopes: &[String],
+    token_hash: &str,
+) -> Result<String, CloudError> {
     let now = now_secs();
-    let raw_token = format!("lc_{}", random_hex::<32>()?);
-    let token_hash = sha256_hex(raw_token.as_bytes());
-    let token_id = make_id("tok", &token_hash);
+    let token_id = make_id("tok", token_hash);
     conn.execute(
         "INSERT INTO api_tokens (id, org_id, label, token_hash, scopes_json, revoked, created_at)
              VALUES (?1, ?2, ?3, ?4, ?5, 0, ?6)",
@@ -852,7 +874,7 @@ fn insert_token(
         ],
     )
     .map_err(|e| CloudError::Internal(e.to_string()))?;
-    Ok((token_id, raw_token))
+    Ok(token_id)
 }
 
 fn insert_release(

@@ -41,6 +41,29 @@ test('legacy grant lists that cannot be reviewed do not mask other records', () 
   }
 });
 
+test('whitespace cannot disguise a distinct permission in the review UI', () => {
+  for (const id of [' demo:notes/read', 'demo:notes/read ', 'demo:notes/ read', 'demo:notes/  read',
+    'demo:notes/\u00a0read', 'demo:notes/\u3000read', 'demo:notes/\tread', 'demo:notes/\u200bread']) {
+    const [blocked, healthy] = catalog({ components: [
+      { ...row, release_id: 'b'.repeat(32), requested_capabilities: [...row.requested_capabilities, id] },
+      { ...row, name: 'Notes reader' },
+    ] });
+    expect(blocked?.reviewBlocked).toBe(true);
+    expect(blocked?.capabilities).toEqual([]);
+    expect(healthy?.reviewBlocked).toBe(false);
+  }
+});
+
+test('a valid multibyte grant list reaches frame budgeting intact', () => {
+  const ids = Array.from({ length: 64 }, (_, i) => '界'.repeat(254) + String(i).padStart(2, '0'));
+  const [large, healthy] = catalog({ components: [
+    { ...row, release_id: 'b'.repeat(32), requested_capabilities: ids }, row,
+  ] });
+  expect(large?.reviewBlocked).toBe(false);
+  expect(large?.capabilities).toEqual(ids);
+  expect(healthy).toEqual(selected);
+});
+
 test('only a reviewed origin can receive the session token', () => {
   expect(registryOrigin('http://127.0.0.1:1234/')).toBe('http://127.0.0.1:1234');
   for (const origin of ['http://example.org', 'http://localhost.example.org', 'https://user@host',

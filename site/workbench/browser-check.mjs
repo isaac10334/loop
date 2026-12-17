@@ -62,7 +62,10 @@ try {
   const org = await api('orgs', null, { slug: 'workshop', display_name: 'Workshop' });
   const { token } = await api('tokens', org.token, { label: 'browser', scopes: ['read', 'write'] });
   assert(token);
-  browser = await chromium.launch({ headless: true, executablePath: CHROME_PATH ?? 'C:/Program Files/Google/Chrome/Application/chrome.exe', args: ['--disable-background-networking'] });
+  browser = await chromium.launch({
+    headless: true, executablePath: CHROME_PATH ?? 'C:/Program Files/Google/Chrome/Application/chrome.exe',
+    args: ['--disable-background-networking'], ignoreDefaultArgs: ['--disable-back-forward-cache'],
+  });
   const page = await browser.newPage({ viewport: { width: 1280, height: 1000 } });
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
@@ -150,6 +153,72 @@ try {
   await connect();
   assert.equal(await label('Organization').inputValue(), '');
   assert.equal(await panel.locator('input[type=file]').evaluate(el => el.files.length), 0);
+  // Valid individually, but duplicating each ID in text and its accessible
+  // button label puts the selected review over the DOM's UTF-8 frame limit.
+  const ids = Array.from({ length: 64 }, (_, i) => '界'.repeat(254) + String(i).padStart(2, '0'));
+  const { component: large } = await api('components', token, {
+    org_slug: 'workshop', project_slug: 'default', name: 'multibyte-review', version: '1.0.0',
+    wit_world: 'invoke-v1', requested_capabilities: ids, wasm_base64: wasm.toString('base64'), expected_sha256: digest,
+  });
+  assert.deepEqual(large.requested_capabilities, ids);
+  await button('Refresh releases').click();
+  await text(`Release ${large.release_id} cannot be reviewed`);
+  await text('complete review exceeds the display budget');
+  assert.equal(await panel.locator('[data-loop-key^="cap-toggle-"]').count(), 0);
+  for (const action of ['Run Sandboxed Preview', 'Fetch and verify bytes', 'Fork to registry']) {
+    assert.equal(await button(action).count(), 0);
+  }
+  const selectHealthy = async () => {
+    await panel.getByRole('listitem').filter({ hasText: new RegExp(`${name}(?:@| · )`) }).click();
+    await text(`release ${original.release_id}`);
+    await text('demo:store/read: DENIED');
+  };
+  await selectHealthy();
+  await button('Approve demo:store/read').click();
+  await button('Run Sandboxed Preview').click();
+  await text('EXECUTED');
+
+  // Navigate with a live token, approval and file. A reload must not mask
+  // missing pagehide disposal, even if this Chrome declines to cache the page.
+  await label('Organization').fill('workshop');
+  await panel.locator('summary').click();
+  await label('Wasm file (up to 1 MiB)').setInputFiles({ name: 'example.wasm', mimeType: 'application/wasm', buffer: wasm });
+  await panel.evaluate(root => {
+    const file = root.querySelector('input[type=file]');
+    window.addEventListener('pagehide', () => {
+      sessionStorage.setItem('workbench-disposed', String(!file.files.length && !root.childElementCount));
+    }, { once: true });
+    window.addEventListener('pageshow', event => { root.dataset.restored = String(event.persisted); }, { once: true });
+  });
+  await page.goto(`${site.url}/docs/quickstart.html`);
+  assert.equal(await page.evaluate(() => sessionStorage.getItem('workbench-disposed')), 'true');
+  await page.goBack({ waitUntil: 'commit' });
+  await text('Offline examples');
+  const restored = await panel.getAttribute('data-restored') === 'true';
+  const checkDisconnected = async () => {
+    await button('Connect Live Cloud').waitFor();
+    assert.equal(await label('Scoped token (optional)').inputValue(), '');
+    assert.equal(await panel.locator('input[type=file]').evaluate(el => el.files.length), 0);
+    assert.equal(await label('Organization').isVisible(), false);
+    assert(!(await panel.innerText()).includes(name));
+  };
+  await checkDisconnected();
+  await connect();
+  await text(`Release ${large.release_id} cannot be reviewed`);
+  await button('Disconnect and use examples').click();
+  await checkDisconnected();
+  await connect();
+  await selectHealthy();
+  if (!restored) {
+    // Exercise the persisted transition handlers separately, not as evidence of a cache hit.
+    await page.evaluate(() => {
+      window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true }));
+      window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }));
+    });
+    await checkDisconnected();
+    await connect();
+    await selectHealthy();
+  }
   // Negative and oversized controls only. No successful release operation is stubbed.
   await page.route('**/api/v1/preview?*', route => route.fulfill({ json: { ok: true } }));
   await button('Run Sandboxed Preview').click();
@@ -181,7 +250,7 @@ try {
   await button('Rollback Previous').click();
   await text('Rolled back');
   assert.deepEqual(errors, []);
-  console.log(JSON.stringify({ name, digest, releases: components.length, original: original.release_id, fork: fork.release_id, evidence }));
+  console.log(JSON.stringify({ name, digest, releases: components.length, original: original.release_id, fork: fork.release_id, bfcacheRestored: restored, evidence }));
 } finally {
   try { await browser?.close(); } finally {
     await Promise.all([...children].map(stop));
