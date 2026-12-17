@@ -9,15 +9,16 @@ use std::{
     process::{Command, Output},
 };
 
-fn cli(root: &Path, args: &[&str]) -> Output {
-    Command::new(
+fn command(root: &Path) -> Command {
+    let mut command = Command::new(
         std::env::var_os("LOOP_TEST_BINARY").unwrap_or_else(|| env!("CARGO_BIN_EXE_loop").into()),
-    )
-    .current_dir(root)
-    .env_remove("LOOP_HOST_SOURCE")
-    .args(args)
-    .output()
-    .unwrap()
+    );
+    command.current_dir(root).env_remove("LOOP_HOST_SOURCE");
+    command
+}
+
+fn cli(root: &Path, args: &[&str]) -> Output {
+    command(root).args(args).output().unwrap()
 }
 
 fn ok(output: Output) -> Output {
@@ -31,7 +32,10 @@ fn json(root: &Path, args: &[&str]) -> Value {
 
 fn denied(root: &Path, args: &[&str], code: &str) {
     let output = cli(root, args);
-    assert!(!output.status.success(), "{output:?}");
+    assert!(
+        !output.status.success() && output.stdout.is_empty(),
+        "{output:?}"
+    );
     assert!(
         String::from_utf8_lossy(&output.stderr).contains(code),
         "expected {code}: {output:?}"
@@ -81,6 +85,14 @@ fn fixture() -> tempfile::TempDir {
         ("invalid", r#"[{"adjustSpeed":-2}]"#),
         ("oversized", r#"[{"adjustSpeed":-3}]"#),
         ("exhaust", r#"[{"adjustSpeed":-4}]"#),
+        ("bad-hud", r#"[{"adjustSpeed":-5}]"#),
+        ("spin-step", r#"[{"adjustSpeed":-6}]"#),
+        ("heavy", r#"[{"adjustSpeed":-7}]"#),
+        ("heavy-render", r#"[{"adjustSpeed":-8}]"#),
+        (
+            "mixed",
+            r#"[{"advance":0},{"adjustSpeed":-7},{"advance":0}]"#,
+        ),
     ] {
         fs::write(root.join(format!("assets/{name}.json")), trace).unwrap();
     }
@@ -241,7 +253,11 @@ fn authored_edit_replay_and_scoped_restart() {
         ("assets/invalid.json", "E_SCENE_INDEX"),
         ("assets/oversized.json", "E_SCENE_BUDGET"),
         ("assets/exhaust.json", "fuel"),
+        ("assets/spin-step.json", "fuel"),
+        ("assets/heavy-render.json", "fuel"),
+        ("assets/bad-hud.json", "E_HUD_JSON"),
     ] {
+        let started = std::time::Instant::now();
         denied(
             &root,
             &[
@@ -254,9 +270,13 @@ fn authored_edit_replay_and_scoped_restart() {
                 "authored",
                 "--trace",
                 trace,
+                "--save-checkpoint",
+                "rejected.json",
             ],
             code,
         );
+        eprintln!("{trace} rejected in {:?}", started.elapsed());
+        assert!(!root.join("rejected.json").exists());
         assert!(
             !root
                 .join(".loop/instances/headless/headless/active.lock")
@@ -268,10 +288,103 @@ fn authored_edit_replay_and_scoped_restart() {
         .unwrap();
         assert_eq!(stop["stoppedBy"], "aborted");
     }
-    assert_eq!(
-        authored(&replay(&root, "assets/edit.json", &[])),
-        authored(&edited)
+    let started = std::time::Instant::now();
+    let heavy = replay(&root, "assets/heavy.json", &[]);
+    let peak = heavy["peakStepFuel"].as_u64().unwrap();
+    eprintln!(
+        "heavy simulation {peak} fuel in {:?} including CLI startup",
+        started.elapsed()
     );
+    assert!((500_000_001..=8_000_000_000).contains(&peak));
+    assert_eq!(before["peakStepFuel"], 0);
+    assert_eq!(
+        replay(&root, "assets/mixed.json", &[])["peakStepFuel"],
+        peak
+    );
+    interrupt_replay(&root);
+    let recovered = replay(&root, "assets/edit.json", &["--checkpoint", "before.json"]);
+    assert_eq!(authored(&recovered), authored(&edited));
+    assert_eq!(recovered["stateSha256"], edited["stateSha256"]);
+    let repeated = replay(&root, "assets/heavy.json", &[]);
+    assert_eq!(repeated["stateSha256"], heavy["stateSha256"]);
+    assert_eq!(repeated["peakStepFuel"], peak);
+}
+
+fn interrupt_replay(root: &Path) {
+    use std::{
+        process::Stdio,
+        time::{Duration, Instant},
+    };
+    let long = vec![serde_json::json!({"adjustSpeed": -7}); 64];
+    fs::write(
+        root.join("assets/long.json"),
+        serde_json::to_vec(&long).unwrap(),
+    )
+    .unwrap();
+    let mut run = command(root)
+        .args([
+            "run",
+            ".",
+            "--offline",
+            "--headless",
+            "--instance",
+            "cancel",
+            "--scope",
+            "authored",
+            "--trace",
+            "assets/long.json",
+            "--save-checkpoint",
+            "interrupted.json",
+        ])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let dir = root.join(".loop/instances/headless/cancel");
+    let lock = dir.join("active.lock");
+    let started = Instant::now();
+    let epoch = loop {
+        if let Ok(epoch) = fs::read_to_string(&lock)
+            && epoch.starts_with("e-")
+            && let Ok(bytes) = fs::read(dir.join(&epoch).join("launch.json"))
+            && let Ok(launch) = serde_json::from_slice::<Value>(&bytes)
+            && launch["pid"] == run.id()
+            && launch["state"] == "active"
+        {
+            break epoch;
+        }
+        if run.try_wait().unwrap().is_some() || started.elapsed() > Duration::from_secs(60) {
+            let _ = run.kill();
+            panic!("no live epoch: {:?}", run.wait_with_output().unwrap());
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    let requested = Instant::now();
+    let stop = cli(root, &["stop", "cancel", "--root", ".", "--json"]);
+    if !stop.status.success() {
+        let _ = run.kill();
+    }
+    let output = run.wait_with_output().unwrap();
+    ok(stop);
+    eprintln!(
+        "stop acknowledged and process exited in {:?}",
+        requested.elapsed()
+    );
+    assert!(
+        !output.status.success() && output.stdout.is_empty(),
+        "{output:?}"
+    );
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("E_REPLAY_INTERRUPTED"),
+        "{output:?}"
+    );
+    assert!(!lock.exists());
+    assert!(!root.join("interrupted.json").exists());
+    let stop: Value =
+        serde_json::from_slice(&fs::read(root.join(".loop/receipts/stop-cancel.json")).unwrap())
+            .unwrap();
+    assert_eq!(stop["epoch"], epoch);
+    assert_eq!(stop["stoppedBy"], "loop-stop");
 }
 
 #[cfg(windows)]
