@@ -33,7 +33,7 @@
             </div>
             <div class="install-panel" data-install-panel="windows">
               <div class="install-command"><span class="install-prompt" aria-hidden="true">&gt;</span><code>irm https://isaac10334.github.io/loop/install.ps1 | iex</code><button type="button" class="install-copy" data-copy-text="irm https://isaac10334.github.io/loop/install.ps1 | iex" aria-label="Copy Windows install command">Copy</button></div>
-              <p class="install-meta">Installs the published Windows x64 CLI (<code>v0.1.0</code>). Pass <code>-SkipRust</code> to skip toolchain setup. <a href="install.ps1">Read script</a></p>
+              <p class="install-meta">Installs the Windows x64 CLI (<code>v0.1.1</code>). Review the script before running it. <a href="install.ps1">Read script</a></p>
             </div>
             <div class="install-panel" data-install-panel="source" hidden>
               <div class="install-command"><span class="install-prompt" aria-hidden="true">&gt;</span><code>git clone https://github.com/isaac10334/loop &amp;&amp; cd loop &amp;&amp; .\scripts\install-dev.ps1</code><button type="button" class="install-copy" data-copy-text="git clone https://github.com/isaac10334/loop &amp;&amp; cd loop &amp;&amp; .\scripts\install-dev.ps1" aria-label="Copy source build install command">Copy</button></div>
@@ -128,20 +128,35 @@
       <div class="principle-cards"><article class="principle-card reveal"><div class="card-diagram contract-diagram" aria-hidden="true"><span>{</span><div><i></i><i></i><i></i></div><span>}</span><b>✓</b></div><h3>Typed capability contracts</h3><p>Capabilities describe what a service does through a typed interface, so you can swap providers without rewriting application code.</p><a href="docs/guides/providers.html">Connect a provider <span aria-hidden="true">↗</span></a></article><article class="principle-card reveal"><div class="card-diagram lifetime-diagram" aria-hidden="true"><span></span><i></i><b>acquire → release</b></div><h3>Scoped resource lifetimes</h3><p>Every acquired resource belongs to a host scope. When a scope stops, its resources are released explicitly.</p><a href="docs/reference/host.html">Follow the lifetime <span aria-hidden="true">↗</span></a></article><article class="principle-card reveal"><div class="card-diagram host-diagram" aria-hidden="true"><span>APP</span><i></i><div><b>WEB</b><b>NATIVE</b><b>HEADLESS</b></div></div><h3>Host-controlled boundaries</h3><p>Each host chooses which providers and renderers to expose. Check the support matrix to see what each runtime implements.</p><a href="docs/reference/compatibility.html">Explore the runtimes <span aria-hidden="true">↗</span></a></article></div>
     </section>
     <!-- CAPABILITY_SHOWCASE -->
-    <section class="source-section reveal" aria-labelledby="source-title"><div class="source-copy"><h2 id="source-title">Scaffold and run<br><span>from one CLI.</span></h2><p>Create a Rust game host with a native wgpu viewport, semantic Loop UI, and deterministic headless replay—no JavaScript prerequisite or repository checkout required.</p><a class="cta-text" href="docs/quickstart.html">Follow the quickstart <span aria-hidden="true">↗</span></a></div><aside class="hero-console" aria-label="Source preview CLI workflow"><div class="console-bar"><span>~/my-game</span><span>0.1.1 preview</span></div><pre><code><span class="console-comment"># Create an external Rust game host (no JS required).</span>
+    <section class="source-section reveal" aria-labelledby="source-title">
+      <div class="source-copy">
+        <h2 id="source-title">Scaffold and run<br><span>from one CLI.</span></h2>
+        <p>Replay a Rust game without a window or GPU. The same Component runs in a native wgpu viewport with semantic Loop UI. Neither path needs JavaScript or a repository checkout.</p>
+        <a class="cta-text" href="docs/quickstart.html">Build the Rust game <span aria-hidden="true">↗</span></a>
+        <p>Want a long-running service instead? The TypeScript headless kit creates a separate Bun project. Review its dependencies and configuration before starting it with your user permissions.</p>
+        <a class="cta-text" href="docs/quickstart.html#run-a-headless-service">Run and stop the service <span aria-hidden="true">↗</span></a>
+      </div>
+      <aside class="hero-console" aria-label="Windows CLI examples">
+        <div class="console-bar"><span>PowerShell</span><span>Windows x64 · v0.1.1</span></div>
+        <pre><code><span class="console-comment"># Rust game · inspect the tools before approval</span>
 <span class="console-prompt">$</span> loop create my-game --template game --language rust --yes
 <span class="console-prompt">$</span> loop inspect my-game --json
 <span class="console-prompt">$</span> loop build my-game --approve-tools
 
-<span class="console-comment"># Run native wgpu viewport or deterministic headless replay.</span>
-<span class="console-prompt">$</span> loop run my-game
+<span class="console-comment"># Replay once, or open the native viewport</span>
 <span class="console-prompt">$</span> loop run my-game --headless --scope run-1
+<span class="console-prompt">$</span> loop run my-game
 
-<span class="console-success">●</span> fixed-step Wasm Component · native wgpu + semantic Loop UI</code></pre><a href="docs/installation.html">Install or build 0.1.1 CLI <span aria-hidden="true">↗</span></a></aside></section>
+<span class="console-comment"># TypeScript service · create and inspect only</span>
+<span class="console-prompt">$</span> loop create ticker --kit headless --yes
+<span class="console-prompt">$</span> loop inspect ticker --json</code></pre>
+        <a href="docs/installation.html">Install the CLI and prerequisites <span aria-hidden="true">↗</span></a>
+      </aside>
+    </section>
     <!-- AGENT_PROMPT_WIZARD -->
     <section class="closing-section reveal"><h2>Ready to try<br><span>Loop Kit?</span></h2><div class="closing-bottom"><a class="cta-primary" href="docs/quickstart.html">Follow the quickstart <span aria-hidden="true">↗</span></a><p>Loop Kit is in developer preview.<br>Start with the Rust game host or browser quickstart and inspect the capability matrix.</p></div></section>
-    <aside class="preview-note"><p><strong>Developer preview.</strong> Five <code>@loop-kit/*</code> npm packages are live at <code>0.1.0</code> and three Rust crates (<code>loop-core</code>, <code>loop-captp</code>, <code>loop-host</code>) are live at <code>0.1.1</code>. The published GitHub Windows CLI is still <code>v0.1.0</code>; use the <code>0.1.1</code> source build for the native game host and host kits. <a href="docs/installation.html">Choose an installation route ↗</a></p></aside>
-    <footer class="landing-footer"><a class="brand" href="./" aria-label="Loop home">loop</a><span>MIT / Apache-2.0 · Open source WebAssembly Component toolkit.</span><div><a href="docs/examples.html">Examples</a><a href="docs/reference/support.html">Capability support</a><a href="docs/roadmap.html">Roadmap &amp; limits</a><a href="llms.txt">llms.txt</a><a href="https://github.com/isaac10334/loop/releases/latest/download/loop-windows-x64.zip">Windows ZIP</a><a href="install.ps1">Read the installer</a></div></footer>
+    <aside class="preview-note"><p><strong>Developer preview.</strong> The Windows CLI <code>v0.1.1</code> includes host kits and the original game starter. The separate <code>authored-game</code> world requires a compatible source build. Five <code>@loop-kit/*</code> npm packages and three Rust crates (<code>loop-core</code>, <code>loop-captp</code>, <code>loop-host</code>) are published at <code>0.1.1</code>. <a href="docs/installation.html">Choose an installation route ↗</a></p></aside>
+    <footer class="landing-footer"><a class="brand" href="./" aria-label="Loop home">loop</a><span>MIT / Apache-2.0 · Open source WebAssembly Component toolkit.</span><div><a href="docs/index.html">Read the documentation</a><a href="docs/examples.html">Examples</a><a href="docs/reference/support.html">Capability support</a><a href="docs/roadmap.html">Roadmap &amp; limits</a><a href="llms.txt">llms.txt</a><a href="https://github.com/isaac10334/loop/releases/latest/download/loop-windows-x64.zip">Windows ZIP</a><a href="install.ps1">Read the installer</a></div></footer>
   </main>
   <dialog class="search-dialog" aria-label="Search documentation"><div class="search-head"><input type="search" aria-label="Search documentation pages" placeholder="Search guides, contracts, packages…"><button class="search-close" type="button">Close</button></div><div class="search-results" aria-live="polite"></div><div class="search-footer">Local search · guide and reference content · Escape to close</div></dialog>
   <script type="module" src="assets/studio.js"></script>
