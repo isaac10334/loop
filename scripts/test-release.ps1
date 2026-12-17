@@ -17,8 +17,9 @@ try {
     $relocated = Join-Path $stage 'relocated'
     # Known generated bundle and destination are both within this test directory.
     Move-Item -LiteralPath "$app/dist/hello" -Destination $relocated
-    & "$relocated/hello.exe" --headless
-    if ($LASTEXITCODE) { throw 'Relocated application failed.' }
+    $receipt = & "$relocated/hello.exe" --headless
+    if ($LASTEXITCODE -or $receipt -cnotcontains 'PASS: relocated bundle guest count=2') { throw 'Relocated starter returned an unexpected count.' }
+    Write-Output $receipt
     Write-Host "PASS: checkout-free create/run/build and relocated bundle. Evidence: $stage"
 } finally {
     if ($null -eq $oldHost) { Remove-Item Env:LOOP_HOST_SOURCE -ErrorAction SilentlyContinue } else { $env:LOOP_HOST_SOURCE = $oldHost }

@@ -3,7 +3,8 @@ members = ["crates/loop-core", "crates/loop-host", "crates/loop-cli", "crates/lo
 resolver = "3"
 
 [workspace.package]
-version = "0.1.1"
+# Coordinated embedded CLI and generated host release only.
+version = "0.2.0"
 edition = "2024"
 repository = "https://github.com/isaac10334/loop"
 license = "MIT OR Apache-2.0"

@@ -17,6 +17,10 @@ if (!(Test-Path -LiteralPath $Binary -PathType Leaf)) {
 }
 $binaryFull = (Resolve-Path -LiteralPath $Binary).Path
 $revision = (git rev-parse HEAD).Trim()
+$metadata = cargo metadata --locked --no-deps --format-version 1 --manifest-path (Join-Path $PSScriptRoot '../Cargo.toml') | ConvertFrom-Json
+if ($LASTEXITCODE) { throw 'Unable to read pinned workspace version.' }
+$expectedVersion = ($metadata.packages | Where-Object name -eq 'loop-cli').version
+if (!$expectedVersion) { throw 'Missing CLI package version.' }
 
 $testRoot = Join-Path ([IO.Path]::GetTempPath()) ('loop-pinned-bootstrap-proof-' + [Guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $testRoot -Force | Out-Null
@@ -38,7 +42,7 @@ try {
     $pinPath = Join-Path $testRoot 'cli-pin.json'
     @{
         format        = 'loop-cli-pin-v1'
-        version       = '0.1.1'
+        version       = $expectedVersion
         platform      = 'windows-x86_64'
         revision      = $revision
         archiveFile   = 'loop-windows-x86_64.zip'
@@ -59,7 +63,7 @@ try {
         throw "Bootstrap did not produce cached CLI at '$bootstrapped'."
     }
     $verOut = & $bootstrapped --version
-    if ($LASTEXITCODE -ne 0 -or !$verOut.StartsWith('loop ')) {
+    if ($LASTEXITCODE -ne 0 -or $verOut -cne "loop $expectedVersion") {
         throw "Bootstrapped CLI --version failed: $verOut"
     }
 
@@ -74,7 +78,7 @@ try {
     $tamperedPinPath = Join-Path $testRoot 'tampered-pin.json'
     @{
         format        = 'loop-cli-pin-v1'
-        version       = '0.1.1'
+        version       = $expectedVersion
         platform      = 'windows-x86_64'
         revision      = $revision
         archiveFile   = 'loop-windows-x86_64.zip'

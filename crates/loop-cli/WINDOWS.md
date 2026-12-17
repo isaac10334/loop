@@ -59,7 +59,7 @@ Use the `game` starter and keep `host = "embedded"`. Set `bindings = "loopkit:ga
 
 `render(resident)` returns the current simulation tick, camera, lighting and mesh revision. Return a complete mesh for the initial frame or a newer revision, and `none` for an unchanged revision. A new viewport or restart has no resident resources. The host validates before upload and releases the buffers with that viewport. It rejects decreasing ticks or revisions, invalid indices, non-finite values, degenerate cameras and oversized meshes. Use 3–200,000 vertices and 3–600,000 indices in triangles; coordinates within ±1,000,000, unit normals and sun direction, linear RGB in 0–1 and vertical FOV in 0.25–2.6 radians. `meshBytes` reports the packed resident mesh size (at most 9,600,000 bytes per revision), not driver allocations or measured transfer traffic. The guest has no device access.
 
-Both game worlds limit Component input to 64 MiB, linear memory to two memories of at most 64 MiB each, core instances to 32 and tables to eight of at most 65,536 elements. Instantiation and each guest call get 500 million Wasmtime fuel units. This bounds guest instructions, not compilation time or blocking host calls. HUD strings are checked after lifting (256 KiB); checkpoints allow 64 KiB. A rejected frame aborts that run. Restore a previously saved checkpoint to resume.
+Both game worlds limit Component input to 64 MiB, linear memory to two memories of at most 64 MiB each, core instances to 32 and tables to eight of at most 65,536 elements. Simulation `init`, `restore` and `step` can rebuild a scene and get 8 billion Wasmtime fuel units each. Instantiation and other exports get 500 million per call. This bounds guest instructions, not compilation time or blocking host calls. HUD strings are checked after lifting (256 KiB); checkpoints allow 64 KiB. A rejected frame aborts that run. Restore a previously saved checkpoint to resume.
 
 Omit `--host` for games. Review `inspect --json` before approving the selected Cargo and rustc binaries. `hostVersion` is the manifest declaration; `embeddedHostVersion` identifies the running build's version. Tool consent saved for rustup shims does not match the resolved binaries. After reviewing the new hashes, archive the old `.loop/tool-approvals.json` outside the project and run `loop build . --offline --approve-tools` with the locked dependencies cached. Building executes trusted local Cargo code; approval is not a sandbox.
 
@@ -113,9 +113,7 @@ This is not a dependency installer or a network sandbox for trusted builds.
 > native code on your computer; component capability restrictions do not sandbox
 > the development tools.
 
-Generated hosts use an exact version of `loop-host` from crates.io. For host
-development, use `--host-source <checkout>` or `LOOP_HOST_SOURCE`. User-owned hosts
-live in `host/`; generated hosts live in `.loop/host/`.
+New desktop projects from CLI 0.2.0 pin `loop-host = 0.2.0` exactly. Packaging and user-host builds require that version on crates.io. Before it is published, pass `--host-source <checkout>` at project creation for local testing only. This is not a portable release. Generated-host runs use the embedded runtime; existing projects retain their saved host versions. User-owned hosts live in `host/`; generated hosts live in `.loop/host/`.
 
 ## Upgrade and uninstall
 
