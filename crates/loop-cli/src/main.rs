@@ -515,6 +515,11 @@ fn dispatch(command: Command) -> Result<()> {
             hold_ms,
             kit,
         } => {
+            if capture.profile_authored == Some(game_host::ProfileMode::NoCapture)
+                && capture.sample_every.is_some()
+            {
+                bail!("E_PROFILE_MODE: --sample-every requires capture");
+            }
             let screenshot_after_resize = capture.screenshot_after_resize;
             if (capture.offscreen.is_some()
                 || screenshot_after_resize

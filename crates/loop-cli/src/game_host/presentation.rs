@@ -37,6 +37,9 @@ pub(crate) struct Presentation {
     pub(crate) adapter: String,
     pub(crate) window: Arc<Window>,
     recording: bool,
+    queries: Option<gpu::QuerySet>,
+    profile_frames: u32,
+    pub(super) submit_ns: u64,
     pub(super) last_timing: Option<(super::interaction::Timing, Instant)>,
 }
 
@@ -48,6 +51,7 @@ impl Presentation {
         with_hud: bool,
         capture: bool,
         recording: bool,
+        profile: bool,
     ) -> Result<Self> {
         let surface = instance.create_surface(Arc::clone(&window))?;
         let adapter = instance
@@ -71,7 +75,7 @@ impl Presentation {
         let (device, queue) = adapter
             .request_device(&gpu::DeviceDescriptor {
                 label: Some("loop native game viewport"),
-                required_features: if measure {
+                required_features: if measure || profile {
                     adapter.features() & gpu::Features::TIMESTAMP_QUERY
                 } else {
                     gpu::Features::empty()
@@ -123,6 +127,9 @@ impl Presentation {
             adapter: info.name,
             window,
             recording,
+            queries: None,
+            profile_frames: 0,
+            submit_ns: 0,
             last_timing: None,
         };
         state.resize(size);
@@ -147,7 +154,7 @@ impl Presentation {
 
     /// Select authored rendering for this viewport; legacy callers never call this.
     /// Geometry stays resident until its revision changes; other values update each frame.
-    pub(crate) fn set_scene(&mut self, frame: &super::scene::Frame) {
+    pub(super) fn set_scene(&mut self, frame: &super::scene::Frame) -> super::scene_gpu::Upload {
         let authored = self
             .authored
             .get_or_insert_with(|| SceneGpu::new(&self.device, self.config.format));
@@ -156,7 +163,46 @@ impl Presentation {
             &self.queue,
             frame,
             self.config.width as f32 / self.config.height.max(1) as f32,
+        )
+    }
+
+    // Arm only after the initial resident frame. Resolve all pairs in one
+    // submission after the last present, never inside the measured loop.
+    pub(super) fn start_profile(&mut self, frames: usize) {
+        if self
+            .device
+            .features()
+            .contains(gpu::Features::TIMESTAMP_QUERY)
+        {
+            self.queries = Some(self.device.create_query_set(&gpu::QuerySetDescriptor {
+                label: Some("authored scene pass"),
+                ty: gpu::QueryType::Timestamp,
+                count: frames as u32 * 2,
+            }));
+        }
+    }
+    pub(super) fn profile_times(&self, frames: usize) -> Result<Option<Vec<Option<f64>>>> {
+        let Some(queries) = &self.queries else {
+            return Ok(None);
+        };
+        ensure!(
+            self.profile_frames as usize == frames,
+            "E_PROFILE_GPU: missing submitted frame"
         );
+        let (timestamps, period) = super::window_metrics::resolve(
+            &self.device,
+            &self.queue,
+            queries,
+            self.profile_frames * 2,
+        )?;
+        Ok(Some(
+            timestamps
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|[start, end]| super::window_metrics::delta(*start, *end, period))
+                .collect(),
+        ))
     }
 
     fn configure(&mut self) {
@@ -228,7 +274,11 @@ impl Presentation {
             Acquired::Validation => bail!("GPU presentation validation failed"),
         };
         let encode_start = Instant::now();
-        let timing = self.samples.as_ref().and_then(|samples| samples.stamp());
+        let timing = self
+            .samples
+            .as_ref()
+            .and_then(|samples| samples.stamp())
+            .or_else(|| self.queries.as_ref().map(|q| (q, 2 * self.profile_frames)));
         if self.authored.is_none() {
             self.workload.update_scene(
                 &self.queue,
@@ -259,9 +309,14 @@ impl Presentation {
                 timing,
             )
         });
-        self.queue
-            .submit(callbacks.into_iter().chain([encoder.finish()]));
+        let commands = encoder.finish();
+        let submitting = Instant::now();
+        self.queue.submit(callbacks.into_iter().chain([commands]));
         let submitted = Instant::now();
+        self.submit_ns = (submitted - submitting).as_nanos() as u64;
+        if self.queries.is_some() {
+            self.profile_frames += 1;
+        }
         // Prefer the actual submitted back buffer to a second render. Retain
         // the existing re-render route for surfaces without COPY_SRC.
         let copy = self.config.usage.contains(gpu::TextureUsages::COPY_SRC);

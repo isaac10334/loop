@@ -3209,6 +3209,7 @@ dependencies = [
  "wasmtime-wasi",
  "wat",
  "wgpu",
+ "windows-sys 0.61.2",
  "winit",
 ]
 

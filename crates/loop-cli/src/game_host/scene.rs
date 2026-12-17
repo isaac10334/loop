@@ -11,7 +11,7 @@ const MAX_INDICES: usize = 600_000;
 // Exactly the packed GPU representation: xyz, normal, color and u32 indices.
 const MAX_MESH_BYTES: usize = 9_600_000;
 
-fn packed_bytes(mesh: &Mesh) -> usize {
+pub(super) fn packed_bytes(mesh: &Mesh) -> usize {
     mesh.vertices
         .len()
         .saturating_mul(size_of::<[f32; 9]>())
@@ -146,6 +146,15 @@ impl GameComponentRuntime {
         Ok(())
     }
     pub fn frame(&mut self, tick: u64) -> Result<Option<Frame>> {
+        self.frame_observed(tick, || {})
+    }
+    // Take a timestamp after the Component call (including WIT lifting),
+    // before validation. No unvalidated frame escapes this method.
+    pub(super) fn frame_observed(
+        &mut self,
+        tick: u64,
+        extracted: impl FnOnce(),
+    ) -> Result<Option<Frame>> {
         let Some(app) = &self.authored else {
             return Ok(None);
         };
@@ -154,6 +163,7 @@ impl GameComponentRuntime {
             .loopkit_game_viewport()
             .call_render(&mut self.store, self.resident.revision)
             .map_err(|e| anyhow::anyhow!("viewport render: {e:#}"))?;
+        extracted();
         self.resident.accept(&frame, tick)?;
         Ok(Some(frame))
     }

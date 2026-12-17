@@ -91,7 +91,7 @@ pub(crate) fn run_native_window(
             app.stopped_by == "recording-complete",
             "E_INTERACTION_INCOMPLETE: window closed before all frames were presented"
         );
-        app.copied_surface = true;
+        app.copied_surface = recorder.capture;
         Some(recorder.publish(&app.config, &app.adapter_name, &scene, guard)?)
     } else {
         None
@@ -228,21 +228,56 @@ impl Viewport {
             }
         })?;
         self.last_input = start;
-        self.scene = input.advance(&mut self.runtime)?;
+        let mut work = recorder
+            .profile
+            .as_ref()
+            .map(|_| super::interaction::profile::Work::default());
+        if let Some(w) = &mut work {
+            let t = Instant::now();
+            let mut sent = t;
+            self.scene = input.advance_observed(&mut self.runtime, || sent = Instant::now())?;
+            w.step_ns = sent.elapsed().as_nanos() as u64;
+            w.set_input_ns = (sent - t).as_nanos() as u64;
+            w.step_fuel = super::SCENE_REBUILD_FUEL - self.runtime.store.get_fuel()?;
+            let t = Instant::now();
+            let mut extracted = t;
+            let frame = self
+                .runtime
+                .frame_observed(self.scene.tick, || extracted = Instant::now())?
+                .context("E_PROFILE_SCENE: missing authored frame")?;
+            w.validate_ns = extracted.elapsed().as_nanos() as u64;
+            w.render_lift_ns = (extracted - t).as_nanos() as u64;
+            w.render_fuel = super::CALL_FUEL - self.runtime.store.get_fuel()?;
+            w.wit_mesh_payload_bytes = frame.mesh.as_ref().map_or(0, super::scene::packed_bytes);
+            let t = Instant::now();
+            w.upload = self.gpu.set_scene(&frame);
+            w.pack_upload_ns = t.elapsed().as_nanos() as u64;
+        } else {
+            self.scene = input.advance(&mut self.runtime)?;
+            self.refresh_scene()?;
+        }
         ensure!(
-            self.present(path.as_deref(), start)?,
+            self.present_loaded(path.as_deref(), start)?,
             "E_INTERACTION_SKIPPED: simulation advanced without presenting"
         );
-        recorder.presented(
-            start,
-            input,
-            &self.scene,
-            &mut self.runtime,
-            self.gpu
-                .last_timing
-                .take()
-                .context("E_INTERACTION_TIMING: missing present timestamp")?,
-        )
+        let timing = self
+            .gpu
+            .last_timing
+            .take()
+            .context("E_INTERACTION_TIMING: missing present timestamp")?;
+        let presented = timing.1;
+        let done = recorder.presented(start, input, &self.scene, &mut self.runtime, timing)?;
+        if let (Some(mut w), Some(profile)) = (work, &mut recorder.profile) {
+            w.submit_ns = self.gpu.submit_ns;
+            w.guest_linear_peak_bytes = self.runtime.store.data().limits.peak;
+            w.working_set_bytes = super::interaction::profile::working_set();
+            w.post_present_ns = presented.elapsed().as_nanos() as u64;
+            profile.work.push(w);
+            if done {
+                profile.resolve(self.gpu.profile_times(recorder.count)?)?;
+            }
+        }
+        Ok(done)
     }
 
     fn draw(&mut self, screenshot: Option<&std::path::Path>) -> Result<bool> {
@@ -283,18 +318,23 @@ impl Viewport {
         if let Some(cmd) = command {
             self.scene = self.runtime.step(cmd)?;
         }
-        self.present(screenshot, now)
-    }
-
-    fn refresh_scene(&mut self) -> Result<()> {
-        if let Some(frame) = self.runtime.frame(self.scene.tick)? {
-            self.gpu.set_scene(&frame);
-        }
-        Ok(())
-    }
-
-    fn present(&mut self, screenshot: Option<&std::path::Path>, start: Instant) -> Result<bool> {
         self.refresh_scene()?;
+        self.present_loaded(screenshot, now)
+    }
+
+    fn refresh_scene(&mut self) -> Result<super::scene_gpu::Upload> {
+        Ok(self
+            .runtime
+            .frame(self.scene.tick)?
+            .map(|frame| self.gpu.set_scene(&frame))
+            .unwrap_or_default())
+    }
+
+    fn present_loaded(
+        &mut self,
+        screenshot: Option<&std::path::Path>,
+        start: Instant,
+    ) -> Result<bool> {
         if self.with_hud {
             let hud_interactive =
                 self.interactive && self.commands.is_none() && !self.input.is_captured();
@@ -378,15 +418,15 @@ impl App {
             with_hud,
             (self.config.screenshot.is_some() || self.recorder.is_some()) && slot == 0,
             self.recorder.is_some(),
+            self.recorder.as_ref().is_some_and(|r| r.profile.is_some()),
         ))?;
         self.adapter_name = gpu.adapter.clone();
         eprintln!(
-            "[native] viewport={} adapter={} client={:?} scale={} mesh_bytes={}",
+            "[native] viewport={} adapter={} client={:?} scale={}",
             slot,
             gpu.adapter,
             gpu.window.inner_size(),
             gpu.window.scale_factor(),
-            workload::VERTEX_BYTES + workload::INDEX_BYTES
         );
         let mut runtime = GameComponentRuntime::instantiate(&self.component)?;
         let scene = match self.config.restore.clone() {
@@ -409,10 +449,27 @@ impl App {
         // Present authored init/restore without advancing the simulation. Subsequent
         // live redraws each perform one Advance; traces present one command per redraw.
         if view.runtime.is_authored() {
-            let presented = view.present(None, Instant::now())?;
+            let start = Instant::now();
+            let upload = view.refresh_scene()?;
+            eprintln!(
+                "[native] authored mesh_bytes={}",
+                upload.vertex_bytes + upload.index_bytes
+            );
+            let presented = view.present_loaded(None, start)?;
+            if let Some(recorder) = &mut self.recorder
+                && let Some(profile) = &mut recorder.profile
+            {
+                profile.initial_upload = upload;
+                view.gpu.start_profile(recorder.count);
+            }
             ensure!(
                 self.recorder.is_none() || presented,
                 "E_INTERACTION_SKIPPED: initial presentation failed"
+            );
+        } else {
+            eprintln!(
+                "[native] marker mesh_bytes={}",
+                workload::VERTEX_BYTES + workload::INDEX_BYTES
             );
         }
         if let Some(recorder) = &mut self.recorder {
@@ -481,6 +538,23 @@ impl App {
             mode == MeasureMode::Direct || view.gpu.drew_hud(),
             "HUD benchmark frame did not produce Loop UI meshes"
         );
+        let mut report = report;
+        if view.runtime.is_authored() {
+            let metrics = report.as_object_mut().context("invalid window metrics")?;
+            for (old, new) in [
+                ("gpu_compute_through_marker_ms", "gpu_authored_scene_ms"),
+                ("gpu_compute_through_hud_ms", "gpu_authored_through_hud_ms"),
+            ] {
+                // The older names remain wire-compatible aliases, not additional passes.
+                if let Some(value) = metrics.get(old).cloned() {
+                    metrics.insert(new.into(), value);
+                }
+            }
+            metrics.insert(
+                "authoredInput".into(),
+                json!("none; use --profile-authored for scripted movement"),
+            );
+        }
         self.measured_report = Some(json!({
             "mode": match mode {
                 MeasureMode::Direct => "direct",
