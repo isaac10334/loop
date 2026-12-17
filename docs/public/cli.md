@@ -20,6 +20,56 @@ The Windows v0.1.1 release includes host-kit commands and the game starter. For 
 
 `--template game --language rust` runs a real native Vulkan `wgpu` viewport and never falls back to a web window. `--template desktop --language rust` uses WebView2 (`wry`). `--kit native` selects the TypeScript `@loop-kit/host-native` host kit.
 
+## Call your own WIT world without host access
+
+Use a [source build](installation.md) whose `loop run --help` lists `--wit-input`. The v0.1.1 ZIP predates this command. You need Rust 1.98.0 with `wasm32-wasip2` to build a guest. You don't need a Loop checkout or a JavaScript runtime to run the resulting CLI.
+
+For example, put a Rust `cdylib` named `batch-check` in `component/`. In `component/wit/contract.wit`, declare the interface and world in one file:
+
+```wit
+package example:checks@1.0.0;
+world validator { export check: func(count: u32) -> u32; }
+```
+
+Implement `check` to add one. Select that same contract in the project's `loop.toml`:
+
+```toml
+version = 1
+name = "batch-check"
+type = "component"
+source = "component"
+language = "rust"
+host = "embedded"
+bindings = "example:checks/validator@1.0.0"
+grants = "none"
+
+[runtime]
+wit = "component/wit/contract.wit"
+world = "validator"
+max_fuel = 30000000
+wasi = "trap"
+```
+
+`grants = "none"` gives the guest no host capabilities. The world must declare no imports. The default `wasi = "deny"` also rejects any imports in the binary. Use `"trap"` only when the Rust adapter retains unused WASI imports. Before instantiation, the host rejects unsupported import shapes, including lists whose elements require extra aggregate allocations. Calling any admitted import traps, even for a clock read. Neither mode supplies files, environment variables, network access or Notes. **Build only trusted projects.** Cargo and build scripts run as you. `--offline` freezes Cargo resolution and requires a prepared lockfile and dependency cache. It does not sandbox build scripts.
+
+Save `{"export":"check","args":{"count":41}}` as `call.json`. For an independent check, save this as `cases.json`:
+
+```json
+[{"call":{"export":"check","args":{"count":41}},"expect":42}]
+```
+
+From the project directory, with the cache prepared:
+
+```powershell
+loop build . --offline
+loop run . --offline --headless --wit-input call.json --max-fuel 20000000 --json
+loop oracle component/target/wasm32-wasip2/debug/batch_check.wasm --project . --cases cases.json --out verified.json --json
+```
+
+Look for `receipt.observation.result` equal to `42` and `receipt.passed` equal to `true` respectively. Change `expect` to `43` and run the oracle again **without** `--out`. It reports the observed result and exits unsuccessfully. `--out` requires a new path. The oracle reads an existing Component and never runs Cargo. Use the same candidate, cases, WIT and fuel setting to compare receipt digests. `--max-fuel` can lower the manifest ceiling, never raise it.
+
+For an interface export, use its WIT identifier and `#function`, such as `example:checks/batches@1.0.0#verify`. Pass records as objects with exact WIT field names, lists and tuples as arrays, enums as strings, and variants or results as single-key objects (`{"ok":42}`, `{"err":"too-large"}`). Use `null` for no payload or an absent option, and `{"some":value}` for a present option. Preserve 64-bit integers with a lossless JSON reader. This profile supports synchronous data functions only. It does not supply resource handles, streams or callbacks.
+
 ## Host-kit commands
 
 | Task | Command |

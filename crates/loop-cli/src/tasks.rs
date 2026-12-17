@@ -74,7 +74,7 @@ struct Plan {
     unavailable: Option<String>,
     input_digest: String,
 }
-fn literal(root: &Path, name: &str) -> Result<Option<Vec<u8>>> {
+pub(crate) fn literal(root: &Path, name: &str) -> Result<Option<Vec<u8>>> {
     let path = root.join(name);
     let meta = match fs::symlink_metadata(&path) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
@@ -318,7 +318,8 @@ impl Plan {
         } else if self.provider == TOML {
             if self.game {
                 check_game_selectors(kit, &self.id)?;
-            } else {
+            } else if !matches!(&cmd, Command::Run { invocation, .. } if invocation.wit_input.is_some())
+            {
                 reject_unselected_kit_flags(kit)?;
             }
             if matches!(

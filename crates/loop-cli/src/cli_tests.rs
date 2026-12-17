@@ -7,7 +7,7 @@ fn legacy_run_defaults_remain_unchanged() {
         Command::Run {
             path,
             headless,
-            actions,
+            invocation,
             writable,
             offline,
             kit,
@@ -17,7 +17,7 @@ fn legacy_run_defaults_remain_unchanged() {
             assert!(!headless);
             assert!(!writable);
             assert!(!offline);
-            assert_eq!(actions, vec!["refresh"]);
+            assert_eq!(invocation.actions, vec!["refresh"]);
             assert!(kit.config.is_none());
         }
         _ => panic!("wrong command"),

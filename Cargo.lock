@@ -3276,6 +3276,8 @@ dependencies = [
  "wgpu",
  "windows-sys 0.61.2",
  "winit",
+ "wit-component",
+ "wit-parser",
 ]
 
 [[package]]
