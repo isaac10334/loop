@@ -13,7 +13,14 @@ fn command(root: &Path) -> Command {
     let mut command = Command::new(
         std::env::var_os("LOOP_TEST_BINARY").unwrap_or_else(|| env!("CARGO_BIN_EXE_loop").into()),
     );
-    command.current_dir(root).env_remove("LOOP_HOST_SOURCE");
+    // The finite fuel witness is calibrated against unoptimized Rust 1.98
+    // without debuginfo. Debug info changes the generated Wasm instruction
+    // count. Pin only the test guest, not the CLI or a user's build profile.
+    command
+        .current_dir(root)
+        .env_remove("LOOP_HOST_SOURCE")
+        .env("CARGO_PROFILE_DEV_OPT_LEVEL", "0")
+        .env("CARGO_PROFILE_DEV_DEBUG", "0");
     command
 }
 
