@@ -74,7 +74,7 @@ struct Plan {
     unavailable: Option<String>,
     input_digest: String,
 }
-fn literal(root: &Path, name: &str) -> Result<Option<Vec<u8>>> {
+pub(crate) fn literal(root: &Path, name: &str) -> Result<Option<Vec<u8>>> {
     let path = root.join(name);
     let meta = match fs::symlink_metadata(&path) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
@@ -303,7 +303,10 @@ impl Plan {
                 None
             };
         } else if self.provider == TOML {
-            if !self.game {
+            // Typed invocation owns --json. Its grammar rejects kit selectors.
+            if !self.game
+                && !matches!(&cmd, Command::Run { invocation, .. } if invocation.wit_input.is_some())
+            {
                 reject_unselected_kit_flags(kit)?;
             }
             if matches!(

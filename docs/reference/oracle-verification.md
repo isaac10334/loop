@@ -128,6 +128,16 @@ Wasmtime and browser Web Worker hosts:
   `--parity` to verify matching artifact SHA-256 and seed against native
   Wasmtime.
 
+### Verify custom worlds against independent examples
+
+[Custom WIT calls](../public/cli.md#call-your-own-wit-world-without-host-access) use a separate `wit-cases` profile. Pass `--project` **and** `--cases` to `loop oracle` with a built Component. Without them, `loop oracle` retains the document profile below. The custom runner doesn't generate a reference model. Supply 1–32 `{call,expect}` pairs from a specification or independent implementation. A pass covers those examples only. The [CLI tests](../../crates/loop-cli/tests/typed_world.rs) include a changed implementation, a changed signature and a real unoptimized Rust guest checked against a host SHA-256 calculation.
+
+The host verifies the versioned binding against one project-local WIT file and checks Component subtyping against the selected world. This proves structural compatibility, not who authored the Component. It only invokes exports named in that world. Each example gets a fresh store. The shared compiled Component holds no mutable guest state. The fuel account covers initialization, the export and post-return. Set `max_fuel` from 1 to 8,000,000,000 per case; the CLI can tighten that limit. A call has at most two linear memories of 32 MiB each. Wasmtime's separate host transfer fuel starts at 4 MiB and decreases for lists of compound values. The host checks result types before the call (4,096 expanded type nodes, depth 32). It checks actual value counts and JSON size after Wasmtime lifts the result. Transfer fuel only approximates allocations. These limits do not bound process memory or elapsed time. Use trusted local projects and candidates, not untrusted build scripts or Components.
+
+The Component can be up to 32 MiB. The WIT file, input or entire case file, and each JSON result are limited to 256 KiB each. Arguments and results allow up to 65,536 values and 32 nested levels. A receipt is at most 1 MiB. Duplicate object keys, unknown fields and invalid numbers fail before comparison. The runner converts each expectation through its result type, so `0.1` for a WIT `f32` compares at single precision. A mismatch emits a failing receipt and exits unsuccessfully. Admission errors, traps and exhausted fuel stop the run without a verdict.
+
+The `sha256` field covers the compact UTF-8 JSON encoding of `receipt`, excluding the envelope and trailing newline. The receipt includes WIT and Component byte hashes, the WASI policy and trapped imports, the effective fuel limit, calls, observed values and fuel usage. Oracle receipts also pin the original cases bytes and include individual verdicts. Repeat with the same inputs and CLI build; do not assume fuel costs are stable across engine upgrades. `--out` never overwrites a prior receipt.
+
 ### Properties enforced across the WIT boundary
 
 1. **Zero guest-internal visibility:** The runner observes only WIT import

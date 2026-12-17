@@ -9,8 +9,14 @@ use std::path::PathBuf;
 
 #[derive(Args)]
 pub struct Options {
-    /// Path to the candidate Wasm Component (`.wasm`) implementing `loop:document-tool@0.1.0`.
+    /// Candidate Component: document tool by default, or a custom world with --project and --cases.
     pub component: PathBuf,
+    /// Project declaring the custom WIT world. Never builds or evaluates project code.
+    #[arg(long, requires="cases", conflicts_with_all=["seed", "sequences", "steps", "calibration_guests"])]
+    pub project: Option<PathBuf>,
+    /// Independent JSON array of calls and expected results for the custom world.
+    #[arg(long, requires = "project")]
+    pub cases: Option<PathBuf>,
     /// Deterministic replay seed for sequence generation.
     #[arg(long, default_value_t = 20261207)]
     pub seed: u64,
@@ -20,9 +26,9 @@ pub struct Options {
     /// Minimum steps per sequence.
     #[arg(long, default_value_t = 14)]
     pub steps: usize,
-    /// Maximum Wasmtime fuel allowed per `replace-text` invocation.
-    #[arg(long, default_value_t = DEFAULT_MAX_FUEL_PER_CALL)]
-    pub max_fuel: u64,
+    /// Fuel per document call or a stricter custom-world ceiling per fresh instance.
+    #[arg(long)]
+    pub max_fuel: Option<u64>,
     /// Optional real broken calibration component in `id=path` form (repeatable).
     #[arg(long = "calibration-guest")]
     pub calibration_guests: Vec<String>,
@@ -48,6 +54,15 @@ fn parse_calibration_guest(spec: &str) -> Result<CalibrationGuest> {
 }
 
 pub fn execute(options: Options) -> Result<()> {
+    if let (Some(project), Some(cases)) = (options.project, options.cases) {
+        return crate::typed_world::oracle(
+            &project,
+            &options.component,
+            &cases,
+            options.max_fuel,
+            options.out.as_deref(),
+        );
+    }
     if options.sequences == 0 {
         bail!("--sequences must be at least 1");
     }
@@ -61,7 +76,7 @@ pub fn execute(options: Options) -> Result<()> {
         seed: options.seed,
         sequences: options.sequences,
         steps_per_sequence: options.steps,
-        max_fuel_per_call: options.max_fuel,
+        max_fuel_per_call: options.max_fuel.unwrap_or(DEFAULT_MAX_FUEL_PER_CALL),
     };
 
     let rt = tokio::runtime::Runtime::new().context("create tokio runtime")?;

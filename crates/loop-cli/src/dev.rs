@@ -71,6 +71,8 @@ pub struct Manifest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub host_source: Option<PathBuf>,
     pub grants: Grants,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub runtime: Option<crate::typed_world::Profile>,
     #[serde(default = "default_host_version")]
     pub host_version: String,
 }
@@ -78,9 +80,15 @@ fn default_host_version() -> String {
     "0.1.0".into()
 }
 #[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Grants {
-    pub notes: String,
+#[serde(untagged, deny_unknown_fields)]
+pub enum Grants {
+    Notes { notes: String },
+    Mode(String),
+}
+impl Grants {
+    pub fn writable(&self) -> bool {
+        matches!(self, Self::Notes { notes } if notes == "read-write")
+    }
 }
 impl Manifest {
     pub fn read(dir: &Path) -> Result<Self> {
@@ -121,6 +129,20 @@ impl Manifest {
             self.source == "component",
             "this schema supports source = component"
         );
+        if let Some(profile) = &self.runtime {
+            ensure!(
+                self.item_type == "component"
+                    && self.host == "embedded"
+                    && self.host_source.is_none()
+                    && matches!(self.language, Language::Rust),
+                "E_WIT_PROFILE: runtime requires a Rust component, embedded host and no host_source"
+            );
+            ensure!(
+                matches!(&self.grants, Grants::Mode(mode) if mode == "none"),
+                "E_WIT_GRANTS: expected grants = \"none\""
+            );
+            return profile.validate();
+        }
         if self.item_type == "game" {
             ensure!(
                 matches!(self.language, Language::Rust),
@@ -148,7 +170,7 @@ impl Manifest {
             );
         }
         ensure!(
-            matches!(self.grants.notes.as_str(), "read-only" | "read-write"),
+            matches!(&self.grants, Grants::Notes { notes } if matches!(notes.as_str(), "read-only" | "read-write")),
             "notes grant must be read-only or read-write"
         );
         Ok(())
@@ -291,7 +313,8 @@ pub fn create(mut options: Create) -> Result<PathBuf> {
         }
         .into(),
         host_source,
-        grants: Grants {
+        runtime: None,
+        grants: Grants::Notes {
             notes: "read-only".into(),
         },
         host_version: env!("CARGO_PKG_VERSION").into(),
@@ -463,9 +486,14 @@ pub fn add(workspace: &Path, name: String, language: Language) -> Result<()> {
 }
 
 enum Task {
-    RustComponent { offline: bool },
+    RustComponent {
+        offline: bool,
+        artifact: Option<PathBuf>,
+    },
     JavaScript,
-    Host { offline: bool },
+    Host {
+        offline: bool,
+    },
 }
 
 const RUST_TOOLCHAIN: &str = "1.98.0";
@@ -489,7 +517,7 @@ fn process(
     target: Option<&Path>,
 ) -> Result<()> {
     let (label, offline) = match task {
-        Task::RustComponent { offline } => ("Rust -> wasm32-wasip2 + P3", offline),
+        Task::RustComponent { offline, .. } => ("Rust -> wasm32-wasip2 + P3", offline),
         Task::JavaScript => ("TypeScript -> component", false),
         Task::Host { offline } => ("native host", offline),
     };
@@ -502,6 +530,21 @@ fn process(
     }
     if let Some(target) = target {
         command.env("CARGO_TARGET_DIR", target);
+    }
+    // A previously built, same-named Wasm file is not evidence that this
+    // Cargo invocation emitted it. Capture artifact messages (including fresh
+    // cache hits) without blocking the cancellation loop on a full pipe.
+    let mut messages = None;
+    if let Task::RustComponent {
+        artifact: Some(_), ..
+    } = &task
+    {
+        let file = tempfile::tempfile()?;
+        command
+            .arg("--lib")
+            .arg("--message-format=json-render-diagnostics")
+            .stdout(file.try_clone()?);
+        messages = Some(file);
     }
     let mut child = command
         .spawn()
@@ -520,6 +563,16 @@ fn process(
                 );
             }
             ensure!(status.success(), "{program} failed with {status}");
+            if let (
+                Task::RustComponent {
+                    artifact: Some(wasm),
+                    ..
+                },
+                Some(file),
+            ) = (task, messages)
+            {
+                crate::typed_world::check_artifact(file, dir, &wasm)?;
+            }
             return Ok(());
         }
         if CANCELLED.load(Ordering::SeqCst) {
@@ -554,17 +607,21 @@ pub fn build(path: &Path, release: bool, package: bool, offline: bool) -> Result
             if release {
                 args.push("--release");
             }
+            let artifact = source.join(format!(
+                "target/wasm32-wasip2/{profile}/{}.wasm",
+                m.name.replace('-', "_")
+            ));
             process(
-                Task::RustComponent { offline },
+                Task::RustComponent {
+                    offline,
+                    artifact: m.runtime.as_ref().map(|_| artifact.clone()),
+                },
                 "cargo",
                 &args,
                 &source,
                 Some(&source.join("target")),
             )?;
-            source.join(format!(
-                "target/wasm32-wasip2/{profile}/{}.wasm",
-                m.name.replace('-', "_")
-            ))
+            artifact
         }
         Language::Typescript => {
             let args = if source.join("bun.lock").exists() {
@@ -606,6 +663,9 @@ pub fn build(path: &Path, release: bool, package: bool, offline: bool) -> Result
         "build succeeded without expected component {}",
         wasm.display()
     );
+    if package && m.runtime.is_some() {
+        crate::typed_world::verify(&dir, &m, &wasm)?;
+    }
     if !package || m.item_type == "component" {
         return Ok(wasm);
     }
@@ -685,7 +745,7 @@ fn generate_host(dir: &Path, m: &Manifest) -> Result<()> {
             m.name
         ),
     )?;
-    let rights = if m.grants.notes == "read-write" {
+    let rights = if m.grants.writable() {
         "ReadWrite"
     } else {
         "ReadOnly"
@@ -812,7 +872,8 @@ mod tests {
             host: "user".into(),
             bindings: "loopkit:app/application@0.1.0".into(),
             host_source: None,
-            grants: Grants {
+            runtime: None,
+            grants: Grants::Notes {
                 notes: "read-only".into(),
             },
             host_version: "0.1.0".into(),

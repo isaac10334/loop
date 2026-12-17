@@ -16,6 +16,7 @@ mod tasks;
 mod toolchain_host;
 mod trust;
 mod tui;
+mod typed_world;
 use anyhow::{Context, Result, bail};
 use clap::{Args, Parser, Subcommand};
 use loop_host::{Action, Notes, Rights};
@@ -101,8 +102,8 @@ enum Command {
         path: PathBuf,
         #[arg(long)]
         headless: bool,
-        #[arg(long, value_delimiter = ',', default_value = "refresh")]
-        actions: Vec<String>,
+        #[command(flatten)]
+        invocation: Box<typed_world::Invocation>,
         #[arg(long)]
         writable: bool,
         /// Build Rust project sources with a prepared Cargo cache or vendor directory, without downloads.
@@ -500,7 +501,7 @@ fn dispatch(command: Command) -> Result<()> {
         Command::Run {
             path,
             headless,
-            actions,
+            invocation,
             writable,
             offline,
             approve_tools,
@@ -516,6 +517,18 @@ fn dispatch(command: Command) -> Result<()> {
             hold_ms,
             kit,
         } => {
+            if let Some(input) = invocation.wit_input {
+                let mut selectors = kit;
+                // This invocation always emits JSON, with or without --json.
+                selectors.json = false;
+                if tasks::use_kit(&path, "run", &selectors)?
+                    || is_game_project(&path)
+                    || !path.is_dir()
+                {
+                    bail!("E_WIT_PROFILE: --wit-input requires a custom component project");
+                }
+                return typed_world::run(&path, offline, &input, invocation.max_fuel);
+            }
             if tasks::use_kit(&path, "run", &kit)? {
                 if headless
                     || writable
@@ -563,7 +576,7 @@ fn dispatch(command: Command) -> Result<()> {
                 }
                 Ok(())
             } else {
-                legacy_run(path, headless, actions, writable, offline)
+                legacy_run(path, headless, invocation.actions, writable, offline)
             }
         }
         Command::Dev { root, kit } => {
@@ -707,6 +720,9 @@ fn legacy_run(
     } else {
         None
     };
+    if manifest.as_ref().is_some_and(|m| m.runtime.is_some()) {
+        bail!("E_WIT_INPUT: custom worlds require --headless --wit-input <call.json>");
+    }
     let component = if path.is_dir() {
         dev::build(&path, false, false, offline)?
     } else {
@@ -717,11 +733,7 @@ fn legacy_run(
         }
         path.canonicalize().context("component file missing")?
     };
-    let rights = if writable
-        || manifest
-            .as_ref()
-            .is_some_and(|m| m.grants.notes == "read-write")
-    {
+    let rights = if writable || manifest.as_ref().is_some_and(|m| m.grants.writable()) {
         Rights::ReadWrite
     } else {
         Rights::ReadOnly
