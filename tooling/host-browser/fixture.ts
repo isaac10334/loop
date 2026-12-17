@@ -50,11 +50,16 @@ async function domChecks() {
   old.focus();
   await surface.render({ revision: 1, root: h("button", { key: "go", label: "Go", text: "Go" }) });
   assert(document.activeElement === root.querySelector("button"), "focus restored by key");
-  old.click(); // Detached listener must no longer have effects.
+  assert(root.querySelector("button") === old, "same key and kind retain the control");
+  old.click();
+  const clicked = await surface.nextEvent();
+  assert(clicked?.revision === 1 && clicked.sequence === 2, "retained control uses current revision");
   await surface.render({ revision: 2, root: h("button", { key: "go", label: "Go", text: "Go", disabled: true }) });
-  denied({ revision: 2, sequence: 2, key: "go", type: "activate" });
-  const waiting = surface.nextEvent(); surface.dispose(); assert(await waiting === undefined, "pending read closed");
   denied({ revision: 2, sequence: 3, key: "go", type: "activate" });
+  await surface.render({ revision: 3, root: h("text", { key: "go", text: "Closed" }) });
+  old.disabled = false; old.click(); // Incompatible replacement detached it.
+  const waiting = surface.nextEvent(); surface.dispose(); assert(await waiting === undefined, "pending read closed");
+  denied({ revision: 3, sequence: 3, key: "go", type: "activate" });
   assert(errors.every(x => x === "denied"), "all invalid events denied");
   const cleanup = surface.inspect(); assert(cleanup.listeners === 0 && cleanup.pendingEventReads === 0 && cleanup.pendingFrames === 0, "DOM ownership counters drained");
   return { escapedHtml: true, focusRestored: true, invalidEventsDenied: errors.length, pendingReadClosed: true, nextFrame: true, cleanup };

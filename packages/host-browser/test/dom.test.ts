@@ -26,6 +26,13 @@ test("frame UTF8 bounds and duplicate keys", () => {
   expect(() => validateDomFrame({ revision: 0, root: { key: "r", type: "column", children: Array.from({ length: 10 }, (_, n) => ({ key: `t${n}`, type: "text", text: "€".repeat(4000) })) } })).toThrow();
 });
 
+test("sparse or mistyped collections cannot reach a partial DOM commit", () => {
+  for (const options of [Array(3), false, null, Object.assign([], { extra: true })]) {
+    expect(() => validateDomFrame({ revision: 0, root: { key: "a", type: "select", label: "Pick", options } })).toThrow();
+  }
+  expect(() => validateDomFrame({ revision: 0, root: { key: "a", type: "row", children: Array(1) } })).toThrow();
+});
+
 function createFakeDom(initialReducedMotion = false) {
   let nowMs = 0;
   let nextId = 1;
