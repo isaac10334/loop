@@ -28,6 +28,7 @@ const RESIZED: PhysicalSize<u32> = PhysicalSize::new(800, 480);
 const BENCHMARK_SIZE: PhysicalSize<u32> = PhysicalSize::new(1920, 1080);
 
 pub(crate) fn run_native_window(
+    component: wasmtime::component::Component,
     config: NativeRunConfig,
     guard: &mut InstanceGuard,
 ) -> Result<serde_json::Value> {
@@ -36,10 +37,6 @@ pub(crate) fn run_native_window(
         backends: wgpu::Backends::VULKAN,
         ..wgpu::InstanceDescriptor::new_without_display_handle()
     });
-    // Compile once, outside the viewport lifecycle deadline. Each open still
-    // creates a fresh, independently disposable Component store.
-    let component =
-        GameComponentRuntime::compile(&config.component_path, &config.component_sha256)?;
     let mut app = App {
         component,
         gpu,
