@@ -114,7 +114,8 @@ try {
   await settled();
   assert.equal(await page.getByRole('row').count(), 0);
   assert.equal(await key('input:token').getAttribute('type'), 'password');
-  await field('input:token', token);
+  // A pointer press commits the active field before dispatching the click.
+  await key('input:token').fill(token);
   await click('btn:connect');
   assert.equal(await page.getByRole('row').count(), 4);
   assert.equal(await key('btn:preview-component').count(), 0);
@@ -229,7 +230,7 @@ try {
   assert.equal(await key('input:token').inputValue(), '');
   assert.equal(await page.evaluate(() => localStorage.getItem('loop.cloud.dashboard.v1')), null);
   assert.equal(await page.getByRole('row').count(), 0);
-  await field('input:org', 'temporary');
+  await key('input:org').fill('temporary');
   await click('btn:bootstrap-org');
   assert.equal(await key('input:token').getAttribute('type'), 'password');
   await click('btn:reveal');

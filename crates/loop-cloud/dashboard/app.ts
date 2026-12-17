@@ -913,8 +913,29 @@ async function main() {
     if (state.selected) state.lineage = await client.getComponent(currentConfig(), state.selected);
   }
 
+  // A blur-triggered frame would replace the button between pointer down and
+  // click. Keep focus until activation and read all connection fields together.
+  // A cancelled press never performs a network operation.
+  const connectionButtons = '[data-loop-key="btn:connect"], [data-loop-key="btn:bootstrap-org"]';
+  rootEl.addEventListener("mousedown", event => {
+    if (event.button === 0 && event.target instanceof Element && event.target.closest(connectionButtons) &&
+        document.activeElement instanceof HTMLInputElement && rootEl.contains(document.activeElement)) {
+      event.preventDefault();
+    }
+  }, { signal: appScope.signal });
+
   async function handleEvent(key: string, type: string, value: unknown) {
     state.error = state.notice = null;
+    if (key === "btn:connect" || key === "btn:bootstrap-org") {
+      const read = (field: string) => rootEl!.querySelector<HTMLInputElement>(`[data-loop-key="input:${field}"]`)!.value.trim();
+      const token = read("token"), org = read("org"), project = read("project");
+      if (token !== state.token || org !== state.org || project !== state.project) {
+        reset();
+        state.tab = "components";
+        if (token !== state.token) state.bootstrapToken = null;
+        Object.assign(state, { token, org, project });
+      }
+    }
     if (key === "btn:reveal" && state.bootstrapToken) {
       state.bootstrapToken = state.bootstrapToken === "shown" ? "masked" : "shown";
       return;
