@@ -516,7 +516,12 @@ fn dispatch(command: Command) -> Result<()> {
             kit,
         } => {
             let screenshot_after_resize = capture.screenshot_after_resize;
-            if (capture.offscreen.is_some() || screenshot_after_resize) && !is_game_project(&path) {
+            if (capture.offscreen.is_some()
+                || screenshot_after_resize
+                || capture.record_interaction.is_some()
+                || capture.replay_interaction.is_some())
+                && !is_game_project(&path)
+            {
                 bail!("E_CAPTURE_PROJECT: capture requires a game project");
             }
             if tasks::use_kit(&path, "run", &kit)? {

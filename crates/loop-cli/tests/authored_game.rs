@@ -760,3 +760,159 @@ fn authored_native_smoke_surface_parity() {
         eprintln!("{w}x{h} tick {tick}: {changed} HUD pixels within one level, exact scene");
     }
 }
+
+#[test]
+fn conflicting_interaction_modes_never_reach_project_dispatch() {
+    let root = tempfile::tempdir().unwrap();
+    for extra in [
+        "--record-interaction out --record-frames 1 --replay-interaction take",
+        "--headless --replay-interaction take --offscreen out --capture-ticks 1",
+        "--record-interaction out --record-frames 1 --offscreen other --capture-ticks 1",
+        "--record-interaction out --record-frames 1 --headless",
+        "--config other.ts --input-script x",
+        "--interaction-sha256 aa",
+        "--record-frames 1",
+        "--input-script x",
+        "--sample-every 5",
+        "--replay-interaction take",
+    ] {
+        let args = ["run", "."]
+            .into_iter()
+            .chain(extra.split_whitespace())
+            .collect::<Vec<_>>();
+        let output = cli(root.path(), &args);
+        assert_eq!(output.status.code(), Some(2), "{extra}: {output:?}");
+        assert!(output.stdout.is_empty());
+    }
+    assert_eq!(fs::read_dir(root.path()).unwrap().count(), 0);
+}
+
+#[cfg(windows)]
+#[test]
+#[ignore = "external authored input, native Windows Vulkan surface copy and windowless verification"]
+fn authored_native_smoke_interaction() {
+    use sha2::{Digest, Sha256};
+    let work = fixture();
+    let root = work.path().join("authored-game");
+    let initial = replay(
+        &root,
+        "assets/empty.json",
+        &["--save-checkpoint", "start.json"],
+    );
+    let inputs = serde_json::json!([
+        {"held":8,"pressed":8,"dx":15.5,"dy":0,"elapsedMs":80},
+        {"held":0,"pressed":64,"dx":0,"dy":0,"elapsedMs":100},
+        {"held":0,"pressed":0,"dx":0,"dy":0,"elapsedMs":100},
+        {"held":0,"pressed":0,"dx":0,"dy":0,"elapsedMs":100},
+        {"held":2,"pressed":2,"dx":-16,"dy":0,"elapsedMs":80}
+    ]);
+    let script = root.join("inputs.json");
+    let record = [
+        "run",
+        ".",
+        "--offline",
+        "--scope",
+        "authored",
+        "--checkpoint",
+        "start.json",
+        "--record-interaction",
+        "take",
+        "--record-frames",
+        "5",
+        "--sample-every",
+        "3",
+        "--input-script",
+        "inputs.json",
+        "--json",
+    ];
+    let take = root.join("take");
+    let mut bad = inputs.clone();
+    bad[0]["elapsedMs"] = 101.into();
+    fs::write(&script, bad.to_string()).unwrap();
+    denied(&root, &record, "E_INTERACTION_INPUT");
+    assert!(!take.exists());
+    fs::write(&script, inputs.to_string()).unwrap();
+    let captured = json(&root, &record);
+    assert_eq!(captured["stoppedBy"], "recording-complete");
+    assert_eq!(captured["surfaceCopied"], true);
+    assert_eq!(captured["interaction"]["samples"], 3);
+    assert_eq!(captured["scene"]["phaseMilli"], 0);
+    assert_eq!(captured["scene"]["markerOffsetMilli"], 100);
+    let manifest = take.join("interaction.json");
+    let bytes = fs::read(&manifest).unwrap();
+    let pin = format!("{:x}", Sha256::digest(&bytes));
+    assert_eq!(captured["interaction"]["manifestSha256"], pin);
+    let mut t: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(t["initial"]["stateSha256"], initial["stateSha256"]);
+    let rows = t["frames"].as_array().unwrap();
+    assert_eq!(rows.len(), 5);
+    assert_ne!(
+        rows[0]["authoredScene"]["eye"],
+        rows[4]["authoredScene"]["eye"]
+    );
+    assert_ne!(
+        rows[0]["authoredScene"]["meshSha256"],
+        rows[1]["authoredScene"]["meshSha256"]
+    );
+    for (i, row) in rows.iter().enumerate() {
+        assert_eq!(row["frameId"], i);
+        assert_eq!(row["tick"], i + 1);
+        assert_eq!(row["authoredScene"]["tick"], i + 1);
+        assert_eq!(row["input"]["held"], inputs[i]["held"]);
+        let sampled = matches!(i, 0 | 3 | 4);
+        assert_eq!(take.join(format!("frame-{i:04}.png")).exists(), sampled);
+        assert_eq!(row["pngSha256"].is_string(), sampled);
+        assert!(row["inputToPresentUs"].as_u64().unwrap() > 0);
+        assert_eq!(row["timing"]["copyPngUs"].as_u64().unwrap() > 0, sampled);
+        if i > 0 {
+            assert!(
+                row["inputAtUs"].as_u64().unwrap() > rows[i - 1]["inputAtUs"].as_u64().unwrap()
+            );
+        }
+    }
+    assert_eq!(rows[4]["simulationMs"], 460);
+    let verify = [
+        "run",
+        ".",
+        "--offline",
+        "--scope",
+        "authored",
+        "--headless",
+        "--replay-interaction",
+        "take",
+        "--json",
+    ];
+    let pinned = [verify.as_slice(), &["--interaction-sha256", &pin]].concat();
+    let verified = json(&root, &pinned);
+    assert_eq!(verified["framesVerified"], 5);
+    assert_eq!(verified["samplesVerified"], 3);
+    assert_eq!(verified["stateSha256"], captured["stateSha256"]);
+    let restored = replay(
+        &root,
+        "assets/empty.json",
+        &["--checkpoint", "take/final.json"],
+    );
+    assert_eq!(restored["stateSha256"], verified["stateSha256"]);
+    denied(&root, &record, "E_CAPTURE_EXISTS");
+    // Change both the submitted image and its declared digest. Even without a pin,
+    // a fresh render must reject this otherwise self-consistent stale sample.
+    let after = take.join("frame-0003.png");
+    let correct = fs::read(&after).unwrap();
+    let wrong = fs::read(take.join("frame-0000.png")).unwrap();
+    assert_ne!(wrong, correct);
+    let yellow = |png: &[u8]| {
+        let pixels = shot_pixels(png, 960, 540);
+        let center = (270 * 960 + 480) * 4;
+        let p = &pixels[center..center + 3];
+        p[0] > 200 && p[1] > 140 && p[2] < 130
+    };
+    assert!(!yellow(&wrong) && yellow(&correct));
+    fs::write(&after, &wrong).unwrap();
+    t["frames"][3]["pngSha256"] = format!("{:x}", Sha256::digest(&wrong)).into();
+    fs::write(&manifest, t.to_string()).unwrap();
+    denied(&root, &pinned, "E_INTERACTION_PIN");
+    denied(&root, &verify, "E_INTERACTION_PIXELS");
+    fs::write(&after, correct).unwrap();
+    fs::write(&manifest, bytes).unwrap();
+    assert_eq!(json(&root, &pinned)["stateSha256"], verified["stateSha256"]);
+}

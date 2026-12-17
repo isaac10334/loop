@@ -76,7 +76,18 @@ impl simulation::Guest for Game {
 }
 
 impl viewport::Guest for Game {
-    fn set_input(_: u32, _: u32, _: f32, _: f32, _: u32) {}
+    fn set_input(held: u32, pressed: u32, dx: f32, _: f32, elapsed_ms: u32) {
+        // The same state restores both the camera and the edited occluder.
+        STATE.with(|cell| {
+            let mut s = cell.borrow_mut();
+            let direction = i32::from(held & 8 != 0) - i32::from(held & 2 != 0);
+            s.phase_milli = (s.phase_milli + direction * elapsed_ms as i32 + dx.round() as i32)
+                .clamp(-1200, 1200);
+            if pressed & 64 != 0 {
+                s.marker_offset_milli = (s.marker_offset_milli + 100).min(500);
+            }
+        });
+    }
 
     fn render(resident: Option<u64>) -> Frame {
         let state = <Self as simulation::Guest>::snapshot();
@@ -139,8 +150,8 @@ impl viewport::Guest for Game {
             tick: state.tick,
             revision,
             camera: Camera {
-                eye: (0.0, 0.0, -3.0),
-                target: (0.0, 0.0, 0.0),
+                eye: (state.phase_milli as f32 / 1000.0, 0.0, -3.0),
+                target: (state.phase_milli as f32 / 1500.0, 0.0, 0.0),
                 fov_y: 1.0,
             },
             sun: (0.0, 0.0, -1.0),

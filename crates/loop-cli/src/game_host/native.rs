@@ -28,7 +28,7 @@ const RESIZED: PhysicalSize<u32> = PhysicalSize::new(800, 480);
 const BENCHMARK_SIZE: PhysicalSize<u32> = PhysicalSize::new(1920, 1080);
 
 pub(crate) fn run_native_window(
-    config: NativeRunConfig,
+    mut config: NativeRunConfig,
     guard: &mut InstanceGuard,
 ) -> Result<serde_json::Value> {
     let event_loop = EventLoop::new()?;
@@ -45,6 +45,7 @@ pub(crate) fn run_native_window(
         gpu,
         windows: [None, None],
         started: false,
+        recorder: config.recorder.take(),
         config,
         stop_file: guard.stop_request_path(),
         next_redraw: Instant::now(),
@@ -63,7 +64,15 @@ pub(crate) fn run_native_window(
     if app.config.smoke {
         app.smoke = Some(Smoke::new());
     }
-    event_loop.run_app(&mut app)?;
+    let outcome = event_loop.run_app(&mut app);
+    // An error can exit the event loop with a live pointer grab. Join every
+    // remaining viewport, including siblings, without masking the first error.
+    for slot in 0..app.windows.len() {
+        if let Err(error) = app.close(slot) {
+            app.failure.get_or_insert(error);
+        }
+    }
+    outcome?;
     if let Some(error) = app.failure {
         return Err(error);
     }
@@ -76,6 +85,17 @@ pub(crate) fn run_native_window(
         "1080p benchmark closed before collecting all measured frames"
     );
     let scene = app.final_scene.unwrap_or_default();
+    let interaction = if let Some(recorder) = app.recorder {
+        guard.check_replay()?;
+        ensure!(
+            app.stopped_by == "recording-complete",
+            "E_INTERACTION_INCOMPLETE: window closed before all frames were presented"
+        );
+        app.copied_surface = true;
+        Some(recorder.publish(&app.config, &app.adapter_name, &scene, guard)?)
+    } else {
+        None
+    };
     let state_json = serde_json::to_vec(&scene)?;
     let state_sha256 = sha256_bytes(&state_json);
     let receipt = json!({
@@ -95,6 +115,7 @@ pub(crate) fn run_native_window(
         "authoredScene": app.authored_scene,
         "stateSha256": state_sha256,
         "benchmark": app.measured_report,
+        "interaction":interaction,
     });
     Ok(receipt)
 }
@@ -104,6 +125,7 @@ struct App {
     gpu: wgpu::Instance,
     windows: [Option<Viewport>; 2],
     started: bool,
+    recorder: Option<super::interaction::Recorder>,
     config: NativeRunConfig,
     stop_file: PathBuf,
     next_redraw: Instant,
@@ -177,6 +199,50 @@ impl Viewport {
             }
             Err(error) => eprintln!("pointer capture unavailable: {error}"),
         }
+    }
+
+    fn record(&mut self, recorder: &mut super::interaction::Recorder) -> Result<bool> {
+        ensure!(
+            self.gpu.recordable(),
+            "E_INTERACTION_SURFACE: expected 960x540 copyable BGRA sRGB viewport"
+        );
+        if recorder.waiting_for_capture() && !self.input.is_captured() {
+            // Do not spend the requested frame budget while the user is still
+            // moving focus to this viewport. about_to_wait enforces the deadline.
+            return Ok(false);
+        }
+        let start = Instant::now();
+        let (input, path) = recorder.next(|| {
+            let (held, pressed, dx, dy) = self.input.take_authored();
+            let elapsed_ms = if self.input.is_captured() {
+                start.duration_since(self.last_input).as_millis().min(100) as u32
+            } else {
+                0
+            };
+            super::interaction::Snapshot {
+                held,
+                pressed,
+                dx,
+                dy,
+                elapsed_ms,
+            }
+        })?;
+        self.last_input = start;
+        self.scene = input.advance(&mut self.runtime)?;
+        ensure!(
+            self.present(path.as_deref(), start)?,
+            "E_INTERACTION_SKIPPED: simulation advanced without presenting"
+        );
+        recorder.presented(
+            start,
+            input,
+            &self.scene,
+            &mut self.runtime,
+            self.gpu
+                .last_timing
+                .take()
+                .context("E_INTERACTION_TIMING: missing present timestamp")?,
+        )
     }
 
     fn draw(&mut self, screenshot: Option<&std::path::Path>) -> Result<bool> {
@@ -293,22 +359,25 @@ impl Smoke {
 impl App {
     fn open(&mut self, event: &ActiveEventLoop, slot: usize) -> Result<()> {
         ensure!(self.windows[slot].is_none(), "viewport slot is occupied");
+        let scripted = self.recorder.as_ref().is_some_and(|r| r.scripted());
         let mut attributes = Window::default_attributes()
             .with_title("Loop Native Game Host (wgpu)")
-            .with_active(!self.config.smoke)
+            .with_active(!self.config.smoke && !scripted)
+            .with_resizable(self.recorder.is_none())
             .with_inner_size(INITIAL)
             .with_position(PhysicalPosition::new(30 + slot as i32 * 970, 80));
         if self.config.measure.is_some() {
             attributes = attributes.with_fullscreen(Some(Fullscreen::Borderless(None)));
         }
         let window = event.create_window(attributes)?;
-        let with_hud = self.config.measure != Some(MeasureMode::Direct);
+        let with_hud = self.recorder.is_none() && self.config.measure != Some(MeasureMode::Direct);
         let gpu = pollster::block_on(Presentation::new(
             &self.gpu,
             Arc::new(window),
             self.config.measure.is_some(),
             with_hud,
-            self.config.screenshot.is_some() && slot == 0,
+            (self.config.screenshot.is_some() || self.recorder.is_some()) && slot == 0,
+            self.recorder.is_some(),
         ))?;
         self.adapter_name = gpu.adapter.clone();
         eprintln!(
@@ -329,7 +398,7 @@ impl App {
             input: Input::default(),
             hud: Hud::default(),
             with_hud,
-            interactive: self.config.measure.is_none() && self.smoke.is_none(),
+            interactive: !scripted && self.config.measure.is_none() && self.smoke.is_none(),
             runtime,
             scene,
             commands: self.config.trace.clone().map(Vec::into_iter),
@@ -340,9 +409,28 @@ impl App {
         // Present authored init/restore without advancing the simulation. Subsequent
         // live redraws each perform one Advance; traces present one command per redraw.
         if view.runtime.is_authored() {
-            view.present(None, Instant::now())?;
+            let presented = view.present(None, Instant::now())?;
+            ensure!(
+                self.recorder.is_none() || presented,
+                "E_INTERACTION_SKIPPED: initial presentation failed"
+            );
         }
-        view.update_title();
+        if let Some(recorder) = &mut self.recorder {
+            ensure!(
+                view.runtime.is_authored() && view.gpu.recordable(),
+                "E_INTERACTION_SURFACE: expected authored-game and a copyable 960x540 BGRA sRGB surface"
+            );
+            ensure!(
+                view.runtime.snapshot()? == view.scene,
+                "E_INTERACTION_STATE: initial render mutation"
+            );
+            recorder.begin(&view.scene);
+        }
+        if scripted {
+            view.gpu.window.set_title("Loop — Recording scripted input");
+        } else {
+            view.update_title();
+        }
         view.gpu.window.request_redraw();
         self.windows[slot] = Some(view);
         Ok(())
@@ -580,6 +668,24 @@ impl ApplicationHandler for App {
                 }
             }
             WindowEvent::RedrawRequested => {
+                if let Some(recorder) = &mut self.recorder {
+                    let result = self.windows[slot]
+                        .as_mut()
+                        .context("missing recording viewport")
+                        .and_then(|v| v.record(recorder));
+                    match result {
+                        Ok(true) => {
+                            self.stopped_by = "recording-complete".into();
+                            if let Err(err) = self.close(slot) {
+                                self.stop_with_error(event, err);
+                            }
+                            event.exit();
+                        }
+                        Ok(false) => {}
+                        Err(error) => self.stop_with_error(event, error),
+                    }
+                    return;
+                }
                 let want_shot = slot == 0
                     && !self.screenshot_captured
                     && self.config.screenshot.is_some()
@@ -651,6 +757,12 @@ impl ApplicationHandler for App {
                 view.gpu.window.request_redraw();
             }
             event.set_control_flow(ControlFlow::Poll);
+            return;
+        }
+        if let Some(recorder) = &self.recorder
+            && let Err(error) = recorder.check()
+        {
+            self.stop_with_error(event, error);
             return;
         }
         if now >= self.next_redraw {

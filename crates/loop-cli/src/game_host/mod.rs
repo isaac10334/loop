@@ -7,6 +7,8 @@ mod hud_gpu;
 #[cfg(windows)]
 mod input;
 #[cfg(windows)]
+mod interaction;
+#[cfg(windows)]
 mod native;
 #[cfg(windows)]
 mod offscreen;
@@ -1200,6 +1202,30 @@ pub struct CaptureFlags {
     /// Refuse a different trace byte digest before replay.
     #[arg(long, requires = "offscreen")]
     pub trace_sha256: Option<String>,
+    /// Record scene-only submitted viewport pixels and authored input in a new directory.
+    #[arg(long, requires = "record_frames", conflicts_with_all = [
+        "replay_interaction", "offscreen", "headless", "config", "smoke", "measure",
+        "trace", "screenshot", "save_checkpoint", "hold_ms", "actions", "writable"
+    ])]
+    pub record_interaction: Option<PathBuf>,
+    /// Stop after this many successful authored redraws (1..=2048).
+    #[arg(long, requires = "record_interaction")]
+    pub record_frames: Option<usize>,
+    /// Save every Nth presented frame starting at zero and always the last (max 32 samples).
+    #[arg(long, requires = "record_interaction")]
+    pub sample_every: Option<usize>,
+    /// Drive a native recording with one authored input snapshot per redraw instead of live input.
+    #[arg(long, requires = "record_interaction")]
+    pub input_script: Option<PathBuf>,
+    /// Headlessly restore and compare a recorded interaction, including all sampled pixels.
+    #[arg(long, requires = "headless", conflicts_with_all = [
+        "offscreen", "config", "smoke", "measure", "trace", "screenshot", "checkpoint",
+        "save_checkpoint", "hold_ms", "actions", "writable"
+    ])]
+    pub replay_interaction: Option<PathBuf>,
+    /// Pin the exact original interaction.json bytes during verification.
+    #[arg(long, requires = "replay_interaction")]
+    pub interaction_sha256: Option<String>,
 }
 
 pub struct GameRunOptions {
@@ -1232,12 +1258,16 @@ pub struct NativeRunConfig {
     pub measure: Option<MeasureMode>,
     pub screenshot: Option<PathBuf>,
     pub screenshot_after_resize: bool,
+    #[cfg(windows)]
+    recorder: Option<interaction::Recorder>,
 }
 
 pub fn run_game_project(options: GameRunOptions) -> Result<Value> {
     #[cfg(not(windows))]
     ensure!(
-        options.capture.offscreen.is_none(),
+        options.capture.offscreen.is_none()
+            && options.capture.record_interaction.is_none()
+            && options.capture.replay_interaction.is_none(),
         "E_CAPTURE_UNAVAILABLE: offscreen replay requires Windows Vulkan hardware"
     );
     let dir = options.project_root.canonicalize()?;
@@ -1284,6 +1314,17 @@ pub fn run_game_project(options: GameRunOptions) -> Result<Value> {
     };
     if options.headless {
         let mut guard = InstanceGuard::acquire(&dir, "headless", &options.instance)?;
+        #[cfg(windows)]
+        if let Some(root) = &options.capture.replay_interaction {
+            return interaction::replay(
+                root,
+                &build,
+                &options.scope,
+                &brush_sha256,
+                options.capture.interaction_sha256.as_deref(),
+                guard,
+            );
+        }
         let trace_path = options
             .trace
             .unwrap_or_else(|| dir.join("assets/trace.json"));
@@ -1431,6 +1472,7 @@ pub fn run_game_project(options: GameRunOptions) -> Result<Value> {
     } else {
         #[cfg(windows)]
         {
+            let recorder = interaction::Recorder::new(&options.capture)?;
             let trace = if let Some(tp) = options.trace {
                 Some(read_trace(&tp)?)
             } else if options.smoke {
@@ -1452,6 +1494,7 @@ pub fn run_game_project(options: GameRunOptions) -> Result<Value> {
                     measure: options.measure,
                     screenshot: options.capture.screenshot,
                     screenshot_after_resize: options.capture.screenshot_after_resize,
+                    recorder,
                 },
                 &mut guard,
             )?;
@@ -1460,7 +1503,13 @@ pub fn run_game_project(options: GameRunOptions) -> Result<Value> {
                 .unwrap_or("window-closed")
                 .to_string();
             guard.set_stopped_by(stopped_by);
-            let stop_receipt = guard.dispose()?;
+            let stop_receipt = guard.dispose().with_context(|| {
+                if receipt["interaction"].is_object() {
+                    "E_INTERACTION_COMMITTED: recording published; failed to dispose native instance"
+                } else {
+                    "dispose native instance"
+                }
+            })?;
             if let Some(obj) = receipt.as_object_mut() {
                 obj.insert(
                     "stopReceipt".to_string(),
