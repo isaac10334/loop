@@ -53,6 +53,8 @@ loop stop native --root my-game --json
 
 #### Supply your own game scene
 
+This requires a build with the `authored-game` world. The [v0.1.1 ZIP](https://github.com/isaac10334/loop/releases/tag/v0.1.1) predates it. Generate the starter with the same compatible CLI you use to run it.
+
 Use the `game` starter and keep `host = "embedded"`. Set `bindings = "loopkit:game/authored-game@0.1.0"` in `loop.toml` and select `world: "authored-game"` in `wit_bindgen::generate!`. Implement both `simulation::Guest` and `viewport::Guest` in the same Component. See the [WIT contract](../../contracts/game/wit/game.wit) and [external fixture](../../tests/fixtures/authored-game/lib.rs). The original `game-app` world still uses the sample workload. A mismatch between world and viewport export fails the build.
 
 `render(resident)` returns the current simulation tick, camera, lighting and mesh revision. Return a complete mesh for the initial frame or a newer revision, and `none` for an unchanged revision. A new viewport or restart has no resident resources. The host validates before upload and releases the buffers with that viewport. It rejects decreasing ticks or revisions, invalid indices, non-finite values, degenerate cameras and oversized meshes. Use 3–200,000 vertices and 3–600,000 indices in triangles; coordinates within ±1,000,000, unit normals and sun direction, linear RGB in 0–1 and vertical FOV in 0.25–2.6 radians. `meshBytes` reports the packed resident mesh size (at most 9,600,000 bytes per revision), not driver allocations or measured transfer traffic. The guest has no device access.
@@ -217,7 +219,7 @@ modified/unmanaged executable rejection without changing user PATH.
 These checks do not prove application compilation or native-window execution. For the stronger published-host gate, run
 `scripts/test-release.ps1 -Binary <absolute-cli-path>`; it requires the matching
 published host, Rust target, MSVC and network access. See
-[release prerequisites](../../RELEASING.md#published-versus-prepared-verified-december-13-2026).
+[release prerequisites](../../RELEASING.md#published-versus-prepared).
 
 ## TypeScript preview
 
