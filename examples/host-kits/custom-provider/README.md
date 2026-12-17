@@ -55,9 +55,9 @@ source, private imports or framework-name dispatch are involved.
 
 ## Prepare explicitly
 
-The source package pins the five SDK packages to **0.1.0**. Those packages need not
-be published: use reviewed tarballs produced from the current SDK build. From the
-Loop checkout root:
+The [source package](package.json) pins four SDK packages: capabilities, host, UI
+and host-browser. Supply one reviewed tarball for each exact version; this does
+not require or establish registry availability. From the Loop checkout root:
 
 ```powershell
 bun examples/host-kits/custom-provider/prepare-fixture.ts target/npm-pack target/custom-provider-fixture

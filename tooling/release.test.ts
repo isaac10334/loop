@@ -15,7 +15,14 @@ test('host publication is explicit and OIDC is isolated behind the protected env
   expect(verify.steps.some((step:any)=>step.run?.includes('cargo test --locked --workspace --all-features'))).toBe(true);
   expect(verify.steps.some((step:any)=>step.run?.includes('cargo package --locked -p loop-core'))).toBe(true);
   expect(verify.steps.some((step:any)=>step.run?.includes('cargo package --locked -p loop-captp'))).toBe(true);
-  expect(verify.steps.some((step:any)=>step.run?.includes('cargo package --locked --no-verify -p loop-host'))).toBe(true);
+  const checks = verify.steps.map((step:any) => step.run).join('\n');
+  expect(checks).toContain('cargo package --locked -p loop-host');
+  expect(checks).not.toMatch(/--no-verify|cargo check/);
+  expect(checks).toContain("Where-Object name -eq 'loop-host'");
+  expect(checks).toContain('$pkg.version -cne $env:RELEASE_VERSION');
+  expect(checks).toContain("foreach ($name in 'loop-core', 'loop-captp')");
+  expect(checks).toContain('$live.yanked -ne $false');
+  expect(text.match(/cargo publish .+/g)).toEqual(['cargo publish --locked --no-verify -p loop-host --registry crates-io']);
   expect(publish.if).toBe("${{ inputs.publish && github.ref == 'refs/heads/main' }}");
   expect(publish.needs).toBe('verify');
   expect(publish.environment).toBe('crates');
@@ -29,26 +36,68 @@ for (const name of ['npm-publish', 'publish-host', 'release']) {
   test(`${name}: only a manual main dispatch can promote verified artifacts`, async () => {
     const workflow = Bun.YAML.parse(await Bun.file(join(root, `.github/workflows/${name}.yml`)).text()) as any;
     expect(Object.keys(workflow.on)).toEqual(['workflow_dispatch']);
-    expect(workflow.on.workflow_dispatch.inputs.publish.default).toBe(false);
+    const {inputs} = workflow.on.workflow_dispatch;
+    expect(inputs.publish).toMatchObject({type:'boolean',default:false});
+    expect(inputs.expected_sha).toMatchObject({type:'string',required:true});
     expect(workflow.permissions).toEqual({contents:'read'});
     const {publish} = workflow.jobs;
     expect(publish.if).toBe("${{ inputs.publish && github.ref == 'refs/heads/main' }}");
     const producer = workflow.jobs[publish.needs];
     expect(producer.permissions).toBeUndefined();
-    expect(JSON.stringify(producer)).not.toMatch(/GH_TOKEN|id-token|CARGO_REGISTRY_TOKEN/);
+    expect(producer.environment).toBeUndefined();
+    expect(JSON.stringify(producer)).not.toMatch(/GH_TOKEN|id-token|CARGO_REGISTRY_TOKEN|cargo publish|gh release create/);
+    expect(producer.steps[0].with).toMatchObject({ref:'${{ github.sha }}','persist-credentials':false});
+    const gate = producer.steps[1];
+    expect(gate.env.EXPECTED_SHA).toBe('${{ inputs.expected_sha }}');
+    expect(gate.run).toContain('git rev-parse HEAD');
+    expect(gate.run).toContain(name === 'npm-publish' ? '"$EXPECTED_SHA" == "$GITHUB_SHA"' : '$env:EXPECTED_SHA -cne $env:GITHUB_SHA');
+    if (name !== 'npm-publish') expect(inputs.version).toMatchObject({type:'string',required:true});
+    const upload = producer.steps.find((step:any) => step.uses?.startsWith('actions/upload-artifact@'));
+    expect(upload.with['if-no-files-found']).toBe('error');
+    if (name !== 'publish-host') {
+      const download = publish.steps.find((step:any) => step.uses?.startsWith('actions/download-artifact@'));
+      expect(download.with.name).toBe(upload.with.name);
+      expect(download.with['run-id']).toBeUndefined();
+    }
     for (const step of [...producer.steps,...publish.steps]) {
       if (step.uses) expect(step.uses).toMatch(/@[a-f0-9]{40}$/);
     }
     if (name === 'release') {
+      expect(publish.environment).toBe('release');
       expect(publish.permissions).toEqual({contents:'write'});
       expect(JSON.stringify(publish)).not.toContain('actions/checkout');
-      expect(JSON.stringify(publish)).toContain('sha256sum --check');
+      expect(gate.run).toContain('$hostPin -cne "=$env:RELEASE_VERSION"');
+      const checks = producer.steps.map((step:any) => step.run).join('\n');
+      expect(checks).toMatch(/loop-host\/\$env:RELEASE_VERSION[^]*\$live\.yanked[^]*\$live\.checksum[^]*\.cargo_vcs_info\.json[^]*test-release\.ps1/);
+      expect(checks).toContain('$vcs.git.dirty -or $vcs.git.sha1 -cne $env:GITHUB_SHA');
+      expect(checks).toMatch(/Expand-Archive target\/release-assets\/loop-windows-x64\.zip[^]*registry-starters\.ts/);
+      const promote = publish.steps.at(-1).run;
+      expect(promote).toMatch(/sha256sum --check[^]*release\.json[^]*matching-refs\/tags[^]*gh release create[^]*--target "\$GITHUB_SHA"/);
     } else {
       expect(publish.environment).toBe(name === 'npm-publish' ? 'npm' : 'crates');
       expect(publish.permissions).toEqual({contents:'read','id-token':'write'});
     }
   });
 }
+test('npm gates the exact requested packages and versions before approval', async () => {
+  const workflow = Bun.YAML.parse(await Bun.file(join(root,'.github/workflows/npm-publish.yml')).text()) as any;
+  const {inputs} = workflow.on.workflow_dispatch;
+  for (const input of [inputs.base,inputs.packages]) expect(input).toMatchObject({type:'string',required:true});
+  const {prepare,publish} = workflow.jobs;
+  const checks = prepare.steps.map((step:any) => step.run).join('\n');
+  expect(checks).toContain('git merge-base --is-ancestor "$RELEASE_BASE" "$GITHUB_SHA"');
+  expect(checks).toContain('bun run release:prepare --base "$RELEASE_BASE"');
+  expect(checks).toContain('assert.equal(plan.base, process.env.RELEASE_BASE)');
+  expect(checks).toContain('assert.equal(plan.revision, process.env.GITHUB_SHA)');
+  expect(checks).toContain('assert.equal(plan.readyToPublish, true)');
+  expect(checks).toContain('assert.deepEqual(plan.dryRunOrder, plan.publishOrder)');
+  expect(checks).toContain('assert.deepEqual(selection, process.env.RELEASE_PACKAGES');
+  const promote = publish.steps.at(-1).run;
+  expect(promote).toContain('manifest.name!==name || manifest.version!==pkg.version || manifest.private');
+  expect(promote).toContain('plan.revision!==process.env.GITHUB_SHA');
+  expect(promote).toContain('sha256sum --check SHA256SUMS');
+  expect(promote).toContain('live.dist?.integrity');
+});
 test('v0.1 release inventory includes the five cohesive public packages in dependency order',()=>{
   const inventory=ordered();
   expect(inventory.map(pkg=>pkg.name).sort()).toEqual(['@loop-kit/capabilities','@loop-kit/component-polyengine','@loop-kit/host','@loop-kit/host-browser','@loop-kit/ui']);

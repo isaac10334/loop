@@ -33,8 +33,10 @@ and the separately configured main-branch ruleset; release workflows are unchang
 ## npm packages
 
 The manual [npm workflow](workflows/npm-publish.yml) defaults to `publish: false`.
-It prepares all five public packages, npm-dry-runs every archive and uploads checksums and
-a plan. Only `publish: true` starts the `npm` environment-protected publication job;
+Pass `expected_sha`, the full prior npm commit as `base`, and `packages` as
+space-separated `name@version` pairs without the `@loop-kit/` prefix in plan
+order. The workflow prepares all five public packages and uploads checksums
+and a plan only after the selected versions pass npm dry runs. Only `publish: true` starts the `npm` environment-protected publication job;
 that job publishes the plan's selected packages in dependency order. A successful
 dry run does not test OIDC authorization or establish registry version availability.
 
@@ -65,12 +67,13 @@ versions again through the workflow.
 
 ## Host crate and Windows CLI
 
-[Publish Rust crates](workflows/publish-host.yml) is manually dispatched with
-`publish: false` by default. Its unprivileged verification job runs the locked
-workspace/all-features tests and packages core and CapTP without credentials.
-For host it packages with `--no-verify` if core is live, otherwise it runs
-`cargo check`. Neither path is a registry-only install test. Artifact-dependent runtime tests may skip without their
-inputs; this job alone does not establish native-window or guest conformance.
+[Publish Rust host](workflows/publish-host.yml) defaults to `publish: false`.
+Set `expected_sha` to the reviewed full `main` commit and `version` to the
+host version without `v`. Verification requires the exact published, non-yanked
+core and CapTP pins. It runs locked workspace tests with all features, packages
+all three crates and compiles the host package against registry dependencies.
+Check the `verified-host` archive. This job does not prove guest conformance or
+native rendering. Only `loop-host` is eligible for publication.
 Only `publish: true`, successful verification and approval of the `crates`
 environment admit the publication job. Both jobs check out the same dispatch SHA.
 
@@ -107,10 +110,13 @@ See [crates.io's trusted-publishing guidance](https://crates.io/docs/trusted-pub
 and its [official documentation source](https://github.com/rust-lang/crates.io/blob/main/svelte/src/routes/docs/trusted-publishing/+page.svelte).
 Local dry runs cannot verify the registry configuration or GitHub environment approval.
 
-Publish `loop-core`, `loop-captp` and `loop-host` in that order before releasing
-the matching Windows CLI. The [Windows release workflow](workflows/release.yml)
-defaults to a dry run: check Cargo, build embedded host tools, package the ZIP,
-test installer/bootstrap and build a checkout-free app with the published host.
+Configure `release` with required reviewers and only `main` allowed. Freeze the
+reviewed SHA through all promotions. Verify the published SDKs before shipping
+starters that select them. Pass the same `expected_sha` and `version` as the
+host to the [Windows release workflow](workflows/release.yml). It defaults to a
+dry run: check Cargo, build embedded tools, package the ZIP, test the installer
+and bootstrap, verify the published host checksum and source revision, then
+build a checkout-free app. A later unrelated commit will not match the host.
 Inspect the `verified-cli` artifact. On the same reviewed main revision dispatch
 again with `publish: true`. Only the final job can write a release. It verifies
 the archive checksum without checking out source and publishes that run's ZIP
@@ -120,7 +126,7 @@ A local paired-crate test is not a substitute for the registry-only release chec
 
 ## Website
 
-[Deploy website](workflows/pages.yml) is manually dispatched. GitHub → repository
+[Deploy website](workflows/pages.yml) runs on matching `main` pushes and manual dispatch. GitHub → repository
 Settings → Pages must use **GitHub Actions** as its source. The workflow builds
 and uploads the curated `target/site` staging directory, including the generated
 stable `install.ps1` installer from `scripts/manage.ps1`; it does not upload the

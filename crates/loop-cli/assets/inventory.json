@@ -3,26 +3,6 @@
   "evaluatorVersion": "0.1.0",
   "bunVersion": "1.3.14",
   "artifacts": {
-    "host-tools/dist/worker.js": {
-      "bytes": 172086,
-      "sha256": "450d4d6119c7585d6dc53b826bc18c19a275f66d76c5f8917fb38b473c8e4ba0"
-    },
-    "assets/skills.mjs": {
-      "bytes": 27785,
-      "sha256": "07c0190d0ce8e4205a06181d6b31f8a41bad89342eb0b4d88be9090a5b243ef9"
-    },
-    "assets/protocol-golden.json": {
-      "bytes": 1170,
-      "sha256": "1b3c10a202a03f0604be7490dc12110dd947f7ea4caa241641b4099aede16a41"
-    },
-    "assets/manage.ps1": {
-      "bytes": 11210,
-      "sha256": "8df41831420b8d9524754f18bc070203dbb52283b8d13162d39465b7657e6044"
-    },
-    "assets/rust-toolchain.toml": {
-      "bytes": 114,
-      "sha256": "498d50dad27f454981329cdb69cad665c74695fb1de5653557c36b7cd36ee028"
-    },
     "assets/application.wit": {
       "bytes": 1176,
       "sha256": "bd183ce1377c0920c469744131895440c926303b2a8d53e9cc5c2a9fbf10ee39"
@@ -31,37 +11,65 @@
       "bytes": 1677,
       "sha256": "290a75ccb4acf466e896cc8608b48266c5362b6476b4c1c6035e8010fdae2a24"
     },
-    "templates/typescript/app.ts": {
-      "bytes": 1568,
-      "sha256": "0bbd1191a591e92333b1dc55a7c85a975b5e842365bd3105e18a4873dbca4715"
+    "assets/manage.ps1": {
+      "bytes": 11210,
+      "sha256": "8df41831420b8d9524754f18bc070203dbb52283b8d13162d39465b7657e6044"
     },
-    "templates/typescript/build.mjs": {
-      "bytes": 408,
-      "sha256": "6779ba7edfb996248da594457668c0c58bed806748a8138c123fb914fdfe913e"
+    "assets/protocol-golden.json": {
+      "bytes": 1147,
+      "sha256": "e21161b431c9f25d8614cfbecdbee207bae5a3dba956abf333cd80cec137c359"
     },
-    "templates/rust-game/brush.json": {
-      "bytes": 19,
-      "sha256": "10e062c7f98d9d3f24eed189462ab808d21cc1bc803c71d5ceb29a98d6134c4e"
+    "assets/rust-toolchain.toml": {
+      "bytes": 114,
+      "sha256": "498d50dad27f454981329cdb69cad665c74695fb1de5653557c36b7cd36ee028"
+    },
+    "assets/skills.mjs": {
+      "bytes": 27785,
+      "sha256": "07c0190d0ce8e4205a06181d6b31f8a41bad89342eb0b4d88be9090a5b243ef9"
+    },
+    "host-tools/dist/worker.js": {
+      "bytes": 172531,
+      "sha256": "3a73cc5aebeb3be1ff971673573b69cbbea98afb6ec5edf272eed5527c694b20"
+    },
+    "templates/kits/app.ts": {
+      "bytes": 1098,
+      "sha256": "4528e66cd21535f3b332c102af45b170b755d7985192c75a34a601be1856907f"
+    },
+    "templates/kits/headless-app.ts": {
+      "bytes": 474,
+      "sha256": "bb0fce3f665bbd9b1bc65932b2c84c4b7f164bd45c2f00e745d43190d1bbbe51"
+    },
+    "templates/kits/status-provider.ts": {
+      "bytes": 465,
+      "sha256": "0c5c2753417e845451c35bf40d15040ebbfe57d218a77fa47feb4afeb85211d0"
+    },
+    "templates/kits/status.ts": {
+      "bytes": 703,
+      "sha256": "7e9b0bb94aec69c3cd5d2cbda2aa48359428faeb762043ad9bc5cb8138ad0349"
     },
     "templates/rust-game/Cargo.lock": {
-      "bytes": 8710,
-      "sha256": "5fa15c90403e6a6ab0809e292c9aa8318e83f51d3c0cca897220af818fda955d"
+      "bytes": 8372,
+      "sha256": "716576733dabcc8eb32d46ad22bd8e3f0cdd9e9e22d1e767f63aa632c8fa47bb"
+    },
+    "templates/rust-game/brush.json": {
+      "bytes": 16,
+      "sha256": "63ac183eff4707b85e71e2738f37d206a691088bb50bcb764dde300c01b27f25"
     },
     "templates/rust-game/lib.rs": {
       "bytes": 5345,
       "sha256": "a9f4022d0d72ef75a4a3bde9d1aab734633672088410ed88ac341462bcfed32e"
     },
     "templates/rust-game/trace-prefix.json": {
-      "bytes": 105,
-      "sha256": "b06494ac7ba26facc46104d607e8e945a0f7e6746ac9d27f11c6c5ea7a29f87f"
+      "bytes": 99,
+      "sha256": "58f550006a683b97761fc2519566e1c4b9acba3be31519b135746317a9ba80f7"
     },
     "templates/rust-game/trace-suffix.json": {
-      "bytes": 103,
-      "sha256": "9b61a63dadc45ea1355b494bd823de971f1ddafa051aa93e3ca308149b70e312"
+      "bytes": 97,
+      "sha256": "b423e8e7fc1b21e4babaf3a8b82d7cb7acbfabb19c6026d1f16f83a26855216f"
     },
     "templates/rust-game/trace.json": {
-      "bytes": 203,
-      "sha256": "83ff7a123cd3c6d7e0d0a8c1336a741c267dfb53cb56b7c09c7bca1fe982231e"
+      "bytes": 193,
+      "sha256": "f552a1b8f9dd30f8753716b69b49aad75a7141245f1558b63f602e3cba040e61"
     },
     "templates/rust/Cargo.lock": {
       "bytes": 8599,
@@ -71,57 +79,49 @@
       "bytes": 2544,
       "sha256": "bfe3b657a4bd0d552cb10205d8612bfebd32d42eb1ca805d9f1058cf65ecafb9"
     },
-    "templates/kits/app.ts": {
-      "bytes": 1115,
-      "sha256": "5b554517efd1f616190bfe4e433374b4d58983d269e12ed433e0e6810fb5104d"
+    "templates/typescript/app.ts": {
+      "bytes": 1537,
+      "sha256": "b8c957fd58dcd18be38b906eb46c00bdba7dded0b910fa5b43acd3e276f33011"
     },
-    "templates/kits/headless-app.ts": {
-      "bytes": 483,
-      "sha256": "356b48dd4a88cdec13bd8f080ef0d1ba2260ff9607bbb3dd76c2fef3701097b1"
-    },
-    "templates/kits/status-provider.ts": {
-      "bytes": 472,
-      "sha256": "48533fed207832cda7d4a5069ee0262989cb2efb64a9a993849f63cfa6047c03"
-    },
-    "templates/kits/status.ts": {
-      "bytes": 713,
-      "sha256": "b0f5da21c669f3187f4c1d13a918debcc07de00f91dd6800460b9e6d736f7fd8"
+    "templates/typescript/build.mjs": {
+      "bytes": 400,
+      "sha256": "2db578ebdd951a4bcfcfb5e3fab0fcbec55eccad0202c30cc75aef5cc5779af6"
     }
   },
   "sources": {
     "contracts/application/wit/application.wit": "bd183ce1377c0920c469744131895440c926303b2a8d53e9cc5c2a9fbf10ee39",
     "contracts/game/wit/game.wit": "290a75ccb4acf466e896cc8608b48266c5362b6476b4c1c6035e8010fdae2a24",
-    "contracts/host-kit-protocol-golden.json": "1b3c10a202a03f0604be7490dc12110dd947f7ea4caa241641b4099aede16a41",
-    "crates/loop-cli/host-tools/browser-assets.ts": "cb9fb5aa2777616f02ebed723b2b12bca9c64a993f64de965d76d73b82e28308",
-    "crates/loop-cli/host-tools/browser-live.ts": "7d24008931a13a8a52d0230a66dcc8427c229556f6152eca567b3d752262d894",
-    "crates/loop-cli/host-tools/build.ts": "1c5246d63aeb8fb7e310afe6afeb97909ba51eb64a39db81c615af32f55180d7",
-    "crates/loop-cli/host-tools/development.ts": "9b51428db7235d8e3f9c969f31325605189498ff92f98e1c0ee83ade8d9fd2d5",
-    "crates/loop-cli/host-tools/diagnostic.ts": "4ba5d50acef521081a702a47c9887d2838d0475fbb227137358127ccab0e3f82",
-    "crates/loop-cli/host-tools/evaluate.ts": "c8cd626cd07edf76c32e6505fb84b927cfc59b51860b5b4cc1964bfd9d68d003",
-    "crates/loop-cli/host-tools/launch-record.ts": "63761f7536d399bc5995c26e6fba49d04576fe4f4f4864422c72bd8b27aa49e6",
-    "crates/loop-cli/host-tools/native-process.ts": "7f96d0913d90fc24e5e8061d9ef4ea756610a4328124f8132b81b03a962cb0e7",
-    "crates/loop-cli/host-tools/native.ts": "dcd91dd94bbca82e7948fdcb92de3daefeecc2ecf0f759b06c2ba01c2f5de5ba",
-    "crates/loop-cli/host-tools/protocol.ts": "133fb1ec0016968ecd9d421af0bb9cf7994f132b6dabf72abd03b9235f17aad9",
-    "crates/loop-cli/host-tools/reservation.ts": "d53dcfe241986d27bf6897761e89ab43bce75e60a0b8f380d0de9766f47e1582",
-    "crates/loop-cli/host-tools/skills/bundle.ts": "f22043673c9d025ba73ff86c7e3056a380c913b6c9d75f3440510df797945e1b",
-    "crates/loop-cli/host-tools/skills/cli.ts": "12ba235d6072b3feab144454f0cb1daa98fdbd2123fa95b8e502be865eb4606d",
-    "crates/loop-cli/host-tools/skills/manager.ts": "defb81c9ff1c4efe76acf20e560513615b4ba6b7585c2c57c7f30007ad8f5fa9",
-    "crates/loop-cli/host-tools/supervise.ts": "94c095c2bb513943578abc55f3354874c1a600c535766c72f371b52a05fa12aa",
-    "crates/loop-cli/host-tools/worker.ts": "0cab4d7fc1e3f63655f4ac59cb7a75e0e17559f43bfe2bb27fac3cb71a8580ad",
-    "crates/loop-cli/templates/kits/app.ts": "5b554517efd1f616190bfe4e433374b4d58983d269e12ed433e0e6810fb5104d",
-    "crates/loop-cli/templates/kits/headless-app.ts": "356b48dd4a88cdec13bd8f080ef0d1ba2260ff9607bbb3dd76c2fef3701097b1",
-    "crates/loop-cli/templates/kits/status-provider.ts": "48533fed207832cda7d4a5069ee0262989cb2efb64a9a993849f63cfa6047c03",
-    "crates/loop-cli/templates/kits/status.ts": "b0f5da21c669f3187f4c1d13a918debcc07de00f91dd6800460b9e6d736f7fd8",
-    "crates/loop-cli/templates/rust-game/brush.json": "10e062c7f98d9d3f24eed189462ab808d21cc1bc803c71d5ceb29a98d6134c4e",
-    "crates/loop-cli/templates/rust-game/Cargo.lock": "5fa15c90403e6a6ab0809e292c9aa8318e83f51d3c0cca897220af818fda955d",
+    "contracts/host-kit-protocol-golden.json": "e21161b431c9f25d8614cfbecdbee207bae5a3dba956abf333cd80cec137c359",
+    "crates/loop-cli/host-tools/browser-assets.ts": "0ba57afe347bb3348e957c840790bff91a950a5e8df7512a38b3593c67a6af2f",
+    "crates/loop-cli/host-tools/browser-live.ts": "1175e8434d8df497dfca755366b3a7461636a684cd12375f76d6c5cdaba18c95",
+    "crates/loop-cli/host-tools/build.ts": "bd409691309421691e4c49bcf667117c4bdb961f1a0d6c80db46f77e2ef2c6d5",
+    "crates/loop-cli/host-tools/development.ts": "89cb160880bd1d1ed44b2bbc26dc86bd5bcc96c4f791f7dbf14c772d0771a3c9",
+    "crates/loop-cli/host-tools/diagnostic.ts": "d71c2c3ecfe15f8a3588fef3172cce26edc991b9442dfa82e80fe4c5b058e9f8",
+    "crates/loop-cli/host-tools/evaluate.ts": "0c2e7c10c132384de78a99380c1fd3e412cb06e5cd5ee97b88e53d1baa16cd45",
+    "crates/loop-cli/host-tools/launch-record.ts": "e475630c058c46bb9e01a73e9765f7675d59bea5a2da4f1e6611122a30e8bfcd",
+    "crates/loop-cli/host-tools/native-process.ts": "be104fe451b39cb6433996812cb6fb171b4587a07329f843e960601c6d4c48db",
+    "crates/loop-cli/host-tools/native.ts": "68261f622246098fd86e03b796e76de29ab8f7c6b146a3966c8568e325588703",
+    "crates/loop-cli/host-tools/protocol.ts": "6d6bb1c4c0693b7054f9c7124855219c2e841e2d86be4bd097c2aa560e2b0f7b",
+    "crates/loop-cli/host-tools/reservation.ts": "d90d09ba7a969a7c16225cf8cfb312ddb61b092a5ffc7a029a4b5f8561a74576",
+    "crates/loop-cli/host-tools/skills/bundle.ts": "4ca87ff277b356363c85cdc5ba7c5d68b38fa5d694b909c433234126f9277434",
+    "crates/loop-cli/host-tools/skills/cli.ts": "37cf1baa19cfd5feab917dc13210582296a9de505652b40a5e81a1f61d69515d",
+    "crates/loop-cli/host-tools/skills/manager.ts": "f60745e39079ef5ac1bf7d2fcd6339f22f02dcb0e8a7ca9316584472c8c0f14d",
+    "crates/loop-cli/host-tools/supervise.ts": "4686f76b9d13188d563c3a00418f79728758028fd36e16cb63c4b089d323be3f",
+    "crates/loop-cli/host-tools/worker.ts": "5b2b559927b6fc039bded0ef32752003b776d8e82fa896926b9c46f53d6e4ba0",
+    "crates/loop-cli/templates/kits/app.ts": "4528e66cd21535f3b332c102af45b170b755d7985192c75a34a601be1856907f",
+    "crates/loop-cli/templates/kits/headless-app.ts": "bb0fce3f665bbd9b1bc65932b2c84c4b7f164bd45c2f00e745d43190d1bbbe51",
+    "crates/loop-cli/templates/kits/status-provider.ts": "0c5c2753417e845451c35bf40d15040ebbfe57d218a77fa47feb4afeb85211d0",
+    "crates/loop-cli/templates/kits/status.ts": "7e9b0bb94aec69c3cd5d2cbda2aa48359428faeb762043ad9bc5cb8138ad0349",
+    "crates/loop-cli/templates/rust-game/Cargo.lock": "716576733dabcc8eb32d46ad22bd8e3f0cdd9e9e22d1e767f63aa632c8fa47bb",
+    "crates/loop-cli/templates/rust-game/brush.json": "63ac183eff4707b85e71e2738f37d206a691088bb50bcb764dde300c01b27f25",
     "crates/loop-cli/templates/rust-game/lib.rs": "a9f4022d0d72ef75a4a3bde9d1aab734633672088410ed88ac341462bcfed32e",
-    "crates/loop-cli/templates/rust-game/trace-prefix.json": "b06494ac7ba26facc46104d607e8e945a0f7e6746ac9d27f11c6c5ea7a29f87f",
-    "crates/loop-cli/templates/rust-game/trace-suffix.json": "9b61a63dadc45ea1355b494bd823de971f1ddafa051aa93e3ca308149b70e312",
-    "crates/loop-cli/templates/rust-game/trace.json": "83ff7a123cd3c6d7e0d0a8c1336a741c267dfb53cb56b7c09c7bca1fe982231e",
+    "crates/loop-cli/templates/rust-game/trace-prefix.json": "58f550006a683b97761fc2519566e1c4b9acba3be31519b135746317a9ba80f7",
+    "crates/loop-cli/templates/rust-game/trace-suffix.json": "b423e8e7fc1b21e4babaf3a8b82d7cb7acbfabb19c6026d1f16f83a26855216f",
+    "crates/loop-cli/templates/rust-game/trace.json": "f552a1b8f9dd30f8753716b69b49aad75a7141245f1558b63f602e3cba040e61",
     "crates/loop-cli/templates/rust/Cargo.lock": "a239d3263b54091002687b5370ef3999bd03d43a7dea9d9df016b1457f5fb344",
     "crates/loop-cli/templates/rust/lib.rs": "bfe3b657a4bd0d552cb10205d8612bfebd32d42eb1ca805d9f1058cf65ecafb9",
-    "crates/loop-cli/templates/typescript/app.ts": "0bbd1191a591e92333b1dc55a7c85a975b5e842365bd3105e18a4873dbca4715",
-    "crates/loop-cli/templates/typescript/build.mjs": "6779ba7edfb996248da594457668c0c58bed806748a8138c123fb914fdfe913e",
+    "crates/loop-cli/templates/typescript/app.ts": "b8c957fd58dcd18be38b906eb46c00bdba7dded0b910fa5b43acd3e276f33011",
+    "crates/loop-cli/templates/typescript/build.mjs": "2db578ebdd951a4bcfcfb5e3fab0fcbec55eccad0202c30cc75aef5cc5779af6",
     "packages/capabilities/dist/index.d.ts": "21f52b10591c9cfdd268e851bb3ba550e81b679087a8abc024f70481c0c85e44",
     "packages/capabilities/dist/index.d.ts.map": "0e8614316e0caaad3045c13e0de4ff75785859316968f6653bec949b7934d425",
     "packages/capabilities/dist/index.js": "26c479a3bc740b1fc765df51ccb1c4994dd1618a9c9181b2735f75e4ca472e59",
@@ -187,9 +187,9 @@
     "packages/host-native/dist/index.js": "c76829b051448fee5928c813027660296d00ed32c9e849f3a22aeef90fc354bf",
     "packages/host-native/dist/index.js.map": "238f8d060e72a003fc5b6b505172447daa05128d8f1e7b4dd21532f488a025dd",
     "packages/host/dist/attenuation.d.ts": "94936e285c85d3527c9af6a3ef649957ed5c65f26e5e152e8811d72faaa2bb73",
-    "packages/host/dist/attenuation.d.ts.map": "cea32fee44a1d667d4109f553f7ef6645660124c89ee1561f2d69b662cd7187e",
-    "packages/host/dist/attenuation.js": "2a6c6e6fe01417edfb84becb56ef61afa1f607001861dde8ff0550bc551493b0",
-    "packages/host/dist/attenuation.js.map": "5a2d98882b5eda4ec363ba26d2703334135eabfddff8957fdd48fae132065b6a",
+    "packages/host/dist/attenuation.d.ts.map": "b90b13c0bcebd3a8a0c11d0233d59e98f5e773aeaee5b94cbec6f120e7790402",
+    "packages/host/dist/attenuation.js": "a1040211c071b0679941719965a0a27b7047258ee66e2fe77a25967b3434dfbc",
+    "packages/host/dist/attenuation.js.map": "23de3767fa6cace8b504d8de36fb59b6f8454146d4cfcff80364d7ebe2ea70ef",
     "packages/host/dist/contracts.d.ts": "90905682ab235526037b3d6413bc1232db11ccb8d236e1ac3c031d5f9327c857",
     "packages/host/dist/contracts.d.ts.map": "6e47823e3c3f69f9c7df25d57e1fdfabf98806c262df42d6f81554b49fa2bab6",
     "packages/host/dist/contracts.js": "427a6852d1b4fbc59c12b396120836e73895fb11bee3ec3841f58f9c9f32499d",
@@ -260,14 +260,14 @@
     "packages/workspace/dist/source.js.map": "48ec4494becf1563d23e7a8a7c52dc6431a1aeb24a02c040e600131a534c7849",
     "rust-toolchain.toml": "498d50dad27f454981329cdb69cad665c74695fb1de5653557c36b7cd36ee028",
     "scripts/manage.ps1": "8df41831420b8d9524754f18bc070203dbb52283b8d13162d39465b7657e6044",
-    "skills/catalog.json": "e3f777fca03971873d2c2019f1c1a91bbecead9a110cd1ed2d41c80bab290cbe",
+    "skills/catalog.json": "aebd9e6be64c52e501b69b7f8791938b036205a5a0508d79476c8a9562fe394e",
+    "skills/knowledge-wiki/README.md": "58b77a14206b3e8e8afac99a423e5dcda1b14fa98d99347a292004308afd6d1c",
     "skills/knowledge-wiki/capture/SKILL.md": "d845bfc6e6e40901f3aaec2b0fad557c9f5fab7dd76ee3cbebaf1fb4a5329c13",
     "skills/knowledge-wiki/gap/SKILL.md": "829f146f4a8cc4f0c2dc7de3b2f196be1c1b2481873d273ea9f81dab1e6a5d30",
     "skills/knowledge-wiki/gaps-review/SKILL.md": "58d1f79f8501681d791ad65dfe14aa486de170e8e74611c966c8f5afad404681",
-    "skills/knowledge-wiki/README.md": "58b77a14206b3e8e8afac99a423e5dcda1b14fa98d99347a292004308afd6d1c",
     "skills/loop-github/SKILL.md": "b74b35475232e0670121798a7fd34d3285f7d7d34076be82efe98d02b2fcec8c",
-    "skills/loop-host-kits/references/renderers.md": "199ef2c1e0160ccf2df55c6c888c8c33084b3dd444ec4f030c8c9e707d323b5e",
     "skills/loop-host-kits/SKILL.md": "a1030a2e375c3f1140bafad69a147aa3fed7a03ad073cf5439f806e061299337",
+    "skills/loop-host-kits/references/renderers.md": "199ef2c1e0160ccf2df55c6c888c8c33084b3dd444ec4f030c8c9e707d323b5e",
     "skills/loop-writing/SKILL.md": "5eed389850d68c96fe938a84a299fb0208bdf174ba5713f52194ded59c448171"
   }
 }

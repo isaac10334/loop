@@ -3,12 +3,31 @@ import {test,expect} from 'bun:test';
 import {mkdtemp,mkdir,cp,writeFile,readdir,readFile} from 'node:fs/promises';
 import {resolve} from 'node:path';
 import {tmpdir} from 'node:os';
-import {lockFixture} from './lock-fixture';
+import {installStarterFixture, sourcePins} from '../host-kit-verification/starter-fixture';
 const binary=process.env.LOOP_TEST_CLI;
-export async function prepareProject(cli:string,kit:'browser'|'native',base?:string){const root=base??await mkdtemp(resolve(tmpdir(),'loop-cli-hk-'));const result=await run(cli,['create',root,'--kit',kit,'--yes','--json']);expect(result.code).toBe(0);for(const name of ['host','capabilities','workspace','ui','host-browser','host-native']){const out=resolve(root,'node_modules/@loop-kit',name);await mkdir(out,{recursive:true});await cp(resolve('packages',name,'dist'),resolve(out,'dist'),{recursive:true});await cp(resolve('packages',name,'package.json'),resolve(out,'package.json'));}await lockFixture(root,['@loop-kit/host','@loop-kit/capabilities','@loop-kit/workspace','@loop-kit/ui','@loop-kit/host-browser','@loop-kit/host-native']);return root;}
+export async function prepareProject(cli:string,kit:'browser'|'native',base?:string){
+ const root=base??await mkdtemp(resolve(tmpdir(),'loop-cli-hk-'));
+ const result=await run(cli,['create',root,'--kit',kit,'--yes','--json']);
+ expect(result.code,result.stderr).toBe(0);
+ expect((await Bun.file(resolve(root,'package.json')).json()).dependencies).toEqual(await sourcePins(kit));
+ await installStarterFixture(root,kit);
+ return root;
+}
 export async function run(cli:string,args:string[]){const p=Bun.spawn([cli,...args],{stdin:'ignore',stdout:'pipe',stderr:'pipe',env:{...process.env,BUN_RUNTIME_TRANSPILER_CACHE_PATH:'0'}});const [stdout,stderr,code]=await Promise.all([new Response(p.stdout).text(),new Response(p.stderr).text(),p.exited]);return {stdout,stderr,code};}
 async function active(root:string,target:string,instance:string,previous?:string){const base=resolve(root,'.loop/instances',target,instance);for(let i=0;i<200;i++){try{for(const epoch of await readdir(base)){if(epoch===previous)continue;const file=resolve(base,epoch,'launch.json');if(await Bun.file(file).exists()){const record=await Bun.file(file).json();if(['active','awaiting-browser'].includes(record.state))return record;}}}catch{}await new Promise(r=>setTimeout(r,50));}throw Error(`Instance did not activate at ${base}`);}
 const gate=binary?test:test.skip;
+test('counter pins match the four public browser SDK packages',async()=>{
+ const manifest=await Bun.file(resolve(import.meta.dir,'../../examples/host-kits/custom-provider/package.json')).json();
+ expect(manifest.dependencies).toEqual(await sourcePins('browser'));
+});
+gate('embedded starters pin exactly the selected SDK packages before fixture preparation',async()=>{
+ const base=await mkdtemp(resolve(tmpdir(),'loop-cli-pins-'));
+ for(const kit of ['headless','browser','native'] as const){
+  const root=resolve(base,kit),result=await run(binary!,['create',root,'--kit',kit,'--yes','--json']);
+  expect(result.code,result.stderr).toBe(0);
+  expect((await Bun.file(resolve(root,'package.json')).json()).dependencies).toEqual(await sourcePins(kit));
+ }
+});
 gate('relocated CLI create/inspect/trust/build/run/stop/restart with real child',async()=>{const base=await mkdtemp(resolve(tmpdir(),'loop-cli-installed-'));const cli=resolve(base,process.platform==='win32'?'loop.exe':'loop');await cp(binary!,cli);const root=await prepareProject(cli,'browser');const receipts:any={root,cli};
  const before=await readdir(root);const inspect=await run(cli,['inspect',root,'--json']);expect(inspect.code).toBe(0);expect(JSON.parse(inspect.stdout).executedConfig).toBe(false);expect(await readdir(root)).toEqual(before);
  const denied=await run(cli,['run',root,'--config','loop.config.ts','--target','web','--json']);expect(denied.code).toBe(3);expect(await Bun.file(resolve(root,'.loop')).exists()).toBe(false);
@@ -17,7 +36,7 @@ gate('relocated CLI create/inspect/trust/build/run/stop/restart with real child'
  const start=Bun.spawn([cli,'run',root,'--config','loop.config.ts','--target','web','--instance','smoke','--trust-local-config','--json'],{stdin:'ignore',stdout:'pipe',stderr:'pipe'});try{const first=await active(root,'web','smoke');receipts.first=first;expect((await fetch(first.endpoint)).status).toBe(200);const stop=await run(cli,['stop','smoke','--root',root,'--json']);expect(stop.code,stop.stderr).toBe(0);expect((await run(cli,['stop','smoke','--root',root,'--json'])).code).toBe(0);expect(await start.exited).toBe(0);const restart=Bun.spawn([cli,'restart','smoke','--root',root,'--trust-local-config','--json'],{stdin:'ignore',stdout:'pipe',stderr:'pipe'});try{const second=await active(root,'web','smoke',first.epoch);receipts.second=second;expect(second.epoch).not.toBe(first.epoch);expect((await run(cli,['stop','smoke','--root',root,'--json'])).code).toBe(0);expect(await restart.exited).toBe(0);}finally{if(restart.exitCode===null){restart.kill();await restart.exited;}}}finally{if(start.exitCode===null){start.kill();await start.exited;}}
  receipts.cliSha256=new Bun.CryptoHasher('sha256').update(await Bun.file(cli).bytes()).digest('hex');
  receipts.checks=['relocated starter creation','static inspection reports no config execution and preserves root inventory','untrusted run refused','trusted evaluated plan and tampered digest rejection','browser build output','HTTP availability','idempotent stop','restart creates a new epoch','both owned foreground processes exit'];
- receipts.limits=['Copied local package builds and a relocated debug CLI, not a published release','HTTP probe only; no browser UI or Component guest was exercised','Static inspection did not check writes outside the project root'];
+ receipts.limits=['Offline local SDK tarballs and a relocated CLI, not a published release','HTTP probe only; no browser UI or Component guest was exercised','Static inspection did not check writes outside the project root'];
  const receiptPath=resolve('target/host-config-smoke',crypto.randomUUID()+'.json');await mkdir('target/host-config-smoke',{recursive:true});await writeFile(receiptPath,JSON.stringify(receipts,null,2),{flag:'wx'});console.log(`CLI smoke receipt: ${receiptPath}`);
 },60000);
 

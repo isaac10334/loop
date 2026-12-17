@@ -20,6 +20,12 @@ export function releaseRequirements(changed: string[], previous: Record<string,s
     reason:changed.includes(pkg.name) ? 'changed; review semantic version' : 'dependent; review range and rebuild'}));
 }
 export const registry = 'https://registry.npmjs.org';
+/** Bun can accept file: and workspace: strings as semver ranges. Enforce the
+ * reviewed workspace shorthand's actual expansion in each public archive. */
+export function checkPackedRange(spec: string | undefined, range: string, version: string) {
+  if (spec === 'workspace:^') return range === `^${version}`;
+  return spec === `workspace:${version}` && range === version;
+}
 /** Packaging inputs can invalidate every SDK. Release orchestration, tests and CI
  * do not ship in these archives; keep the conservative default for build tooling. */
 export function affectsAllPackages(file: string) {
@@ -38,7 +44,22 @@ function git(...args: string[]) {
   if (child.exitCode) throw new Error(new TextDecoder().decode(child.stderr));
   return new TextDecoder().decode(child.stdout).trim();
 }
+export function checkWorkspaceVersions(lockfile: string) {
+  // A frozen install alone can accept stale versions after manifest-only edits.
+  const lock = Bun.JSONC.parse(lockfile) as {workspaces: Record<string, {name: string; version: string}>};
+  for (const pkg of packages) {
+    const entry = lock.workspaces[`packages/${pkg.directory}`];
+    if (entry?.name !== pkg.name || entry.version !== pkg.version) {
+      throw new Error(`Stale bun.lock entry: ${pkg.name}@${pkg.version}`);
+    }
+  }
+}
+
 if (import.meta.main) {
+  const output = join(root,'target/npm-pack');
+  // Fail closed even if the lock or arguments are invalid.
+  await rm(join(output,'release-plan.json'), {force:true});
+  checkWorkspaceVersions(await Bun.file(join(root, 'bun.lock')).text());
   const args = process.argv.slice(2), baseIndex = args.indexOf('--base'), base = baseIndex < 0 ? undefined : args[baseIndex+1];
   if (!(args.length === 0 || (args.length === 2 && args[0] === '--base' && base))) throw new Error('Usage: release:prepare [--base REF]');
   const revision = git('rev-parse','HEAD');
@@ -52,9 +73,6 @@ if (import.meta.main) {
     const child=Bun.spawnSync(['git','show',`${base}:packages/${pkg.directory}/package.json`],{cwd:root,stdout:'pipe',stderr:'pipe'});
     if(!child.exitCode)previous[pkg.name]=JSON.parse(new TextDecoder().decode(child.stdout)).version;
   }
-  const output = join(root,'target/npm-pack');
-  // A failed preparation must not leave a ready plan from this or a prior run.
-  await rm(join(output,'release-plan.json'), {force:true});
   await run(['bun','run','clean']);
   await run(['bun','run','build']);
   await run(['bun','run','typecheck']);
@@ -66,14 +84,27 @@ if (import.meta.main) {
     const bytes = await Bun.file(join(output,filename)).bytes();
     const archive=await new Bun.Archive(bytes).files();
     const manifest=JSON.parse(await archive.get('package/package.json')!.text());
+    if (manifest.name !== pkg.name || manifest.version !== pkg.version || manifest.private) {
+      throw new Error(`Packed manifest mismatch: ${filename}`);
+    }
     artifacts.push({name:pkg.name,version:pkg.version,file:filename,sha256:createHash('sha256').update(bytes).digest('hex'),dependencies:manifest.dependencies as Record<string,string> ?? {}});
   }
   const prerelease = artifacts.some(pkg => pkg.version.includes('-'));
   if (prerelease && artifacts.some(pkg => !pkg.version.includes('-'))) throw new Error('Mixed stable/prerelease release train');
   const requirements=releaseRequirements(changed,previous);
-  for(const pkg of artifacts)for(const [name,range] of Object.entries(pkg.dependencies)) {
-    const dependency=artifacts.find(item=>item.name===name);
-    if(dependency&&!Bun.semver.satisfies(dependency.version,range))throw new Error(`Dependency range must be updated: ${pkg.name} -> ${name}@${range}`);
+  for (const pkg of artifacts) {
+    const source = packages.find(item => item.name === pkg.name)!;
+    const expected = source.dependencies ?? {};
+    for (const name of new Set([...Object.keys(expected), ...Object.keys(pkg.dependencies)])) {
+      const range = pkg.dependencies[name];
+      const dependency = artifacts.find(item => item.name === name);
+      const valid = range && (dependency ? checkPackedRange(expected[name], range, dependency.version)
+        : !name.startsWith('@loop-kit/') && range === expected[name]);
+      if (!valid) throw new Error(`Unexpected packed dependency: ${pkg.name} -> ${name}@${range}`);
+    }
+  }
+  if (git('rev-parse','HEAD') !== revision || (!dirty && git('status','--porcelain'))) {
+    throw new Error('Release inputs changed during verification');
   }
   const plan = {revision,dirty,base:base ?? null,registry,tag:prerelease?'canary':'latest',
     dryRunOrder:publishChecks(requirements),

@@ -1,10 +1,10 @@
 # Quickstart: external Rust game host (Windows) and browser counter
 
-Start with an external Rust game hosted directly by the Windows Loop CLI (`0.1.1`)—no repository clone, no `--host-source` override, and no JavaScript prerequisite.
+Start with an external Rust game hosted by the [Windows Loop CLI](installation.md). The original `game-app` starter needs no repository clone, `--host-source` override or JavaScript.
 
 ## 1. Create, inspect, build, and run a native Rust game host
 
-Prerequisites: Windows 11 x64, Rust `1.98.0` with `wasm32-wasip2`, MSVC Build Tools, a Vulkan-capable GPU for the native viewport (headless replay runs without a GPU), and the `0.1.1` Loop CLI (`loop` or `loop-dev`).
+Prerequisites: Windows 11 x64, Rust `1.98.0` with `wasm32-wasip2`, MSVC Build Tools, a Vulkan-capable GPU for the native viewport (headless replay runs without a GPU), and the installed Loop CLI (`loop`, v0.1.1 or v0.2.0).
 
 ```powershell
 # 1. Scaffold an external Rust fixed-step Component game (works in paths with spaces)
@@ -34,13 +34,13 @@ loop stop native --root my-game --json
 > **Choosing the right template:**
 > - `--template game --language rust --yes`: Native `wgpu` viewport + semantic Loop UI + fixed-step Rust Component + headless replay (no WebView2, no JS).
 > - `--template desktop --language rust --yes`: WebView2 (`wry`) desktop starter.
-> - `--kit native`: TypeScript `@loop-kit/host-native` host-kit starter (requires Bun/JS).
+> - `--kit native`: TypeScript starter requiring Bun and a separately reviewed **private** `@loop-kit/host-native` artifact. It is not a public npm route.
 
 ---
 
 ## Run a headless service
 
-Use the Windows v0.1.1 CLI and Bun 1.3.14 for this TypeScript example. The
+Use the installed Windows CLI and Bun 1.3.14 for this TypeScript example. The
 `headless` kit starts a service that stays running. The Rust game's `--headless`
 flag replays a trace and exits. Neither route needs a window.
 
@@ -54,7 +54,8 @@ loop inspect ticker --json
 
 Review `ticker/loop.config.ts`, `ticker/src/app.ts` and the dependencies in
 `ticker/package.json`. This starter pins `@loop-kit/host` and
-`@loop-kit/capabilities` at `0.1.0`. Keep the generated pins for this example.
+`@loop-kit/capabilities` at `0.1.0` with CLI v0.1.1, or `0.1.2` with the v0.2.0 candidate.
+Keep the generated pins. Use the [published CLI and matching SDKs](installation.md) rather than substituting versions.
 Install without lifecycle scripts and inspect the new `bun.lock` before use:
 
 ```powershell
@@ -82,6 +83,29 @@ loop stop service-local --root ticker --target service
 The first command exits and the messages stop. Without `--trust-local-config`
 a new project refuses to run with `E_CONFIG_TRUST`. See [headless composition](composition.md#run-without-a-window) for service ownership and cleanup.
 
+## Run the installed browser starter
+
+Use the [matching CLI and npm versions](installation.md). Start outside any workspace:
+
+```powershell
+loop create greetings --kit browser --yes
+cd greetings
+loop inspect . --json
+# Review the pinned dependencies first.
+bun install --ignore-scripts
+# Review bun.lock, loop.config.ts and src before granting trust.
+bun install --frozen-lockfile --ignore-scripts
+loop run . --config loop.config.ts --target web --instance greetings-local --trust-local-config
+```
+
+Open the printed loopback URL. Use **Next** with the mouse and keyboard to
+advance the greeting. Keep the tab open and run this from another terminal in
+`greetings` so the browser can acknowledge cleanup:
+
+```powershell
+loop stop greetings-local --root . --target web
+```
+
 ## 2. Build a browser counter (TypeScript host kit)
 
 Run a small TypeScript application with an editable increment amount, keyboard and
@@ -100,8 +124,9 @@ packages or open a native window.
 
 Obtain reviewed package tarballs and their checksum inventory using the
 [release preparation instructions](../../RELEASING.md). The example needs
-`@loop-kit/capabilities`, `host`, `host-browser` and `ui`, all at
-0.1.0. Do not substitute workspace links or assume these versions are on npm.
+`@loop-kit/capabilities`, `@loop-kit/host` and `@loop-kit/ui` at `0.1.2`,
+plus `@loop-kit/host-browser` at `0.2.0`. These are prepared versions. Do not
+substitute workspace links or assume these versions are on npm.
 
 ## Prepare a standalone application
 
@@ -113,7 +138,7 @@ bun examples/host-kits/custom-provider/prepare-fixture.ts target/npm-pack $outpu
 $consumer = Join-Path $output 'consumer'
 ```
 
-The preparer inspects the five public package archives, copies their exact bytes,
+The preparer inspects the four required package archives, copies their exact bytes,
 records SHA-256 hashes and installs offline with lifecycle scripts disabled. Only
 the generated consumer receives relative tarball pins and lockfiles. An existing
 output directory is refused rather than overwritten.
@@ -143,8 +168,9 @@ From another terminal, set the same `$consumer` and stop the named instance:
 & ./target/debug/loop.exe stop counter-demo --root $consumer --json
 ```
 
-Stop waits for the application task and provider cleanup and clears the rendered
-surface. A new launch starts at zero; the example does not persist state.
+Keep the browser tab open until the command returns. Stop waits for the application
+task and provider cleanup and clears the rendered surface. If the tab disappears
+first, disposal may go unconfirmed; see [errors and recovery](cli.md#errors-and-recovery). A new launch starts at zero; the example does not persist state.
 
 ## Build static output
 

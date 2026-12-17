@@ -2,7 +2,8 @@
 import { readdirSync, readFileSync, existsSync } from 'node:fs';
 import { resolve, join } from 'node:path';
 export const root = resolve(import.meta.dir, '..');
-export const packages = readdirSync(join(root, 'packages')).filter(directory => existsSync(join(root,'packages',directory,'package.json'))).map(directory => {
+// Make dependency-first plans repeatable across filesystems and CI runners.
+export const packages = readdirSync(join(root, 'packages')).sort().filter(directory => existsSync(join(root,'packages',directory,'package.json'))).map(directory => {
   const path = join(root, 'packages', directory);
   return { path, directory, ...JSON.parse(readFileSync(join(path, 'package.json'), 'utf8')) };
 }).filter(pkg => !pkg.private && pkg.name.startsWith('@loop-kit/')) as {

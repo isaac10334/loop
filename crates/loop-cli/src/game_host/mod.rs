@@ -58,6 +58,9 @@ const MAX_TRACE_BYTES: u64 = 256 * 1024;
 const CALL_FUEL: u64 = 500_000_000;
 // Init, restore and edits can rebuild the whole scene before the viewport call.
 const SCENE_REBUILD_FUEL: u64 = 8_000_000_000;
+// A cold authored restore can build the base scene and then reconstruct edited geometry.
+// Do not charge this allowance to per-frame calls, init or legacy games.
+const AUTHORED_RESTORE_FUEL: u64 = 10_000_000_000;
 const MAX_COMPONENT_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_TRACE_COMMANDS: usize = 4096;
 
@@ -256,8 +259,16 @@ impl GameComponentRuntime {
         Ok(state.into())
     }
 
+    fn restore_budget(&self) -> u64 {
+        if self.authored.is_some() {
+            AUTHORED_RESTORE_FUEL
+        } else {
+            SCENE_REBUILD_FUEL
+        }
+    }
+
     pub fn restore(&mut self, state: SceneState) -> Result<SceneState> {
-        self.store.set_fuel(SCENE_REBUILD_FUEL)?;
+        self.store.set_fuel(self.restore_budget())?;
         let restored = self
             .instance
             .loopkit_game_simulation()
@@ -1384,11 +1395,13 @@ pub fn run_game_project(options: GameRunOptions) -> Result<Value> {
         guard.check_replay()?;
         let mut runtime = GameComponentRuntime::instantiate(&component)?;
         guard.check_replay()?;
-        if let Some(state) = restore {
+        let restore_fuel = if let Some(state) = restore {
             runtime.restore(state)?;
+            runtime.restore_budget() - runtime.store.get_fuel()?
         } else {
             runtime.init(brush.gain)?;
-        }
+            0
+        };
         guard.check_replay()?;
         let mut scene = runtime.snapshot()?;
         #[cfg(windows)]
@@ -1518,6 +1531,7 @@ pub fn run_game_project(options: GameRunOptions) -> Result<Value> {
             "authoredScene": runtime.scene_receipt(),
             "scene": scene,
             "stateSha256": state_sha256,
+            "restoreFuel": restore_fuel,
             "peakStepFuel": peak_step_fuel,
             "hud": hud,
             "stoppedBy": stopped_by,

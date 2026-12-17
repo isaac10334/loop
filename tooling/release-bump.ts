@@ -6,7 +6,9 @@ import { join, relative } from 'node:path';
 import { packages, root } from './packages';
 
 const SEMVER_RE = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
-const INTERNAL_CRATES = ['loop-core', 'loop-captp', 'loop-host', 'loop-cloud'];
+// Only the CLI and host inherit the workspace version. A coordinated bump
+// must not manufacture unavailable core, CapTP or private cloud dependencies.
+const INTERNAL_CRATES = ['loop-host'];
 
 export function bumpCargoToml(content: string, version: string, isRoot: boolean): string {
   let next = content;
@@ -93,7 +95,7 @@ function main() {
   }
   console.log('\nNext steps:');
   if (!npmOnly) console.log('  1. Run `cargo check --workspace` to refresh Cargo.lock');
-  if (!cratesOnly) console.log('  2. Run `bun run release:prepare` to verify & pack npm tarballs');
+  if (!cratesOnly) console.log('  2. Sync bun.lock workspace versions and starter pins, then run `bun run release:prepare --base <previous-npm-sha>`');
 }
 
 if (import.meta.main) {

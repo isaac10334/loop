@@ -3,7 +3,20 @@
 *.md text eol=lf
 *.toml text eol=lf
 *.wit text eol=lf
-/crates/loop-cli/templates/rust/Cargo.lock text eol=lf
+# These bytes are embedded, hashed or included in release archives.
+/LICENSE-* text eol=lf
+/crates/*/LICENSE-* text eol=lf
+/crates/loop-host/src/**/*.html text eol=lf
+/crates/loop-cli/src/game_host/*.wgsl text eol=lf
+/contracts/host-kit-protocol-golden.json text eol=lf
+/crates/loop-cli/templates/** text=auto eol=lf
+/crates/loop-cli/host-tools/**/*.ts text eol=lf
+/crates/loop-cli/assets/*.json text eol=lf
+/crates/loop-cli/assets/*.mjs text eol=lf
+/crates/loop-cloud/assets/dashboard.html text eol=lf
+/skills/catalog.json text eol=lf
+/packages/*/src/** text=auto eol=lf
+/packages/*/LICENSE-* text eol=lf
 *.yml text eol=lf
 *.ps1 text eol=crlf
 /experiments/windows-wgpu/fixtures/*.json text eol=lf

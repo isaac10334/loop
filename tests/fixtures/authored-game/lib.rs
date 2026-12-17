@@ -22,6 +22,14 @@ fn rebuild(phase: i32) -> i32 {
     (value % 1000) as i32
 }
 
+fn commit(state: SceneState) -> Result<SceneState, String> {
+    if !(0..=500).contains(&state.marker_offset_milli) {
+        return Err("marker outside fixture bounds".into());
+    }
+    STATE.with(|cell| *cell.borrow_mut() = state);
+    Ok(state)
+}
+
 struct Game;
 
 impl simulation::Guest for Game {
@@ -39,11 +47,13 @@ impl simulation::Guest for Game {
     }
 
     fn restore(state: SceneState) -> Result<SceneState, String> {
-        if !(0..=500).contains(&state.marker_offset_milli) {
-            return Err("marker outside fixture bounds".into());
+        // A cold restore may rebuild both the base scene and edited geometry.
+        match state.speed_milli {
+            -9 => for _ in 0..12 { std::hint::black_box(rebuild(state.phase_milli)); },
+            -10 => loop { std::hint::spin_loop(); },
+            _ => {}
         }
-        STATE.with(|cell| *cell.borrow_mut() = state);
-        Ok(state)
+        commit(state)
     }
 
     fn step(cmd: Command) -> Result<SceneState, String> {
@@ -60,7 +70,7 @@ impl simulation::Guest for Game {
             Command::ToggleDetails => state.show_details = !state.show_details,
         }
         state.tick += 1;
-        Self::restore(state)
+        commit(state)
     }
 
     fn snapshot() -> SceneState {

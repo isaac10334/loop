@@ -19,19 +19,23 @@ export function createAttenuatedGrant(scopeId: string, initialRights: readonly s
   const grant: AttenuatedGrant = {
     scopeId,
     get rights(): ReadonlySet<string> {
-      return rights;
+      // ReadonlySet is only a compile-time restriction for JS consumers.
+      return new Set(rights);
     },
     get revoked(): boolean {
       return revoked;
     },
     attenuate(childScopeId: string, requestedRights: readonly string[]): AttenuatedGrant {
       if (revoked) throw new Error('E_GRANT_REVOKED: parent grant has been revoked');
-      for (const r of requestedRights) {
+      // Read caller-owned data once. A getter may even revoke the parent.
+      const requested = [...requestedRights];
+      if (revoked) throw new Error('E_GRANT_REVOKED: parent grant has been revoked');
+      for (const r of requested) {
         if (!rights.has(r)) {
           throw new Error(`E_GRANT_WIDENING: child scope '${childScopeId}' requested right '${r}' not held by '${scopeId}'`);
         }
       }
-      const child = createAttenuatedGrant(childScopeId, requestedRights);
+      const child = createAttenuatedGrant(childScopeId, requested);
       children.push(child);
       return child;
     },

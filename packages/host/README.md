@@ -37,6 +37,8 @@ coalesces notifications in a microtask. Definitions, provider activation, servic
 scopes, resources, bindings, tasks and pending/active/releasing acquisitions contain
 no service values, raw errors or authority. Names and registration grant nothing.
 
+`createAttenuatedGrant` reports a snapshot of rights. Mutating it does not change the grant. For checkpoints, edit the draft **before** calling `promote`. Validation receives a separate copy, not a place to transform the candidate. A concurrent commit, rollback or revocation invalidates pending validation. Rollback covers owned state only, not external I/O. Use trusted grants and a clone that isolates mutable state.
+
 See [lifecycle semantics and five examples](LIFECYCLE.md) and the independently
 packed [timer monitor application](../../examples/lifecycle-monitor/README.md).
 `await using` works on host/scope/lease/registration/task/service; sync disposable

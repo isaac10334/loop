@@ -761,6 +761,12 @@ fn scaffold(r: &KitRequest) -> Result<Value, KitError> {
             }),
         ));
     }
+    // The packaged CLI has no checkout. Keep exact npm pins independent of kit/profile IDs;
+    // the CLI fixture compares each generated manifest with the SDK package metadata.
+    let mut dependencies = BTreeMap::from([
+        ("@loop-kit/capabilities", "0.1.2"),
+        ("@loop-kit/host", "0.1.2"),
+    ]);
     if kit == "headless" {
         std::fs::write(
             r.root.join("loop.config.ts"),
@@ -770,23 +776,30 @@ fn scaffold(r: &KitRequest) -> Result<Value, KitError> {
             r.root.join("src/app.ts"),
             include_str!("../templates/kits/headless-app.ts"),
         )?;
-        std::fs::write(r.root.join("package.json"), serde_json::to_vec_pretty(&json!({"name":"loop-headless-app","private":true,"type":"module","dependencies":{"@loop-kit/host":"0.1.0","@loop-kit/capabilities":"0.1.0"}})).unwrap())?;
+        std::fs::write(
+            r.root.join("package.json"),
+            serde_json::to_vec_pretty(&json!({
+                "name": "loop-headless-app", "private": true, "type": "module",
+                "dependencies": dependencies,
+            }))
+            .unwrap(),
+        )?;
         std::fs::write(r.root.join("loop.package.json"), serde_json::to_vec_pretty(&json!({"version":1,"id":"example:headless-app","sourcePaths":["loop.config.ts","package.json","src/app.ts"]})).unwrap())?;
         std::fs::write(r.root.join(".gitignore"), "node_modules/\ndist/\n.loop/\n")?;
         std::fs::write(
             r.root.join("README.md"),
-            "# Headless Loop application\n\nUse compatible SDK packages and a frozen lock. Review any unpublished artifacts before use. This starter does not install dependencies.\n\nPreview without importing configuration: `loop task plan run --root . -- --config loop.config.ts --target service --instance service-local`\n\nRun once after review: `loop run . --config loop.config.ts --target service --instance service-local --trust-local-config`\n\nStop from another terminal: `loop stop service-local --root . --target service`\n\nConfiguration and application code are trusted same-user code, not sandboxed guests. Headless dev has no source watching yet; standalone build is unsupported.\n",
+            "# Headless Loop application\n\nThis starter does not install dependencies. Review the exact SDK pins in `package.json`. When they are available on npm, run `bun install --ignore-scripts` here, check and commit `bun.lock`, then use `bun install --frozen-lockfile --ignore-scripts` on subsequent installs. Do not substitute workspace links or different versions.\n\nPreview without importing configuration: `loop task plan run --root . -- --config loop.config.ts --target service --instance service-local`\n\nRun once after review: `loop run . --config loop.config.ts --target service --instance service-local --trust-local-config`\n\nStop from another terminal: `loop stop service-local --root . --target service`\n\nConfiguration and application code are trusted same-user code, not sandboxed guests. Headless dev has no source watching yet; standalone build is unsupported.\n",
         )?;
         return Ok(envelope(
             r,
             false,
-            json!({"path":r.root,"kit":kit,"next":format!("Prepare source-built SDK artifacts and a frozen lock explicitly, then: loop run {} --config loop.config.ts --target service --instance service-local --trust-local-config",r.root.display())}),
+            json!({"path":r.root,"kit":kit,"next":"In the project, review the pinned npm packages and run bun install --ignore-scripts. Review bun.lock, configuration and code before: loop run . --config loop.config.ts --target service --instance service-local --trust-local-config"}),
         ));
     }
-    let package = if kit == "browser" {
-        "@loop-kit/host-browser"
+    let (package, version) = if kit == "browser" {
+        ("@loop-kit/host-browser", "0.2.0")
     } else {
-        "@loop-kit/host-native"
+        ("@loop-kit/host-native", "0.1.0") // Private fixture, not a public npm package.
     };
     let target = if kit == "browser" { "web" } else { "desktop" };
     let factory = if kit == "browser" {
@@ -820,15 +833,8 @@ fn scaffold(r: &KitRequest) -> Result<Value, KitError> {
         r.root.join("src/status-provider.ts"),
         include_str!("../templates/kits/status-provider.ts"),
     )?;
-    let mut dependencies = serde_json::Map::new();
-    for name in [
-        "@loop-kit/host",
-        "@loop-kit/capabilities",
-        "@loop-kit/ui",
-        package,
-    ] {
-        dependencies.insert(name.into(), json!("0.1.0"));
-    }
+    dependencies.insert("@loop-kit/ui", "0.1.2");
+    dependencies.insert(package, version);
     std::fs::write(
         r.root.join("package.json"),
         serde_json::to_vec_pretty(
@@ -838,10 +844,15 @@ fn scaffold(r: &KitRequest) -> Result<Value, KitError> {
     )?;
     std::fs::write(r.root.join("loop.package.json"),serde_json::to_vec_pretty(&json!({"version":1,"id":"example:loop-app","sourcePaths":["loop.config.ts","package.json","src/app.ts","src/status.ts","src/status-provider.ts"]})).unwrap())?;
     std::fs::write(r.root.join(".gitignore"), "node_modules/\ndist/\n.loop/\n")?;
+    let review = if kit == "native" {
+        "This kit requires a separate reviewed private @loop-kit/host-native artifact. Do not install it from public npm. Prepare a frozen lock in the project."
+    } else {
+        "In the project, review the pinned npm packages and run bun install --ignore-scripts."
+    };
     Ok(envelope(
         r,
         false,
-        json!({"path":r.root,"kit":kit,"next":format!("Review dependencies, explicitly prepare a frozen lock, then: loop dev {} --config loop.config.ts --target {target} --trust-local-config",r.root.display())}),
+        json!({"path":r.root,"kit":kit,"next":format!("{review} Review bun.lock, configuration and code before: loop dev . --config loop.config.ts --target {target} --trust-local-config")}),
     ))
 }
 
@@ -874,7 +885,10 @@ mod tests {
             kit: Some("headless".into()),
             ..Default::default()
         };
-        scaffold(&request).unwrap();
+        let created = scaffold(&request).unwrap();
+        let next = created["result"]["next"].as_str().unwrap();
+        assert!(next.contains("bun install --ignore-scripts"));
+        assert!(next.contains("loop run . --config loop.config.ts --target service"));
         let config = std::fs::read_to_string(root.path().join("loop.config.ts")).unwrap();
         assert!(config.contains("kit:headless()"));
         let package: Value =
