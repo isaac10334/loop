@@ -82,14 +82,14 @@ export interface BuildJobRecord {
 }
 
 export interface ExportBundleResult {
-  readonly checksum?: string;
-  readonly sha256?: string;
-  readonly exported_at?: string;
-  readonly org?: string;
-  readonly component_count?: number;
-  readonly event_count?: number;
-  readonly bundle: unknown;
-  readonly rawJson: string;
+  readonly checksum: string;
+  readonly exported_at: number;
+  readonly org: string;
+  readonly component_count: number;
+  readonly event_count: number;
+  /** Original response body. Only this, never the display preview, is restorable. */
+  readonly snapshot: Blob;
+  readonly preview: string;
 }
 
 export interface BootstrapOrgResult {
@@ -102,7 +102,7 @@ export interface BootstrapOrgResult {
 }
 
 // ---------------------------------------------------------------------------
-// Loop Kit Capability: loop:cloud/client@0.1.0
+// Loop Kit Capability: loop:cloud/client@0.2.0
 // ---------------------------------------------------------------------------
 
 export interface LoopCloudClientConfig {
@@ -127,12 +127,11 @@ export interface LoopCloudClient {
     buildId: string,
   ): Promise<BuildJobRecord | { ok: boolean }>;
   exportOrgBundle(config: LoopCloudClientConfig): Promise<ExportBundleResult>;
-  triggerDownload(filename: string, content: string): void;
 }
 
 export const LoopCloudClientCapability = defineCapability<LoopCloudClient>({
   id: "loop:cloud/client",
-  version: "0.1.0",
+  version: "0.2.0",
   methods: [
     {
       name: "getHealth",
@@ -155,7 +154,7 @@ export const LoopCloudClientCapability = defineCapability<LoopCloudClient>({
     {
       name: "getComponent",
       input: { type: "object" },
-      output: { type: "object" },
+      output: { type: "array", items: { type: "object" } },
       effects: [{ operation: "net.fetch", resource: "/api/v1/components/:digest" }],
     },
     {
@@ -210,11 +209,11 @@ function shortDigest(digest: string): string {
 }
 
 function createHttpCloudClient(signal: AbortSignal): LoopCloudClient {
-  async function requestJson<T>(
+  async function request(
     config: LoopCloudClientConfig,
     path: string,
     init: RequestInit = {},
-  ): Promise<T> {
+  ): Promise<Response> {
     const headers = new Headers(init.headers);
     if (!headers.has("Accept")) headers.set("Accept", "application/json");
     if (init.body && !headers.has("Content-Type")) {
@@ -234,7 +233,12 @@ function createHttpCloudClient(signal: AbortSignal): LoopCloudClient {
       const message = [401, 403].includes(res.status) ? "Access denied" : "Registry request failed";
       throw new Error(`${message} (HTTP ${res.status}).`);
     }
-    return await res.json() as T;
+    return res;
+  }
+
+  async function requestJson<T>(config: LoopCloudClientConfig, path: string, init?: RequestInit): Promise<T> {
+    const response = await request(config, path, init);
+    return await response.json() as T;
   }
 
   return {
@@ -299,30 +303,41 @@ function createHttpCloudClient(signal: AbortSignal): LoopCloudClient {
     },
 
     async exportOrgBundle(config) {
-      const bundle = await requestJson<{
-        org: { slug: string }; bundle_sha256: string; exported_at: number; components: unknown[]; truth_events: unknown[];
-      }>(config, "/api/v1/export", { method: "POST", body: JSON.stringify({ org_slug: config.org }) });
-      if (bundle.org.slug !== config.org || !/^[a-f0-9]{64}$/.test(bundle.bundle_sha256)) throw new Error("Invalid export.");
+      const response = await request(config, "/api/v1/export", {
+        method: "POST", body: JSON.stringify({ org_slug: config.org }),
+      });
+      // Parsing is for display only. Re-encoding can round provenance integers
+      // above Number.MAX_SAFE_INTEGER and invalidate the server's checksum.
+      const snapshot = await response.blob();
+      const text = await snapshot.text();
+      const bundle = JSON.parse(text);
+      if (bundle?.org?.slug !== config.org || typeof bundle.bundle_sha256 !== "string" ||
+          !/^[a-f0-9]{64}$/.test(bundle.bundle_sha256) || !Number.isSafeInteger(bundle.exported_at) ||
+          !Array.isArray(bundle.components) || !Array.isArray(bundle.truth_events)) {
+        throw new Error("Invalid export.");
+      }
       return {
-        checksum: bundle.bundle_sha256, org: bundle.org.slug, exported_at: String(bundle.exported_at),
+        checksum: bundle.bundle_sha256, org: bundle.org.slug, exported_at: bundle.exported_at,
         component_count: bundle.components.length, event_count: bundle.truth_events.length,
-        bundle, rawJson: JSON.stringify(bundle, null, 2),
+        snapshot, preview: clampText(text, 3200),
       };
     },
-
-    triggerDownload(filename, content) {
-      const blob = new Blob([content], { type: "application/json" });
-      const url = URL.createObjectURL(blob);
-      const anchor = document.createElement("a");
-      anchor.href = url;
-      anchor.download = filename;
-      anchor.style.display = "none";
-      document.body.append(anchor);
-      anchor.click();
-      anchor.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 1000);
-    },
   };
+}
+
+function downloadBundle({ org, snapshot }: ExportBundleResult) {
+  const url = URL.createObjectURL(snapshot);
+  const anchor = document.createElement("a");
+  try {
+    anchor.href = url;
+    anchor.download = `loop-cloud-${org}-bundle.json`;
+    anchor.hidden = true;
+    document.body.append(anchor);
+    anchor.click();
+  } finally {
+    anchor.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -333,7 +348,6 @@ type TabId = "components" | "grants" | "lineage" | "builds" | "export";
 
 interface DashboardState {
   tab: TabId;
-  token: string;
   org: string;
   project: string;
   busy: boolean;
@@ -416,12 +430,6 @@ function buildHeader(state: DashboardState): UiNode {
         "row",
         { key: "header:auth-group" },
         h("text", { key: "lbl:token", text: "BEARER", tone: "muted" }),
-        h("input", {
-          key: "input:token",
-          label: "Bearer Token",
-          value: state.token,
-          disabled: state.busy,
-        }),
         h(
           "button",
           {
@@ -751,24 +759,17 @@ function buildExportTab(state: DashboardState): UiNode {
             h("metric", {
               key: "export:checksum",
               label: "Bundle Checksum",
-              text: `Checksum: ${state.exportResult.checksum ?? "n/a"}`,
+              text: `Checksum: ${state.exportResult.checksum}`,
               tone: "accent",
             }),
             h("text", {
               key: "export:meta",
-              text: `Org: ${state.exportResult.org ?? state.org} · Exported: ${state.exportResult.exported_at ?? "now"}${
-                state.exportResult.component_count !== undefined
-                  ? ` · Components: ${state.exportResult.component_count}`
-                  : ""
-              }${
-                state.exportResult.event_count !== undefined
-                  ? ` · Truth Events: ${state.exportResult.event_count}`
-                  : ""
-              }`,
+              text: `Org: ${state.exportResult.org} · Exported: ${state.exportResult.exported_at}` +
+                ` · Components: ${state.exportResult.component_count} · Truth Events: ${state.exportResult.event_count}`,
             }),
             h("text", {
               key: "export:json-preview",
-              text: clampText(state.exportResult.rawJson, 3200),
+              text: state.exportResult.preview,
             }),
           ),
         ]
@@ -830,9 +831,18 @@ async function main() {
 
   // Earlier versions persisted a bearer token. Never reconnect with saved credentials.
   try { localStorage.removeItem("loop.cloud.dashboard.v1"); } catch { /* unavailable */ }
+  // The DOM adapter records both UiFrame values and UiEvent payloads. Keep
+  // credentials in this browser-owned field and a private committed connection.
+  const tokenField = document.createElement("input");
+  tokenField.type = "password";
+  tokenField.id = "dashboard-token";
+  tokenField.setAttribute("aria-label", "Bearer Token");
+  tokenField.autocomplete = "off";
+  tokenField.spellcheck = false;
+  tokenField.maxLength = 4096;
+  let bearer = "";
   const state: DashboardState = {
     tab: "components",
-    token: "",
     org: "local",
     project: "default",
     busy: false,
@@ -850,7 +860,7 @@ async function main() {
 
   const currentConfig = (): LoopCloudClientConfig => ({
     baseUrl: "",
-    token: state.token,
+    token: bearer,
     org: state.org,
     project: state.project,
   });
@@ -859,11 +869,10 @@ async function main() {
   async function renderNow() {
     const frame: UiFrame = { revision: revision++, root: buildDashboardTree(state) };
     const painted = surface.render(frame);
-    const input = rootEl!.querySelector<HTMLInputElement>('[data-loop-key="input:token"]');
-    if (input) {
-      input.type = state.bootstrapToken === "shown" ? "text" : "password";
-      input.autocomplete = "off";
-    }
+    // The surface replaces its tree synchronously before the next paint.
+    tokenField.type = state.bootstrapToken === "shown" ? "text" : "password";
+    tokenField.disabled = state.busy;
+    rootEl!.querySelector('[data-loop-key="lbl:token"]')!.after(tokenField);
     await painted;
   }
 
@@ -924,35 +933,44 @@ async function main() {
     }
   }, { signal: appScope.signal });
 
+  function commitConnection(source: "edit" | "activation") {
+    const read = (field: string) => rootEl!.querySelector<HTMLInputElement>(`[data-loop-key="input:${field}"]`)!.value.trim();
+    const token = tokenField.value.trim(), org = read("org"), project = read("project");
+    if (source === "activation" && token === bearer && org === state.org && project === state.project) return;
+    reset();
+    state.tab = "components";
+    if (token !== bearer) state.bootstrapToken = null;
+    bearer = tokenField.value = token;
+    Object.assign(state, { org, project });
+  }
+
+  async function connectionChanged() {
+    commitConnection("edit");
+    if (state.bootstrapToken) state.bootstrapToken = "masked";
+    state.error = null;
+    state.notice = "Connection changed. Connect to load releases.";
+  }
+
+  tokenField.addEventListener("input", () => {
+    // Never leave a replacement credential visible after revealing a bootstrap token.
+    tokenField.type = "password";
+  }, { signal: appScope.signal });
+  tokenField.addEventListener("change", () => {
+    void dispatch(connectionChanged);
+  }, { signal: appScope.signal });
+
   async function handleEvent(key: string, type: string, value: unknown) {
     state.error = state.notice = null;
     if (key === "btn:connect" || key === "btn:bootstrap-org") {
-      const read = (field: string) => rootEl!.querySelector<HTMLInputElement>(`[data-loop-key="input:${field}"]`)!.value.trim();
-      const token = read("token"), org = read("org"), project = read("project");
-      if (token !== state.token || org !== state.org || project !== state.project) {
-        reset();
-        state.tab = "components";
-        if (token !== state.token) state.bootstrapToken = null;
-        Object.assign(state, { token, org, project });
-      }
+      commitConnection("activation");
+    } else if ((key.startsWith("input:") && type === "change") || tokenField.value.trim() !== bearer) {
+      return connectionChanged();
     }
     if (key === "btn:reveal" && state.bootstrapToken) {
       state.bootstrapToken = state.bootstrapToken === "shown" ? "masked" : "shown";
       return;
     }
     if (state.bootstrapToken) state.bootstrapToken = "masked";
-    if (key.startsWith("input:") && type === "change" && typeof value === "string") {
-      reset();
-      state.tab = "components";
-      if (key === "input:token") {
-        state.bootstrapToken = null;
-        state.token = value.trim();
-      }
-      if (key === "input:org") state.org = value.trim();
-      if (key === "input:project") state.project = value.trim();
-      state.notice = "Connection changed. Connect to load releases.";
-      return;
-    }
     if (key.startsWith("tabs:btn:") || key === "btn:back" || key === "btn:review") {
       state.tab = key === "btn:back" ? "components" : key === "btn:review" ? "grants" : key.split(":")[2] as TabId;
       if (state.tab === "lineage") await inspect();
@@ -967,7 +985,8 @@ async function main() {
       reset();
       const res = await client.bootstrapLocalOrg(currentConfig(), state.org);
       if (!res.token || res.org?.slug !== state.org) throw new Error("Unexpected bootstrap reply.");
-      state.token = res.token;
+      if (appScope.signal.aborted) return;
+      bearer = tokenField.value = res.token;
       state.bootstrapToken = "masked";
       state.project = "default";
       state.notice = "Local organization created. This session holds its token until you leave.";
@@ -1038,23 +1057,21 @@ async function main() {
     if (key === "btn:export-bundle") {
       state.exportResult = null;
       const exported = await client.exportOrgBundle(currentConfig());
+      if (appScope.signal.aborted) return;
       state.exportResult = exported;
-      client.triggerDownload(`loop-cloud-${state.org}-bundle.json`, exported.rawJson);
+      downloadBundle(exported);
       state.notice = `Exported bundle (${exported.checksum}).`;
       return;
     }
-    if (key === "btn:download-bundle" && state.exportResult) {
-      client.triggerDownload(
-        `loop-cloud-${state.org || "org"}-bundle.json`,
-        state.exportResult.rawJson,
-      );
-    }
+    if (key === "btn:download-bundle" && state.exportResult) downloadBundle(state.exportResult);
   }
 
   window.addEventListener(
     "pagehide",
     () => {
-      state.token = "";
+      bearer = tokenField.value = "";
+      tokenField.type = "password";
+      state.bootstrapToken = null;
       reset();
       void host.dispose("pagehide");
     },
@@ -1065,9 +1082,10 @@ async function main() {
     if (event.persisted) location.reload();
   });
 
-  // One serialized reader, including startup. No second refresh can race an
-  // earlier connection or apply a receipt to a different selection.
+  // Serialize startup, semantic actions and native credential changes. Inert
+  // also covers the final paint and any blur triggered by disabling inputs.
   async function dispatch(run: () => Promise<void>) {
+    if (rootEl!.inert || appScope.signal.aborted) return;
     state.busy = true;
     rootEl!.inert = true;
     try {

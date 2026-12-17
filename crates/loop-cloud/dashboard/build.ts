@@ -141,8 +141,8 @@ input:focus, select:focus {
   border-color: var(--accent);
 }
 
-[data-loop-key="input:token"] {
-  min-width: 240px;
+#loop-cloud-root #dashboard-token {
+  width: min(240px, 100%);
 }
 
 [data-loop-key="input:project"] {
@@ -332,12 +332,14 @@ output {
   [data-loop-key="app:main"], [data-loop-key="header:bar"] { padding: 12px; }
   [data-loop-key^="comp:row:"] > span:last-child { text-align: left; }
   [data-loop-key="header:org-group"], [data-loop-key="header:auth-group"] { width: 100%; }
-  #loop-cloud-root input:not([type="checkbox"]) { width: 100%; }
+  #loop-cloud-root input:not([type="checkbox"]), #loop-cloud-root #dashboard-token { width: 100%; }
 }
 @media (prefers-reduced-motion: reduce) {
   #loop-cloud-root * { transition: none; }
 }
 
+[data-loop-key^="grant:name:"] { flex: 1 1 0; }
+[data-loop-key^="grant:row:"] input { flex: none; }
 [data-loop-key^="grant:row:"] {
   padding: 8px 12px;
   border: 1px solid var(--border);
