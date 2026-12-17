@@ -7,7 +7,7 @@
  * - "Coming Soon": directional / planned transport not yet enabled in browser.
  */
 
-export type ComponentStatus = "Implemented" | "Coming Soon";
+export type ComponentStatus = "Implemented" | "Coming Soon" | "Registry";
 
 export interface CatalogComponent {
   readonly id: string;
@@ -20,6 +20,7 @@ export interface CatalogComponent {
   readonly capabilities: readonly string[];
   readonly source: string;
   readonly origin?: "static" | "cloud";
+  readonly reviewBlocked?: boolean;
 }
 
 export const STATIC_CATALOG: readonly CatalogComponent[] = [

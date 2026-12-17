@@ -12,7 +12,7 @@ pub const DEFAULT_FUEL_LIMIT: u64 = 1_000_000;
 pub const DEFAULT_MEMORY_LIMIT_BYTES: u64 = 16 * 1024 * 1024;
 
 /// Configuration for running a Loop Cloud instance (single-binary self-host or managed).
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct CloudConfig {
     pub bind_addr: String,
     pub data_dir: PathBuf,
@@ -40,13 +40,13 @@ impl CloudConfig {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub enum DbBackendConfig {
     Sqlite { path: PathBuf },
     Postgres { url: String },
 }
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub enum BlobBackendConfig {
     LocalCas {
         dir: PathBuf,
@@ -57,6 +57,31 @@ pub enum BlobBackendConfig {
         prefix: String,
         local_cache_dir: PathBuf,
     },
+}
+
+impl std::fmt::Debug for CloudConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CloudConfig")
+            .field("db_backend", &self.db_backend)
+            .field("blob_backend", &self.blob_backend)
+            .finish_non_exhaustive()
+    }
+}
+impl std::fmt::Debug for DbBackendConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Sqlite { .. } => "Sqlite",
+            Self::Postgres { .. } => "Postgres",
+        })
+    }
+}
+impl std::fmt::Debug for BlobBackendConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::LocalCas { .. } => "LocalCas",
+            Self::S3Compatible { .. } => "S3Compatible",
+        })
+    }
 }
 
 #[derive(Debug, Error)]
@@ -112,6 +137,11 @@ impl AuthPrincipal {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ComponentRecord {
+    // Omit absent fields when verifying legacy v1 bundle checksums.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub release_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub forked_from_release_id: Option<String>,
     pub digest: String,
     pub org_id: String,
     pub org_slug: String,
@@ -131,6 +161,8 @@ pub struct ComponentRecord {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ForkEdge {
+    pub release_id: String,
+    pub project_slug: String,
     pub digest: String,
     pub name: String,
     pub version: String,
@@ -176,8 +208,19 @@ pub struct PreviewRequest {
     pub fuel_limit: Option<u64>,
 }
 
+/// Host-owned disposition. Never infer execution from guest output or HTTP status.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PreviewOutcome {
+    Denied,
+    Executed,
+    InspectionOnly,
+    Failed,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PreviewResult {
+    pub outcome: PreviewOutcome,
     pub ok: bool,
     pub digest: String,
     pub fuel_used: u64,

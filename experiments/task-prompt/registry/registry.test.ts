@@ -10,13 +10,13 @@ const artifact = join(root, 'contracts/workspace-dag/repo-dag-planner/target/was
 
 test('private registry: two independent processes pin bytes, revocation and disconnect', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'loop-registry-proof-'));
-  const data = join(dir, 'server');
-  const server = Bun.spawn([cli, 'cloud', 'serve', '--bind', '127.0.0.1:0', '--data-dir', data], {
-    cwd: dir, env: { ...process.env, USERPROFILE: dir, HOME: dir, LOOP_CLOUD_DB_URL: '', LOOP_CLOUD_BLOB_STORE: '', LOOP_CLOUD_ADMIN_TOKEN: '', LOOP_CLOUD_GITHUB_WEBHOOK_SECRET: '' },
-    stdout: 'ignore', stderr: 'pipe',
-  });
   const children = new Set<ReturnType<typeof Bun.spawn>>();
-  try {
+  const startServer = async (name: string, key?: string) => {
+    const server = Bun.spawn([cli, 'cloud', 'serve', '--bind', '127.0.0.1:0', '--data-dir', join(dir, name)], {
+      cwd: dir, env: { ...process.env, USERPROFILE: dir, HOME: dir, LOOP_CLOUD_DB_URL: undefined, LOOP_CLOUD_BLOB_STORE: undefined, LOOP_CLOUD_ADMIN_TOKEN: key, LOOP_CLOUD_GITHUB_WEBHOOK_SECRET: undefined },
+      stdout: 'ignore', stderr: 'pipe',
+    });
+    children.add(server);
     // Use the address printed by our own successful ephemeral bind, never probe another service.
     const reader = server.stderr.getReader();
     let log = '';
@@ -25,7 +25,10 @@ test('private registry: two independent processes pin bytes, revocation and disc
       if (read.done) throw new Error(`server exited: ${log}`);
       log += new TextDecoder().decode(read.value);
     }
-    const url = log.match(/http:\/\/127\.0\.0\.1:\d+/)![0];
+    return { server, url: log.match(/http:\/\/127\.0\.0\.1:\d+/)![0] };
+  };
+  try {
+    const { server, url } = await startServer('server');
     const api = async (path: string, method = 'GET', token?: string, body?: unknown) => {
       const response = await fetch(url + path, { method, headers: { ...(token ? { authorization: `Bearer ${token}` } : {}), ...(body ? { 'content-type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(5000) });
       return { status: response.status, body: await response.json() as any };
@@ -71,11 +74,71 @@ test('private registry: two independent processes pin bytes, revocation and disc
     const stillLive = await result(host('b', b.token)); expect(stillLive.value.digest).toBe(digest);
     // Disconnect the process before it sends; then disconnect the registry itself.
     const disconnected = host('b', b.token, 5000); disconnected.kill(); await disconnected.exited; children.delete(disconnected);
-    server.kill(); await server.exited;
+    const fork = (...args: string[]) => Bun.spawnSync([cli, 'cloud', 'fork', digest, '--url', url, '--org', 'proof', '--token', admin, ...args], { cwd: dir });
+    const copy = fork('--name', 'planner-copy');
+    expect(copy.exitCode).toBe(0);
+    expect(fork().exitCode).not.toBe(0); // now ambiguous
+    const parent = JSON.parse(copy.stdout.toString()).component.release_id;
+    const nested = fork('--release-id', parent, '--name', 'nested');
+    expect(nested.exitCode).toBe(0);
+    expect(JSON.parse(nested.stdout.toString()).component.forked_from_release_id).toBe(parent);
+    const snapshot = await api('/api/v1/export', 'POST', admin, { org_slug: 'proof' });
+    expect(snapshot.status).toBe(200);
+    await Bun.write(join(dir, 'backup.json'), JSON.stringify(snapshot.body));
+    server.kill(); await server.exited; children.delete(server);
     const offline = await result(host('b', b.token)); expect(offline.exit).not.toBe(0); expect(offline.value.error).toBeTruthy();
+
+    const key = crypto.randomUUID();
+    const destination = await startServer('restore', key);
+    const restore = (...args: string[]) => Bun.spawnSync([cli, 'cloud', 'import', 'backup.json', '--url', destination.url, '--admin-token', key, ...args], { cwd: dir });
+    expect(restore().exitCode).not.toBe(0); // no accidental data-only restore
+    expect(restore('--token-out', 'backup.json').exitCode).not.toBe(0); // never overwrite
+    const imported = restore('--token-out', 'tenant-token');
+    expect(imported.exitCode).toBe(0);
+    const fresh = readFileSync(join(dir, 'tenant-token'), 'utf8');
+    expect(fresh.length > 32 && fresh !== admin).toBe(true);
+    expect((imported.stdout.toString() + imported.stderr.toString()).includes(fresh)).toBe(false);
+    const get = (token: string) => fetch(`${destination.url}/api/v1/blobs/${digest}`, { headers: { authorization: `Bearer ${token}` } });
+    expect((await get(admin)).status).toBe(401);
+    const restored = await get(fresh);
+    expect(restored.status).toBe(200);
+    expect(createHash('sha256').update(await restored.bytes()).digest('hex')).toBe(digest);
+
+    // Commit the restore but lose its reply. The client must already own the secret.
+    const lost = await startServer('lost-reply', key);
+    let forwarded = 0;
+    let sentAuth: string | null = 'no request';
+    const proxy = Bun.serve({ hostname: '127.0.0.1', port: 0, async fetch(req) {
+      sentAuth = req.headers.get('authorization');
+      if (req.method !== 'POST') return new Response('rejected', { status: 401 });
+      const response = await fetch(lost.url + '/api/v1/import', {
+        method: 'POST', headers: { 'content-type': 'application/json', 'x-loop-admin-token': key }, body: await req.text(),
+      });
+      if (response.ok) forwarded++;
+      await response.body?.cancel();
+      return new Response('upstream response lost', { status: 502 });
+    }});
+    try {
+      const run = async (...args: string[]) => {
+        const p = Bun.spawn([cli, 'cloud', ...args, '--url', proxy.url.href], {
+          cwd: dir, env: { ...process.env, USERPROFILE: dir, HOME: dir, LOOP_CLOUD_TOKEN: undefined, LOOP_CLOUD_URL: undefined },
+          stdout: 'ignore', stderr: 'ignore',
+        });
+        children.add(p); const code = await p.exited; children.delete(p); return code;
+      };
+      expect(await run('import', 'backup.json', '--admin-token', key, '--token-out', 'prepared')).not.toBe(0);
+      expect(forwarded).toBe(1);
+      const recovery = readFileSync(join(dir, 'prepared'), 'utf8');
+      const authenticated = await fetch(`${lost.url}/api/v1/blobs/${digest}`, { headers: { authorization: `Bearer ${recovery}` } });
+      expect(authenticated.status).toBe(200);
+      expect(createHash('sha256').update(await authenticated.bytes()).digest('hex')).toBe(digest);
+      await Bun.write(join(dir, '.loop', 'cloud-auth.json'), JSON.stringify({ url: lost.url, token: recovery }));
+      sentAuth = 'no request';
+      expect(await run('fetch', digest, '--out', 'discard.wasm')).not.toBe(0);
+      expect(sentAuth).toBeNull();
+    } finally { proxy.stop(true); }
   } finally {
     for (const child of children) { child.kill(); await child.exited; }
-    server.kill(); await server.exited;
     rmSync(dir, { recursive: true, force: true });
   }
 }, 30000);

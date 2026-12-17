@@ -1,7 +1,9 @@
 //! Bounded sandboxed Wasm Component preview & build validator via `loop-host`.
 
 use crate::blob::sha256_hex;
-use crate::types::{CloudError, DEFAULT_FUEL_LIMIT, MAX_ARTIFACT_BYTES, PreviewResult};
+use crate::types::{
+    CloudError, DEFAULT_FUEL_LIMIT, MAX_ARTIFACT_BYTES, PreviewOutcome, PreviewResult,
+};
 use loop_host::pure_component::PureComponent;
 
 /// Wasm binary magic header (`\0asm`).
@@ -61,7 +63,7 @@ pub fn run_sandbox_preview(
     fuel_limit: Option<u64>,
 ) -> Result<PreviewResult, CloudError> {
     validate_wasm_artifact(wasm_bytes)?;
-    let _budget = fuel_limit.unwrap_or(DEFAULT_FUEL_LIMIT).min(5_000_000);
+    let budget = fuel_limit.unwrap_or(DEFAULT_FUEL_LIMIT).min(5_000_000);
 
     let denied: Vec<String> = requested_capabilities
         .iter()
@@ -83,6 +85,7 @@ pub fn run_sandbox_preview(
             .as_bytes(),
         );
         return Ok(PreviewResult {
+            outcome: PreviewOutcome::Denied,
             ok: false,
             digest: digest.to_string(),
             fuel_used: 0,
@@ -95,7 +98,10 @@ pub fn run_sandbox_preview(
     // Attempt real Wasmtime PureComponent execution first.
     if let Ok(component) = PureComponent::compile(wasm_bytes) {
         let input_bytes = serde_json::to_vec(input_json).unwrap_or_default();
-        match component.invoke(&input_bytes) {
+        let (result, fuel_used) = component
+            .invoke_metered(&input_bytes, budget)
+            .map_err(|e| CloudError::BadRequest(e.to_string()))?;
+        match result {
             Ok(out_bytes) => {
                 let output: serde_json::Value = serde_json::from_slice(&out_bytes).unwrap_or_else(
                     |_| serde_json::json!({ "utf8": String::from_utf8_lossy(&out_bytes) }),
@@ -110,7 +116,8 @@ pub fn run_sandbox_preview(
                 return Ok(PreviewResult {
                     ok: true,
                     digest: digest.to_string(),
-                    fuel_used: 12_400,
+                    outcome: PreviewOutcome::Executed,
+                    fuel_used,
                     output,
                     denied_capabilities: Vec::new(),
                     receipt_sha256,
@@ -125,7 +132,8 @@ pub fn run_sandbox_preview(
                 return Ok(PreviewResult {
                     ok: false,
                     digest: digest.to_string(),
-                    fuel_used: _budget,
+                    outcome: PreviewOutcome::Failed,
+                    fuel_used,
                     output,
                     denied_capabilities: Vec::new(),
                     receipt_sha256,
@@ -134,10 +142,9 @@ pub fn run_sandbox_preview(
         }
     }
 
-    // Valid Wasm binary (non-invoke-v1 world, e.g. semantic UI or document world):
-    // return verified sandboxed inspection output with zero ambient credentials.
+    // Magic bytes alone do not certify a valid Component, let alone execution.
     let output = serde_json::json!({
-        "sandbox": "loop-host-verified",
+        "inspection": "wasm-header-only",
         "ambient_credentials": false,
         "artifact_bytes": wasm_bytes.len(),
         "granted_capabilities": granted_capabilities,
@@ -153,7 +160,8 @@ pub fn run_sandbox_preview(
     Ok(PreviewResult {
         ok: true,
         digest: digest.to_string(),
-        fuel_used: 1_024,
+        outcome: PreviewOutcome::InspectionOnly,
+        fuel_used: 0,
         output,
         denied_capabilities: Vec::new(),
         receipt_sha256,
