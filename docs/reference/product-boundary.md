@@ -1,6 +1,6 @@
 # Product boundary for the public developer experience
 
-Working inventory, 2026-11-11. This is contributor material, not a public page or a replacement for historical receipts. The publication catalog is `site/content.ts`; only its entries become pages, search records, Markdown exports and llms.txt routes.
+Historical inventory, 2026-11-11. The package count, renderer split, distribution status and follow-ups below describe that review only. For current ownership see [architecture](../../ARCHITECTURE.md); for live channels see [release operations](../../RELEASING.md#published-versus-prepared). This is contributor material, not a public page or a replacement for historical receipts. The publication catalog is `site/content.ts`; only its entries become pages, search records, Markdown exports and llms.txt routes.
 
 ## What exists
 

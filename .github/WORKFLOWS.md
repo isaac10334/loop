@@ -65,10 +65,11 @@ versions again through the workflow.
 
 ## Host crate and Windows CLI
 
-[Publish host crate](workflows/publish-host.yml) is manually dispatched with
+[Publish Rust crates](workflows/publish-host.yml) is manually dispatched with
 `publish: false` by default. Its unprivileged verification job runs the locked
-workspace/all-features tests and Cargo publication dry run without registry
-credentials or OIDC. Artifact-dependent runtime tests may skip without their
+workspace/all-features tests and packages core and CapTP without credentials.
+For host it packages with `--no-verify` if core is live, otherwise it runs
+`cargo check`. Neither path is a registry-only install test. Artifact-dependent runtime tests may skip without their
 inputs; this job alone does not establish native-window or guest conformance.
 Only `publish: true`, successful verification and approval of the `crates`
 environment admit the publication job. Both jobs check out the same dispatch SHA.
@@ -97,8 +98,8 @@ The publication job uses GitHub-hosted Windows, `id-token: write` and
 The action needs no inputs for crates.io (`url` defaults to `https://crates.io`);
 its `token` output is passed only to the Cargo step as `CARGO_REGISTRY_TOKEN`.
 Tokens expire after 30 minutes and the action's post step revokes them. Cargo
-publication uses `--no-verify` only because the preceding job already compiled and
-dry-ran this exact revision; it avoids repeating the compile after token exchange.
+publication uses `--no-verify` to avoid another compile after token exchange.
+Review the [host-first checks](../RELEASING.md#host-first-windows-release) before approving.
 There is no repository-secret fallback. After a successful reviewed OIDC release,
 a human should revoke/remove any old publishing token and repository secret.
 Initial crate publication requires an API token; `loop-host` already exists.
