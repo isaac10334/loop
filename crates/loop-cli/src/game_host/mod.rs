@@ -9,7 +9,11 @@ mod input;
 #[cfg(windows)]
 mod native;
 #[cfg(windows)]
+mod offscreen;
+#[cfg(windows)]
 mod presentation;
+#[cfg(windows)]
+mod readback;
 mod scene;
 #[cfg(windows)]
 mod scene_gpu;
@@ -365,6 +369,10 @@ pub fn read_pinned_brush(
 }
 
 pub fn read_trace(path: &Path) -> Result<Vec<GameCommand>> {
+    Ok(trace_with_digest(path)?.0)
+}
+
+fn trace_with_digest(path: &Path) -> Result<(Vec<GameCommand>, String)> {
     let meta = fs::metadata(path).with_context(|| format!("stat trace {}", path.display()))?;
     ensure!(
         meta.len() <= MAX_TRACE_BYTES,
@@ -378,7 +386,7 @@ pub fn read_trace(path: &Path) -> Result<Vec<GameCommand>> {
         "E_TRACE_TOO_LONG: trace has {} commands (max {MAX_TRACE_COMMANDS})",
         commands.len()
     );
-    Ok(commands)
+    Ok((commands, sha256_bytes(&bytes)))
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -1207,6 +1215,28 @@ fn is_pid_running(pid: u32) -> bool {
     }
 }
 
+#[derive(clap::Args, Debug, Default)]
+pub struct CaptureFlags {
+    /// Capture a native GPU screenshot (PNG) from the live wgpu viewport.
+    #[arg(long)]
+    pub screenshot: Option<PathBuf>,
+    /// Take the native smoke screenshot after the resize to 800x480.
+    #[arg(long, requires_all = ["smoke", "screenshot"], conflicts_with_all = ["headless", "measure"])]
+    pub screenshot_after_resize: bool,
+    /// Capture selected authored frames in a new directory without creating a window.
+    #[arg(long, requires_all=["headless","capture_ticks","trace"], conflicts_with_all=["smoke","measure","screenshot","save_checkpoint","hold_ms"])]
+    pub offscreen: Option<PathBuf>,
+    /// Ascending absolute ticks, optionally sized individually: 0,1@800x480,4.
+    #[arg(long, requires = "offscreen")]
+    pub capture_ticks: Option<String>,
+    /// Include the non-interactive semantic HUD at 1x scale.
+    #[arg(long, requires = "offscreen")]
+    pub capture_hud: bool,
+    /// Refuse a different trace byte digest before replay.
+    #[arg(long, requires = "offscreen")]
+    pub trace_sha256: Option<String>,
+}
+
 pub struct GameRunOptions {
     pub project_root: PathBuf,
     pub headless: bool,
@@ -1221,7 +1251,7 @@ pub struct GameRunOptions {
     pub save_checkpoint: Option<PathBuf>,
     pub smoke: bool,
     pub measure: Option<MeasureMode>,
-    pub screenshot: Option<PathBuf>,
+    pub capture: CaptureFlags,
     pub hold_ms: Option<u64>,
 }
 
@@ -1235,9 +1265,15 @@ pub struct NativeRunConfig {
     pub smoke: bool,
     pub measure: Option<MeasureMode>,
     pub screenshot: Option<PathBuf>,
+    pub screenshot_after_resize: bool,
 }
 
 pub fn run_game_project(options: GameRunOptions) -> Result<Value> {
+    #[cfg(not(windows))]
+    ensure!(
+        options.capture.offscreen.is_none(),
+        "E_CAPTURE_UNAVAILABLE: offscreen replay requires Windows Vulkan hardware"
+    );
     let dir = options.project_root.canonicalize()?;
     validate_scope(&options.scope)?;
     let (build, component) = prepare_game(&dir, false, options.offline, options.approve_tools)?;
@@ -1285,7 +1321,13 @@ pub fn run_game_project(options: GameRunOptions) -> Result<Value> {
         let trace_path = options
             .trace
             .unwrap_or_else(|| dir.join("assets/trace.json"));
-        let commands = read_trace(&trace_path)?;
+        let (commands, trace_sha256) = trace_with_digest(&trace_path)?;
+        if let Some(expected) = &options.capture.trace_sha256 {
+            ensure!(
+                trace_sha256.eq_ignore_ascii_case(expected),
+                "E_CAPTURE_TRACE: trace SHA-256 mismatch"
+            );
+        }
         guard.check_replay()?;
         let mut runtime = GameComponentRuntime::instantiate(&component)?;
         guard.check_replay()?;
@@ -1296,16 +1338,59 @@ pub fn run_game_project(options: GameRunOptions) -> Result<Value> {
         }
         guard.check_replay()?;
         let mut scene = runtime.snapshot()?;
-        runtime.frame(scene.tick)?;
+        #[cfg(windows)]
+        let mut capture = if let Some(destination) = options.capture.offscreen {
+            ensure!(
+                runtime.is_authored(),
+                "E_CAPTURE_WORLD: capture requires authored-game"
+            );
+            Some(offscreen::Capture::new(
+                destination,
+                options
+                    .capture
+                    .capture_ticks
+                    .as_deref()
+                    .context("E_CAPTURE_TICKS: select ticks")?,
+                options.capture.capture_hud,
+            )?)
+        } else {
+            None
+        };
+        #[cfg(windows)]
+        let initial_state_sha256 = sha256_bytes(&serde_json::to_vec(&scene)?);
+        let mut observe =
+            |runtime: &mut GameComponentRuntime, state: &SceneState, _step: usize| -> Result<()> {
+                let _frame = runtime.frame(state.tick)?;
+                #[cfg(windows)]
+                if let Some(gpu) = &mut capture {
+                    gpu.observe(
+                        runtime,
+                        state,
+                        _frame.context("E_CAPTURE_WORLD: missing frame")?,
+                        _step,
+                    )?;
+                }
+                Ok(())
+            };
+        observe(&mut runtime, &scene, 0)?;
+        let mut step = 0;
         let mut peak_step_fuel = 0;
         guard.replay_steps(&commands, |cmd| {
             scene = runtime.step(cmd)?;
             peak_step_fuel = peak_step_fuel.max(SCENE_REBUILD_FUEL - runtime.store.get_fuel()?);
-            runtime.frame(scene.tick)?;
-            Ok(())
+            step += 1;
+            observe(&mut runtime, &scene, step)
         })?;
         let hud: Value = serde_json::from_str(&runtime.render_hud_json(true)?)
             .context("E_HUD_JSON: invalid replay HUD")?;
+        // The interactive HUD is a separate guest call even without a HUD overlay.
+        // Never publish a checkpoint or capture for state the guest has since changed.
+        if runtime.is_authored() {
+            ensure!(
+                runtime.snapshot()? == scene,
+                "E_CAPTURE_STATE: final HUD changed simulation state"
+            );
+        }
         let state_sha256 = sha256_bytes(&serde_json::to_vec(&scene)?);
 
         if let Some(save_path) = &options.save_checkpoint {
@@ -1321,6 +1406,22 @@ pub fn run_game_project(options: GameRunOptions) -> Result<Value> {
         } else {
             guard.check_replay()?;
         }
+        #[cfg(windows)]
+        let capture_receipt = capture
+            .map(|gpu| {
+                let identity = json!({
+                    "componentSha256": build.component_sha256,
+                    "brushSha256": brush_sha256,
+                    "traceSha256": trace_sha256,
+                    "scope": options.scope,
+                    "initialStateSha256": initial_state_sha256,
+                    "finalStateSha256": state_sha256,
+                });
+                gpu.publish(&mut guard, identity)
+            })
+            .transpose()?;
+        #[cfg(not(windows))]
+        let capture_receipt: Option<Value> = None;
         // A stop during the optional hold ends a completed replay. It cannot
         // roll back an already published checkpoint.
 
@@ -1343,10 +1444,18 @@ pub fn run_game_project(options: GameRunOptions) -> Result<Value> {
         guard.set_stopped_by(&stopped_by);
         let instance_id = guard.instance_id().to_string();
         let epoch = guard.epoch().to_string();
-        let stop_receipt = guard.dispose()?;
+        let stop_receipt = guard.dispose().with_context(|| {
+            if capture_receipt.is_some() {
+                "E_CAPTURE_COMMITTED: frames published, but instance cleanup failed"
+            } else {
+                "headless instance cleanup failed"
+            }
+        })?;
         Ok(json!({
             "schemaVersion": 1,
             "mode": "headless",
+            "capture": capture_receipt,
+            "traceSha256":trace_sha256,
             "instance": instance_id,
             "epoch": epoch,
             "scope": options.scope,
@@ -1383,7 +1492,8 @@ pub fn run_game_project(options: GameRunOptions) -> Result<Value> {
                     restore,
                     smoke: options.smoke,
                     measure: options.measure,
-                    screenshot: options.screenshot,
+                    screenshot: options.capture.screenshot,
+                    screenshot_after_resize: options.capture.screenshot_after_resize,
                 },
                 &mut guard,
             )?;

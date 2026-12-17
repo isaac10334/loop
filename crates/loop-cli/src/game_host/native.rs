@@ -50,6 +50,7 @@ pub(crate) fn run_native_window(
         measured_report: None,
         measure_deadline: Instant::now() + Duration::from_secs(60),
         screenshot_captured: false,
+        copied_surface: false,
         stopped_by: "window-closed".to_string(),
         final_scene: None,
         authored_scene: serde_json::Value::Null,
@@ -85,6 +86,7 @@ pub(crate) fn run_native_window(
         "framesPresented": app.total_frames,
         "screenshot": app.config.screenshot.as_ref().map(|p| p.display().to_string()),
         "screenshotCaptured": app.screenshot_captured,
+        "surfaceCopied": app.copied_surface,
         "stoppedBy": app.stopped_by,
         "scene": scene,
         "authoredScene": app.authored_scene,
@@ -107,6 +109,7 @@ struct App {
     measured_report: Option<serde_json::Value>,
     measure_deadline: Instant,
     screenshot_captured: bool,
+    copied_surface: bool,
     stopped_by: String,
     final_scene: Option<SceneState>,
     authored_scene: serde_json::Value,
@@ -289,6 +292,7 @@ impl App {
         ensure!(self.windows[slot].is_none(), "viewport slot is occupied");
         let mut attributes = Window::default_attributes()
             .with_title("Loop Native Game Host (wgpu)")
+            .with_active(!self.config.smoke)
             .with_inner_size(INITIAL)
             .with_position(PhysicalPosition::new(30 + slot as i32 * 970, 80));
         if self.config.measure.is_some() {
@@ -301,6 +305,7 @@ impl App {
             Arc::new(window),
             self.config.measure.is_some(),
             with_hud,
+            self.config.screenshot.is_some() && slot == 0,
         ))?;
         self.adapter_name = gpu.adapter.clone();
         eprintln!(
@@ -414,7 +419,9 @@ impl App {
             Stage::Warmup
                 if frames(0) >= 8
                     && frames(1) >= 8
-                    && (self.config.screenshot.is_none() || self.screenshot_captured)
+                    && (self.config.screenshot_after_resize
+                        || self.config.screenshot.is_none()
+                        || self.screenshot_captured)
                     && self
                         .windows
                         .iter()
@@ -429,7 +436,8 @@ impl App {
             Stage::Resize
                 if self.windows[0]
                     .as_ref()
-                    .is_some_and(|v| v.resized_frames >= 4) =>
+                    .is_some_and(|v| v.resized_frames >= 4)
+                    && (!self.config.screenshot_after_resize || self.screenshot_captured) =>
             {
                 let after = frames(1) + 8;
                 self.close(0)?;
@@ -572,6 +580,10 @@ impl ApplicationHandler for App {
                 let want_shot = slot == 0
                     && !self.screenshot_captured
                     && self.config.screenshot.is_some()
+                    && (!self.config.screenshot_after_resize
+                        || self.windows[slot].as_ref().is_some_and(|v| {
+                            v.resized_frames >= 3 && v.gpu.window.inner_size() == RESIZED
+                        }))
                     && self.windows[slot].as_ref().is_some_and(|view| {
                         match &view.commands {
                             // Capture after the last command, not during it. Let the
@@ -590,6 +602,9 @@ impl ApplicationHandler for App {
                     .and_then(|presented| {
                         if want_shot && presented == Some(true) {
                             self.screenshot_captured = true;
+                            self.copied_surface = self.windows[slot]
+                                .as_ref()
+                                .is_some_and(|v| v.gpu.can_copy_surface());
                         }
                         if let Some(mode) = self.config.measure {
                             self.measure_step(event, mode)

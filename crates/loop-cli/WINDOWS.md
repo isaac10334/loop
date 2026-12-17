@@ -67,6 +67,24 @@ Omit `--host` for games. Review `inspect --json` before approving the selected C
 
 Click the viewport or press Enter to capture. Escape and blur clear input. Before each live `advance(0)`, `set-input` receives held keys, press edges, relative pointer deltas (±4096) and elapsed milliseconds (0–100). Released input is all zero. Trace playback sends simulation commands instead of live input. Both modes validate scene updates and report `authoredScene` with camera, lighting, revision and mesh SHA-256. Use `--headless --save-checkpoint <file>` and restore in either mode with `--checkpoint <file>` and the same scope, brush and Component. The scoped checkpoint stores simulation state, not buffers; regenerate the mesh on restore.
 
+### Capture authored frames without opening a window
+
+Use a source-built CLI with an `authored-game` project and approved tools. For the external fixture, this trace starts at tick 0 and moves a foreground triangle on tick 1. Run from the project directory; choose a new output directory each time.
+
+```powershell
+Set-Content -Encoding ascii edit.json '[{"nudgeMarker":125}]'
+$pin = (Get-FileHash edit.json -Algorithm SHA256).Hash
+loop run . --headless --offline --trace edit.json --trace-sha256 $pin --offscreen frames --capture-ticks '0,1@800x480' --capture-hud --json
+```
+
+`--headless` alone verifies state and guest frame data, not pixels. With `--offscreen`, the host uses a hardware Vulkan device, the native scene pipeline and optional non-interactive Loop HUD at 1× scale. It creates no window or surface. Missing hardware, software adapters, mismatched trace bytes, unsupported worlds, skipped or ambiguous selected ticks and uniform pre-HUD renders fail rather than substituting a screenshot. A uniform-color scene is intentionally outside this visual check. A stationary scene may legitimately yield identical images.
+
+Select up to 32 strictly increasing **absolute simulation ticks**, including the initial or restored tick. Specify each as `tick` (960×540) or `tick@WIDTHxHEIGHT` (64×64 through 1920×1080, at most 33,554,432 total pixels). Use `--checkpoint` for scoped restore. Capture runs cannot also save a checkpoint, hold, benchmark, run smoke or request a window screenshot. Readback is synchronous, one target at a time; do not treat capture throughput as frame pacing.
+
+The host stages `tick-<n>.png` and `frames.json` beside the requested new directory, then publishes them together after validating the replay. The parent must exist outside `.loop`. `E_CAPTURE_COMMITTED` means publication succeeded but writing the instance stop receipt failed; inspect the existing files before retrying. The optional HUD must draw visible pixels. Exported render functions should not mutate simulation state: the host checks the snapshot at captured ticks, not arbitrary private guest state. Compare the manifest's trace, initial state, Component and brush hashes before comparing images. Each frame records its request index, command step, tick, viewport, camera, mesh, state, raw scene and final RGBA and PNG digests. Dropped and skipped lists are empty on success; missing frames abort the batch. Keep the trace and checkpoint for replay. To roll back, discard the generated directory and omit the capture options.
+
+For an independent window comparison, run the same trace with `--smoke --screenshot native.png` **instead of** the headless and capture options. This explicitly opens real test windows. Add `--screenshot-after-resize` to compare at 800×480. Require `surfaceCopied: true` for parity evidence; otherwise the native screenshot is a second render, not a copy of the submitted surface. Compare the same adapter, size, 1× display scale and HUD selection. For the triangle fixture, require exact scene pixels and allow a difference of one level per channel on at most 128 HUD pixels (text blending). This is not a cross-driver pixel guarantee or a measurement of display latency.
+
 ### WebView2 desktop starter (`--template desktop`)
 
 ```powershell
