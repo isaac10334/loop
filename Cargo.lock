@@ -3219,6 +3219,7 @@ dependencies = [
  "anyhow",
  "axum",
  "base64 0.22.1",
+ "getrandom 0.4.3",
  "hex",
  "hmac",
  "loop-core",

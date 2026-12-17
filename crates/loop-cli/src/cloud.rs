@@ -82,6 +82,9 @@ pub enum CloudCommand {
     /// Fork an accessible component into your org/project with provenance lineage.
     Fork {
         digest: String,
+        /// Pin the catalog entry when several releases share the artifact.
+        #[arg(long)]
+        release_id: Option<String>,
         #[arg(long)]
         org: String,
         #[arg(long, default_value = "default")]
@@ -106,15 +109,23 @@ pub enum CloudCommand {
         #[arg(long)]
         token: Option<String>,
     },
-    /// Import a portable JSON export bundle into a Loop Cloud instance.
+    /// Restore an unused organization at an explicit destination. Never uses saved credentials.
     Import {
         bundle: PathBuf,
         #[arg(long)]
-        url: Option<String>,
+        url: String,
         #[arg(long)]
-        token: Option<String>,
+        admin_token: String,
+        /// Create a new private file containing the restored organization's bearer token.
+        #[arg(
+            long,
+            required_unless_present = "data_only",
+            conflicts_with = "data_only"
+        )]
+        token_out: Option<PathBuf>,
+        /// Restore without a tenant token. Private data will have no client access.
         #[arg(long)]
-        admin_token: Option<String>,
+        data_only: bool,
     },
 }
 
@@ -351,6 +362,7 @@ async fn run_async(command: CloudCommand) -> Result<()> {
         }
         CloudCommand::Fork {
             digest,
+            release_id,
             org,
             project,
             name,
@@ -361,8 +373,11 @@ async fn run_async(command: CloudCommand) -> Result<()> {
             let (base, tok) = load_creds(url, token);
             let tok = tok.context("not authenticated; pass --token or run `loop cloud login`")?;
             let client = reqwest::Client::new();
-            let resp = client
-                .post(format!("{base}/api/v1/components/{digest}/fork"))
+            let mut req = client.post(format!("{base}/api/v1/components/{digest}/fork"));
+            if let Some(id) = release_id {
+                req = req.query(&[("release_id", id)]);
+            }
+            let resp = req
                 .bearer_auth(&tok)
                 .json(&serde_json::json!({
                     "target_org_slug": org,
@@ -407,28 +422,54 @@ async fn run_async(command: CloudCommand) -> Result<()> {
         CloudCommand::Import {
             bundle,
             url,
-            token,
             admin_token,
+            token_out,
+            data_only,
         } => {
-            let (base, tok) = load_creds(url, token);
-            let bundle_val: serde_json::Value =
-                serde_json::from_str(&std::fs::read_to_string(&bundle)?)?;
-            let client = reqwest::Client::new();
-            let mut req = client
+            use std::io::Write;
+            let base = url.trim_end_matches('/');
+            let bundle_val: serde_json::Value = serde_json::from_slice(&std::fs::read(&bundle)?)?;
+            let mut output = if let Some(path) = token_out {
+                let mut options = std::fs::OpenOptions::new();
+                options.write(true).create_new(true);
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::OpenOptionsExt;
+                    options.mode(0o600);
+                }
+                Some(
+                    options
+                        .open(path)
+                        .context("reserve new token file before importing")?,
+                )
+            } else {
+                if !data_only {
+                    bail!("choose --token-out or --data-only");
+                }
+                None
+            };
+            let resp = reqwest::Client::builder().redirect(reqwest::redirect::Policy::none()).build()?
                 .post(format!("{base}/api/v1/import"))
-                .json(&serde_json::json!({ "bundle": bundle_val }));
-            if let Some(adm) = admin_token {
-                req = req.header("x-loop-admin-token", adm);
-            } else if let Some(t) = tok {
-                req = req.bearer_auth(t);
-            }
-            let resp = req.send().await?;
+                .header("x-loop-admin-token", admin_token)
+                .json(&serde_json::json!({"bundle": bundle_val, "issue_admin_token": output.is_some()}))
+                .send().await?;
             let status = resp.status();
-            let val: serde_json::Value = resp.json().await?;
             if !status.is_success() {
-                bail!("import failed ({status}): {val}");
+                bail!("import failed ({status})");
             }
-            println!("{}", serde_json::to_string_pretty(&val)?);
+            let val: serde_json::Value = resp.json().await?;
+            if let Some(file) = output.as_mut() {
+                let token = val["token"]
+                    .as_str()
+                    .filter(|t| !t.is_empty())
+                    .context("destination did not issue a tenant token; check restore state")?;
+                file.write_all(token.as_bytes())?;
+                file.sync_all()?;
+            }
+            println!(
+                "Restored {} components and {} events",
+                val["imported_components"], val["imported_events"]
+            );
             Ok(())
         }
     }

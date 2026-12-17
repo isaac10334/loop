@@ -362,6 +362,292 @@ async fn restart_safe_build_recovery_and_export_import_roundtrip() {
     assert_eq!(restored_bytes, wasm);
 }
 
+#[test]
+fn original_sqlite_catalog_upgrades_once_and_preserves_ownership() {
+    let dir = tempdir().unwrap();
+    let conn = rusqlite::Connection::open(dir.path().join("cloud.sqlite")).unwrap();
+    conn.execute_batch(include_str!("../migrations/sqlite/001_initial.sql"))
+        .unwrap();
+    conn.execute_batch("INSERT INTO orgs VALUES('alpha', 'org-a', 'Alpha', 10);
+        INSERT INTO projects VALUES('p', 'alpha', 'default', 'private', '', 10);
+        INSERT INTO components VALUES('digest', 'alpha', 'p', 'item', '1', 'world', '', '[]', 'private', 8, NULL, '{}', 11);").unwrap();
+    drop(conn);
+    let read = || {
+        let svc = CloudService::open(CloudConfig::local_default(dir.path())).unwrap();
+        assert!(
+            svc.state
+                .db
+                .get_component_authorized(None, "digest")
+                .is_err()
+        );
+        svc.state
+            .db
+            .get_component_authorized(Some("alpha"), "digest")
+            .unwrap()
+    };
+    let item = read();
+    assert_eq!(item.name, "item");
+    assert_eq!(item.created_at, 11);
+    assert_eq!(item.release_id.len(), 32);
+    assert_eq!(item, read());
+}
+
+#[tokio::test]
+async fn private_signup_requires_instance_authority() {
+    let dir = tempdir().unwrap();
+    let mut closed = CloudConfig::local_default(dir.path());
+    closed.bind_addr = "0.0.0.0:0".into();
+    let svc = CloudService::open(closed.clone()).unwrap();
+    assert!(!svc.state.config.allow_open_signup);
+    closed.admin_token = Some(" ".into());
+    assert!(CloudService::open(closed).is_err());
+    let dir = tempdir().unwrap();
+    let mut cfg = CloudConfig::local_default(dir.path());
+    cfg.admin_token = Some("test-invitation".into());
+    let app = CloudService::open(cfg).unwrap().router();
+    for (key, status) in [
+        (None, StatusCode::FORBIDDEN),
+        (Some("wrong"), StatusCode::FORBIDDEN),
+        (Some("test-invitation"), StatusCode::CREATED),
+    ] {
+        let (st, _) = send_json(
+            &app,
+            Method::POST,
+            "/api/v1/orgs",
+            None,
+            key.map(|k| ("x-loop-admin-token", k)),
+            Some(serde_json::json!({"slug":"invited", "display_name":"Invited"})),
+        )
+        .await;
+        assert_eq!(st, status);
+    }
+}
+
+#[tokio::test]
+async fn private_fork_and_restore_keep_distinct_releases_and_destination_authority() {
+    use serde_json::json;
+    let dir = tempdir().unwrap();
+    let svc = CloudService::open(CloudConfig::local_default(dir.path())).unwrap();
+    let app = svc.router();
+    let (org, _, owner) = svc.state.db.create_org("alpha", "Alpha").unwrap();
+    let (_, _, other) = svc.state.db.create_org("beta", "Beta").unwrap();
+    svc.state
+        .db
+        .create_project(&org.id, "alpha", "sibling", "private", "")
+        .unwrap();
+    let wasm = minimal_wasm_bytes(b'A');
+    let digest = sha256_hex(&wasm);
+    let (st, published) = send_json(&app, Method::POST, "/api/v1/components", Some(&owner), None, Some(json!({
+        "org_slug":"alpha", "project_slug":"default", "name":"original", "version":"1.0.0",
+        "wit_world":"sample", "wasm_base64":BASE64.encode(&wasm), "provenance":{"revision":"rev-a"}
+    }))).await;
+    assert_eq!(st, StatusCode::CREATED);
+    let path = format!("/api/v1/components/{digest}");
+    svc.state
+        .db
+        .create_project(&org.id, "alpha", "public", "public", "")
+        .unwrap();
+    let (_, writer) = svc
+        .state
+        .db
+        .create_token(&org.id, "publisher", &["write".into()])
+        .unwrap();
+    for (token, project) in [
+        (&owner, "public"),
+        (&writer, "sibling"),
+        (&other, "sibling"),
+    ] {
+        let (st, _) = send_json(
+            &app,
+            Method::POST,
+            &format!("{path}/fork"),
+            Some(token),
+            None,
+            Some(json!({"target_org_slug":"alpha", "target_project_slug":project})),
+        )
+        .await;
+        assert_eq!(st, StatusCode::FORBIDDEN);
+    }
+    let (st, fork) = send_json(
+        &app,
+        Method::POST,
+        &format!("{path}/fork"),
+        Some(&owner),
+        None,
+        Some(json!({
+            "target_org_slug":"alpha", "target_project_slug":"sibling", "new_name":"copy"
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+    let (_, bundle) = send_json(
+        &app,
+        Method::POST,
+        "/api/v1/export",
+        Some(&owner),
+        None,
+        Some(json!({"org_slug":"alpha"})),
+    )
+    .await;
+    assert_eq!(bundle["components"].as_array().unwrap().len(), 2);
+    assert_eq!(bundle["blobs"].as_array().unwrap().len(), 1);
+    assert_eq!(bundle["components"][0], published["component"]);
+    assert_eq!(bundle["components"][1], fork["component"]);
+    let fork_id = fork["component"]["release_id"].as_str().unwrap();
+    assert_ne!(published["component"]["release_id"], fork_id);
+    let selected = format!("{path}?release_id={fork_id}");
+    let (_, detail) = send_json(&app, Method::GET, &selected, Some(&owner), None, None).await;
+    assert_eq!(detail["lineage"].as_array().unwrap().len(), 2);
+    assert_eq!(detail["lineage"][1]["name"], "original");
+    let (st, _) = send_json(&app, Method::GET, &selected, Some(&other), None, None).await;
+    assert_eq!(st, StatusCode::FORBIDDEN);
+    let (st, _) = send_json(
+        &app,
+        Method::POST,
+        "/api/v1/import",
+        Some(&other),
+        None,
+        Some(json!({"bundle":bundle})),
+    )
+    .await;
+    assert_eq!(st, StatusCode::FORBIDDEN);
+    assert_eq!(svc.state.db.list_truth_events(&org.id).unwrap().len(), 2);
+    let mut derived = json!({"org_slug":"alpha", "project_slug":"sibling", "name":"changed", "version":"2",
+        "wit_world":"sample", "wasm_base64":BASE64.encode(minimal_wasm_bytes(b'B')), "forked_from_digest":digest});
+    let (st, _) = send_json(
+        &app,
+        Method::POST,
+        "/api/v1/components",
+        Some(&owner),
+        None,
+        Some(derived.clone()),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CONFLICT);
+    derived["forked_from_release_id"] = json!(fork_id);
+    let (st, changed) = send_json(
+        &app,
+        Method::POST,
+        "/api/v1/components",
+        Some(&owner),
+        None,
+        Some(derived),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+    assert_eq!(changed["component"]["forked_from_release_id"], fork_id);
+
+    let fresh = tempdir().unwrap();
+    let mut cfg = CloudConfig::local_default(fresh.path());
+    cfg.admin_token = Some("test-destination".into());
+    let admin = Some(("x-loop-admin-token", "test-destination"));
+    let restored = CloudService::open(cfg.clone()).unwrap();
+    let mut invalid: CloudExportBundle = serde_json::from_value(bundle.clone()).unwrap();
+    let mut missing = invalid.clone();
+    missing.truth_events.clear();
+    missing.bundle_sha256.clear();
+    missing.bundle_sha256 = sha256_hex(&serde_json::to_vec(&missing).unwrap());
+    let (st, _) = send_json(
+        &restored.router(),
+        Method::POST,
+        "/api/v1/import",
+        None,
+        admin,
+        Some(json!({"bundle":missing})),
+    )
+    .await;
+    assert_eq!(st, StatusCode::UNPROCESSABLE_ENTITY);
+    invalid.components[0].project_id = invalid
+        .projects
+        .iter()
+        .find(|p| p.slug == "sibling")
+        .unwrap()
+        .id
+        .clone();
+    invalid.bundle_sha256.clear();
+    invalid.bundle_sha256 = sha256_hex(&serde_json::to_vec(&invalid).unwrap());
+    let (st, _) = send_json(
+        &restored.router(),
+        Method::POST,
+        "/api/v1/import",
+        None,
+        admin,
+        Some(json!({"bundle":invalid})),
+    )
+    .await;
+    assert_eq!(st, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(!restored.state.blobs.exists(&digest));
+    assert!(restored.state.db.get_org_by_id(&org.id).is_err());
+    let (st, receipt) = send_json(
+        &restored.router(),
+        Method::POST,
+        "/api/v1/import",
+        None,
+        admin,
+        Some(json!({"bundle":bundle, "issue_admin_token":true})),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    let fresh_token = receipt["token"].as_str().unwrap();
+    assert_ne!(fresh_token, owner);
+    drop(restored);
+    let reopened = CloudService::open(cfg).unwrap();
+    let (st, _) = send_json(
+        &reopened.router(),
+        Method::GET,
+        &selected,
+        Some(&owner),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::UNAUTHORIZED);
+    let (st, after) = send_json(
+        &reopened.router(),
+        Method::POST,
+        "/api/v1/export",
+        Some(fresh_token),
+        None,
+        Some(json!({"org_slug":"alpha"})),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    for field in ["org", "projects", "components", "truth_events", "blobs"] {
+        assert_eq!(after[field], bundle[field]);
+    }
+    assert_eq!(reopened.state.blobs.get(&digest).unwrap(), wasm);
+    let (st, _) = send_json(
+        &reopened.router(),
+        Method::POST,
+        "/api/v1/import",
+        None,
+        admin,
+        Some(json!({"bundle":bundle})),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CONFLICT);
+    assert_eq!(
+        reopened.state.db.list_truth_events(&org.id).unwrap().len(),
+        2
+    );
+    let db = rusqlite::Connection::open(fresh.path().join("cloud.sqlite")).unwrap();
+    let audit: String = db.query_row("SELECT group_concat(actor || ':' || action || ':' || target || ':' || outcome) FROM audit_events", [], |r|r.get(0)).unwrap();
+    assert!(
+        audit.contains("operator:org.restore:")
+            && audit.contains(":ok")
+            && audit.contains(":rejected")
+    );
+    for secret in [
+        &owner,
+        fresh_token,
+        "test-destination",
+        "rev-a",
+        &BASE64.encode(&wasm),
+    ] {
+        assert!(!audit.contains(secret));
+    }
+}
+
 #[tokio::test]
 async fn github_webhook_hmac_verification_and_deduplication() {
     let dir = tempdir().unwrap();

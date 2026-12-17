@@ -24,7 +24,20 @@ pub struct CloudService {
 impl CloudService {
     /// Open or initialize a Loop Cloud service from `CloudConfig` and recover
     /// any in-flight build jobs left by a prior crash/restart.
-    pub fn open(config: CloudConfig) -> Result<Self, CloudError> {
+    pub fn open(mut config: CloudConfig) -> Result<Self, CloudError> {
+        // Anonymous bootstrap is a loopback-only convenience, never a pilot default.
+        let loopback = config
+            .bind_addr
+            .parse::<SocketAddr>()
+            .is_ok_and(|addr| addr.ip().is_loopback());
+        if config
+            .admin_token
+            .as_deref()
+            .is_some_and(|key| key.trim().is_empty())
+        {
+            return Err(CloudError::BadRequest("empty admin token".into()));
+        }
+        config.allow_open_signup &= loopback && config.admin_token.is_none();
         std::fs::create_dir_all(&config.data_dir)
             .map_err(|e| CloudError::Internal(e.to_string()))?;
 

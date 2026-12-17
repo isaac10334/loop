@@ -112,6 +112,11 @@ impl AuthPrincipal {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ComponentRecord {
+    // Omit absent fields when verifying legacy v1 bundle checksums.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub release_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub forked_from_release_id: Option<String>,
     pub digest: String,
     pub org_id: String,
     pub org_slug: String,
@@ -131,6 +136,8 @@ pub struct ComponentRecord {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ForkEdge {
+    pub release_id: String,
+    pub project_slug: String,
     pub digest: String,
     pub name: String,
     pub version: String,
