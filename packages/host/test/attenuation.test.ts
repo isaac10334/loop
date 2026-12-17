@@ -63,6 +63,83 @@ test('checkpoint promotion fails closed on unauthorized, stale generation, or ab
   expect(store.state.count).toBe(10);
 });
 
+function suspendedPromotion() {
+  const root = createAttenuatedGrant('root', ['promote']);
+  const grant = root.attenuate('draft', ['promote']);
+  const store = createCheckpointStore(1, { count: 0 });
+  const draft = store.beginDraft();
+  draft.candidateState.count = 1;
+  const entered = Promise.withResolvers<{ count: number }>();
+  const gate = Promise.withResolvers<void>();
+  const pending = store.promote(draft, grant, candidate => {
+    entered.resolve(candidate);
+    return gate.promise;
+  });
+  return { root, store, draft, pending, entered: entered.promise, resume: gate.resolve };
+}
+
+test('a competing promotion wins without a second history entry', async () => {
+  const { store, root, pending, entered, resume } = suspendedPromotion();
+  await entered;
+  const winner = store.beginDraft();
+  winner.candidateState.count = 2;
+  await store.promote(winner, root);
+  resume();
+  await expect(pending).rejects.toThrow(/E_STALE_GENERATION/);
+  expect(store.generation).toBe(2);
+  expect(store.state.count).toBe(2);
+  expect(store.rollback()).toBe(1);
+  expect(store.state.count).toBe(0);
+  expect(store.rollback()).toBeUndefined();
+});
+
+test('rollback cannot revive a suspended promotion; a fresh draft works', async () => {
+  const { store, root, pending, entered, resume } = suspendedPromotion();
+  await entered;
+  await store.promote(store.beginDraft(), root);
+  expect(store.rollback()).toBe(1);
+  resume();
+  await expect(pending).rejects.toThrow(/E_STALE_GENERATION/);
+  expect(store.rollback()).toBeUndefined();
+  expect(await store.promote(store.beginDraft(), root)).toBe(2);
+});
+
+test('parent revocation during validation prevents commit, not external I/O', async () => {
+  const { store, root, draft, pending, entered, resume } = suspendedPromotion();
+  await entered;
+  draft.committedExternalIo.push('sent');
+  root.revoke();
+  resume();
+  await expect(pending).rejects.toThrow(/E_GRANT_REVOKED/);
+  expect(store.state.count).toBe(0);
+  expect(store.generation).toBe(1);
+  expect(store.rollback()).toBeUndefined();
+  expect(draft.committedExternalIo).toEqual(['sent']);
+});
+
+test('only the submitted snapshot commits, independent of draft and validator aliases', async () => {
+  const { store, draft, pending, entered, resume } = suspendedPromotion();
+  const view = await entered;
+  draft.candidateState.count = 7;
+  expect(view.count).toBe(1);
+  draft.candidateState = { count: 8 };
+  view.count = 9;
+  resume();
+  expect(await pending).toBe(2);
+  expect(store.state.count).toBe(1);
+});
+
+test('failed candidate clone leaves rollback history untouched', async () => {
+  const store = createCheckpointStore(1, 0, value => {
+    if (value < 0) throw new Error('invalid');
+    return value;
+  });
+  const draft = store.beginDraft();
+  draft.candidateState = -1;
+  await expect(store.promote(draft, createAttenuatedGrant('root', ['promote']))).rejects.toThrow('invalid');
+  expect(store.rollback()).toBeUndefined();
+});
+
 test('revokeAndJoin revokes grant and awaits all pending operations', async () => {
   const grant = createAttenuatedGrant('worker', ['read']);
   let finished = false;
