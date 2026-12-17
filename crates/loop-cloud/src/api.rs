@@ -747,7 +747,10 @@ async fn preview_component(
         &req.input_json,
         req.fuel_limit,
     )?;
-    Ok(Json(serde_json::to_value(result).unwrap()))
+    let mut receipt =
+        serde_json::to_value(result).map_err(|e| CloudError::Internal(e.to_string()))?;
+    receipt["release_id"] = serde_json::json!(component.release_id);
+    Ok(Json(receipt))
 }
 
 async fn github_webhook(

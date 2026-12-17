@@ -208,8 +208,19 @@ pub struct PreviewRequest {
     pub fuel_limit: Option<u64>,
 }
 
+/// Host-owned disposition. Never infer execution from guest output or HTTP status.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PreviewOutcome {
+    Denied,
+    Executed,
+    InspectionOnly,
+    Failed,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PreviewResult {
+    pub outcome: PreviewOutcome,
     pub ok: bool,
     pub digest: String,
     pub fuel_used: u64,

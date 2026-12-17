@@ -20,3 +20,26 @@ machine designed to run over `polymorph:iroh/endpoint` (see
 - **Fail-closed security invariants** for forged/replayed/wrong-recipient
   nonces, revoked exports (direct and pipelined), `borrow<T>` non-transferability,
   and deterministic 4-table cleanup on peer disconnect.
+
+## Check a guest resource on two native hosts
+
+From a repository checkout with Rust installed, run:
+
+```sh
+cargo test --locked -p loop-host --test remote_resource -- --nocapture
+```
+
+The [test](../loop-host/tests/remote_resource.rs) starts a second process. Both
+hosts instantiate the same [Component](../loop-host/tests/remote/lease.wat).
+The control pipe exchanges public endpoint details and synchronizes the test.
+Borrowed reads and ownership transfers travel over direct loopback iroh QUIC.
+The guest gets a `lease`, not a socket, endpoint ID or CapTP table index.
+
+Dropping a proxy releases one reference. Returning an owned lease to its
+issuer uses `ReceiverHosted` and consumes the issuer’s resource once, even
+with another reference outstanding. The test also checks expired borrows,
+replay after release, revocation, and a read after disconnect. A later grant
+uses a fresh export. The bridge belongs to this fixture, not a production
+host API. It uses one session and does not test reconnect or interrupted
+transfer recovery. Forced relay and browser transports are unsupported by
+this test. Building the portable router for Wasm does not verify either one.

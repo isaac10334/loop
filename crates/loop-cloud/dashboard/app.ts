@@ -3,18 +3,12 @@ import { createHost } from "@loop-kit/host";
 import { createDomSurface } from "@loop-kit/host-browser";
 import { h, type UiFrame, type UiNode } from "@loop-kit/ui";
 
-// ---------------------------------------------------------------------------
-// Wire & Domain Types (resilient to Loop Cloud v1 JSON field conventions)
-// ---------------------------------------------------------------------------
+// Share the pure v1 response validators, not the workbench UI, transport or demo catalog.
+import { catalog, disposition, type Release } from "../../../site/workbench/registry.js";
 
 export interface HealthStatus {
   readonly status: string;
-  readonly db?: string;
-  readonly metadata_db?: string;
-  readonly blob?: string;
-  readonly blob_store?: string;
-  readonly version?: string;
-  readonly [key: string]: unknown;
+  readonly storage?: { db: string; blobs: string };
 }
 
 export interface OrgSummary {
@@ -25,70 +19,56 @@ export interface OrgSummary {
   readonly project_slug?: string;
 }
 
-export interface ComponentRecord {
-  readonly name: string;
-  readonly version: string;
-  readonly digest: string;
-  readonly wit_world?: string;
-  readonly world?: string;
-  readonly visibility?: string;
-  readonly org?: string;
-  readonly project?: string;
-  readonly requested_capabilities?: readonly string[];
-  readonly granted_capabilities?: readonly string[];
-  readonly capabilities?: readonly string[];
-  readonly grants?: readonly CapabilityGrantRecord[];
-  readonly parent_digest?: string | null;
-  readonly forked_from?: string | null;
-  readonly lineage?: readonly LineageNode[];
-  readonly ancestors?: readonly LineageNode[];
-  readonly truth_events?: readonly TruthEventRecord[];
-  readonly created_at?: string;
+type PreviewResult = ReturnType<typeof disposition>;
+interface LineageNode {
+  release_id: string;
+  digest: string;
+  name: string;
+  version: string;
+  org_slug: string;
+  project_slug: string;
+  forked_from_digest: string | null;
 }
 
-export interface CapabilityGrantRecord {
-  readonly capability: string;
-  readonly status?: string;
-  readonly granted?: boolean;
-  readonly reason?: string;
-  readonly scope?: string;
+function reviewable(row: Release): boolean {
+  // Never truncate an approval list to fit the UI frame budget.
+  return !row.reviewBlocked && row.capabilities.length <= 16 &&
+    row.capabilities.every(cap => cap.length <= 128 && !/\s/u.test(cap));
 }
 
-export interface LineageNode {
-  readonly digest: string;
-  readonly name?: string;
-  readonly version?: string;
-  readonly org?: string;
-  readonly created_at?: string;
-  readonly event_type?: string;
+function sameRelease(a: Release, b: Release): boolean {
+  return a.id === b.id && a.sha256 === b.sha256 && a.org === b.org && a.project === b.project &&
+    a.name === b.name && a.version === b.version && a.witWorld === b.witWorld && a.summary === b.summary &&
+    a.parent === b.parent && a.reviewBlocked === b.reviewBlocked &&
+    JSON.stringify(a.capabilities) === JSON.stringify(b.capabilities);
 }
 
-export interface TruthEventRecord {
-  readonly id?: string;
-  readonly kind?: string;
-  readonly event_type?: string;
-  readonly digest?: string;
-  readonly parent_digest?: string | null;
-  readonly timestamp?: string;
-  readonly actor?: string;
-}
-
-export interface PreviewResult {
-  readonly ok?: boolean;
-  readonly status?: string;
-  readonly digest?: string;
-  readonly output?: string;
-  readonly stdout?: string;
-  readonly stderr?: string;
-  readonly fuel_used?: number;
-  readonly memory_bytes?: number;
-  readonly duration_ms?: number;
-  readonly error?: string;
+function lineage(reply: { component: unknown; lineage: LineageNode[] }, selected: Release): LineageNode[] {
+  const [head] = catalog({ components: [reply.component] });
+  // The server may resolve legacy ancestry by digest alone. Only the detail
+  // record pins its immediate parent. Verify one hop per explicit inspection.
+  const chain = reply.lineage.slice(0, selected.parent ? 2 : 1);
+  if (!head || !sameRelease(head, selected) || !Array.isArray(chain) || !chain.length || chain.length > 32 ||
+      chain[0]?.release_id !== selected.id || chain[0]?.digest !== selected.sha256 ||
+      chain[0]?.org_slug !== selected.org || chain[0]?.project_slug !== selected.project ||
+      chain[0]?.name !== selected.name || chain[0]?.version !== selected.version ||
+      chain[0]?.forked_from_digest !== (reply.component as LineageNode).forked_from_digest ||
+      (chain.length > 1 && chain[1]?.release_id !== selected.parent) ||
+      new Set(chain.map(edge => edge.release_id)).size !== chain.length ||
+      !chain.every((edge, i) => typeof edge.release_id === "string" && /^[0-9a-f]{32}$/i.test(edge.release_id) &&
+        typeof edge.digest === "string" && /^[0-9a-f]{64}$/.test(edge.digest) &&
+        (!i || chain[i - 1]!.forked_from_digest === edge.digest) &&
+        [edge.name, edge.version, edge.org_slug, edge.project_slug].every(str => typeof str === "string"))) {
+    throw new Error("Lineage does not match the selected release. Refresh the registry.");
+  }
+  return chain;
 }
 
 export interface BuildJobRecord {
   readonly id: string;
   readonly status: string;
+  readonly org_id: string;
+  readonly project_id: string;
   readonly lease_generation?: number;
   readonly leaseGeneration?: number;
   readonly idempotency_key?: string;
@@ -102,14 +82,14 @@ export interface BuildJobRecord {
 }
 
 export interface ExportBundleResult {
-  readonly checksum?: string;
-  readonly sha256?: string;
-  readonly exported_at?: string;
-  readonly org?: string;
-  readonly component_count?: number;
-  readonly event_count?: number;
-  readonly bundle: unknown;
-  readonly rawJson: string;
+  readonly checksum: string;
+  readonly exported_at: number;
+  readonly org: string;
+  readonly component_count: number;
+  readonly event_count: number;
+  /** Original response body. Only this, never the display preview, is restorable. */
+  readonly snapshot: Blob;
+  readonly preview: string;
 }
 
 export interface BootstrapOrgResult {
@@ -122,7 +102,7 @@ export interface BootstrapOrgResult {
 }
 
 // ---------------------------------------------------------------------------
-// Loop Kit Capability: loop:cloud/client@0.1.0
+// Loop Kit Capability: loop:cloud/client@0.2.0
 // ---------------------------------------------------------------------------
 
 export interface LoopCloudClientConfig {
@@ -137,29 +117,21 @@ export interface LoopCloudClient {
   bootstrapLocalOrg(
     config: LoopCloudClientConfig,
     orgName: string,
-    projectName: string,
   ): Promise<BootstrapOrgResult>;
-  listComponents(config: LoopCloudClientConfig): Promise<ComponentRecord[]>;
-  getComponent(
-    config: LoopCloudClientConfig,
-    digest: string,
-  ): Promise<ComponentRecord>;
-  previewComponent(
-    config: LoopCloudClientConfig,
-    digest: string,
-  ): Promise<PreviewResult>;
+  listComponents(config: LoopCloudClientConfig): Promise<Release[]>;
+  getComponent(config: LoopCloudClientConfig, selected: Release): Promise<LineageNode[]>;
+  previewComponent(config: LoopCloudClientConfig, selected: Release, grants: string[]): Promise<PreviewResult>;
   listBuilds(config: LoopCloudClientConfig): Promise<BuildJobRecord[]>;
   cancelBuild(
     config: LoopCloudClientConfig,
     buildId: string,
   ): Promise<BuildJobRecord | { ok: boolean }>;
   exportOrgBundle(config: LoopCloudClientConfig): Promise<ExportBundleResult>;
-  triggerDownload(filename: string, content: string): void;
 }
 
 export const LoopCloudClientCapability = defineCapability<LoopCloudClient>({
   id: "loop:cloud/client",
-  version: "0.1.0",
+  version: "0.2.0",
   methods: [
     {
       name: "getHealth",
@@ -182,7 +154,7 @@ export const LoopCloudClientCapability = defineCapability<LoopCloudClient>({
     {
       name: "getComponent",
       input: { type: "object" },
-      output: { type: "object" },
+      output: { type: "array", items: { type: "object" } },
       effects: [{ operation: "net.fetch", resource: "/api/v1/components/:digest" }],
     },
     {
@@ -195,7 +167,10 @@ export const LoopCloudClientCapability = defineCapability<LoopCloudClient>({
       name: "listBuilds",
       input: { type: "object" },
       output: { type: "array" },
-      effects: [{ operation: "net.fetch", resource: "/api/v1/builds" }],
+      effects: [
+        { operation: "net.fetch", resource: "/api/v1/orgs" },
+        { operation: "net.fetch", resource: "/api/v1/builds" },
+      ],
     },
     {
       name: "cancelBuild",
@@ -233,23 +208,12 @@ function shortDigest(digest: string): string {
   return `sha256:${clean.slice(0, 12)}…`;
 }
 
-async function computeSha256Hex(text: string): Promise<string> {
-  if (typeof crypto !== "undefined" && crypto.subtle) {
-    const bytes = new TextEncoder().encode(text);
-    const hash = await crypto.subtle.digest("SHA-256", bytes);
-    return Array.from(new Uint8Array(hash))
-      .map((b) => b.toString(16).padStart(2, "0"))
-      .join("");
-  }
-  return "unavailable-in-insecure-context";
-}
-
 function createHttpCloudClient(signal: AbortSignal): LoopCloudClient {
-  async function requestJson<T>(
+  async function request(
     config: LoopCloudClientConfig,
     path: string,
     init: RequestInit = {},
-  ): Promise<T> {
+  ): Promise<Response> {
     const headers = new Headers(init.headers);
     if (!headers.has("Accept")) headers.set("Accept", "application/json");
     if (init.body && !headers.has("Content-Type")) {
@@ -258,108 +222,76 @@ function createHttpCloudClient(signal: AbortSignal): LoopCloudClient {
     if (config.token.trim()) {
       headers.set("Authorization", `Bearer ${config.token.trim()}`);
     }
-    if (config.org.trim()) {
-      headers.set("X-Loop-Org", config.org.trim());
-    }
-    if (config.project.trim()) {
-      headers.set("X-Loop-Project", config.project.trim());
-    }
-
     const url = `${config.baseUrl.replace(/\/$/, "")}${path}`;
     const res = await fetch(url, {
       ...init,
-      headers,
-      signal,
+      headers, credentials: "omit", redirect: "error", mode: "same-origin", cache: "no-store",
+      signal: AbortSignal.any([signal, AbortSignal.timeout(15_000)]),
     });
 
-    const text = await res.text();
-    let parsed: unknown = undefined;
-    if (text) {
-      try {
-        parsed = JSON.parse(text);
-      } catch {
-        parsed = text;
-      }
-    }
-
     if (!res.ok) {
-      const errMsg =
-        parsed && typeof parsed === "object" && "error" in parsed
-          ? String((parsed as { error: unknown }).error)
-          : parsed && typeof parsed === "object" && "message" in parsed
-            ? String((parsed as { message: unknown }).message)
-            : text || `HTTP ${res.status} ${res.statusText}`;
-      throw new Error(`${res.status}: ${errMsg}`);
+      const message = [401, 403].includes(res.status) ? "Access denied" : "Registry request failed";
+      throw new Error(`${message} (HTTP ${res.status}).`);
     }
+    return res;
+  }
 
-    return parsed as T;
+  async function requestJson<T>(config: LoopCloudClientConfig, path: string, init?: RequestInit): Promise<T> {
+    const response = await request(config, path, init);
+    return await response.json() as T;
   }
 
   return {
     async getHealth(): Promise<HealthStatus> {
       const res = await fetch("/healthz", {
         headers: { Accept: "application/json" },
-        signal,
+        signal: AbortSignal.any([signal, AbortSignal.timeout(5000)]), redirect: "error",
       });
       if (!res.ok) throw new Error(`Health check failed: HTTP ${res.status}`);
       return (await res.json()) as HealthStatus;
     },
 
-    async bootstrapLocalOrg(config, orgName, projectName) {
-      return requestJson<BootstrapOrgResult>(config, "/api/v1/orgs", {
-        method: "POST",
-        body: JSON.stringify({
-          name: orgName,
-          slug: orgName.toLowerCase().replace(/[^a-z0-9-]+/g, "-"),
-          project: projectName,
-          project_slug: projectName.toLowerCase().replace(/[^a-z0-9-]+/g, "-"),
-        }),
+    async bootstrapLocalOrg(config, orgName) {
+      return requestJson<BootstrapOrgResult>({ ...config, token: "" }, "/api/v1/orgs", {
+        method: "POST", body: JSON.stringify({ slug: orgName, display_name: orgName }),
       });
     },
 
     async listComponents(config) {
-      const params = new URLSearchParams();
-      if (config.org.trim()) params.set("org", config.org.trim());
-      if (config.project.trim()) params.set("project", config.project.trim());
-      const qs = params.toString();
-      const data = await requestJson<ComponentRecord[] | { components?: ComponentRecord[]; items?: ComponentRecord[] }>(
-        config,
-        `/api/v1/components${qs ? `?${qs}` : ""}`,
-      );
-      if (Array.isArray(data)) return data;
-      return data?.components ?? data?.items ?? [];
+      const query = new URLSearchParams({ org: config.org });
+      if (config.project) query.set("project", config.project);
+      const rows = catalog(await requestJson(config, `/api/v1/components?${query}`));
+      if (rows.some(row => row.org !== config.org || (config.project && row.project !== config.project))) {
+        throw new Error("Registry returned an unexpected organization or project.");
+      }
+      return rows;
     },
 
-    async getComponent(config, digest) {
-      return requestJson<ComponentRecord>(
-        config,
-        `/api/v1/components/${encodeURIComponent(digest)}`,
-      );
+    async getComponent(config, selected) {
+      const path = `/api/v1/components/${selected.sha256}?release_id=${selected.id}`;
+      return lineage(await requestJson(config, path), selected);
     },
 
-    async previewComponent(config, digest) {
-      return requestJson<PreviewResult>(config, "/api/v1/preview", {
+    async previewComponent(config, selected, grants) {
+      if (!reviewable(selected) || grants.some(cap => !selected.capabilities.includes(cap))) {
+        throw new Error("Review the complete request before preview.");
+      }
+      const reply = await requestJson(config, `/api/v1/preview?release_id=${selected.id}`, {
         method: "POST",
-        body: JSON.stringify({
-          digest,
-          component_digest: digest,
-          org: config.org.trim() || undefined,
-          project: config.project.trim() || undefined,
-        }),
+        body: JSON.stringify({ digest: selected.sha256, granted_capabilities: grants, input_json: {} }),
       });
+      return disposition(reply, selected, grants);
     },
 
     async listBuilds(config) {
-      const params = new URLSearchParams();
-      if (config.org.trim()) params.set("org", config.org.trim());
-      if (config.project.trim()) params.set("project", config.project.trim());
-      const qs = params.toString();
-      const data = await requestJson<BuildJobRecord[] | { builds?: BuildJobRecord[]; jobs?: BuildJobRecord[]; items?: BuildJobRecord[] }>(
-        config,
-        `/api/v1/builds${qs ? `?${qs}` : ""}`,
-      );
-      if (Array.isArray(data)) return data;
-      return data?.builds ?? data?.jobs ?? data?.items ?? [];
+      // This endpoint is bearer-scoped and ignores catalog query parameters.
+      const { org, projects } = await requestJson<{
+        org: { id: string; slug: string }; projects: { id: string; org_id: string; slug: string }[];
+      }>(config, "/api/v1/orgs");
+      if (!org.id || org.slug !== config.org) throw new Error("Token belongs to a different organization.");
+      const visible = new Set(projects.filter(p => p.org_id === org.id && (!config.project || p.slug === config.project)).map(p => p.id));
+      const { jobs } = await requestJson<{ jobs: BuildJobRecord[] }>(config, "/api/v1/builds");
+      return jobs.filter(job => job.org_id === org.id && visible.has(job.project_id));
     },
 
     async cancelBuild(config, buildId) {
@@ -371,51 +303,41 @@ function createHttpCloudClient(signal: AbortSignal): LoopCloudClient {
     },
 
     async exportOrgBundle(config) {
-      const raw = await requestJson<Record<string, unknown>>(config, "/api/v1/export", {
-        method: "POST",
-        body: JSON.stringify({
-          org: config.org.trim() || undefined,
-          project: config.project.trim() || undefined,
-        }),
+      const response = await request(config, "/api/v1/export", {
+        method: "POST", body: JSON.stringify({ org_slug: config.org }),
       });
-      const bundle = raw && typeof raw === "object" && "bundle" in raw ? raw.bundle : raw;
-      const rawJson = JSON.stringify(bundle ?? raw, null, 2);
-      const serverChecksum =
-        (raw?.checksum as string | undefined) ??
-        (raw?.sha256 as string | undefined);
-      const checksum = serverChecksum || `sha256:${await computeSha256Hex(rawJson)}`;
-      const components = Array.isArray((bundle as { components?: unknown[] })?.components)
-        ? (bundle as { components: unknown[] }).components.length
-        : undefined;
-      const events = Array.isArray((bundle as { truth_events?: unknown[] })?.truth_events)
-        ? (bundle as { truth_events: unknown[] }).truth_events.length
-        : Array.isArray((bundle as { events?: unknown[] })?.events)
-          ? (bundle as { events: unknown[] }).events.length
-          : undefined;
+      // Parsing is for display only. Re-encoding can round provenance integers
+      // above Number.MAX_SAFE_INTEGER and invalidate the server's checksum.
+      const snapshot = await response.blob();
+      const text = await snapshot.text();
+      const bundle = JSON.parse(text);
+      if (bundle?.org?.slug !== config.org || typeof bundle.bundle_sha256 !== "string" ||
+          !/^[a-f0-9]{64}$/.test(bundle.bundle_sha256) || !Number.isSafeInteger(bundle.exported_at) ||
+          !Array.isArray(bundle.components) || !Array.isArray(bundle.truth_events)) {
+        throw new Error("Invalid export.");
+      }
       return {
-        checksum,
-        exported_at: (raw?.exported_at as string | undefined) ?? new Date().toISOString(),
-        org: (raw?.org as string | undefined) ?? config.org,
-        component_count: components,
-        event_count: events,
-        bundle: bundle ?? raw,
-        rawJson,
+        checksum: bundle.bundle_sha256, org: bundle.org.slug, exported_at: bundle.exported_at,
+        component_count: bundle.components.length, event_count: bundle.truth_events.length,
+        snapshot, preview: clampText(text, 3200),
       };
     },
-
-    triggerDownload(filename, content) {
-      const blob = new Blob([content], { type: "application/json" });
-      const url = URL.createObjectURL(blob);
-      const anchor = document.createElement("a");
-      anchor.href = url;
-      anchor.download = filename;
-      anchor.style.display = "none";
-      document.body.append(anchor);
-      anchor.click();
-      anchor.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 1000);
-    },
   };
+}
+
+function downloadBundle({ org, snapshot }: ExportBundleResult) {
+  const url = URL.createObjectURL(snapshot);
+  const anchor = document.createElement("a");
+  try {
+    anchor.href = url;
+    anchor.download = `loop-cloud-${org}-bundle.json`;
+    anchor.hidden = true;
+    document.body.append(anchor);
+    anchor.click();
+  } finally {
+    anchor.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -426,10 +348,8 @@ type TabId = "components" | "grants" | "lineage" | "builds" | "export";
 
 interface DashboardState {
   tab: TabId;
-  token: string;
   org: string;
   project: string;
-  knownOrgs: string[];
   busy: boolean;
   notice: string | null;
   error: string | null;
@@ -437,67 +357,30 @@ interface DashboardState {
   health: HealthStatus | null;
   healthError: string | null;
 
-  components: ComponentRecord[];
-  selectedDigest: string | null;
-  selectedDetail: ComponentRecord | null;
+  components: Release[];
+  page: number;
+  selected: Release | null;
+  lineage: LineageNode[];
+  grants: Set<string>;
   previewResult: PreviewResult | null;
 
   builds: BuildJobRecord[];
+  buildsError: string | null;
+  bootstrapToken: "masked" | "shown" | null;
   selectedBuildId: string | null;
 
   exportResult: ExportBundleResult | null;
 }
 
-const STORAGE_KEY = "loop.cloud.dashboard.v1";
-
-function loadSavedConfig(): { token: string; org: string; project: string } {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw) as Partial<{
-        token: string;
-        org: string;
-        project: string;
-      }>;
-      return {
-        token: typeof parsed.token === "string" ? parsed.token : "",
-        org: typeof parsed.org === "string" ? parsed.org : "local",
-        project: typeof parsed.project === "string" ? parsed.project : "default",
-      };
-    }
-  } catch {
-    // Ignore storage access errors
-  }
-  return { token: "", org: "local", project: "default" };
-}
-
-function saveConfig(token: string, org: string, project: string): void {
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify({ token, org, project }));
-  } catch {
-    // Ignore storage access errors
-  }
-}
-
-// ---------------------------------------------------------------------------
-// Semantic UI Tree Builder
-// ---------------------------------------------------------------------------
-
 function buildHeader(state: DashboardState): UiNode {
-  const dbBackend =
-    state.health?.db ?? state.health?.metadata_db ?? "sqlite";
-  const blobBackend =
-    state.health?.blob ?? state.health?.blob_store ?? "local-cas";
+  const dbBackend = state.health?.storage?.db ?? "unknown";
+  const blobBackend = state.health?.storage?.blobs ?? "unknown";
   const healthOk = state.health && !state.healthError;
   const statusText = state.healthError
     ? `OFFLINE (${clampText(state.healthError, 60)})`
     : state.health
       ? `${String(state.health.status ?? "OK").toUpperCase()} · DB:${dbBackend} · BLOB:${blobBackend}`
       : "CHECKING /healthz…";
-
-  const orgOptions = Array.from(
-    new Set([state.org || "local", ...state.knownOrgs]),
-  ).map((o) => ({ value: o, label: o }));
 
   return h(
     "column",
@@ -511,7 +394,7 @@ function buildHeader(state: DashboardState): UiNode {
         h("text", { key: "header:title", text: "LOOP CLOUD" }),
         h("text", {
           key: "header:subtitle",
-          text: "Capability-Safe Wasm Registry & Meta-Graph Control Plane",
+          text: "Private registry · Choose a release to review its requests and lineage",
           tone: "muted",
         }),
       ),
@@ -529,14 +412,13 @@ function buildHeader(state: DashboardState): UiNode {
         "row",
         { key: "header:org-group" },
         h("text", { key: "lbl:org", text: "ORG", tone: "muted" }),
-        h("select", {
-          key: "input:org-select",
+        h("input", {
+          key: "input:org",
           label: "Organization",
-          value: state.org || "local",
-          options: orgOptions,
+          value: state.org,
           disabled: state.busy,
         }),
-        h("text", { key: "lbl:project", text: "PROJECT", tone: "muted" }),
+        h("text", { key: "lbl:project", text: "PROJECT (blank for all)", tone: "muted" }),
         h("input", {
           key: "input:project",
           label: "Project Slug",
@@ -548,12 +430,6 @@ function buildHeader(state: DashboardState): UiNode {
         "row",
         { key: "header:auth-group" },
         h("text", { key: "lbl:token", text: "BEARER", tone: "muted" }),
-        h("input", {
-          key: "input:token",
-          label: "Bearer Token",
-          value: state.token,
-          disabled: state.busy,
-        }),
         h(
           "button",
           {
@@ -574,6 +450,10 @@ function buildHeader(state: DashboardState): UiNode {
           "Bootstrap Local Org",
         ),
       ),
+    ),
+    state.bootstrapToken && h("row", { key: "panel:bootstrap" },
+      h("text", { key: "bootstrap:warning", text: "Save the new admin token in a password manager before leaving. It cannot be recovered." }),
+      action("btn:reveal", state.bootstrapToken === "shown" ? "Hide admin token" : "Reveal admin token", state.busy),
     ),
     ...(state.error
       ? [
@@ -622,408 +502,97 @@ function buildTabBar(activeTab: TabId): UiNode {
   );
 }
 
+const pageSize = 8;
+function action(key: string, label: string, disabled = false) {
+  return h("button", { key, label, text: label, disabled });
+}
+function releaseName(row: Release) {
+  return `${clampText(row.name, 90)}@${clampText(row.version, 48)}`;
+}
+function pickRelease() {
+  return h("text", { key: "comp:pick", text: "Select a release under Components & WIT." });
+}
 function buildComponentsTab(state: DashboardState): UiNode {
-  const selected =
-    state.components.find((c) => c.digest === state.selectedDigest) ??
-    state.selectedDetail ??
-    state.components[0] ??
-    null;
-
-  const listItems = state.components.slice(0, 32).map((comp, idx) => {
-    const key = `comp:row:${idx}:${safeKeyPart(comp.digest, 20)}`;
-    const isSel = selected?.digest === comp.digest;
-    const world = comp.wit_world ?? comp.world ?? "default-world";
-    const vis = comp.visibility ?? "private";
-    const caps =
-      comp.requested_capabilities ?? comp.capabilities ?? [];
-
-    return h(
-      "row",
-      {
-        key,
-        label: `${comp.name}@${comp.version}`,
-        tone: isSel ? "accent" : "default",
-      },
-      h("text", {
-        key: `${key}:name`,
-        text: `${isSel ? "▶ " : ""}${comp.name}@${comp.version}`,
-      }),
-      h("text", {
-        key: `${key}:world`,
-        text: `WIT: ${world}`,
-        tone: "muted",
-      }),
-      h("text", {
-        key: `${key}:digest`,
-        text: shortDigest(comp.digest),
-        tone: "muted",
-      }),
-      h("text", {
-        key: `${key}:vis`,
-        text: vis.toUpperCase(),
-      }),
-      h("text", {
-        key: `${key}:caps`,
-        text: `${caps.length} cap(s)`,
-        tone: "muted",
-      }),
+  const { selected, busy, components, previewResult: result } = state;
+  const start = state.page * pageSize;
+  const rows = components.slice(start, start + pageSize).map(row => {
+    const key = `comp:row:${row.id}`;
+    const active = row.id === selected?.id;
+    const title = `${clampText(row.project, 64)} / ${releaseName(row)}`;
+    return h("row", { key, label: `${title} · release ${row.id}`, disabled: busy },
+      h("text", { key: `${key}:name`, text: `${active ? "▶ " : ""}${title}` }),
+      h("text", { key: `${key}:id`, text: row.id }),
+      h("text", { key: `${key}:digest`, text: shortDigest(row.sha256) }),
+      h("text", { key: `${key}:caps`, text: reviewable(row) ? `${row.capabilities.length} requested` : "Review blocked" }),
     );
   });
-
-  const detailPanel = selected
-    ? h(
-        "column",
-        { key: "panel:comp-detail" },
-        h(
-          "row",
-          { key: "comp-detail:header" },
-          h("text", {
-            key: "comp-detail:title",
-            text: `${selected.name}@${selected.version}`,
-          }),
-          h(
-            "button",
-            {
-              key: "btn:preview-component",
-              label: "Sandbox Preview",
-              disabled: state.busy,
-              tone: "accent",
-            },
-            "Sandbox Preview",
-          ),
-          h(
-            "button",
-            {
-              key: "btn:inspect-lineage",
-              label: "Inspect Lineage",
-              disabled: state.busy,
-            },
-            "Inspect Lineage",
-          ),
-        ),
-        h("text", {
-          key: "comp-detail:digest",
-          text: `SHA-256: ${selected.digest}`,
-          tone: "muted",
-        }),
-        h("text", {
-          key: "comp-detail:world",
-          text: `WIT World: ${selected.wit_world ?? selected.world ?? "unspecified"} · Visibility: ${selected.visibility ?? "private"}`,
-        }),
-        h("text", {
-          key: "comp-detail:caps",
-          text: `Requested Capabilities: ${
-            (selected.requested_capabilities ?? selected.capabilities ?? []).length
-              ? (selected.requested_capabilities ?? selected.capabilities ?? []).join(", ")
-              : "none (pure computation)"
-          }`,
-        }),
-        ...(state.previewResult
-          ? [
-              h(
-                "column",
-                { key: "panel:preview-result" },
-                h("text", {
-                  key: "preview:title",
-                  text: `SANDBOX PREVIEW RESULT (${state.previewResult.status ?? (state.previewResult.error ? "ERROR" : "OK")})`,
-                  tone: state.previewResult.error ? "danger" : "accent",
-                }),
-                ...(state.previewResult.fuel_used !== undefined ||
-                state.previewResult.duration_ms !== undefined
-                  ? [
-                      h("metric", {
-                        key: "preview:metrics",
-                        label: "Sandbox Metrics",
-                        text: `Fuel: ${state.previewResult.fuel_used ?? "n/a"} · Mem: ${state.previewResult.memory_bytes ?? "n/a"} B · Time: ${state.previewResult.duration_ms ?? "n/a"} ms`,
-                      }),
-                    ]
-                  : []),
-                h("text", {
-                  key: "preview:output",
-                  text: clampText(
-                    state.previewResult.error ??
-                      state.previewResult.output ??
-                      state.previewResult.stdout ??
-                      state.previewResult,
-                    2400,
-                  ),
-                }),
-              ),
-            ]
-          : []),
-      )
-    : h(
-        "column",
-        { key: "panel:comp-empty" },
-        h("text", {
-          key: "comp-empty:msg",
-          text: "No component selected. Connect with a Bearer token or bootstrap a local org to list components.",
-          tone: "muted",
-        }),
-      );
-
-  return h(
-    "column",
-    { key: "tab:components" },
-    h(
-      "row",
-      { key: "comp:toolbar" },
-      h("text", {
-        key: "comp:count",
-        text: `REGISTRY COMPONENTS (${state.components.length})`,
-      }),
-      h(
-        "button",
-        {
-          key: "btn:refresh-components",
-          label: "Refresh Components",
-          disabled: state.busy,
-        },
-        "Refresh",
-      ),
+  return h("column", { key: "tab:components" },
+    h("row", { key: "comp:toolbar" },
+      h("text", { key: "comp:count", text: `${components.length} releases` }),
+      components.length > pageSize && action("btn:previous", "Previous", !start || busy),
+      components.length > pageSize && action("btn:next", "Next", start + pageSize >= components.length || busy),
+      action("btn:refresh-components", "Refresh Components", busy),
     ),
-    ...(listItems.length
-      ? [h("table", { key: "list:components", label: "Components" }, ...listItems)]
-      : [
-          h("text", {
-            key: "comp:none",
-            text: "No components found in this org/project.",
-            tone: "muted",
-          }),
-        ]),
-    detailPanel,
+    rows.length ? h("table", { key: "list:components", label: "Releases" }, ...rows) :
+      h("text", { key: "comp:none", text: "No releases loaded. Check the organization, project and read access." }),
+    selected ? h("column", { key: "panel:comp-detail" },
+      h("row", { key: "comp-detail:header" },
+        h("text", { key: "comp-detail:title", text: releaseName(selected) }),
+        action("btn:inspect-lineage", "Inspect Lineage", busy),
+        action("btn:review", "Review requests", busy),
+        action("btn:preview-component", "Sandbox Preview", busy || !reviewable(selected)),
+      ),
+      h("text", { key: "comp-detail:id", text: clampText(selected.summary, 900) }),
+      h("text", { key: "comp-detail:digest", text: `SHA-256: ${selected.sha256}` }),
+      h("text", { key: "comp-detail:world", text: `WIT: ${clampText(selected.witWorld, 256)}` }),
+      h("text", { key: "comp-detail:caps", text: reviewable(selected)
+        ? `Next preview: ${state.grants.size} of ${selected.capabilities.length} requests approved. Approvals clear after use or refresh.`
+        : "Preview unavailable: the complete request cannot be reviewed safely here." }),
+      result && h("column", { key: "panel:preview-result" },
+        h("text", { key: "preview:title", text: `${result.code} · ${result.summary}`, tone: result.ok ? "accent" : "danger" }),
+        h("text", { key: "preview:output", text: clampText(result.details, 3200) }),
+      ),
+    ) : pickRelease(),
   );
 }
 
 function buildGrantsTab(state: DashboardState): UiNode {
-  const comp =
-    state.selectedDetail ??
-    state.components.find((c) => c.digest === state.selectedDigest) ??
-    state.components[0] ??
-    null;
-
-  if (!comp) {
-    return h(
-      "column",
-      { key: "tab:grants" },
-      h("text", {
-        key: "grants:empty",
-        text: "Select a component in the Components & WIT tab to inspect its requested vs granted capabilities.",
-        tone: "muted",
-      }),
-    );
-  }
-
-  const requested = comp.requested_capabilities ?? comp.capabilities ?? [];
-  const grantedSet = new Set(comp.granted_capabilities ?? []);
-  const explicitGrants = new Map<string, CapabilityGrantRecord>();
-  for (const g of comp.grants ?? []) {
-    explicitGrants.set(g.capability, g);
-  }
-
-  const allCaps = Array.from(
-    new Set([...requested, ...grantedSet, ...explicitGrants.keys()]),
-  );
-
-  const rows = allCaps.slice(0, 64).map((cap, idx) => {
-    const record = explicitGrants.get(cap);
-    const isRequested = requested.includes(cap);
-    const isGranted =
-      record?.granted ?? (record?.status === "granted" || grantedSet.has(cap));
-    const statusLabel = isGranted
-      ? "GRANTED"
-      : record?.status?.toUpperCase() ?? "DENIED / UNGRANTED";
-
-    return h(
-      "row",
-      {
-        key: `grant:row:${idx}:${safeKeyPart(cap, 24)}`,
-        tone: isGranted ? "accent" : "danger",
-      },
-      h("text", { key: `grant:cap:${idx}`, text: cap }),
-      h("text", {
-        key: `grant:req:${idx}`,
-        text: isRequested ? "REQUESTED" : "HOST-INJECTED",
-        tone: "muted",
-      }),
-      h("text", {
-        key: `grant:status:${idx}`,
-        text: statusLabel,
-        tone: isGranted ? "accent" : "danger",
-      }),
-      ...(record?.reason
-        ? [
-            h("text", {
-              key: `grant:reason:${idx}`,
-              text: clampText(record.reason, 120),
-              tone: "muted",
-            }),
-          ]
-        : []),
-    );
-  });
-
-  return h(
-    "column",
-    { key: "tab:grants" },
-    h("text", {
-      key: "grants:header",
-      text: `CAPABILITY GRANTS · ${comp.name}@${comp.version} (${shortDigest(comp.digest)})`,
-    }),
-    h("text", {
-      key: "grants:policy-note",
-      text: "Zero ambient authority: guests receive only explicitly granted WIT imports.",
-      tone: "muted",
-    }),
-    ...(rows.length
-      ? [h("column", { key: "panel:grants-list" }, ...rows)]
-      : [
-          h("text", {
-            key: "grants:none",
-            text: "Component declares zero capability imports (pure Wasm component).",
-            tone: "accent",
-          }),
-        ]),
+  const row = state.selected;
+  if (!row) return pickRelease();
+  return h("column", { key: "tab:grants" },
+    h("text", { key: "grants:header", text: `${releaseName(row)} · ${row.id}` }),
+    h("text", { key: "grants:policy-note", text: "Approve requests for one sandbox preview only. No credentials or host services are attached." }),
+    !reviewable(row) ? h("text", { key: "grants:blocked", text: "Cannot show the complete request safely. Preview disabled." }) :
+      row.capabilities.length ? row.capabilities.map((cap, i) =>
+        h("row", { key: `grant:row:${i}` },
+          h("text", { key: `grant:name:${i}`, text: cap }),
+          h("toggle", { key: `approve:${row.id}:${i}`, label: `Approve ${cap}`, value: state.grants.has(cap), disabled: state.busy }),
+        )) : h("text", { key: "grants:none", text: "No capabilities requested." }),
+    action("btn:back", "Back to release", state.busy),
   );
 }
 
 function buildLineageTab(state: DashboardState): UiNode {
-  const comp =
-    state.selectedDetail ??
-    state.components.find((c) => c.digest === state.selectedDigest) ??
-    state.components[0] ??
-    null;
-
-  if (!comp) {
-    return h(
-      "column",
-      { key: "tab:lineage" },
-      h("text", {
-        key: "lineage:empty",
-        text: "Select a component to inspect its Meta-Graph fork lineage.",
-        tone: "muted",
-      }),
-    );
-  }
-
-  const parentDigest = comp.parent_digest ?? comp.forked_from ?? null;
-  const chain = comp.lineage ?? comp.ancestors ?? [];
-  const events = comp.truth_events ?? [];
-
-  return h(
-    "column",
-    { key: "tab:lineage" },
-    h(
-      "row",
-      { key: "lineage:header" },
-      h("text", {
-        key: "lineage:title",
-        text: `FORK LINEAGE · ${comp.name}@${comp.version}`,
-      }),
-      h(
-        "button",
-        {
-          key: "btn:fetch-lineage",
-          label: "Fetch Component Lineage",
-          disabled: state.busy,
-        },
-        "Refresh Lineage",
-      ),
+  if (!state.selected) return pickRelease();
+  const chain = state.lineage;
+  return h("column", { key: "tab:lineage" },
+    h("row", { key: "lineage:header" },
+      h("text", { key: "lineage:title", text: `Visible ancestry · ${state.selected.id}` }),
+      action("btn:fetch-lineage", "Fetch Component Lineage", state.busy),
     ),
-    h("text", {
-      key: "lineage:head",
-      text: `Head Digest: ${comp.digest}`,
+    ...chain.map((edge, i) => h("column", { key: `panel:lineage:${i}` },
+      h("text", { key: `lineage:node:name:${i}`, text: `${i === 0 ? "Selected" : `Ancestor ${i}`} · ${clampText(`${edge.org_slug}/${edge.project_slug}/${edge.name}@${edge.version}`, 180)}` }),
+      h("text", { key: `lineage:node:id:${i}`, text: edge.release_id }),
+      h("text", { key: `lineage:node:digest:${i}`, text: `SHA-256: ${edge.digest}` }),
+    )),
+    !!chain[0]?.forked_from_digest && !chain[1] && h("text", {
+      key: "lineage:limit", text: "Parent identity unavailable. A digest alone cannot prove the parent release.",
     }),
-    h(
-      "row",
-      { key: "lineage:parent-row" },
-      h("text", {
-        key: "lineage:parent",
-        text: parentDigest
-          ? `Forked From: ${parentDigest}`
-          : "Root Component (no parent fork)",
-        tone: parentDigest ? "accent" : "muted",
-      }),
-      ...(parentDigest
-        ? [
-            h(
-              "button",
-              {
-                key: "btn:jump-parent",
-                label: "Inspect Parent Digest",
-                disabled: state.busy,
-              },
-              "Inspect Parent",
-            ),
-          ]
-        : []),
-    ),
-    ...(chain.length
-      ? [
-          h(
-            "column",
-            { key: "panel:lineage-chain" },
-            h("text", {
-              key: "lineage-chain:title",
-              text: `ANCESTRY CHAIN (${chain.length})`,
-            }),
-            ...chain.slice(0, 24).map((node, idx) =>
-              h(
-                "row",
-                { key: `lineage:node:${idx}:${safeKeyPart(node.digest, 16)}` },
-                h("text", {
-                  key: `lineage:node:idx:${idx}`,
-                  text: `#${idx + 1}`,
-                  tone: "muted",
-                }),
-                h("text", {
-                  key: `lineage:node:name:${idx}`,
-                  text: node.name
-                    ? `${node.name}${node.version ? `@${node.version}` : ""}`
-                    : shortDigest(node.digest),
-                }),
-                h("text", {
-                  key: `lineage:node:digest:${idx}`,
-                  text: shortDigest(node.digest),
-                  tone: "muted",
-                }),
-              ),
-            ),
-          ),
-        ]
-      : []),
-    ...(events.length
-      ? [
-          h(
-            "column",
-            { key: "panel:truth-events" },
-            h("text", {
-              key: "truth-events:title",
-              text: `META-GRAPH TRUTH LEDGER (${events.length})`,
-            }),
-            ...events.slice(0, 20).map((ev, idx) =>
-              h(
-                "row",
-                { key: `truth:ev:${idx}` },
-                h("text", {
-                  key: `truth:kind:${idx}`,
-                  text: (ev.kind ?? ev.event_type ?? "EVENT").toUpperCase(),
-                  tone: "accent",
-                }),
-                h("text", {
-                  key: `truth:digest:${idx}`,
-                  text: ev.digest ? shortDigest(ev.digest) : "-",
-                }),
-                h("text", {
-                  key: `truth:ts:${idx}`,
-                  text: ev.timestamp ?? "",
-                  tone: "muted",
-                }),
-              ),
-            ),
-          ),
-        ]
-      : []),
+    !!chain[1]?.forked_from_digest && h("text", {
+      key: "lineage:next", text: "Inspect the parent to verify the next hop.",
+    }),
+    !!chain[1] && action("btn:jump-parent", "Inspect parent release", state.busy),
+    action("btn:back", "Back to release", state.busy),
   );
 }
 
@@ -1120,7 +689,7 @@ function buildBuildsTab(state: DashboardState): UiNode {
       : [
           h("text", {
             key: "builds:none",
-            text: "No build jobs found.",
+            text: state.buildsError ?? "No build jobs found.",
             tone: "muted",
           }),
         ]),
@@ -1190,24 +759,17 @@ function buildExportTab(state: DashboardState): UiNode {
             h("metric", {
               key: "export:checksum",
               label: "Bundle Checksum",
-              text: `Checksum: ${state.exportResult.checksum ?? "n/a"}`,
+              text: `Checksum: ${state.exportResult.checksum}`,
               tone: "accent",
             }),
             h("text", {
               key: "export:meta",
-              text: `Org: ${state.exportResult.org ?? state.org} · Exported: ${state.exportResult.exported_at ?? "now"}${
-                state.exportResult.component_count !== undefined
-                  ? ` · Components: ${state.exportResult.component_count}`
-                  : ""
-              }${
-                state.exportResult.event_count !== undefined
-                  ? ` · Truth Events: ${state.exportResult.event_count}`
-                  : ""
-              }`,
+              text: `Org: ${state.exportResult.org} · Exported: ${state.exportResult.exported_at}` +
+                ` · Components: ${state.exportResult.component_count} · Truth Events: ${state.exportResult.event_count}`,
             }),
             h("text", {
               key: "export:json-preview",
-              text: clampText(state.exportResult.rawJson, 3200),
+              text: state.exportResult.preview,
             }),
           ),
         ]
@@ -1267,242 +829,209 @@ async function main() {
   const clientLease = await appScope.acquire(LoopCloudClientCapability);
   const client = clientLease.value;
 
-  const saved = loadSavedConfig();
+  // Earlier versions persisted a bearer token. Never reconnect with saved credentials.
+  try { localStorage.removeItem("loop.cloud.dashboard.v1"); } catch { /* unavailable */ }
+  // The DOM adapter records both UiFrame values and UiEvent payloads. Keep
+  // credentials in this browser-owned field and a private committed connection.
+  const tokenField = document.createElement("input");
+  tokenField.type = "password";
+  tokenField.id = "dashboard-token";
+  tokenField.setAttribute("aria-label", "Bearer Token");
+  tokenField.autocomplete = "off";
+  tokenField.spellcheck = false;
+  tokenField.maxLength = 4096;
+  let bearer = "";
   const state: DashboardState = {
     tab: "components",
-    token: saved.token,
-    org: saved.org || "local",
-    project: saved.project || "default",
-    knownOrgs: ["local"],
+    org: "local",
+    project: "default",
     busy: false,
     notice: null,
     error: null,
     health: null,
     healthError: null,
     components: [],
-    selectedDigest: null,
-    selectedDetail: null,
+    page: 0, selected: null, lineage: [], grants: new Set(),
     previewResult: null,
-    builds: [],
+    builds: [], buildsError: null, bootstrapToken: null,
     selectedBuildId: null,
     exportResult: null,
   };
 
   const currentConfig = (): LoopCloudClientConfig => ({
     baseUrl: "",
-    token: state.token,
+    token: bearer,
     org: state.org,
     project: state.project,
   });
 
   let revision = 0;
-  let renderRequested = false;
-  let rendering = false;
-
   async function renderNow() {
-    if (rendering) {
-      renderRequested = true;
-      return;
-    }
-    rendering = true;
-    try {
-      do {
-        renderRequested = false;
-        const frame: UiFrame = {
-          revision,
-          root: buildDashboardTree(state),
-        };
-        await surface.render(frame);
-        revision++;
-      } while (renderRequested && !appScope.signal.aborted);
-    } finally {
-      rendering = false;
-    }
+    const frame: UiFrame = { revision: revision++, root: buildDashboardTree(state) };
+    const painted = surface.render(frame);
+    // The surface replaces its tree synchronously before the next paint.
+    tokenField.type = state.bootstrapToken === "shown" ? "text" : "password";
+    tokenField.disabled = state.busy;
+    rootEl!.querySelector('[data-loop-key="lbl:token"]')!.after(tokenField);
+    await painted;
   }
 
-  function scheduleRender() {
-    if (renderRequested) return;
-    renderRequested = true;
-    queueMicrotask(() => {
-      void renderNow();
-    });
+  function select(row: Release | null) {
+    state.selected = row;
+    state.lineage = [];
+    state.grants.clear();
+    state.previewResult = null;
   }
 
-  async function refreshHealth() {
-    try {
-      state.health = await client.getHealth();
-      state.healthError = null;
-    } catch (err) {
-      state.healthError = err instanceof Error ? err.message : String(err);
-    }
+  function reset() {
+    select(null);
+    state.page = 0;
+    state.components = [];
+    state.selectedBuildId = null;
+    state.builds = [];
+    state.buildsError = null;
+    state.exportResult = null;
   }
 
   async function refreshAll() {
-    state.busy = true;
-    state.error = null;
-    scheduleRender();
-    try {
-      await refreshHealth();
-      const cfg = currentConfig();
-      const [compsResult, buildsResult] = await Promise.allSettled([
-        client.listComponents(cfg),
-        client.listBuilds(cfg),
-      ]);
-
-      if (compsResult.status === "fulfilled") {
-        state.components = compsResult.value;
-        if (
-          state.components.length &&
-          !state.components.some((c) => c.digest === state.selectedDigest)
-        ) {
-          state.selectedDigest = state.components[0]!.digest;
-        }
-      } else if (state.token.trim()) {
-        state.error =
-          compsResult.reason instanceof Error
-            ? compsResult.reason.message
-            : String(compsResult.reason);
-      }
-
-      if (buildsResult.status === "fulfilled") {
-        state.builds = buildsResult.value;
-        if (
-          state.builds.length &&
-          !state.builds.some((b) => b.id === state.selectedBuildId)
-        ) {
-          state.selectedBuildId = state.builds[0]!.id;
-        }
-      }
-    } finally {
-      state.busy = false;
-      scheduleRender();
+    const previous = state.selected;
+    reset();
+    if (!state.org) throw new Error("Enter an organization.");
+    const cfg = currentConfig();
+    const [health, releases, builds] = await Promise.allSettled([
+      client.getHealth(), client.listComponents(cfg), cfg.token ? client.listBuilds(cfg) : Promise.resolve([]),
+    ]);
+    state.health = health.status === "fulfilled" ? health.value : null;
+    state.healthError = state.health ? null : "Health check failed";
+    if (releases.status === "rejected") throw releases.reason;
+    state.components = releases.value;
+    if (builds.status === "fulfilled") state.builds = builds.value;
+    else state.buildsError = "Jobs unavailable. Confirm the bearer has read access in this organization.";
+    if (previous) {
+      const index = state.components.findIndex(row => sameRelease(row, previous));
+      if (index >= 0) {
+        select(state.components[index]!);
+        state.page = Math.floor(index / pageSize);
+      } else state.notice = "Selection unavailable or changed. Review a release again.";
     }
   }
 
-  async function inspectComponentDetail(digest: string) {
-    state.selectedDigest = digest;
-    state.busy = true;
-    state.error = null;
-    scheduleRender();
-    try {
-      state.selectedDetail = await client.getComponent(currentConfig(), digest);
-    } catch (err) {
-      state.error = err instanceof Error ? err.message : String(err);
-    } finally {
-      state.busy = false;
-      scheduleRender();
-    }
+  async function inspect() {
+    state.tab = "lineage";
+    state.lineage = [];
+    if (state.selected) state.lineage = await client.getComponent(currentConfig(), state.selected);
   }
+
+  // A blur-triggered frame would replace the button between pointer down and
+  // click. Keep focus until activation and read all connection fields together.
+  // A cancelled press never performs a network operation.
+  const connectionButtons = '[data-loop-key="btn:connect"], [data-loop-key="btn:bootstrap-org"]';
+  rootEl.addEventListener("mousedown", event => {
+    if (event.button === 0 && event.target instanceof Element && event.target.closest(connectionButtons) &&
+        document.activeElement instanceof HTMLInputElement && rootEl.contains(document.activeElement)) {
+      event.preventDefault();
+    }
+  }, { signal: appScope.signal });
+
+  function commitConnection(source: "edit" | "activation") {
+    const read = (field: string) => rootEl!.querySelector<HTMLInputElement>(`[data-loop-key="input:${field}"]`)!.value.trim();
+    const token = tokenField.value.trim(), org = read("org"), project = read("project");
+    if (source === "activation" && token === bearer && org === state.org && project === state.project) return;
+    reset();
+    state.tab = "components";
+    if (token !== bearer) state.bootstrapToken = null;
+    bearer = tokenField.value = token;
+    Object.assign(state, { org, project });
+  }
+
+  async function connectionChanged() {
+    commitConnection("edit");
+    if (state.bootstrapToken) state.bootstrapToken = "masked";
+    state.error = null;
+    state.notice = "Connection changed. Connect to load releases.";
+  }
+
+  tokenField.addEventListener("input", () => {
+    // Never leave a replacement credential visible after revealing a bootstrap token.
+    tokenField.type = "password";
+  }, { signal: appScope.signal });
+  tokenField.addEventListener("change", () => {
+    void dispatch(connectionChanged);
+  }, { signal: appScope.signal });
 
   async function handleEvent(key: string, type: string, value: unknown) {
-    if (key === "input:token" && type === "change") {
-      state.token = String(value ?? "");
-      saveConfig(state.token, state.org, state.project);
-      scheduleRender();
+    state.error = state.notice = null;
+    if (key === "btn:connect" || key === "btn:bootstrap-org") {
+      commitConnection("activation");
+    } else if ((key.startsWith("input:") && type === "change") || tokenField.value.trim() !== bearer) {
+      return connectionChanged();
+    }
+    if (key === "btn:reveal" && state.bootstrapToken) {
+      state.bootstrapToken = state.bootstrapToken === "shown" ? "masked" : "shown";
       return;
     }
-    if (key === "input:org-select" && type === "change") {
-      state.org = String(value ?? "local");
-      saveConfig(state.token, state.org, state.project);
-      await refreshAll();
+    if (state.bootstrapToken) state.bootstrapToken = "masked";
+    if (key.startsWith("tabs:btn:") || key === "btn:back" || key === "btn:review") {
+      state.tab = key === "btn:back" ? "components" : key === "btn:review" ? "grants" : key.split(":")[2] as TabId;
+      if (state.tab === "lineage") await inspect();
       return;
     }
-    if (key === "input:project" && type === "change") {
-      state.project = String(value ?? "default");
-      saveConfig(state.token, state.org, state.project);
-      scheduleRender();
-      return;
-    }
-
-    if (key.startsWith("tabs:btn:")) {
-      const tab = key.split(":")[2] as TabId;
-      state.tab = tab;
-      state.error = null;
-      state.notice = null;
-      scheduleRender();
-      if (tab === "lineage" && state.selectedDigest && !state.selectedDetail) {
-        await inspectComponentDetail(state.selectedDigest);
-      }
-      return;
-    }
-
     if (key === "btn:connect" || key === "btn:refresh-components" || key === "btn:refresh-builds") {
-      state.notice = null;
       await refreshAll();
+      if (state.tab === "lineage") await inspect();
       return;
     }
-
     if (key === "btn:bootstrap-org") {
-      state.busy = true;
-      state.error = null;
-      state.notice = null;
-      scheduleRender();
-      try {
-        const res = await client.bootstrapLocalOrg(
-          currentConfig(),
-          state.org || "local",
-          state.project || "default",
-        );
-        const newToken = res.token ?? res.api_token ?? res.bearer_token;
-        if (newToken) state.token = newToken;
-        const orgSlug = res.org?.slug ?? res.org?.name;
-        if (orgSlug) {
-          state.org = orgSlug;
-          if (!state.knownOrgs.includes(orgSlug)) state.knownOrgs.push(orgSlug);
-        }
-        saveConfig(state.token, state.org, state.project);
-        state.notice = `Bootstrapped org "${state.org}"${newToken ? " and captured Bearer token." : "."}`;
-      } catch (err) {
-        state.error = err instanceof Error ? err.message : String(err);
-      } finally {
-        state.busy = false;
-      }
+      reset();
+      const res = await client.bootstrapLocalOrg(currentConfig(), state.org);
+      if (!res.token || res.org?.slug !== state.org) throw new Error("Unexpected bootstrap reply.");
+      if (appScope.signal.aborted) return;
+      bearer = tokenField.value = res.token;
+      state.bootstrapToken = "masked";
+      state.project = "default";
+      state.notice = "Local organization created. This session holds its token until you leave.";
       await refreshAll();
       return;
     }
-
-    if (key === "list:components" && type === "select" && typeof value === "string") {
-      const idxStr = value.split(":")[2];
-      const idx = Number(idxStr);
-      const comp = Number.isInteger(idx) ? state.components[idx] : undefined;
-      if (comp) {
-        state.selectedDigest = comp.digest;
-        state.selectedDetail = null;
-        state.previewResult = null;
-        scheduleRender();
-      }
+    if (key === "btn:previous" || key === "btn:next") {
+      state.page += key === "btn:next" ? 1 : -1;
+      select(null);
       return;
     }
-
-    if (key === "btn:preview-component") {
-      const digest = state.selectedDigest ?? state.components[0]?.digest;
-      if (!digest) return;
-      state.busy = true;
-      state.error = null;
-      scheduleRender();
-      try {
-        state.previewResult = await client.previewComponent(currentConfig(), digest);
-      } catch (err) {
-        state.error = err instanceof Error ? err.message : String(err);
-      } finally {
-        state.busy = false;
-        scheduleRender();
-      }
+    if (key === "list:components" && type === "select") {
+      select(state.components.find(row => `comp:row:${row.id}` === value) ?? null);
       return;
     }
-
+    const row = state.selected;
+    if (row && type === "change" && key.startsWith(`approve:${row.id}:`) && reviewable(row)) {
+      const cap = row.capabilities[Number(key.split(":")[2])];
+      if (cap && value === true) state.grants.add(cap);
+      else if (cap) state.grants.delete(cap);
+      state.previewResult = null;
+      return;
+    }
+    if (key === "btn:preview-component" && row) {
+      const grants = [...state.grants];
+      state.grants.clear();
+      state.previewResult = null;
+      state.previewResult = await client.previewComponent(currentConfig(), row, grants);
+      return;
+    }
     if (key === "btn:inspect-lineage" || key === "btn:fetch-lineage") {
-      const digest = state.selectedDigest ?? state.components[0]?.digest;
-      if (!digest) return;
-      state.tab = "lineage";
-      await inspectComponentDetail(digest);
+      await inspect();
       return;
     }
-
-    if (key === "btn:jump-parent") {
-      const parent =
-        state.selectedDetail?.parent_digest ?? state.selectedDetail?.forked_from;
-      if (parent) await inspectComponentDetail(parent);
+    if (key === "btn:jump-parent" && row) {
+      const parent = state.lineage[1];
+      if (!parent || parent.release_id !== row.parent) return;
+      const index = state.components.findIndex(item => item.id === parent.release_id && item.sha256 === parent.digest);
+      if (index < 0) {
+        state.notice = "Parent is outside this list. Change the project filter to inspect it.";
+        return;
+      }
+      select(state.components[index]!);
+      state.page = Math.floor(index / pageSize);
+      await inspect();
       return;
     }
 
@@ -1512,7 +1041,6 @@ async function main() {
       const job = Number.isInteger(idx) ? state.builds[idx] : undefined;
       if (job) {
         state.selectedBuildId = job.id;
-        scheduleRender();
       }
       return;
     }
@@ -1521,66 +1049,65 @@ async function main() {
       const idPart = key.slice("btn:cancel-build:".length);
       const job = state.builds.find((b) => safeKeyPart(b.id, 40) === idPart);
       if (!job) return;
-      state.busy = true;
-      state.error = null;
-      scheduleRender();
-      try {
-        await client.cancelBuild(currentConfig(), job.id);
-        state.notice = `Cancellation requested for build ${job.id}.`;
-      } catch (err) {
-        state.error = err instanceof Error ? err.message : String(err);
-      } finally {
-        state.busy = false;
-      }
+      await client.cancelBuild(currentConfig(), job.id);
+      state.notice = `Cancellation requested for build ${job.id}.`;
       await refreshAll();
       return;
     }
-
     if (key === "btn:export-bundle") {
-      state.busy = true;
-      state.error = null;
-      state.notice = null;
-      scheduleRender();
-      try {
-        const exported = await client.exportOrgBundle(currentConfig());
-        state.exportResult = exported;
-        client.triggerDownload(
-          `loop-cloud-${state.org || "org"}-bundle.json`,
-          exported.rawJson,
-        );
-        state.notice = `Exported bundle (${exported.checksum}).`;
-      } catch (err) {
-        state.error = err instanceof Error ? err.message : String(err);
-      } finally {
-        state.busy = false;
-        scheduleRender();
-      }
+      state.exportResult = null;
+      const exported = await client.exportOrgBundle(currentConfig());
+      if (appScope.signal.aborted) return;
+      state.exportResult = exported;
+      downloadBundle(exported);
+      state.notice = `Exported bundle (${exported.checksum}).`;
       return;
     }
-
-    if (key === "btn:download-bundle" && state.exportResult) {
-      client.triggerDownload(
-        `loop-cloud-${state.org || "org"}-bundle.json`,
-        state.exportResult.rawJson,
-      );
-    }
+    if (key === "btn:download-bundle" && state.exportResult) downloadBundle(state.exportResult);
   }
 
   window.addEventListener(
     "pagehide",
     () => {
+      bearer = tokenField.value = "";
+      tokenField.type = "password";
+      state.bootstrapToken = null;
+      reset();
       void host.dispose("pagehide");
     },
     { once: true },
   );
 
-  await renderNow();
-  void refreshAll();
+  window.addEventListener("pageshow", event => {
+    if (event.persisted) location.reload();
+  });
 
+  // Serialize startup, semantic actions and native credential changes. Inert
+  // also covers the final paint and any blur triggered by disabling inputs.
+  async function dispatch(run: () => Promise<void>) {
+    if (rootEl!.inert || appScope.signal.aborted) return;
+    state.busy = true;
+    rootEl!.inert = true;
+    try {
+      const [request, paint] = await Promise.allSettled([run(), renderNow()]);
+      if (request.status === "rejected") throw request.reason;
+      if (paint.status === "rejected") throw paint.reason;
+    } catch (err) {
+      reset();
+      state.error = err instanceof Error ? err.message : "Request failed";
+    } finally {
+      state.busy = false;
+      if (!appScope.signal.aborted) {
+        await renderNow();
+        rootEl!.inert = false;
+      }
+    }
+  }
+  await dispatch(refreshAll);
   while (!appScope.signal.aborted) {
     const event = await surface.nextEvent();
     if (!event) break;
-    await handleEvent(event.key, event.type, event.value);
+    await dispatch(() => handleEvent(event.key, event.type, event.value));
   }
 }
 

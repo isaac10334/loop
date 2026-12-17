@@ -11,6 +11,34 @@ use loop_cloud::types::{CloudConfig, CloudExportBundle};
 use sha2::Sha256;
 use tempfile::tempdir;
 
+#[test]
+fn preview_distinguishes_execution_from_output_and_enforces_fuel() {
+    let bytes = wat::parse_str(include_str!("echo.wat")).unwrap();
+    let digest = sha256_hex(&bytes);
+    let input = serde_json::json!({"outcome": "denied", "ok": false});
+    let run = |limit| {
+        let result = loop_cloud::executor::run_sandbox_preview(
+            &digest,
+            &bytes,
+            &[],
+            &[],
+            &input,
+            Some(limit),
+        )
+        .unwrap();
+        serde_json::to_value(result).unwrap()
+    };
+    let executed = run(1000);
+    assert_eq!(executed["outcome"], "executed");
+    assert_eq!(executed["output"], input);
+    assert!((1..1000).contains(&executed["fuel_used"].as_u64().unwrap()));
+    let trapped = run(1);
+    assert_eq!(trapped["outcome"], "failed");
+    assert_eq!(trapped["ok"], false);
+    assert_eq!(trapped["output"]["error"], "E_SANDBOX_TRAP");
+    assert_eq!(run(1000), executed);
+}
+
 /// Minimal valid Wasm module (`\0asm\x01\0\0\0`).
 fn minimal_wasm_bytes(tag: u8) -> Vec<u8> {
     // Valid Wasm binary with a tiny custom section so different tags yield distinct digests.
@@ -207,6 +235,8 @@ async fn tenant_isolation_tamper_rejection_and_dashboard_served() {
     .await;
     assert_eq!(st, StatusCode::OK);
     assert_eq!(denied_preview["ok"], false);
+    assert_eq!(denied_preview["outcome"], "denied");
+    assert_eq!(denied_preview["fuel_used"], 0);
     assert_eq!(
         denied_preview["denied_capabilities"][0],
         "loop:storage/kv@0.1.0"
@@ -227,6 +257,9 @@ async fn tenant_isolation_tamper_rejection_and_dashboard_served() {
     .await;
     assert_eq!(st, StatusCode::OK);
     assert_eq!(ok_preview["ok"], true);
+    assert_eq!(ok_preview["outcome"], "inspection_only");
+    assert_eq!(ok_preview["fuel_used"], 0);
+    assert!(ok_preview["release_id"].is_string());
 }
 
 #[tokio::test]

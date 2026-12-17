@@ -75,6 +75,12 @@ impl PureComponent {
     /// Invoke `invoke-v1` in a fresh, fuel- and memory-bounded store with zero
     /// WASI or host imports.
     pub fn invoke(&self, input: &[u8]) -> Result<Vec<u8>> {
+        self.invoke_metered(input, 5_000_000)?.0
+    }
+
+    /// Apply a caller's lower fuel ceiling. Include instantiation in the measured
+    /// cost even on a guest trap; outer errors mean no measurement was available.
+    pub fn invoke_metered(&self, input: &[u8], limit: u64) -> Result<(Result<Vec<u8>>, u64)> {
         ensure!(
             input.len() <= INVOKE_V1_MAX_IO,
             "E_PLUGIN_INPUT: input exceeds {INVOKE_V1_MAX_IO} bytes"
@@ -88,16 +94,21 @@ impl PureComponent {
             .build();
         let mut store = Store::new(&self.engine, limits);
         store.limiter(|state| state);
-        store.set_fuel(5_000_000)?;
+        let budget = limit.min(5_000_000);
+        store.set_fuel(budget)?;
         store.set_hostcall_fuel(128 * 1024);
-        let instance = Linker::new(&self.engine).instantiate(&mut store, &self.component)?;
-        // Lift into an owned buffer before the Component's post-return can change its memory.
-        let func = instance.get_typed_func::<(&[u8],), (Vec<u8>,)>(&mut store, INVOKE_V1_EXPORT)?;
-        let (output,) = func.call(&mut store, (input,))?;
-        ensure!(
-            output.len() <= INVOKE_V1_MAX_IO,
-            "output exceeds {INVOKE_V1_MAX_IO} bytes"
-        );
-        Ok(output)
+        let result = (|| {
+            let instance = Linker::new(&self.engine).instantiate(&mut store, &self.component)?;
+            // Lift into an owned buffer before the Component's post-return can change its memory.
+            let func =
+                instance.get_typed_func::<(&[u8],), (Vec<u8>,)>(&mut store, INVOKE_V1_EXPORT)?;
+            let (output,) = func.call(&mut store, (input,))?;
+            ensure!(
+                output.len() <= INVOKE_V1_MAX_IO,
+                "output exceeds {INVOKE_V1_MAX_IO} bytes"
+            );
+            Ok(output)
+        })();
+        Ok((result, budget - store.get_fuel()?))
     }
 }
