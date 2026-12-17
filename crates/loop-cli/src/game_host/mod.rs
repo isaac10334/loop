@@ -181,10 +181,6 @@ pub struct GameComponentRuntime {
 }
 
 impl GameComponentRuntime {
-    pub fn load(component_path: &Path, expected_sha256: &str) -> Result<Self> {
-        Self::instantiate(&Self::compile(component_path, expected_sha256)?)
-    }
-
     fn compile(component_path: &Path, expected_sha256: &str) -> Result<Component> {
         let bytes = read_bounded(component_path, MAX_COMPONENT_BYTES)?;
         let actual_sha256 = sha256_bytes(&bytes);
@@ -717,6 +713,17 @@ pub fn build_game_project(
     offline: bool,
     approve_tools: bool,
 ) -> Result<BuildReceipt> {
+    prepare_game(project_root, release, offline, approve_tools).map(|(receipt, _)| receipt)
+}
+
+// Finish compilation before advertising a stoppable epoch. Hand off the
+// verified code in memory, never a mutable store or a path to re-open.
+fn prepare_game(
+    project_root: &Path,
+    release: bool,
+    offline: bool,
+    approve_tools: bool,
+) -> Result<(BuildReceipt, Component)> {
     let dir = project_root.canonicalize()?;
     let manifest = crate::dev::Manifest::read(&dir)?;
     ensure!(
@@ -863,7 +870,8 @@ pub fn build_game_project(
     // DAG Step 4: verify compiled Component in Wasmtime
     let t3 = Instant::now();
     let component_sha256 = sha256_bytes(&read_bounded(&expected_wasm, MAX_COMPONENT_BYTES)?);
-    let mut rt = GameComponentRuntime::load(&expected_wasm, &component_sha256)?;
+    let component = GameComponentRuntime::compile(&expected_wasm, &component_sha256)?;
+    let mut rt = GameComponentRuntime::instantiate(&component)?;
     ensure!(
         rt.is_authored() == (manifest.bindings == AUTHORED),
         "E_GAME_BINDINGS: viewport export must match the declared game world"
@@ -897,7 +905,7 @@ pub fn build_game_project(
     };
     fs::create_dir_all(receipt_file.parent().unwrap())?;
     fs::write(&receipt_file, serde_json::to_vec_pretty(&receipt)?)?;
-    Ok(receipt)
+    Ok((receipt, component))
 }
 
 pub fn inspect_game_project(project_root: &Path, manifest: &crate::dev::Manifest) -> Result<Value> {
@@ -1274,7 +1282,6 @@ pub struct GameRunOptions {
 }
 
 pub struct NativeRunConfig {
-    pub component_path: PathBuf,
     pub component_sha256: String,
     pub brush_gain: i32,
     pub brush_sha256: String,
@@ -1299,7 +1306,7 @@ pub fn run_game_project(options: GameRunOptions) -> Result<Value> {
     );
     let dir = options.project_root.canonicalize()?;
     validate_scope(&options.scope)?;
-    let build = build_game_project(&dir, false, options.offline, options.approve_tools)?;
+    let (build, component) = prepare_game(&dir, false, options.offline, options.approve_tools)?;
     let brush_path = options
         .brush
         .unwrap_or_else(|| dir.join("assets/brush.json"));
@@ -1346,6 +1353,7 @@ pub fn run_game_project(options: GameRunOptions) -> Result<Value> {
             return interaction::replay(
                 root,
                 &build,
+                &component,
                 &options.scope,
                 &brush_sha256,
                 options.capture.interaction_sha256.as_deref(),
@@ -1362,8 +1370,8 @@ pub fn run_game_project(options: GameRunOptions) -> Result<Value> {
                 "E_CAPTURE_TRACE: trace SHA-256 mismatch"
             );
         }
-        let mut runtime =
-            GameComponentRuntime::load(Path::new(&build.component_path), &build.component_sha256)?;
+        guard.check_replay()?;
+        let mut runtime = GameComponentRuntime::instantiate(&component)?;
         guard.check_replay()?;
         if let Some(state) = restore {
             runtime.restore(state)?;
@@ -1517,8 +1525,8 @@ pub fn run_game_project(options: GameRunOptions) -> Result<Value> {
             };
             let mut guard = InstanceGuard::acquire(&dir, "native", &options.instance)?;
             let mut receipt = native::run_native_window(
+                component,
                 NativeRunConfig {
-                    component_path: PathBuf::from(&build.component_path),
                     component_sha256: build.component_sha256,
                     brush_gain: brush.gain,
                     brush_sha256,

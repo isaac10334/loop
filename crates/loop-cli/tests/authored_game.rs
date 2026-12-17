@@ -365,11 +365,11 @@ fn interrupt_replay(root: &Path) {
         let _ = run.kill();
     }
     let output = run.wait_with_output().unwrap();
+    ok(stop);
     eprintln!(
         "stop acknowledged and process exited in {:?}",
         requested.elapsed()
     );
-    ok(stop);
     assert!(
         !output.status.success() && output.stdout.is_empty(),
         "{output:?}"
