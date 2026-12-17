@@ -5,7 +5,7 @@ Managed and self-hostable **Loop Cloud v1** platform:
 - **Single-writer registry**: SQLite and local CAS by default, or PostgreSQL and signed S3-compatible object storage together. Both verify SHA-256. See the [managed storage proof and recovery guide](../../deploy/README.md). No managed build workers, webhooks or replicas.
 - **Tenant Isolation**: org/project accounts, SHA-256-hashed scoped API tokens, strict per-tenant authorization *even for known digests*, and HMAC-SHA256-verified GitHub App webhook ingress.
 - **Meta-Graph Truth Ledger & Export/Import**: appends `loop-core::meta_graph::TruthEvent` records on publish/fork and supports full portable `export` / `import` bundles between independent Loop Cloud instances.
-- **Bounded Cloud Build & Sandbox Preview Executor**: durable idempotent job ledger with lease generation, cancellation, and crash recovery, plus sandboxed Wasm Component preview via `loop-host` with fuel/memory/byte budgets and zero ambient credentials.
+- **Local artifact jobs**: the [SQLite worker](#retry-an-artifact-job) checks submitted bytes and publishes a release. It does not compile source or execute the artifact. Sandbox preview is a separate request.
 - **Embedded Loop UI Web Dashboard**: served at `/` and `/dashboard`, built with `@loop-kit/host`, `@loop-kit/ui`, and `@loop-kit/host-browser`.
 
 ## Quick Start
@@ -15,6 +15,16 @@ loop cloud serve --bind 127.0.0.1:8787 --data-dir ./loop-cloud-data
 ```
 
 On a literal loopback bind with no administrator secret, `POST /api/v1/orgs` allows local bootstrap. For a private pilot set a nonempty `LOOP_CLOUD_ADMIN_TOKEN` before starting the server. Only the operator should supply `X-Loop-Admin-Token` to create an organization. Give each client its own scoped bearer token instead. A non-loopback bind disables anonymous signup even without a secret. Terminate TLS before exposing HTTP outside the machine.
+
+## Retry an artifact job
+
+On SQLite, `POST /api/v1/builds` accepts a tenant's `org_slug`, `project_slug`, `idempotency_key`, `source_name`, `wit_world` and optional `wasm_base64`. Use a `build` grant, plus `write` to publish supplied bytes. A metadata-only job stays queued without a worker. Cancel it with `POST /api/v1/builds/{id}/cancel`; use a new key to supply bytes. The local worker checks the Wasm header, size, digest and stored bytes, **not** the declared interface or build provenance.
+
+If the connection drops, read `GET /api/v1/builds/{id}` or repeat the identical request. Keep the original input available: recovery runs on resubmission, not startup or a background timer. A retry during a live lease returns the running job. Wait 30 seconds after the last renewal before retrying abandoned work. Changing the project, source, world, capability list, effective limits or bytes under the same key returns 409. Check `job.status`, not just HTTP success or `idempotent_hit`.
+
+Only the current attempt can publish. A worker renews after writing the blob and must still hold its lease after readback. Release, truth event and success commit together. Losing the lease, cancellation or grant revocation before commit can leave unreferenced bytes, not a published result. A different authorized client can retry the same input after expiry. For a permanent stop, cancel the job. Use a reliable system clock and local filesystem. Do not share SQLite across machines.
+
+To reproduce [worker recovery](https://github.com/isaac10334/loop/issues/67), run `cargo test --locked -p loop-cloud` and `python deploy/test-build-leases.py path/to/loop` from the repository root with Python 3.11+ and a built CLI. The script starts two loopback services on one disposable store, interrupts verification with a corrupt blob, repairs it and waits for real expiry. It never changes the database or clock directly. This test does not enable managed builds or replicas.
 
 ## Catalog identity and recovery
 

@@ -273,7 +273,7 @@ async fn restart_safe_build_recovery_and_export_import_roundtrip() {
         .await;
         assert_eq!(st, StatusCode::CREATED);
 
-        // Start a build job (left in 'running' state without wasm_base64 to simulate crash mid-build).
+        // Metadata-only submissions have no work to lease.
         let (st, build) = send_json(
             &app,
             Method::POST,
@@ -291,15 +291,15 @@ async fn restart_safe_build_recovery_and_export_import_roundtrip() {
         .await;
         assert_eq!(st, StatusCode::CREATED);
         job_id = build["job"]["id"].as_str().unwrap().to_string();
-        assert_eq!(build["job"]["status"], "running");
-        assert_eq!(build["job"]["lease_generation"], 1);
+        assert_eq!(build["job"]["status"], "queued");
+        assert_eq!(build["job"]["lease_generation"], 0);
     }
 
     // Reopen Loop Cloud on the same data directory (simulating server restart).
     let svc_restarted = CloudService::open(CloudConfig::local_default(dir_a.path())).unwrap();
     let app_restarted = svc_restarted.router();
 
-    // Verify in-flight build job was recovered with bumped lease generation.
+    // Opening the API must not acquire or reclaim work.
     let (st, recovered) = send_json(
         &app_restarted,
         Method::GET,
@@ -311,16 +311,14 @@ async fn restart_safe_build_recovery_and_export_import_roundtrip() {
     .await;
     assert_eq!(st, StatusCode::OK);
     assert_eq!(recovered["job"]["status"], "queued");
-    assert_eq!(recovered["job"]["lease_generation"], 2);
-
-    // Stale lease 1 cannot complete the recovered job.
-    assert!(
-        svc_restarted
-            .state
-            .db
-            .complete_build_job(&job_id, 1, "succeeded", Some(&digest), "stale")
-            .is_err()
-    );
+    assert_eq!(recovered["job"]["lease_generation"], 0);
+    let canceled = svc_restarted
+        .state
+        .db
+        .cancel_build_job(recovered["job"]["org_id"].as_str().unwrap(), &job_id)
+        .unwrap();
+    assert_eq!(canceled.status, "canceled");
+    assert!(canceled.artifact_digest.is_none());
 
     // Export full org bundle from Instance A.
     let (st, bundle_val) = send_json(
@@ -360,6 +358,45 @@ async fn restart_safe_build_recovery_and_export_import_roundtrip() {
     // Verify blob integrity in Instance B!
     let restored_bytes = svc_b.state.blobs.get(&digest).unwrap();
     assert_eq!(restored_bytes, wasm);
+}
+
+#[test]
+fn legacy_active_attempts_are_never_reissued_and_terminal_results_survive() {
+    let dir = tempdir().unwrap();
+    let conn = rusqlite::Connection::open(dir.path().join("cloud.sqlite")).unwrap();
+    conn.execute_batch(include_str!("../migrations/sqlite/001_initial.sql"))
+        .unwrap();
+    conn.execute_batch(include_str!("../migrations/sqlite/002_releases.sql"))
+        .unwrap();
+    conn.execute_batch(
+        "INSERT INTO orgs VALUES('alpha', 'org-a', 'Alpha', 10);
+        INSERT INTO projects VALUES('p', 'alpha', 'default', 'private', '', 10);
+        INSERT INTO build_jobs VALUES
+          ('a','alpha','p','first','game','world','running',4,NULL,42,256,'pending',10,10),
+          ('b','alpha','p','second','game','world','succeeded',3,'digest',42,256,'ok',10,11),
+          ('c','alpha','p','third','game','world','queued',2,NULL,42,256,'queued',10,10);",
+    )
+    .unwrap();
+    drop(conn);
+    for _ in 0..2 {
+        let svc = CloudService::open(CloudConfig::local_default(dir.path())).unwrap();
+        let db = &svc.state.db;
+        for (id, expected) in [("a", 5), ("c", 3)] {
+            let job = db.get_build_job("alpha", id).unwrap();
+            assert_eq!(
+                (job.status.as_str(), job.lease_generation),
+                ("failed", expected)
+            );
+            assert!(job.logs.contains("unknown outcome"));
+        }
+        let done = db.get_build_job("alpha", "b").unwrap();
+        assert_eq!(done.artifact_digest.as_deref(), Some("digest"));
+        assert_eq!(
+            (done.status.as_str(), done.lease_generation, done.updated_at),
+            ("succeeded", 3, 11)
+        );
+        assert!(db.list_truth_events("alpha").unwrap().is_empty());
+    }
 }
 
 #[test]

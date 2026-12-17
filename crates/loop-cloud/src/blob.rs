@@ -60,15 +60,23 @@ impl BlobStore for LocalCasStore {
         }
         let digest = sha256_hex(bytes);
         let target = self.path_for(&digest)?;
-        if target.exists() {
-            return Ok(digest);
+        if !target.exists() {
+            // A retry may overlap the original writer, even across processes.
+            // Never let a writer truncate another's staging file or replace a winner.
+            use std::io::Write;
+            let io = |e: std::io::Error| CloudError::Internal(e.to_string());
+            let dir = target.parent().expect("CAS shard");
+            fs::create_dir_all(dir).map_err(io)?;
+            let mut tmp = tempfile::NamedTempFile::new_in(dir).map_err(io)?;
+            tmp.write_all(bytes).map_err(io)?;
+            tmp.as_file().sync_all().map_err(io)?;
+            match tmp.persist_noclobber(&target) {
+                Ok(_) => return Ok(digest),
+                Err(e) if e.error.kind() == std::io::ErrorKind::AlreadyExists => (),
+                Err(e) => return Err(io(e.error)),
+            }
         }
-        if let Some(parent) = target.parent() {
-            fs::create_dir_all(parent).map_err(|e| CloudError::Internal(e.to_string()))?;
-        }
-        let tmp = target.with_extension("tmp");
-        fs::write(&tmp, bytes).map_err(|e| CloudError::Internal(e.to_string()))?;
-        fs::rename(&tmp, &target).map_err(|e| CloudError::Internal(e.to_string()))?;
+        self.get(&digest)?;
         Ok(digest)
     }
 
