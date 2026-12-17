@@ -1,7 +1,8 @@
 //! Restore an operator-approved snapshot into a fresh namespace. A checksum is
 //! integrity evidence, not a grant to replace a destination organization.
 use super::{
-    MetadataDb, PublishInput, insert_release, insert_token, random_hex, sql_error, validate_slug,
+    MetadataDb, PublishInput, insert_release, insert_token_hash, random_hex, sql_error,
+    validate_slug,
 };
 use crate::blob::{BlobStore, sha256_hex};
 use crate::executor::{validate_wasm_artifact, validate_wit_world};
@@ -78,8 +79,8 @@ fn validate(bundle: &CloudExportBundle) -> Result<HashMap<&str, Vec<u8>>, CloudE
         return Err(invalid());
     }
     let mut seq = 0;
-    let mut recorded = HashSet::new();
-    let mut legacy = HashSet::new();
+    let mut recorded = HashMap::new();
+    let mut legacy = HashMap::new();
     for event in &bundle.truth_events {
         let payload = &event.payload;
         let digest = payload["digest"].as_str().ok_or_else(invalid)?;
@@ -100,12 +101,23 @@ fn validate(bundle: &CloudExportBundle) -> Result<HashMap<&str, Vec<u8>>, CloudE
             return Err(invalid());
         }
         seq = event.seq;
+        if !payload["forked_from_digest"].is_null() {
+            let parent = payload["forked_from_digest"].as_str().ok_or_else(invalid)?;
+            crate::blob::validate_digest(parent).map_err(|_| invalid())?;
+        }
+        if !payload["forked_from_release_id"].is_null()
+            && (!payload["forked_from_release_id"].is_string()
+                || payload.get("release_id").is_none())
+        {
+            return Err(invalid());
+        }
         // Legacy events predate release IDs and can describe superseded records.
         if let Some(id) = payload.get("release_id") {
             let c = releases
                 .get(id.as_str().ok_or_else(invalid)?)
                 .ok_or_else(invalid)?;
-            if !recorded.insert(c.release_id.as_str())
+            if recorded.insert(c.release_id.as_str(), seq).is_some()
+                || c.forked_from_digest.is_some() != c.forked_from_release_id.is_some()
                 || c.digest != digest
                 || c.created_at != event.created_at
                 || payload["project_id"] != c.project_id
@@ -118,24 +130,55 @@ fn validate(bundle: &CloudExportBundle) -> Result<HashMap<&str, Vec<u8>>, CloudE
                 return Err(invalid());
             }
         } else {
-            legacy.insert((
-                digest,
-                payload["name"].as_str(),
-                payload["version"].as_str(),
-                event.created_at,
-            ));
+            legacy.insert(
+                (
+                    digest,
+                    payload["name"].as_str(),
+                    payload["version"].as_str(),
+                    payload["wit_world"].as_str(),
+                    payload["forked_from_digest"].as_str(),
+                    event.created_at,
+                ),
+                seq,
+            );
         }
     }
     for c in &bundle.components {
-        if !recorded.contains(c.release_id.as_str())
-            && !legacy.remove(&(
-                c.digest.as_str(),
-                Some(c.name.as_str()),
-                Some(c.version.as_str()),
-                c.created_at,
-            ))
-        {
-            return Err(invalid());
+        if !recorded.contains_key(c.release_id.as_str()) {
+            if c.forked_from_release_id.is_some() {
+                return Err(invalid());
+            }
+            let seq = legacy
+                .remove(&(
+                    c.digest.as_str(),
+                    Some(c.name.as_str()),
+                    Some(c.version.as_str()),
+                    Some(c.wit_world.as_str()),
+                    c.forked_from_digest.as_deref(),
+                    c.created_at,
+                ))
+                .ok_or_else(invalid)?;
+            if !c.release_id.is_empty() {
+                recorded.insert(&c.release_id, seq);
+            }
+        }
+    }
+    // A public source from another organization need not be exported. A local
+    // parent must match and precede its child; strict event order rules out cycles.
+    for c in &bundle.components {
+        if let Some(parent_id) = &c.forked_from_release_id {
+            if parent_id.len() != 32 || !parent_id.bytes().all(|b| b.is_ascii_hexdigit()) {
+                return Err(invalid());
+            }
+            let digest = c.forked_from_digest.as_deref().ok_or_else(invalid)?;
+            crate::blob::validate_digest(digest).map_err(|_| invalid())?;
+            if let Some(parent) = releases.get(parent_id.as_str())
+                && (parent.digest != digest
+                    || (parent.visibility == "private" && c.visibility == "public")
+                    || recorded[parent_id.as_str()] >= recorded[c.release_id.as_str()])
+            {
+                return Err(invalid());
+            }
         }
     }
     Ok(blobs)
@@ -146,8 +189,8 @@ impl MetadataDb {
         &self,
         bundle: &CloudExportBundle,
         store: &dyn BlobStore,
-        issue_admin_token: bool,
-    ) -> Result<Option<String>, CloudError> {
+        admin_hash: Option<&str>,
+    ) -> Result<(), CloudError> {
         let blobs = validate(bundle)?;
         if let super::Backend::Managed(pg) = &self.backend {
             // No transaction spans network object transfers. Upload only validated,
@@ -200,11 +243,9 @@ impl MetadataDb {
             let seq = (head == 0).then_some(e.seq);
             tx.execute("INSERT INTO truth_events (seq,org_id,kind,payload_json,event_hash,created_at) VALUES (?1,?2,?3,?4,?5,?6)", params![seq,org.id,e.kind,e.payload.to_string(),e.event_hash,e.created_at]).map_err(sql_error)?;
         }
-        let token = if issue_admin_token {
-            Some(insert_token(&tx, &org.id, "restore-admin", &["admin".into()])?.1)
-        } else {
-            None
-        };
+        if let Some(hash) = admin_hash {
+            insert_token_hash(&tx, &org.id, "restore-admin", &["admin".into()], hash)?;
+        }
         // Namespace conflicts and invalid bundles fail before CAS writes. Failed
         // storage may leave unreferenced bytes, never partially visible releases.
         for (digest, bytes) in blobs {
@@ -212,7 +253,6 @@ impl MetadataDb {
                 return Err(invalid());
             }
         }
-        tx.commit().map_err(sql_error)?;
-        Ok(token)
+        tx.commit().map_err(sql_error)
     }
 }
