@@ -26,6 +26,10 @@ export const defaultRustPolicy: RustPolicy = {
     'loop-host-plan': { path: 'crates/loop-host-plan', allows: [], portable: true },
   },
   nativePackages: ['wasmtime', 'wasmtime-wasi', 'wry', 'tao'],
+  devExceptions: [{
+    owner: 'loop-host', dependency: 'loop-captp',
+    reason: 'Native remote_resource integration test only. Keep Wasmtime out of the portable router.',
+  }],
 };
 export interface RustEdge {
   from: string; to: string; alias: string; kind: string; target?: string;
