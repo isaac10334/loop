@@ -1,7 +1,7 @@
 /** Opt-in owning-document lifecycle acceptance against an explicitly selected CLI. */
 import {mkdir,cp,writeFile} from 'node:fs/promises';
 import {resolve} from 'node:path';
-import {lockFixture} from '../host-config/lock-fixture';
+import {installStarterFixture, sourcePins} from '../host-kit-verification/starter-fixture';
 const selected=process.env.LOOP_KIT_TEST_BINARY;if(!selected)throw Error('Set LOOP_KIT_TEST_BINARY to the explicitly built CLI');
 const output=process.env.LOOP_KIT_TEST_OUTPUT?resolve(process.env.LOOP_KIT_TEST_OUTPUT):resolve('target/host-browser-dev-reload',crypto.randomUUID());await mkdir(output,{recursive:true});
 const binary=resolve(output,process.platform==='win32'?'loop.exe':'loop');await cp(resolve(selected),binary);
@@ -9,9 +9,9 @@ const owners:ReturnType<typeof Bun.spawn>[]=[],fixtures=[];
 try{
  for(const name of ['happy','lost','failure','reserved-stop','boot-stop']){
   const root=resolve(output,name);await mkdir(root);
-  const packages=['capabilities','host','workspace','ui','host-browser'];
-  for(const name of packages){const dest=resolve(root,'node_modules/@loop-kit',name);await mkdir(dest,{recursive:true});await cp(resolve('packages',name,'dist'),resolve(dest,'dist'),{recursive:true});await cp(resolve('packages',name,'package.json'),resolve(dest,'package.json'));}
-  await writeFile(resolve(root,'package.json'),JSON.stringify({type:'module',dependencies:Object.fromEntries(packages.map(name=>['@loop-kit/'+name,'0.1.0']))}));await lockFixture(root,packages.map(name=>'@loop-kit/'+name));
+  const dependencies=await sourcePins('browser');
+  await writeFile(resolve(root,'package.json'),JSON.stringify({private:true,type:'module',dependencies}));
+  await installStarterFixture(root,'browser');
   await writeFile(resolve(root,'loop.package.json'),JSON.stringify({version:1,id:'test:browser-reload',sourcePaths:['app.ts','loop.config.ts']}));
   await writeFile(resolve(root,'loop.config.ts'),`import {defineConfig} from '@loop-kit/host';import {browser,semanticDom} from '@loop-kit/host-browser';export default defineConfig({schemaVersion:1,source:{manifest:'./loop.package.json'},targets:[{id:'web',kit:browser(),application:{specifier:'./app.ts',export:'start'},plugins:[semanticDom({key:'dom',root:'#app'})]}]});`);
   await writeFile(resolve(root,'app.ts'),`export function start({scope}){const state=globalThis.__lifecycle??={starts:0,cleanups:0,pending:0,hold:false,reject:false,events:[]};if(state.pending)throw Error('Activation overlapped cleanup');state.starts++;state.events.push('start:'+state.starts);document.querySelector('#app').textContent='version-one';scope.defer(async()=>{state.pending++;state.events.push('cleanup-start:'+state.starts);while(state.hold)await new Promise(r=>setTimeout(r,20));if(state.reject)throw Error('controlled cleanup failure');state.pending--;state.cleanups++;state.events.push('cleanup-end:'+state.cleanups);document.querySelector('#app').textContent='';});}`);

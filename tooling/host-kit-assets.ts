@@ -22,5 +22,12 @@ for await(const path of new Bun.Glob('templates/**/*').scan({cwd:resolve(root,'c
  const bytes=await Bun.file(resolve(root,'crates/loop-cli',path)).bytes();
  artifacts[portable]={bytes:bytes.length,sha256:sha(bytes)};
 }
-await Bun.write(resolve(root,'crates/loop-cli/assets/inventory.json'),JSON.stringify({schemaVersion:1,evaluatorVersion:'0.1.0',bunVersion:Bun.version,artifacts,sources:Object.fromEntries(Object.entries(sources).sort(([a],[b])=>a.localeCompare(b)))},null,2)+'\n');
+// Neither filesystem enumeration nor locale should affect the committed inventory.
+const byPath = <T>(entries: Record<string, T>) => Object.fromEntries(
+  Object.keys(entries).sort().map(path => [path, entries[path]]),
+);
+await Bun.write(resolve(root,'crates/loop-cli/assets/inventory.json'),JSON.stringify({
+  schemaVersion:1,evaluatorVersion:'0.1.0',bunVersion:Bun.version,
+  artifacts:byPath(artifacts),sources:byPath(sources),
+},null,2)+'\n');
 console.log(JSON.stringify(artifacts,null,2));

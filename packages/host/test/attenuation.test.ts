@@ -17,6 +17,20 @@ test('child/fork scopes cannot widen grants and parent revoke cascades (LK-23)',
   expect(child.hasRight('read')).toBe(false);
 });
 
+test('inspecting or changing a request during attenuation cannot widen authority', () => {
+  const root = createAttenuatedGrant('root', ['read']);
+  (root.rights as Set<string>).add('promote');
+  expect(root.hasRight('promote')).toBe(false);
+  let reads = 0;
+  const requested = ['read'];
+  Object.defineProperty(requested, 0, {get: () => ++reads === 1 ? 'read' : 'promote'});
+  const child = root.attenuate('once', requested);
+  expect(child.hasRight('promote')).toBe(false);
+  expect(child.hasRight('read')).toBe(true);
+  Object.defineProperty(requested, 0, {get: () => { root.revoke(); return 'read'; }});
+  expect(() => root.attenuate('late', requested)).toThrow(/E_GRANT_REVOKED/);
+});
+
 test('named provider substitution isolates draft preview from live provider', () => {
   const map = createProviderSubstitutionMap();
   map.registerLive('loop:storage/kv@0.1.0', 'prod-sqlite');

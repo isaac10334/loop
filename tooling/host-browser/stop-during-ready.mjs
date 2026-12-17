@@ -30,7 +30,8 @@ try {
  await writeFile(join(root, 'release-ready'), '1');
  const response = await ready; readyStatus = response.status(); try { readyState = (await response.json()).state; } catch {}
  const stopped = await stopPromise, ownerCode = await exited; await page.waitForFunction(() => document.querySelector('#app')?.textContent === '');
- if (readyStatus !== 200 || readyState !== 'stopping' || stopped.code !== 0 || ownerCode !== 0 || errors.length) throw Error(`ready=${readyStatus}/${readyState} stop=${stopped.code} owner=${ownerCode} errors=${JSON.stringify(errors)} stderr=${stopped.stderr}`);
+ await page.waitForFunction(() => document.querySelector('[role=status]')?.textContent === 'Browser cleanup acknowledged', undefined, { timeout: 5000 });
+ if (readyStatus !== 200 || readyState !== 'stopping' || stopped.code !== 0 || ownerCode !== 0 || errors.length || requests.length) throw Error(`ready=${readyStatus}/${readyState} stop=${stopped.code} owner=${ownerCode} errors=${JSON.stringify(errors)} stderr=${stopped.stderr}`);
 } catch (error) { failure = { message: String(error), stack: error.stack }; process.exitCode = 1; }
 finally {
  await writeFile(join(root, 'release-ready'), '1');

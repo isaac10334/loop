@@ -17,9 +17,17 @@ const manifest = await manifestFile.json();
 const dependencies: Record<string, string> = {};
 const names = ["capabilities", "host", "ui"];
 for (const name of names) {
-  await run(["bun", "pm", "pack", "--destination", output], fileURLToPath(new URL(`../../packages/${name}/`, import.meta.url)));
-  const archive = Bun.file(join(output, `loop-kit-${name}-0.1.0.tgz`));
+  const source = join(root, "packages", name);
+  const pkg = await Bun.file(join(source, "package.json")).json();
+  if (pkg.private || pkg.name !== `@loop-kit/${name}`) throw new Error(`Expected public SDK package: ${name}`);
+  await run(["bun", "pm", "pack", "--destination", output], source);
+  const archive = Bun.file(join(output, `loop-kit-${name}-${pkg.version}.tgz`));
   const bytes = await archive.arrayBuffer();
+  const files = await new Bun.Archive(new Uint8Array(bytes)).files();
+  const packed = JSON.parse(await files.get("package/package.json")!.text());
+  if (packed.name !== pkg.name || packed.version !== pkg.version || packed.private) {
+    throw new Error(`Unexpected packed SDK package: ${pkg.name}@${pkg.version}`);
+  }
   const hash = createHash("sha256").update(new Uint8Array(bytes)).digest("hex");
   const filename = `loop-kit-${name}-${hash}.tgz`;
   await Bun.write(join(output, filename), bytes);

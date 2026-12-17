@@ -1,6 +1,6 @@
 {
   "name": "@loop-kit/capabilities",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "type": "module",
   "description": "Typed runtime identities for capability contracts",
   "keywords": [

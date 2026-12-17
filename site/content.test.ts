@@ -26,7 +26,10 @@ test('application-first navigation keeps source release status explicit', () => 
   expect(installation).toContain('**npm (`0.1.1`)**: `@loop-kit/capabilities`');
   expect(installation).toContain('**crates.io (`0.1.1`)**: `loop-core`');
   expect(installation).toContain('The crate named `loop-cli` is unrelated.');
-  expect(installation).toContain('To supply your own scene through `authored-game`, build from a revision');
+  expect(installation).toContain('not the `authored-game` world');
+  expect(installation).toContain('use the v0.2.0 ZIP **once published**');
+  expect(installation).toContain('| v0.2.0 candidate |');
+  expect(installation).toContain('`@loop-kit/host-browser` `0.2.0`');
   const landing = readFileSync(resolve(import.meta.dir, 'index.html'), 'utf8');
   const router = llmsText(pages, new URL('https://example.com/loop/'));
   for (const text of [landing, router]) {

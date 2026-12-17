@@ -1,6 +1,6 @@
 # CLI and configuration reference
 
-The Windows v0.1.1 release includes host-kit commands and the game starter. For the separate `authored-game` world, use a compatible [source build](installation.md). Check `loop --help` on the binary you actually invoke.
+The Windows v0.1.1 release includes host-kit commands and the original game starter. The separate `authored-game` world requires the v0.2.0 CLI. Check [release availability](installation.md), `loop --version` and `loop --help` on the binary you actually invoke.
 
 ## Rust game host and desktop commands (no JS prerequisite)
 
@@ -154,6 +154,8 @@ server and does not imply Vite's HMR behavior.
 ## Errors and recovery
 
 Config-mode JSON errors carry diagnostic code/message. Exit codes distinguish invocation/schema (2), trust (3), tool/runtime/build (4), conflict/busy/stale (5) and protocol (6). Clap syntax/help may exit before the JSON handler. Preserve the diagnostic code before deciding whether to retry. Legacy errors retain their existing stderr/exit behavior.
+
+For a live browser application, keep its tab open until `loop stop` succeeds. An abruptly closed tab may never acknowledge disposal. If cleanup fails, inspect the instance’s launch record and any outstanding effects before recovery. A retained reservation is not proof that the application is still running or safe to replace.
 
 Noncooperative trusted hooks may delay cleanup. Restart requires fresh config trust before stopping the old instance. Source replacement that needs new imports can require a restart; a failed build must not be treated as a successful replacement.
 

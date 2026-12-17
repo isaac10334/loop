@@ -81,7 +81,7 @@ replace a previously published prerelease: advance its sequence. Use the
 
 ## Published versus prepared
 
-Checked December 16, 2026: npm `latest` is **0.1.1** for all five public packages
+Checked December 17, 2026: npm `latest` is **0.1.1** for all five public packages
 above. The three crates are **0.1.1**, non-yanked on crates.io. The Windows x64
 [GitHub release v0.1.1](https://github.com/isaac10334/loop/releases/tag/v0.1.1)
 includes the game starter, but predates the separate `authored-game` world in
@@ -90,18 +90,22 @@ by source revision and SHA-256, not just `loop --version`.
 
 ### Host-first Windows release
 
-1. Review the exact source, version pins, package contents and locked workspace
-   checks. Run [Publish Rust crates](.github/workflows/publish-host.yml) with
-   `publish: false`. It packages core and CapTP; its host check alone does not
-   prove a fresh registry consumer. Verify `cargo package --locked -p loop-host`
-   against the published core before promoting the host.
-2. After explicit approval, use the same reviewed `main` revision with
-   `publish: true`. The workflow skips existing non-yanked versions and orders
-   core before host. Verify the exact host is available from crates.io.
+1. Freeze the reviewed `main` commit through promotion. Pass its full hash as
+   `expected_sha` on **every** dispatch. Use `version: 0.2.0` for both Rust and
+   Windows. Run [Publish Rust host](.github/workflows/publish-host.yml) with
+   `publish: false`. It requires live, non-yanked `loop-core` and `loop-captp`
+   0.1.1. Review `verified-host` and its archive metadata. The job runs
+   `cargo package --locked -p loop-host` against published dependencies.
+2. Only after approval, repeat with `publish: true` for **loop-host only**.
+   Check the live archive against the registry checksum and the reviewed
+   source. Verify all new npm pins from an external install before shipping
+   the CLI. Do not advance `main` between the host and Windows workflows.
 3. Run [Release Windows CLI](.github/workflows/release.yml) with `version` equal
    to the CLI manifest version (no `v`) and `publish: false`. Review the ZIP,
-   checksum and clean runner tests, including `scripts/test-release.ps1` against
-   the published host. Only a separate approved `publish: true` run on the same
+   checksum and clean runner tests. `bun tooling/host-kit-verification/registry-starters.ts <extracted-loop.exe>`
+   installs the untouched headless and browser manifests from public npm, then
+   evaluates the starters. `scripts/test-release.ps1` builds a desktop bundle
+   against the published host. Only a separate approved `publish: true` run on the same
    `main` revision creates the GitHub release. It rebuilds and tests its own ZIP.
 
 A local `--host-source` override is not registry proof. The binary ships via
@@ -152,6 +156,20 @@ package, including the protected `npm` environment and direct publication permis
 A maintainer must verify scope ownership, email, 2FA and write access; a 404 proves
 no entitlement. Never put an npm token in this repository. Set `base` to the last
 published npm source revision and review the selected order before approving.
+For this train use `base: 1b2b3f8373cce725db1f7bc1d86fc8bfd35039c5`, the full
+reviewed `expected_sha`, and this `packages` value (one line):
+
+```text
+capabilities@0.1.2 ui@0.1.2 component-polyengine@0.1.2 host@0.1.2 host-browser@0.2.0
+```
+
+The browser adapter adds a public windowing API. Host fixes checkpoint and
+grant handling; validation no longer transforms a candidate. Capabilities, UI
+and the Component engine are coordinated rebuilds selected by the packaging
+inputs. Check that internal packed dependencies start at `^0.1.2`. Bun may
+retain stale workspace versions on version-only changes: compare `bun.lock`
+with the manifests and inspect the actual tarballs. Do not use a single
+`release:bump` across this split train.
 
 The manual workflow defaults to **dry run**, uploads reviewable artifacts, and
 publishes only when its `publish` input is explicitly true and the environment
@@ -163,8 +181,9 @@ push-triggered release job. Rust releases remain independent.
 
 ## Canary route
 
-Set all five public package versions to `0.1.2-canary.<sequence>` and update internal
-workspace dependencies to `workspace:0.1.2-canary.<sequence>` in a release change.
+Choose the next unused coordinated minor above every published version. For
+example, set all five public versions to `0.3.0-canary.<sequence>` and update
+internal dependencies to `workspace:0.3.0-canary.<sequence>` in a release change.
 Regenerate the lockfile and run release preparation. The plan selects `canary`;
 the workflow publishes to that tag. Consumers explicitly install
 `@loop-kit/host@canary`. Stable releases keep plain semver and use `latest`.

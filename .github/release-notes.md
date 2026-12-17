@@ -12,6 +12,16 @@ Loop 0.2.0 Windows x64 preview
   for exact budgets and offline prerequisites. Preserve original project locks and
   checkpoints before upgrading. Rollback to v0.1.1 requires the old `game-app` world.
 
+- Capture authored replays offscreen, record interactions in a native window and
+  profile frame timing. Capture, readback and PNG encoding add work. Compare
+  uncaptured runs separately. A recorded trace is not a video or an input device.
+- Call grant-free custom WIT worlds with typed JSON and compare independent
+  examples with `loop oracle --project … --cases …`. Trust the local project and
+  candidate. Wasmtime fuel is not a process memory or wall-clock limit.
+- The local registry distinguishes release IDs from byte digests. Back up the
+  database and blob directory together before first startup. To roll back,
+  restore both backups with the old binary. Reissue credentials after importing
+  into a fresh registry. Do not downgrade a migrated database in place.
 - Create a Rust game with `loop create demo --template game --language rust --yes`.
   Review `loop inspect demo --json`, then `loop build demo --approve-tools`.
   Use `loop run demo --headless` for replay or `loop run demo` for a Vulkan window.

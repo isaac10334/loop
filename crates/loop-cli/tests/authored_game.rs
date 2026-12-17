@@ -89,6 +89,8 @@ fn fixture() -> tempfile::TempDir {
         ("spin-step", r#"[{"adjustSpeed":-6}]"#),
         ("heavy", r#"[{"adjustSpeed":-7}]"#),
         ("heavy-render", r#"[{"adjustSpeed":-8}]"#),
+        ("heavy-restore", r#"[{"adjustSpeed":-9}]"#),
+        ("spin-restore", r#"[{"adjustSpeed":-10}]"#),
         (
             "mixed",
             r#"[{"advance":0},{"adjustSpeed":-7},{"advance":0}]"#,
@@ -288,6 +290,48 @@ fn authored_edit_replay_and_scoped_restart() {
         .unwrap();
         assert_eq!(stop["stoppedBy"], "aborted");
     }
+    let rebuilt = replay(
+        &root,
+        "assets/heavy-restore.json",
+        &["--save-checkpoint", "large.json"],
+    );
+    let cold = replay(&root, "assets/empty.json", &["--checkpoint", "large.json"]);
+    assert_eq!(rebuilt["stateSha256"], cold["stateSha256"]);
+    let fuel = cold["restoreFuel"].as_u64().unwrap();
+    eprintln!("cold restore used {fuel} fuel");
+    assert!((8_000_000_001..=10_000_000_000).contains(&fuel));
+    assert_eq!(cold["peakStepFuel"], 0);
+    assert_eq!(rebuilt["restoreFuel"], 0);
+    replay(
+        &root,
+        "assets/spin-restore.json",
+        &["--save-checkpoint", "spin.json"],
+    );
+    denied(
+        &root,
+        &[
+            "run",
+            ".",
+            "--headless",
+            "--offline",
+            "--approve-tools",
+            "--scope",
+            "authored",
+            "--trace",
+            "assets/empty.json",
+            "--checkpoint",
+            "spin.json",
+            "--save-checkpoint",
+            "rejected.json",
+        ],
+        "all fuel consumed",
+    );
+    assert!(!root.join("rejected.json").exists());
+    assert!(
+        !root
+            .join(".loop/instances/headless/headless/active.lock")
+            .exists()
+    );
     let started = std::time::Instant::now();
     let heavy = replay(&root, "assets/heavy.json", &[]);
     let peak = heavy["peakStepFuel"].as_u64().unwrap();
