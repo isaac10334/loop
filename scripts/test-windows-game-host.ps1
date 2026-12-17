@@ -258,7 +258,8 @@ $receipt.checks.offlineRecoveryAndCache = @{
 # 10. Two concurrent instances -> stop one, sibling stays alive and completes cleanly
 $pAInfo = New-Object System.Diagnostics.ProcessStartInfo
 $pAInfo.FileName = $exe
-foreach ($a in @('run', $project, '--headless', '--offline', '--instance', 'sim-a', '--hold-ms', '15000', '--json')) { $pAInfo.ArgumentList.Add($a) }
+$committedA = Join-Path $workDir 'sim-a-checkpoint.json'
+foreach ($a in @('run', $project, '--headless', '--offline', '--instance', 'sim-a', '--save-checkpoint', $committedA, '--hold-ms', '15000', '--json')) { $pAInfo.ArgumentList.Add($a) }
 $pAInfo.WorkingDirectory = $workDir
 $pAInfo.UseShellExecute = $false
 $pAInfo.RedirectStandardOutput = $true
@@ -306,6 +307,15 @@ foreach ($pair in @(@('sim-a', $pA), @('sim-b', $pB))) {
     }
 }
 
+# Startup ends at the active epoch. The replay itself includes Wasmtime
+# compilation. Wait separately for publication so this tests stop during hold,
+# not the pre-commit interruption exercised by the authored guest test.
+$replayTimer = [Diagnostics.Stopwatch]::StartNew()
+while (!(Test-Path -LiteralPath $committedA)) {
+    if ($pA.HasExited) { throw "sim-a exited before checkpoint: $($pA.StandardError.ReadToEnd())" }
+    if ($replayTimer.Elapsed.TotalSeconds -gt 30) { throw 'Timed out waiting for sim-a checkpoint' }
+    Start-Sleep -Milliseconds 50
+}
 $rStopA = Invoke-IsolatedLoop 'stop-sim-a' @('stop', 'sim-a', '--root', $project, '--json')
 Require-Ok $rStopA
 $pA.WaitForExit(10000) | Out-Null
@@ -316,6 +326,8 @@ $outB = $outBTask.GetAwaiter().GetResult() | ConvertFrom-Json
 $pA.Dispose(); $pB.Dispose()
 if ($outA.stoppedBy -ne 'loop-stop') { throw "Expected sim-a stoppedBy=loop-stop, got $($outA.stoppedBy)" }
 if ($outB.stoppedBy -ne 'replay-complete') { throw "Expected sim-b stoppedBy=replay-complete, got $($outB.stoppedBy)" }
+$savedA = [IO.File]::ReadAllText($committedA) | ConvertFrom-Json
+if (!$savedA.stateSha256 -or $savedA.stateSha256 -ne $outA.stateSha256) { throw 'Stop during hold lost the committed state' }
 $stopReceiptA = Join-Path $project '.loop\receipts\stop-sim-a.json'
 if (!(Test-Path -LiteralPath $stopReceiptA)) { throw 'Missing stop receipt for sim-a' }
 $receipt.checks.twoInstancesStopIsolation = @{

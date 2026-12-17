@@ -28,7 +28,8 @@ const RESIZED: PhysicalSize<u32> = PhysicalSize::new(800, 480);
 const BENCHMARK_SIZE: PhysicalSize<u32> = PhysicalSize::new(1920, 1080);
 
 pub(crate) fn run_native_window(
-    config: NativeRunConfig,
+    component: wasmtime::component::Component,
+    mut config: NativeRunConfig,
     guard: &mut InstanceGuard,
 ) -> Result<serde_json::Value> {
     let event_loop = EventLoop::new()?;
@@ -36,15 +37,12 @@ pub(crate) fn run_native_window(
         backends: wgpu::Backends::VULKAN,
         ..wgpu::InstanceDescriptor::new_without_display_handle()
     });
-    // Compile once, outside the viewport lifecycle deadline. Each open still
-    // creates a fresh, independently disposable Component store.
-    let component =
-        GameComponentRuntime::compile(&config.component_path, &config.component_sha256)?;
     let mut app = App {
         component,
         gpu,
         windows: [None, None],
         started: false,
+        recorder: config.recorder.take(),
         config,
         stop_file: guard.stop_request_path(),
         next_redraw: Instant::now(),
@@ -53,6 +51,7 @@ pub(crate) fn run_native_window(
         measured_report: None,
         measure_deadline: Instant::now() + Duration::from_secs(60),
         screenshot_captured: false,
+        copied_surface: false,
         stopped_by: "window-closed".to_string(),
         final_scene: None,
         authored_scene: serde_json::Value::Null,
@@ -62,7 +61,15 @@ pub(crate) fn run_native_window(
     if app.config.smoke {
         app.smoke = Some(Smoke::new());
     }
-    event_loop.run_app(&mut app)?;
+    let outcome = event_loop.run_app(&mut app);
+    // An error can exit the event loop with a live pointer grab. Join every
+    // remaining viewport, including siblings, without masking the first error.
+    for slot in 0..app.windows.len() {
+        if let Err(error) = app.close(slot) {
+            app.failure.get_or_insert(error);
+        }
+    }
+    outcome?;
     if let Some(error) = app.failure {
         return Err(error);
     }
@@ -75,6 +82,17 @@ pub(crate) fn run_native_window(
         "1080p benchmark closed before collecting all measured frames"
     );
     let scene = app.final_scene.unwrap_or_default();
+    let interaction = if let Some(recorder) = app.recorder {
+        guard.check_replay()?;
+        ensure!(
+            app.stopped_by == "recording-complete",
+            "E_INTERACTION_INCOMPLETE: window closed before all frames were presented"
+        );
+        app.copied_surface = recorder.capture;
+        Some(recorder.publish(&app.config, &app.adapter_name, &scene, guard)?)
+    } else {
+        None
+    };
     let state_json = serde_json::to_vec(&scene)?;
     let state_sha256 = sha256_bytes(&state_json);
     let receipt = json!({
@@ -88,11 +106,13 @@ pub(crate) fn run_native_window(
         "framesPresented": app.total_frames,
         "screenshot": app.config.screenshot.as_ref().map(|p| p.display().to_string()),
         "screenshotCaptured": app.screenshot_captured,
+        "surfaceCopied": app.copied_surface,
         "stoppedBy": app.stopped_by,
         "scene": scene,
         "authoredScene": app.authored_scene,
         "stateSha256": state_sha256,
         "benchmark": app.measured_report,
+        "interaction":interaction,
     });
     Ok(receipt)
 }
@@ -102,6 +122,7 @@ struct App {
     gpu: wgpu::Instance,
     windows: [Option<Viewport>; 2],
     started: bool,
+    recorder: Option<super::interaction::Recorder>,
     config: NativeRunConfig,
     stop_file: PathBuf,
     next_redraw: Instant,
@@ -110,6 +131,7 @@ struct App {
     measured_report: Option<serde_json::Value>,
     measure_deadline: Instant,
     screenshot_captured: bool,
+    copied_surface: bool,
     stopped_by: String,
     final_scene: Option<SceneState>,
     authored_scene: serde_json::Value,
@@ -176,6 +198,85 @@ impl Viewport {
         }
     }
 
+    fn record(&mut self, recorder: &mut super::interaction::Recorder) -> Result<bool> {
+        ensure!(
+            self.gpu.recordable(),
+            "E_INTERACTION_SURFACE: expected 960x540 copyable BGRA sRGB viewport"
+        );
+        if recorder.waiting_for_capture() && !self.input.is_captured() {
+            // Do not spend the requested frame budget while the user is still
+            // moving focus to this viewport. about_to_wait enforces the deadline.
+            return Ok(false);
+        }
+        let start = Instant::now();
+        let (input, path) = recorder.next(|| {
+            let (held, pressed, dx, dy) = self.input.take_authored();
+            let elapsed_ms = if self.input.is_captured() {
+                start.duration_since(self.last_input).as_millis().min(100) as u32
+            } else {
+                0
+            };
+            super::interaction::Snapshot {
+                held,
+                pressed,
+                dx,
+                dy,
+                elapsed_ms,
+            }
+        })?;
+        self.last_input = start;
+        let mut work = recorder
+            .profile
+            .as_ref()
+            .map(|_| super::interaction::profile::Work::default());
+        if let Some(w) = &mut work {
+            let t = Instant::now();
+            let mut sent = t;
+            self.scene = input.advance_observed(&mut self.runtime, || sent = Instant::now())?;
+            w.step_ns = sent.elapsed().as_nanos() as u64;
+            w.set_input_ns = (sent - t).as_nanos() as u64;
+            w.step_fuel = super::SCENE_REBUILD_FUEL - self.runtime.store.get_fuel()?;
+            let t = Instant::now();
+            let mut extracted = t;
+            let frame = self
+                .runtime
+                .frame_observed(self.scene.tick, || extracted = Instant::now())?
+                .context("E_PROFILE_SCENE: missing authored frame")?;
+            w.validate_ns = extracted.elapsed().as_nanos() as u64;
+            w.render_lift_ns = (extracted - t).as_nanos() as u64;
+            w.render_fuel = super::CALL_FUEL - self.runtime.store.get_fuel()?;
+            w.wit_mesh_payload_bytes = frame.mesh.as_ref().map_or(0, super::scene::packed_bytes);
+            let t = Instant::now();
+            w.upload = self.gpu.set_scene(&frame);
+            w.pack_upload_ns = t.elapsed().as_nanos() as u64;
+        } else {
+            self.scene = input.advance(&mut self.runtime)?;
+            self.refresh_scene()?;
+        }
+        ensure!(
+            self.present_loaded(path.as_deref(), start)?,
+            "E_INTERACTION_SKIPPED: simulation advanced without presenting"
+        );
+        let timing = self
+            .gpu
+            .last_timing
+            .take()
+            .context("E_INTERACTION_TIMING: missing present timestamp")?;
+        let presented = timing.1;
+        let done = recorder.presented(start, input, &self.scene, &mut self.runtime, timing)?;
+        if let (Some(mut w), Some(profile)) = (work, &mut recorder.profile) {
+            w.submit_ns = self.gpu.submit_ns;
+            w.guest_linear_peak_bytes = self.runtime.store.data().limits.peak;
+            w.working_set_bytes = super::interaction::profile::working_set();
+            w.post_present_ns = presented.elapsed().as_nanos() as u64;
+            profile.work.push(w);
+            if done {
+                profile.resolve(self.gpu.profile_times(recorder.count)?)?;
+            }
+        }
+        Ok(done)
+    }
+
     fn draw(&mut self, screenshot: Option<&std::path::Path>) -> Result<bool> {
         let now = Instant::now();
         let command = match &mut self.commands {
@@ -214,18 +315,23 @@ impl Viewport {
         if let Some(cmd) = command {
             self.scene = self.runtime.step(cmd)?;
         }
-        self.present(screenshot, now)
-    }
-
-    fn refresh_scene(&mut self) -> Result<()> {
-        if let Some(frame) = self.runtime.frame(self.scene.tick)? {
-            self.gpu.set_scene(&frame);
-        }
-        Ok(())
-    }
-
-    fn present(&mut self, screenshot: Option<&std::path::Path>, start: Instant) -> Result<bool> {
         self.refresh_scene()?;
+        self.present_loaded(screenshot, now)
+    }
+
+    fn refresh_scene(&mut self) -> Result<super::scene_gpu::Upload> {
+        Ok(self
+            .runtime
+            .frame(self.scene.tick)?
+            .map(|frame| self.gpu.set_scene(&frame))
+            .unwrap_or_default())
+    }
+
+    fn present_loaded(
+        &mut self,
+        screenshot: Option<&std::path::Path>,
+        start: Instant,
+    ) -> Result<bool> {
         if self.with_hud {
             let hud_interactive =
                 self.interactive && self.commands.is_none() && !self.input.is_captured();
@@ -290,29 +396,34 @@ impl Smoke {
 impl App {
     fn open(&mut self, event: &ActiveEventLoop, slot: usize) -> Result<()> {
         ensure!(self.windows[slot].is_none(), "viewport slot is occupied");
+        let scripted = self.recorder.as_ref().is_some_and(|r| r.scripted());
         let mut attributes = Window::default_attributes()
             .with_title("Loop Native Game Host (wgpu)")
+            .with_active(!self.config.smoke && !scripted)
+            .with_resizable(self.recorder.is_none())
             .with_inner_size(INITIAL)
             .with_position(PhysicalPosition::new(30 + slot as i32 * 970, 80));
         if self.config.measure.is_some() {
             attributes = attributes.with_fullscreen(Some(Fullscreen::Borderless(None)));
         }
         let window = event.create_window(attributes)?;
-        let with_hud = self.config.measure != Some(MeasureMode::Direct);
+        let with_hud = self.recorder.is_none() && self.config.measure != Some(MeasureMode::Direct);
         let gpu = pollster::block_on(Presentation::new(
             &self.gpu,
             Arc::new(window),
             self.config.measure.is_some(),
             with_hud,
+            (self.config.screenshot.is_some() || self.recorder.is_some()) && slot == 0,
+            self.recorder.is_some(),
+            self.recorder.as_ref().is_some_and(|r| r.profile.is_some()),
         ))?;
         self.adapter_name = gpu.adapter.clone();
         eprintln!(
-            "[native] viewport={} adapter={} client={:?} scale={} mesh_bytes={}",
+            "[native] viewport={} adapter={} client={:?} scale={}",
             slot,
             gpu.adapter,
             gpu.window.inner_size(),
             gpu.window.scale_factor(),
-            workload::VERTEX_BYTES + workload::INDEX_BYTES
         );
         let mut runtime = GameComponentRuntime::instantiate(&self.component)?;
         let scene = match self.config.restore.clone() {
@@ -324,7 +435,7 @@ impl App {
             input: Input::default(),
             hud: Hud::default(),
             with_hud,
-            interactive: self.config.measure.is_none() && self.smoke.is_none(),
+            interactive: !scripted && self.config.measure.is_none() && self.smoke.is_none(),
             runtime,
             scene,
             commands: self.config.trace.clone().map(Vec::into_iter),
@@ -335,9 +446,45 @@ impl App {
         // Present authored init/restore without advancing the simulation. Subsequent
         // live redraws each perform one Advance; traces present one command per redraw.
         if view.runtime.is_authored() {
-            view.present(None, Instant::now())?;
+            let start = Instant::now();
+            let upload = view.refresh_scene()?;
+            eprintln!(
+                "[native] authored mesh_bytes={}",
+                upload.vertex_bytes + upload.index_bytes
+            );
+            let presented = view.present_loaded(None, start)?;
+            if let Some(recorder) = &mut self.recorder
+                && let Some(profile) = &mut recorder.profile
+            {
+                profile.initial_upload = upload;
+                view.gpu.start_profile(recorder.count);
+            }
+            ensure!(
+                self.recorder.is_none() || presented,
+                "E_INTERACTION_SKIPPED: initial presentation failed"
+            );
+        } else {
+            eprintln!(
+                "[native] marker mesh_bytes={}",
+                workload::VERTEX_BYTES + workload::INDEX_BYTES
+            );
         }
-        view.update_title();
+        if let Some(recorder) = &mut self.recorder {
+            ensure!(
+                view.runtime.is_authored() && view.gpu.recordable(),
+                "E_INTERACTION_SURFACE: expected authored-game and a copyable 960x540 BGRA sRGB surface"
+            );
+            ensure!(
+                view.runtime.snapshot()? == view.scene,
+                "E_INTERACTION_STATE: initial render mutation"
+            );
+            recorder.begin(&view.scene);
+        }
+        if scripted {
+            view.gpu.window.set_title("Loop — Recording scripted input");
+        } else {
+            view.update_title();
+        }
         view.gpu.window.request_redraw();
         self.windows[slot] = Some(view);
         Ok(())
@@ -388,6 +535,23 @@ impl App {
             mode == MeasureMode::Direct || view.gpu.drew_hud(),
             "HUD benchmark frame did not produce Loop UI meshes"
         );
+        let mut report = report;
+        if view.runtime.is_authored() {
+            let metrics = report.as_object_mut().context("invalid window metrics")?;
+            for (old, new) in [
+                ("gpu_compute_through_marker_ms", "gpu_authored_scene_ms"),
+                ("gpu_compute_through_hud_ms", "gpu_authored_through_hud_ms"),
+            ] {
+                // The older names remain wire-compatible aliases, not additional passes.
+                if let Some(value) = metrics.get(old).cloned() {
+                    metrics.insert(new.into(), value);
+                }
+            }
+            metrics.insert(
+                "authoredInput".into(),
+                json!("none; use --profile-authored for scripted movement"),
+            );
+        }
         self.measured_report = Some(json!({
             "mode": match mode {
                 MeasureMode::Direct => "direct",
@@ -417,6 +581,9 @@ impl App {
             Stage::Warmup
                 if frames(0) >= 8
                     && frames(1) >= 8
+                    && (self.config.screenshot_after_resize
+                        || self.config.screenshot.is_none()
+                        || self.screenshot_captured)
                     && self
                         .windows
                         .iter()
@@ -431,7 +598,8 @@ impl App {
             Stage::Resize
                 if self.windows[0]
                     .as_ref()
-                    .is_some_and(|v| v.resized_frames >= 4) =>
+                    .is_some_and(|v| v.resized_frames >= 4)
+                    && (!self.config.screenshot_after_resize || self.screenshot_captured) =>
             {
                 let after = frames(1) + 8;
                 self.close(0)?;
@@ -571,14 +739,36 @@ impl ApplicationHandler for App {
                 }
             }
             WindowEvent::RedrawRequested => {
+                if let Some(recorder) = &mut self.recorder {
+                    let result = self.windows[slot]
+                        .as_mut()
+                        .context("missing recording viewport")
+                        .and_then(|v| v.record(recorder));
+                    match result {
+                        Ok(true) => {
+                            self.stopped_by = "recording-complete".into();
+                            if let Err(err) = self.close(slot) {
+                                self.stop_with_error(event, err);
+                            }
+                            event.exit();
+                        }
+                        Ok(false) => {}
+                        Err(error) => self.stop_with_error(event, error),
+                    }
+                    return;
+                }
                 let want_shot = slot == 0
                     && !self.screenshot_captured
                     && self.config.screenshot.is_some()
+                    && (!self.config.screenshot_after_resize
+                        || self.windows[slot].as_ref().is_some_and(|v| {
+                            v.resized_frames >= 3 && v.gpu.window.inner_size() == RESIZED
+                        }))
                     && self.windows[slot].as_ref().is_some_and(|view| {
                         match &view.commands {
-                            // The command selected by this draw is the LAST command.
-                            // Exhausted/empty traces also remain eligible if acquisition retries.
-                            Some(commands) => commands.len() <= 1,
+                            // Capture after the last command, not during it. Let the
+                            // HUD settle its layout even on a zero-command restore.
+                            Some(commands) => commands.len() == 0 && view.frames >= 6,
                             None => view.frames >= 6,
                         }
                     });
@@ -592,6 +782,9 @@ impl ApplicationHandler for App {
                     .and_then(|presented| {
                         if want_shot && presented == Some(true) {
                             self.screenshot_captured = true;
+                            self.copied_surface = self.windows[slot]
+                                .as_ref()
+                                .is_some_and(|v| v.gpu.can_copy_surface());
                         }
                         if let Some(mode) = self.config.measure {
                             self.measure_step(event, mode)
@@ -635,6 +828,12 @@ impl ApplicationHandler for App {
                 view.gpu.window.request_redraw();
             }
             event.set_control_flow(ControlFlow::Poll);
+            return;
+        }
+        if let Some(recorder) = &self.recorder
+            && let Err(error) = recorder.check()
+        {
+            self.stop_with_error(event, error);
             return;
         }
         if now >= self.next_redraw {

@@ -11,6 +11,10 @@ The Windows v0.1.1 release includes host-kit commands and the game starter. For 
 | Consent to pinned tools + run build DAG | `loop build <path> --approve-tools [--offline] [--release]` |
 | Run native wgpu viewport + semantic Loop UI | `loop run <path> [--instance <name>] [--smoke] [--screenshot <png>] [--measure direct\|hud]` |
 | Run deterministic headless replay | `loop run <path> --headless --scope <id> [--trace <file>] [--checkpoint <file>] [--save-checkpoint <file>] [--offline]` |
+| Capture authored ticks without a window (source preview, Windows Vulkan hardware) | `loop run <path> --headless --trace <file> --offscreen <new-dir> --capture-ticks 0,1@800x480 [--trace-sha256 <hex>] [--capture-hud]` |
+| Record an authored viewport (source preview, Windows Vulkan hardware) | `loop run <path> --scope <id> --record-interaction <new-dir> --record-frames 240 --sample-every 10 [--input-script <file>] --json` |
+| Profile scripted authored frames (source preview, Windows Vulkan hardware) | `loop run <path> --record-interaction <new-dir> --input-script <file> --record-frames 32 --profile-authored no-capture\|capture --json` |
+| Verify the interaction without a window | `loop run <path> --scope <id> --headless --replay-interaction <dir> --interaction-sha256 <manifest-hex> --json` |
 | Stop one named instance | `loop stop <instance> --root <path> --json` |
 | Scaffold WebView2 desktop starter | `loop create <path> --template desktop --language rust --yes` |
 

@@ -13,6 +13,15 @@ thread_local! {
     }) };
 }
 
+// Simulate the same finite rebuild in either export of the debug guest.
+fn rebuild(phase: i32) -> i32 {
+    let mut value = phase as u32;
+    for _ in 0..5_000_000 {
+        value = std::hint::black_box(value.wrapping_mul(31).wrapping_add(1));
+    }
+    (value % 1000) as i32
+}
+
 struct Game;
 
 impl simulation::Guest for Game {
@@ -43,6 +52,8 @@ impl simulation::Guest for Game {
             Command::Advance(delta) => state.phase_milli += delta,
             Command::NudgeMarker(delta) => state.marker_offset_milli += delta,
             // Negative speeds are intentional hostile-output test modes.
+            Command::AdjustSpeed(-6) => loop { std::hint::spin_loop(); },
+            Command::AdjustSpeed(-7) => state.phase_milli = rebuild(state.phase_milli),
             Command::AdjustSpeed(mode) => state.speed_milli = mode,
             Command::SetPaused(value) => state.paused = value,
             Command::TogglePaused => state.paused = !state.paused,
@@ -57,19 +68,45 @@ impl simulation::Guest for Game {
     }
 
     fn render_hud_json(_: bool) -> String {
+        if Self::snapshot().speed_milli == -5 {
+            return "{".into();
+        }
         r#"{"type":"column","key":"hud","children":[{"type":"text","key":"status","text":"Authored triangle"}]}"#.into()
     }
 }
 
 impl viewport::Guest for Game {
-    fn set_input(_: u32, _: u32, _: f32, _: f32, _: u32) {}
+    fn set_input(held: u32, pressed: u32, dx: f32, _: f32, elapsed_ms: u32) {
+        // The same state restores both the camera and the edited occluder.
+        STATE.with(|cell| {
+            let mut s = cell.borrow_mut();
+            let direction = i32::from(held & 8 != 0) - i32::from(held & 2 != 0);
+            s.phase_milli = (s.phase_milli + direction * elapsed_ms as i32 + dx.round() as i32)
+                .clamp(-1200, 1200);
+            // W moves the foreground body in small steps. E makes a discrete
+            // edit. Both change geometry, while A/D only move the camera.
+            if held & 1 != 0 && elapsed_ms != 0 {
+                s.marker_offset_milli = (s.marker_offset_milli + 1).min(500);
+            }
+            if pressed & 64 != 0 {
+                s.marker_offset_milli = (s.marker_offset_milli + 100).min(500);
+            }
+        });
+    }
 
     fn render(resident: Option<u64>) -> Frame {
         let state = <Self as simulation::Guest>::snapshot();
+        if state.speed_milli == -8 {
+            std::hint::black_box(rebuild(state.phase_milli));
+        }
+        if state.speed_milli == -4 {
+            // A non-terminating export must exhaust its call budget.
+            loop { std::hint::spin_loop(); }
+        }
         let revision = if state.speed_milli == -1 {
             0 // Deliberate regression after a valid frame.
         } else {
-            1 + state.marker_offset_milli as u64 + u64::from(state.speed_milli == -2)
+            1 + state.marker_offset_milli as u64 + u64::from(state.speed_milli <= -2)
         };
         // Moving the foreground screen exposes a contrasting triangle behind it.
         let x = state.marker_offset_milli as f32 / 100.0;
@@ -106,7 +143,9 @@ impl viewport::Guest for Game {
                     color: (1., 0.6, 0.),
                 },
             ],
-            indices: if state.speed_milli == -2 {
+            indices: if state.speed_milli == -3 {
+                vec![0; 600_003]
+            } else if state.speed_milli == -2 {
                 vec![0, 1, 99]
             } else {
                 vec![0, 1, 2, 3, 4, 5]
@@ -116,8 +155,8 @@ impl viewport::Guest for Game {
             tick: state.tick,
             revision,
             camera: Camera {
-                eye: (0.0, 0.0, -3.0),
-                target: (0.0, 0.0, 0.0),
+                eye: (state.phase_milli as f32 / 1000.0, 0.0, -3.0),
+                target: (state.phase_milli as f32 / 1500.0, 0.0, 0.0),
                 fov_y: 1.0,
             },
             sun: (0.0, 0.0, -1.0),

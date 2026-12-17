@@ -11,9 +11,10 @@ use winit::{dpi::PhysicalSize, event::WindowEvent, window::Window};
 use super::{
     SceneState,
     hud_gpu::{HudGpu, HudTarget},
+    readback,
     scene_gpu::SceneGpu,
     window_metrics::Samples,
-    workload::{DEPTH, Workload},
+    workload::Workload,
     write_png_rgba,
 };
 
@@ -35,6 +36,11 @@ pub(crate) struct Presentation {
     lost: mpsc::Receiver<String>,
     pub(crate) adapter: String,
     pub(crate) window: Arc<Window>,
+    recording: bool,
+    queries: Option<gpu::QuerySet>,
+    profile_frames: u32,
+    pub(super) submit_ns: u64,
+    pub(super) last_timing: Option<(super::interaction::Timing, Instant)>,
 }
 
 impl Presentation {
@@ -43,6 +49,9 @@ impl Presentation {
         window: Arc<Window>,
         measure: bool,
         with_hud: bool,
+        capture: bool,
+        recording: bool,
+        profile: bool,
     ) -> Result<Self> {
         let surface = instance.create_surface(Arc::clone(&window))?;
         let adapter = instance
@@ -66,7 +75,7 @@ impl Presentation {
         let (device, queue) = adapter
             .request_device(&gpu::DeviceDescriptor {
                 label: Some("loop native game viewport"),
-                required_features: if measure {
+                required_features: if measure || profile {
                     adapter.features() & gpu::Features::TIMESTAMP_QUERY
                 } else {
                     gpu::Features::empty()
@@ -82,9 +91,27 @@ impl Presentation {
         let mut config = surface
             .get_default_config(&adapter, size.width.max(1), size.height.max(1))
             .context("adapter does not support this surface")?;
+        if recording {
+            ensure!(
+                surface
+                    .get_capabilities(&adapter)
+                    .formats
+                    .contains(&gpu::TextureFormat::Bgra8UnormSrgb),
+                "E_INTERACTION_SURFACE: no BGRA sRGB format"
+            );
+            config.format = gpu::TextureFormat::Bgra8UnormSrgb;
+        }
+        if capture
+            && surface
+                .get_capabilities(&adapter)
+                .usages
+                .contains(gpu::TextureUsages::COPY_SRC)
+        {
+            config.usage |= gpu::TextureUsages::COPY_SRC;
+        }
         config.present_mode = gpu::PresentMode::Fifo;
         let workload = Workload::new(&device, config.format);
-        let hud = with_hud.then(|| HudGpu::new(&window, &device, config.format));
+        let hud = with_hud.then(|| HudGpu::new(Some(&window), &device, config.format));
         let samples = measure.then(|| Samples::new(&device, with_hud));
         let mut state = Self {
             surface,
@@ -99,6 +126,11 @@ impl Presentation {
             lost,
             adapter: info.name,
             window,
+            recording,
+            queries: None,
+            profile_frames: 0,
+            submit_ns: 0,
+            last_timing: None,
         };
         state.resize(size);
         Ok(state)
@@ -122,7 +154,7 @@ impl Presentation {
 
     /// Select authored rendering for this viewport; legacy callers never call this.
     /// Geometry stays resident until its revision changes; other values update each frame.
-    pub(crate) fn set_scene(&mut self, frame: &super::scene::Frame) {
+    pub(super) fn set_scene(&mut self, frame: &super::scene::Frame) -> super::scene_gpu::Upload {
         let authored = self
             .authored
             .get_or_insert_with(|| SceneGpu::new(&self.device, self.config.format));
@@ -131,7 +163,46 @@ impl Presentation {
             &self.queue,
             frame,
             self.config.width as f32 / self.config.height.max(1) as f32,
+        )
+    }
+
+    // Arm only after the initial resident frame. Resolve all pairs in one
+    // submission after the last present, never inside the measured loop.
+    pub(super) fn start_profile(&mut self, frames: usize) {
+        if self
+            .device
+            .features()
+            .contains(gpu::Features::TIMESTAMP_QUERY)
+        {
+            self.queries = Some(self.device.create_query_set(&gpu::QuerySetDescriptor {
+                label: Some("authored scene pass"),
+                ty: gpu::QueryType::Timestamp,
+                count: frames as u32 * 2,
+            }));
+        }
+    }
+    pub(super) fn profile_times(&self, frames: usize) -> Result<Option<Vec<Option<f64>>>> {
+        let Some(queries) = &self.queries else {
+            return Ok(None);
+        };
+        ensure!(
+            self.profile_frames as usize == frames,
+            "E_PROFILE_GPU: missing submitted frame"
         );
+        let (timestamps, period) = super::window_metrics::resolve(
+            &self.device,
+            &self.queue,
+            queries,
+            self.profile_frames * 2,
+        )?;
+        Ok(Some(
+            timestamps
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|[start, end]| super::window_metrics::delta(*start, *end, period))
+                .collect(),
+        ))
     }
 
     fn configure(&mut self) {
@@ -142,24 +213,21 @@ impl Presentation {
                 self.config.width as f32 / self.config.height.max(1) as f32,
             );
         }
-        self.depth = Some(
-            self.device
-                .create_texture(&gpu::TextureDescriptor {
-                    label: Some("viewport depth"),
-                    size: gpu::Extent3d {
-                        width: self.config.width,
-                        height: self.config.height,
-                        depth_or_array_layers: 1,
-                    },
-                    mip_level_count: 1,
-                    sample_count: 1,
-                    dimension: gpu::TextureDimension::D2,
-                    format: DEPTH,
-                    usage: gpu::TextureUsages::RENDER_ATTACHMENT,
-                    view_formats: &[],
-                })
-                .create_view(&Default::default()),
-        );
+        self.depth = Some(readback::depth(
+            &self.device,
+            [self.config.width, self.config.height],
+        ));
+    }
+
+    pub(super) fn recordable(&self) -> bool {
+        self.can_copy_surface()
+            && self.config.format == gpu::TextureFormat::Bgra8UnormSrgb
+            && [self.config.width, self.config.height] == [960, 540]
+            && self.window.inner_size() == PhysicalSize::new(960, 540)
+    }
+
+    pub(crate) fn can_copy_surface(&self) -> bool {
+        self.config.usage.contains(gpu::TextureUsages::COPY_SRC)
     }
 
     pub(crate) fn drew_hud(&self) -> bool {
@@ -206,7 +274,11 @@ impl Presentation {
             Acquired::Validation => bail!("GPU presentation validation failed"),
         };
         let encode_start = Instant::now();
-        let timing = self.samples.as_ref().and_then(|samples| samples.stamp());
+        let timing = self
+            .samples
+            .as_ref()
+            .and_then(|samples| samples.stamp())
+            .or_else(|| self.queries.as_ref().map(|q| (q, 2 * self.profile_frames)));
         if self.authored.is_none() {
             self.workload.update_scene(
                 &self.queue,
@@ -226,7 +298,7 @@ impl Presentation {
         let callbacks = self.hud.as_mut().map_or_else(Vec::new, |hud| {
             hud.encode(
                 HudTarget {
-                    window: &self.window,
+                    window: Some(&self.window),
                     device: &self.device,
                     queue: &self.queue,
                     color: &color,
@@ -237,11 +309,43 @@ impl Presentation {
                 timing,
             )
         });
-        self.queue
-            .submit(callbacks.into_iter().chain([encoder.finish()]));
+        let commands = encoder.finish();
+        let submitting = Instant::now();
+        self.queue.submit(callbacks.into_iter().chain([commands]));
         let submitted = Instant::now();
+        self.submit_ns = (submitted - submitting).as_nanos() as u64;
+        if self.queries.is_some() {
+            self.profile_frames += 1;
+        }
+        // Prefer the actual submitted back buffer to a second render. Retain
+        // the existing re-render route for surfaces without COPY_SRC.
+        let copy = self.config.usage.contains(gpu::TextureUsages::COPY_SRC);
+        if let Some(path) = screenshot.filter(|_| copy) {
+            let pixels = readback::rgba(&self.device, &self.queue, &frame.texture)?;
+            if self.recording {
+                super::offscreen::validate_pixels(&pixels)?;
+            }
+            write_png_rgba(path, self.config.width, self.config.height, &pixels)?;
+        }
+        let before_present = Instant::now();
         self.window.pre_present_notify();
         self.queue.present(frame);
+        if self.recording {
+            let presented = Instant::now();
+            self.last_timing = Some((
+                super::interaction::Timing {
+                    acquire_us: (encode_start - acquire_start).as_micros() as u64,
+                    encode_submit_us: (submitted - encode_start).as_micros() as u64,
+                    copy_png_us: if screenshot.is_some() && copy {
+                        (before_present - submitted).as_micros() as u64
+                    } else {
+                        0
+                    },
+                    present_call_us: (presented - before_present).as_micros() as u64,
+                },
+                presented,
+            ));
+        }
         if let Some(samples) = &mut self.samples {
             samples.record(
                 scene_work + (submitted - encode_start),
@@ -250,7 +354,7 @@ impl Presentation {
                 submitted,
             );
         }
-        if let Some(png_path) = screenshot {
+        if let Some(png_path) = screenshot.filter(|_| !copy) {
             self.capture_png(scene, show, png_path)?;
         }
         if reconfigure {
@@ -305,7 +409,7 @@ impl Presentation {
         let callbacks = self.hud.as_mut().map_or_else(Vec::new, |hud| {
             hud.encode(
                 HudTarget {
-                    window: &self.window,
+                    window: Some(&self.window),
                     device: &self.device,
                     queue: &self.queue,
                     color: &color,
@@ -316,76 +420,9 @@ impl Presentation {
                 None,
             )
         });
-        let bytes_per_pixel = 4u32;
-        let unpadded = width * bytes_per_pixel;
-        let align = gpu::COPY_BYTES_PER_ROW_ALIGNMENT;
-        let padded = unpadded.div_ceil(align) * align;
-        let readback = self.device.create_buffer(&gpu::BufferDescriptor {
-            label: Some("screenshot readback"),
-            size: u64::from(padded) * u64::from(height),
-            usage: gpu::BufferUsages::MAP_READ | gpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-        encoder.copy_texture_to_buffer(
-            gpu::TexelCopyTextureInfo {
-                texture: &target,
-                mip_level: 0,
-                origin: gpu::Origin3d::ZERO,
-                aspect: gpu::TextureAspect::All,
-            },
-            gpu::TexelCopyBufferInfo {
-                buffer: &readback,
-                layout: gpu::TexelCopyBufferLayout {
-                    offset: 0,
-                    bytes_per_row: Some(padded),
-                    rows_per_image: Some(height),
-                },
-            },
-            gpu::Extent3d {
-                width,
-                height,
-                depth_or_array_layers: 1,
-            },
-        );
         self.queue
             .submit(callbacks.into_iter().chain([encoder.finish()]));
-        let slice = readback.slice(..);
-        let (tx, rx) = mpsc::channel();
-        slice.map_async(gpu::MapMode::Read, move |res| {
-            let _ = tx.send(res);
-        });
-        self.device
-            .poll(gpu::PollType::Wait {
-                submission_index: None,
-                timeout: Some(Duration::from_secs(10)),
-            })
-            .context("wait for screenshot readback")?;
-        rx.recv()
-            .context("screenshot readback channel closed")?
-            .context("map screenshot buffer")?;
-        let mapped = slice
-            .get_mapped_range()
-            .context("get mapped screenshot range")?;
-        let is_bgra = matches!(
-            self.config.format,
-            gpu::TextureFormat::Bgra8Unorm | gpu::TextureFormat::Bgra8UnormSrgb
-        );
-        let mut rgba = Vec::with_capacity((width * height * 4) as usize);
-        for row in 0..height as usize {
-            let start = row * padded as usize;
-            let row_bytes = &mapped[start..start + unpadded as usize];
-            if is_bgra {
-                for px in row_bytes.as_chunks::<4>().0 {
-                    rgba.extend_from_slice(&[px[2], px[1], px[0], 255]);
-                }
-            } else {
-                for px in row_bytes.as_chunks::<4>().0 {
-                    rgba.extend_from_slice(&[px[0], px[1], px[2], 255]);
-                }
-            }
-        }
-        drop(mapped);
-        readback.unmap();
+        let rgba = readback::rgba(&self.device, &self.queue, &target)?;
         write_png_rgba(path, width, height, &rgba)?;
         Ok(())
     }
@@ -397,6 +434,11 @@ impl Presentation {
                 timeout: Some(Duration::from_secs(5)),
             })
             .context("await outstanding viewport GPU work")?;
+        // A loss delivered during the last submission has no next draw to
+        // observe it. Never publish a recording on that path.
+        if let Ok(lost) = self.lost.try_recv() {
+            bail!("GPU unavailable while closing viewport: {lost}");
+        }
         Ok(())
     }
 }

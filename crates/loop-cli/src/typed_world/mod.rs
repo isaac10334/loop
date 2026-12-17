@@ -29,7 +29,7 @@ pub struct Invocation {
     #[arg(long, value_delimiter = ',', default_value = "refresh")]
     pub actions: Vec<String>,
     /// JSON call {"export":"interface#function","args":{...}} for a grant-free custom world.
-    #[arg(long, requires="headless", conflicts_with_all=["actions","writable","config","target","instance","profile","port","trust_local_config","approve_tools","scope","brush","brush_sha256","trace","checkpoint","save_checkpoint","smoke","measure","screenshot","hold_ms"])]
+    #[arg(long, requires="headless", conflicts_with_all=["actions","writable","config","target","instance","profile","port","trust_local_config","approve_tools","scope","brush","brush_sha256","trace","checkpoint","save_checkpoint","smoke","measure","screenshot","hold_ms","offscreen","record_interaction","replay_interaction"])]
     pub wit_input: Option<PathBuf>,
     /// Tighten the manifest fuel ceiling for this custom call.
     #[arg(long, requires = "wit_input")]

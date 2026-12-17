@@ -191,6 +191,18 @@ impl Catalog {
     }
 }
 
+fn check_game_selectors(kit: &KitSelectors, operation: &str) -> Result<()> {
+    ensure!(
+        kit.target.is_none()
+            && kit.profile.is_none()
+            && kit.port.is_none()
+            && !kit.trust_local_config
+            && (operation == "run" || kit.instance.is_none()),
+        "E_CONFIG_FLAGS: embedded games support --json and run --instance, not host-kit selectors"
+    );
+    Ok(())
+}
+
 pub fn use_kit(root: &Path, operation: &str, kit: &KitSelectors) -> Result<bool> {
     if kit.config.is_some() {
         return Ok(true);
@@ -210,6 +222,7 @@ pub fn use_kit(root: &Path, operation: &str, kit: &KitSelectors) -> Result<bool>
             .as_ref()
             .is_some_and(|m| m.item_type == "game")
     {
+        check_game_selectors(kit, operation)?;
         return Ok(false);
     }
     let plan = catalog.select(operation)?;
@@ -303,9 +316,9 @@ impl Plan {
                 None
             };
         } else if self.provider == TOML {
-            // Typed invocation owns --json. Its grammar rejects kit selectors.
-            if !self.game
-                && !matches!(&cmd, Command::Run { invocation, .. } if invocation.wit_input.is_some())
+            if self.game {
+                check_game_selectors(kit, &self.id)?;
+            } else if !matches!(&cmd, Command::Run { invocation, .. } if invocation.wit_input.is_some())
             {
                 reject_unselected_kit_flags(kit)?;
             }
@@ -407,7 +420,7 @@ pub fn execute(task: Task) -> Result<()> {
     } else {
         ensure!(
             !json,
-            "E_TASK_ARGS: use -- --json only for a configured kit; legacy tasks retain provider output"
+            "E_TASK_ARGS: use -- --json for a game or configured kit; legacy tasks retain provider output"
         );
         if let Some(reason) = plan.unavailable {
             bail!("E_TASK_UNAVAILABLE: {reason}");

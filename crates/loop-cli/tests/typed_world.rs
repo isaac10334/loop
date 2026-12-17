@@ -17,6 +17,32 @@ fn cli(root: &Path, args: &[&str]) -> Output {
         .output()
         .unwrap()
 }
+#[test]
+fn typed_calls_reject_game_replay_before_opening_inputs() {
+    let root = tempfile::tempdir().unwrap();
+    for path in [".", "missing"] {
+        let output = cli(
+            root.path(),
+            &[
+                "run",
+                path,
+                "--headless",
+                "--wit-input",
+                "call.json",
+                "--replay-interaction",
+                "frames",
+            ],
+        );
+        assert_eq!(output.status.code(), Some(2), "{output:?}");
+        let error = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            error.contains("--wit-input") && error.contains("--replay-interaction"),
+            "{error}"
+        );
+    }
+    assert_eq!(fs::read_dir(root.path()).unwrap().count(), 0);
+}
+
 fn ok(root: &Path, args: &[&str]) -> Output {
     let output = cli(root, args);
     assert!(output.status.success(), "{args:?}: {output:?}");

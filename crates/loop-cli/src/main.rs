@@ -136,9 +136,8 @@ enum Command {
         /// Run the borderless 1920x1080 frame-time tail benchmark (`direct` or `hud`).
         #[arg(long, value_parser = ["direct", "hud"])]
         measure: Option<String>,
-        /// Capture a native GPU screenshot (PNG) from the live wgpu viewport.
-        #[arg(long)]
-        screenshot: Option<PathBuf>,
+        #[command(flatten)]
+        capture: Box<game_host::CaptureFlags>,
         /// Optional hold duration in milliseconds for headless managed instances (used for stop/sibling checks).
         #[arg(long)]
         hold_ms: Option<u64>,
@@ -513,10 +512,24 @@ fn dispatch(command: Command) -> Result<()> {
             save_checkpoint,
             smoke,
             measure,
-            screenshot,
+            capture,
             hold_ms,
             kit,
         } => {
+            if capture.profile_authored == Some(game_host::ProfileMode::NoCapture)
+                && capture.sample_every.is_some()
+            {
+                bail!("E_PROFILE_MODE: --sample-every requires capture");
+            }
+            let screenshot_after_resize = capture.screenshot_after_resize;
+            if (capture.offscreen.is_some()
+                || screenshot_after_resize
+                || capture.record_interaction.is_some()
+                || capture.replay_interaction.is_some())
+                && !is_game_project(&path)
+            {
+                bail!("E_CAPTURE_PROJECT: capture requires a game project");
+            }
             if let Some(input) = invocation.wit_input {
                 let mut selectors = kit;
                 // This invocation always emits JSON, with or without --json.
@@ -531,6 +544,7 @@ fn dispatch(command: Command) -> Result<()> {
             }
             if tasks::use_kit(&path, "run", &kit)? {
                 if headless
+                    || screenshot_after_resize
                     || writable
                     || std::env::args()
                         .any(|arg| arg == "--actions" || arg.starts_with("--actions="))
@@ -566,7 +580,7 @@ fn dispatch(command: Command) -> Result<()> {
                     save_checkpoint,
                     smoke,
                     measure: measure_mode,
-                    screenshot,
+                    capture: *capture,
                     hold_ms,
                 })?;
                 if kit.json {

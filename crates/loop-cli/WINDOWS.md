@@ -57,9 +57,88 @@ This requires a build with the `authored-game` world. The [v0.1.1 ZIP](https://g
 
 Use the `game` starter and keep `host = "embedded"`. Set `bindings = "loopkit:game/authored-game@0.1.0"` in `loop.toml` and select `world: "authored-game"` in `wit_bindgen::generate!`. Implement both `simulation::Guest` and `viewport::Guest` in the same Component. See the [WIT contract](../../contracts/game/wit/game.wit) and [external fixture](../../tests/fixtures/authored-game/lib.rs). The original `game-app` world still uses the sample workload. A mismatch between world and viewport export fails the build.
 
-`render(resident)` returns the current simulation tick, camera, lighting and mesh revision. Return a complete mesh for the initial frame or a newer revision, and `none` for an unchanged revision. A new viewport or restart has no resident resources. The host validates before upload and releases the buffers with that viewport. It rejects decreasing ticks or revisions, invalid indices, non-finite values, degenerate cameras and oversized meshes. Use 3–200,000 vertices and 3–600,000 indices in triangles; coordinates within ±1,000,000, unit normals and sun direction, linear RGB in 0–1 and vertical FOV in 0.25–2.6 radians. Authored guest linear memory is limited to 64 MiB per memory. The guest has no device access.
+`render(resident)` returns the current simulation tick, camera, lighting and mesh revision. Return a complete mesh for the initial frame or a newer revision, and `none` for an unchanged revision. A new viewport or restart has no resident resources. The host validates before upload and releases the buffers with that viewport. It rejects decreasing ticks or revisions, invalid indices, non-finite values, degenerate cameras and oversized meshes. Use 3–200,000 vertices and 3–600,000 indices in triangles; coordinates within ±1,000,000, unit normals and sun direction, linear RGB in 0–1 and vertical FOV in 0.25–2.6 radians. `meshBytes` reports the packed resident mesh size (at most 9,600,000 bytes per revision), not driver allocations or measured transfer traffic. The guest has no device access.
+
+Both game worlds limit Component input to 64 MiB, linear memory to two memories of at most 64 MiB each, core instances to 32 and tables to eight of at most 65,536 elements. Simulation `init`, `restore` and `step` can rebuild a scene and get 8 billion Wasmtime fuel units each. Instantiation and other exports get 500 million per call. This bounds guest instructions, not compilation time or blocking host calls. HUD strings are checked after lifting (256 KiB); checkpoints allow 64 KiB. A rejected frame aborts that run. Restore a previously saved checkpoint to resume.
+
+Headless receipts report `peakStepFuel`, the most fuel any single `step` used (zero for an empty trace). It excludes initialization, restore, rendering and host work. Before saving, the host parses the final HUD as JSON. Invalid JSON (`E_HUD_JSON`) or an interrupted replay (`E_REPLAY_INTERRUPTED`) leaves no new checkpoint. Stop is cooperative: the host checks between steps and before committing, not inside a running guest call. A stop during the optional post-replay hold leaves the completed checkpoint intact.
+
+Omit `--host` for games. Review `inspect --json` before approving the selected Cargo and rustc binaries. `hostVersion` is the manifest declaration; `embeddedHostVersion` identifies the running build's version. Tool consent saved for rustup shims does not match the resolved binaries. After reviewing the new hashes, archive the old `.loop/tool-approvals.json` outside the project and run `loop build . --offline --approve-tools` with the locked dependencies cached. Building executes trusted local Cargo code; approval is not a sandbox.
 
 Click the viewport or press Enter to capture. Escape and blur clear input. Before each live `advance(0)`, `set-input` receives held keys, press edges, relative pointer deltas (±4096) and elapsed milliseconds (0–100). Released input is all zero. Trace playback sends simulation commands instead of live input. Both modes validate scene updates and report `authoredScene` with camera, lighting, revision and mesh SHA-256. Use `--headless --save-checkpoint <file>` and restore in either mode with `--checkpoint <file>` and the same scope, brush and Component. The scoped checkpoint stores simulation state, not buffers; regenerate the mesh on restore.
+
+### Capture authored frames without opening a window
+
+Use a source-built CLI with an `authored-game` project and approved tools. For the external fixture, this trace starts at tick 0 and moves a foreground triangle on tick 1. Run from the project directory; choose a new output directory each time.
+
+```powershell
+Set-Content -Encoding ascii edit.json '[{"nudgeMarker":125}]'
+$pin = (Get-FileHash edit.json -Algorithm SHA256).Hash
+loop run . --headless --offline --trace edit.json --trace-sha256 $pin --offscreen frames --capture-ticks '0,1@800x480' --capture-hud --json
+```
+
+`--headless` alone verifies state and guest frame data, not pixels. With `--offscreen`, the host uses a hardware Vulkan device, the native scene pipeline and optional non-interactive Loop HUD at 1× scale. It creates no window or surface. Missing hardware, software adapters, mismatched trace bytes, unsupported worlds, skipped or ambiguous selected ticks and uniform pre-HUD renders fail rather than substituting a screenshot. A uniform-color scene is intentionally outside this visual check. A stationary scene may legitimately yield identical images.
+
+Select up to 32 strictly increasing **absolute simulation ticks**, including the initial or restored tick. Specify each as `tick` (960×540) or `tick@WIDTHxHEIGHT` (64×64 through 1920×1080, at most 33,554,432 total pixels). Use `--checkpoint` for scoped restore. Capture runs cannot also save a checkpoint, hold, benchmark, run smoke or request a window screenshot. Readback is synchronous, one target at a time; do not treat capture throughput as frame pacing.
+
+The host stages `tick-<n>.png` and `frames.json` beside the requested new directory, then publishes them together after validating the replay. The parent must exist outside `.loop`. `E_CAPTURE_COMMITTED` means publication succeeded but writing the instance stop receipt failed; inspect the existing files before retrying. The optional HUD must draw visible pixels. Exported render functions should not mutate simulation state: the host checks the snapshot at captured ticks, not arbitrary private guest state. Compare the manifest's trace, initial state, Component and brush hashes before comparing images. Each frame records its request index, command step, tick, viewport, camera, mesh, state, raw scene and final RGBA and PNG digests. Dropped and skipped lists are empty on success; missing frames abort the batch. Keep the trace and checkpoint for replay. To roll back, discard the generated directory and omit the capture options.
+
+For an independent window comparison, run the same trace with `--smoke --screenshot native.png` **instead of** the headless and capture options. This explicitly opens real test windows. Add `--screenshot-after-resize` to compare at 800×480. Require `surfaceCopied: true` for parity evidence; otherwise the native screenshot is a second render, not a copy of the submitted surface. Compare the same adapter, size, 1× display scale and HUD selection. For the triangle fixture, require exact scene pixels and allow a difference of one level per channel on at most 128 HUD pixels (text blending). This is not a cross-driver pixel guarantee or a measurement of display latency.
+
+### Verify a native interaction against submitted pixels
+
+Use a source-built CLI with an external `authored-game` project, approved tools and a hardware Vulkan adapter. For a reproducible first run, the [triangle guest](../../tests/fixtures/authored-game/lib.rs) moves the camera with D, changes the occluder with E and returns with A. Run in PowerShell from the project directory. Use a new output name for every recording.
+
+```powershell
+@'
+[
+  {"held":8,"pressed":8,"dx":15.5,"dy":0,"elapsedMs":80},
+  {"held":0,"pressed":64,"dx":0,"dy":0,"elapsedMs":100},
+  {"held":2,"pressed":2,"dx":-16,"dy":0,"elapsedMs":80}
+]
+'@ | Set-Content -Encoding ascii inputs.json
+$run = loop run . --offline --scope view --record-interaction take --record-frames 3 --input-script inputs.json --json | ConvertFrom-Json
+$pin = $run.interaction.manifestSha256
+loop run . --offline --scope view --headless --replay-interaction take --interaction-sha256 $pin --json
+```
+
+Expect `surfaceCopied: true`, three verified frames, three verified samples and the original `stateSha256`. Inspect `frame-0000.png` and `frame-0001.png`: the colored foreground should expose the yellow triangle. Matching replay proves repeatability, not that the scene looks right. Keep the original manifest digest separately. Without a pin, replay compares the supplied files to each other and to a new render; it cannot establish their provenance.
+
+For live input, omit `--input-script`. Try `--record-frames 240 --sample-every 10`. Click or press Enter in the viewport to start. Escape or loss of focus releases the cursor and subsequent uncaptured steps send empty input. The host records the snapshots sent to the guest, not individual OS events. For a script, provide one object per frame (512 KiB maximum). `held` and `pressed` are 12-bit masks in [input adapter order](src/game_host/input.rs), `dx` and `dy` are relative motion in ±4096, and `elapsedMs` is 0–100. Each snapshot precedes one `Advance(0)`; the guest must advance the tick. Scripted time drives simulation, not wall-clock pacing.
+
+The host samples frame 0, every Nth frame and the last frame. The initial view is presented separately. Use 1–2048 steps and at most 32 samples. The 90-second recording budget includes waiting for capture, with checks between calls. The 960×540 scene must be nonuniform on sampled frames. The host copies the submitted BGRA sRGB surface before presentation, never the desktop. The HUD is off. Review scene content before sharing any pixels. Keep the project, brush, scope and rendering environment fixed. Exact PNG comparisons can fail across drivers; different adapter names fail explicitly.
+
+`interaction.json` contains the initial checkpoint, per-frame input time, cumulative simulated milliseconds, state digest, camera, mesh revision, lighting and sampled PNG digests. `inputToPresentUs` runs from taking the input snapshot to return from the CPU present call. It includes acquisition, encoding and submission, and synchronous readback and PNG writing when sampled. The nested `timing` fields report those phases in microseconds. These are neither GPU timestamps nor display latency. Verification replays state and scene data on every step and renders the selected ticks without a window. It does not reproduce the timings.
+
+Use `--checkpoint` to begin from an existing scoped state. `final.json` is directly usable as a new checkpoint. A missed presentation, stop or rendering failure before publication leaves no completed directory. The parent must exist outside `.loop`. `E_INTERACTION_COMMITTED` means the directory was published but instance disposal failed. Inspect the output before retrying. To return to ordinary play, omit the recording flags.
+
+### Profile a moving authored scene
+
+Use the same script and starting state twice to see what capturing pixels costs. `--measure direct` and `--measure hud` run a separate 1080p benchmark without authored input. A rising tick there does not necessarily mean that anything moved. For authored scenes, read `gpu_authored_scene_ms` and `gpu_authored_through_hud_ms`. The older compute-through-marker and HUD keys remain aliases for compatibility.
+
+Start with the triangle project above. This PowerShell example generates 32 steps: D moves the camera without replacing geometry, W slides the foreground triangle, E edits its position, and A returns the camera. The control sends the same elapsed time without any keys. Use fresh output names.
+
+```powershell
+$moving = foreach ($i in 0..31) {
+    $key = if ($i -lt 8) { 8 } elseif ($i -lt 16) { 1 } elseif ($i -ge 24) { 2 } else { 0 }
+    $edge = if ($i -eq 16) { 64 } else { 0 }
+    @{ held=$key; pressed=$edge; dx=0; dy=0; elapsedMs=16 }
+}
+$moving | ConvertTo-Json | Set-Content -Encoding ascii moving.json
+$moving | ForEach-Object { @{ held=0; pressed=0; dx=0; dy=0; elapsedMs=16 } } | ConvertTo-Json | Set-Content -Encoding ascii still.json
+'[]' | Set-Content -Encoding ascii empty.json
+loop run . --offline --scope view --headless --trace empty.json --save-checkpoint start.json
+$base = 'run', '.', '--offline', '--scope', 'view', '--checkpoint', 'start.json', '--record-frames', '32', '--json'
+loop @base --input-script still.json --record-interaction control --profile-authored no-capture
+loop @base --input-script moving.json --record-interaction motion --profile-authored no-capture
+loop @base --input-script moving.json --record-interaction pictures --profile-authored capture
+```
+
+Compare `profile.json` and `frames.jsonl` in the three directories. Match `frameId`, input, tick, camera, state and mesh digests between the moving runs before comparing timing. Expect nine geometry updates (2,160 bytes) in each moving run and none in the control. Each run uploads 112 uniform bytes per step. `initialUpload` counts the restored mesh separately. `capture` also produces the replayable recording above. `no-capture` skips readback and PNG work entirely, so it has no interaction manifest and rejects `--sample-every`. Both save `final.json` for restore.
+
+- The report gives nearest-rank p50, p95, p99 and worst in milliseconds, excluding initialization. Use longer scripts for tail measurements. Above 32 frames, use a capture stride that keeps the total at or below 32 samples. `copyPng` includes zero cost on uncaptured frames. `copyPngSampled` includes only the `capturedFrames` samples and is null without capture.
+- `work` reports CPU intervals in nanoseconds. `renderLiftNs` includes the guest render and WIT conversion together. `witMeshPayloadBytes` counts logical vertex and index data, excluding ABI metadata. `upload` counts bytes supplied to wgpu and geometry buffers created by each scene update. It excludes resize or surface reconfiguration writes, readback buffers and driver traffic. `submit` is part of `encodeSubmit`. `postPresent` includes state checks and sample hashing after CPU present returns. `betweenInputs` includes host pacing.
+- `gpuSceneMs` uses timestamp pairs around the authored pass. Unsupported or invalid samples are null and excluded from percentiles. Check `timestampQueries` and `missingGpuSamples`. Missed CPU presentations abort the recording. The display's dropped frames and input-to-photon time are unknown. `peakWorkingSetBytes` is the largest process sample after a step. `guestLinearPeakBytes` tracks the largest single guest linear memory, not total RAM or GPU usage.
 
 ### WebView2 desktop starter (`--template desktop`)
 
@@ -109,9 +188,7 @@ This is not a dependency installer or a network sandbox for trusted builds.
 > native code on your computer; component capability restrictions do not sandbox
 > the development tools.
 
-Generated hosts use an exact version of `loop-host` from crates.io. For host
-development, use `--host-source <checkout>` or `LOOP_HOST_SOURCE`. User-owned hosts
-live in `host/`; generated hosts live in `.loop/host/`.
+New desktop projects from CLI 0.2.0 pin `loop-host = 0.2.0` exactly. Packaging and user-host builds require that version on crates.io. Before it is published, pass `--host-source <checkout>` at project creation for local testing only. This is not a portable release. Generated-host runs use the embedded runtime; existing projects retain their saved host versions. User-owned hosts live in `host/`; generated hosts live in `.loop/host/`.
 
 ## Upgrade and uninstall
 

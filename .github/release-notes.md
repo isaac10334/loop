@@ -1,4 +1,16 @@
-Windows x64 preview of Loop.
+Loop 0.2.0 Windows x64 preview
+
+- Rust Components can provide a camera, lighting and a bounded indexed mesh through
+  `loopkit:game/authored-game@0.1.0`. Generate a fresh game starter, select that
+  binding in `loop.toml` and the `authored-game` world in `wit_bindgen`, then
+  implement both simulation and viewport. Existing `game-app` projects keep their
+  sample renderer; no WIT package rename is required.
+- Games use the embedded host. Omit `--host` and `--host-source`. Invalid manifests
+  now fail inspection. Review the resolved Cargo and rustc hashes before building;
+  archive any prior shim approvals outside the project and approve the new pins.
+- Guest calls now have fuel and memory limits. See the [Windows guide](https://github.com/isaac10334/loop/blob/v0.2.0/crates/loop-cli/WINDOWS.md)
+  for exact budgets and offline prerequisites. Preserve original project locks and
+  checkpoints before upgrading. Rollback to v0.1.1 requires the old `game-app` world.
 
 - Create a Rust game with `loop create demo --template game --language rust --yes`.
   Review `loop inspect demo --json`, then `loop build demo --approve-tools`.

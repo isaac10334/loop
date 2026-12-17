@@ -11,6 +11,7 @@ on:
       - '.github/workflows/publish-host.yml'
       - 'rust-toolchain.toml'
       - 'contracts/**'
+      - 'tests/fixtures/authored-game/**'
       - 'skills/**'
       - 'tooling/host-kit-assets.ts'
   workflow_dispatch:
@@ -75,6 +76,14 @@ jobs:
         run: |
           ./scripts/test-offline-rust-starter.ps1 -Binary target/release/loop.exe
           ./scripts/test-windows-game-host.ps1 -Binary target/release/loop.exe -ReceiptOut target/clean-room-receipts/game-host-matrix.json
+      - name: Check authored-game replay, denial and recovery against the relocated ZIP
+        run: |
+          $stage = Join-Path $env:RUNNER_TEMP 'authored-cli'
+          Expand-Archive target/release-assets/loop-windows-x64.zip $stage
+          $env:LOOP_TEST_BINARY = Join-Path $stage 'loop.exe'
+          if ((Get-FileHash $env:LOOP_TEST_BINARY).Hash -ne (Get-FileHash target/release/loop.exe).Hash) { throw 'Relocated CLI differs.' }
+          cargo test --locked --release -p loop-cli --test authored_game -- --include-ignored --skip authored_native_smoke
+          if ($LASTEXITCODE) { throw 'Authored replay or denial gate failed.' }
       - name: Upload redacted clean-room receipts
         if: always()
         uses: actions/upload-artifact@v4

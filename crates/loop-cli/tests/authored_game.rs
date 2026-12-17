@@ -9,15 +9,16 @@ use std::{
     process::{Command, Output},
 };
 
-fn cli(root: &Path, args: &[&str]) -> Output {
-    Command::new(
+fn command(root: &Path) -> Command {
+    let mut command = Command::new(
         std::env::var_os("LOOP_TEST_BINARY").unwrap_or_else(|| env!("CARGO_BIN_EXE_loop").into()),
-    )
-    .current_dir(root)
-    .env_remove("LOOP_HOST_SOURCE")
-    .args(args)
-    .output()
-    .unwrap()
+    );
+    command.current_dir(root).env_remove("LOOP_HOST_SOURCE");
+    command
+}
+
+fn cli(root: &Path, args: &[&str]) -> Output {
+    command(root).args(args).output().unwrap()
 }
 
 fn ok(output: Output) -> Output {
@@ -31,7 +32,10 @@ fn json(root: &Path, args: &[&str]) -> Value {
 
 fn denied(root: &Path, args: &[&str], code: &str) {
     let output = cli(root, args);
-    assert!(!output.status.success(), "{output:?}");
+    assert!(
+        !output.status.success() && output.stdout.is_empty(),
+        "{output:?}"
+    );
     assert!(
         String::from_utf8_lossy(&output.stderr).contains(code),
         "expected {code}: {output:?}"
@@ -79,10 +83,70 @@ fn fixture() -> tempfile::TempDir {
         ("edit", r#"[{"nudgeMarker":125}]"#),
         ("stale", r#"[{"nudgeMarker":125},{"adjustSpeed":-1}]"#),
         ("invalid", r#"[{"adjustSpeed":-2}]"#),
+        ("oversized", r#"[{"adjustSpeed":-3}]"#),
+        ("exhaust", r#"[{"adjustSpeed":-4}]"#),
+        ("bad-hud", r#"[{"adjustSpeed":-5}]"#),
+        ("spin-step", r#"[{"adjustSpeed":-6}]"#),
+        ("heavy", r#"[{"adjustSpeed":-7}]"#),
+        ("heavy-render", r#"[{"adjustSpeed":-8}]"#),
+        (
+            "mixed",
+            r#"[{"advance":0},{"adjustSpeed":-7},{"advance":0}]"#,
+        ),
     ] {
         fs::write(root.join(format!("assets/{name}.json")), trace).unwrap();
     }
     work
+}
+
+#[test]
+fn game_dispatch_rejects_unsupported_hosts_and_bad_manifests_before_execution() {
+    let work = fixture();
+    for host in ["generated", "user"] {
+        denied(
+            work.path(),
+            &[
+                "create",
+                "bad",
+                "--template",
+                "game",
+                "--host",
+                host,
+                "--yes",
+            ],
+            "E_CONFIG_FLAGS",
+        );
+        assert!(!work.path().join("bad").exists());
+    }
+    let root = work.path().join("authored-game");
+    for args in [
+        &["build", ".", "--target", "ignored"][..],
+        &["run", ".", "--profile", "ignored"],
+        &["task", "plan", "build", "--", "--target", "ignored"],
+        &["task", "run", "run", "--", "--profile", "ignored"],
+    ] {
+        denied(&root, args, "E_CONFIG_FLAGS");
+    }
+    let path = root.join("loop.toml");
+    let original = fs::read_to_string(&path).unwrap();
+    fs::write(&path, original.replace("embedded", "generated")).unwrap();
+    for args in [
+        &["inspect", "."][..],
+        &["task", "list"],
+        &["task", "plan", "build"],
+        &["task", "run", "run"],
+        &["build", "."],
+        &["run", "."],
+    ] {
+        denied(&root, args, "E_GAME_HOST");
+    }
+    let report = cli(&root, &["inspect", ".", "--json"]);
+    assert!(!report.status.success());
+    assert_eq!(
+        serde_json::from_slice::<Value>(&report.stdout).unwrap()["status"],
+        "failed"
+    );
+    assert!(!root.join(".loop").exists());
 }
 
 fn replay(root: &Path, trace: &str, extra: &[&str]) -> Value {
@@ -187,7 +251,13 @@ fn authored_edit_replay_and_scoped_restart() {
     for (trace, code) in [
         ("assets/stale.json", "E_SCENE_REVISION"),
         ("assets/invalid.json", "E_SCENE_INDEX"),
+        ("assets/oversized.json", "E_SCENE_BUDGET"),
+        ("assets/exhaust.json", "fuel"),
+        ("assets/spin-step.json", "fuel"),
+        ("assets/heavy-render.json", "fuel"),
+        ("assets/bad-hud.json", "E_HUD_JSON"),
     ] {
+        let started = std::time::Instant::now();
         denied(
             &root,
             &[
@@ -200,9 +270,323 @@ fn authored_edit_replay_and_scoped_restart() {
                 "authored",
                 "--trace",
                 trace,
+                "--save-checkpoint",
+                "rejected.json",
             ],
             code,
         );
+        eprintln!("{trace} rejected in {:?}", started.elapsed());
+        assert!(!root.join("rejected.json").exists());
+        assert!(
+            !root
+                .join(".loop/instances/headless/headless/active.lock")
+                .exists()
+        );
+        let stop: Value = serde_json::from_slice(
+            &fs::read(root.join(".loop/receipts/stop-headless.json")).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(stop["stoppedBy"], "aborted");
+    }
+    let started = std::time::Instant::now();
+    let heavy = replay(&root, "assets/heavy.json", &[]);
+    let peak = heavy["peakStepFuel"].as_u64().unwrap();
+    eprintln!(
+        "heavy simulation {peak} fuel in {:?} including CLI startup",
+        started.elapsed()
+    );
+    assert!((500_000_001..=8_000_000_000).contains(&peak));
+    assert_eq!(before["peakStepFuel"], 0);
+    assert_eq!(
+        replay(&root, "assets/mixed.json", &[])["peakStepFuel"],
+        peak
+    );
+    interrupt_replay(&root);
+    let recovered = replay(&root, "assets/edit.json", &["--checkpoint", "before.json"]);
+    assert_eq!(authored(&recovered), authored(&edited));
+    assert_eq!(recovered["stateSha256"], edited["stateSha256"]);
+    let repeated = replay(&root, "assets/heavy.json", &[]);
+    assert_eq!(repeated["stateSha256"], heavy["stateSha256"]);
+    assert_eq!(repeated["peakStepFuel"], peak);
+}
+
+fn interrupt_replay(root: &Path) {
+    use std::{
+        process::Stdio,
+        time::{Duration, Instant},
+    };
+    let long = vec![serde_json::json!({"adjustSpeed": -7}); 64];
+    fs::write(
+        root.join("assets/long.json"),
+        serde_json::to_vec(&long).unwrap(),
+    )
+    .unwrap();
+    let mut run = command(root)
+        .args([
+            "run",
+            ".",
+            "--offline",
+            "--headless",
+            "--instance",
+            "cancel",
+            "--scope",
+            "authored",
+            "--trace",
+            "assets/long.json",
+            "--save-checkpoint",
+            "interrupted.json",
+        ])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let dir = root.join(".loop/instances/headless/cancel");
+    let lock = dir.join("active.lock");
+    let started = Instant::now();
+    let epoch = loop {
+        if let Ok(epoch) = fs::read_to_string(&lock)
+            && epoch.starts_with("e-")
+            && let Ok(bytes) = fs::read(dir.join(&epoch).join("launch.json"))
+            && let Ok(launch) = serde_json::from_slice::<Value>(&bytes)
+            && launch["pid"] == run.id()
+            && launch["state"] == "active"
+        {
+            break epoch;
+        }
+        if run.try_wait().unwrap().is_some() || started.elapsed() > Duration::from_secs(60) {
+            let _ = run.kill();
+            panic!("no live epoch: {:?}", run.wait_with_output().unwrap());
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    let requested = Instant::now();
+    let stop = cli(root, &["stop", "cancel", "--root", ".", "--json"]);
+    if !stop.status.success() {
+        let _ = run.kill();
+    }
+    let output = run.wait_with_output().unwrap();
+    ok(stop);
+    eprintln!(
+        "stop acknowledged and process exited in {:?}",
+        requested.elapsed()
+    );
+    assert!(
+        !output.status.success() && output.stdout.is_empty(),
+        "{output:?}"
+    );
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("E_REPLAY_INTERRUPTED"),
+        "{output:?}"
+    );
+    assert!(!lock.exists());
+    assert!(!root.join("interrupted.json").exists());
+    let stop: Value =
+        serde_json::from_slice(&fs::read(root.join(".loop/receipts/stop-cancel.json")).unwrap())
+            .unwrap();
+    assert_eq!(stop["epoch"], epoch);
+    assert_eq!(stop["stoppedBy"], "loop-stop");
+}
+
+// The hosted clean-room job skips the authored_native_smoke group: GPU
+// availability is a separate prerequisite, not part of state-only replay.
+#[cfg(windows)]
+#[test]
+#[ignore = "windowless Vulkan hardware and offline Rust guest cache"]
+fn authored_native_smoke_offscreen() {
+    use sha2::{Digest, Sha256};
+    let work = fixture();
+    let root = work.path().join("authored-game");
+    let baseline = replay(
+        &root,
+        "assets/edit.json",
+        &["--save-checkpoint", "edit.json"],
+    );
+    assert!(baseline["capture"].is_null());
+    let trace_hash = format!(
+        "{:x}",
+        Sha256::digest(fs::read(root.join("assets/edit.json")).unwrap())
+    );
+    let receipt = replay(
+        &root,
+        "assets/edit.json",
+        &[
+            "--offscreen",
+            "shot",
+            "--capture-ticks",
+            "0,1@801x480",
+            "--trace-sha256",
+            &trace_hash,
+        ],
+    );
+    assert_eq!(receipt["stateSha256"], baseline["stateSha256"]);
+    let manifest: Value =
+        serde_json::from_slice(&fs::read(root.join("shot/frames.json")).unwrap()).unwrap();
+    assert_eq!(receipt["capture"], manifest);
+    assert_eq!(manifest["source"]["traceSha256"], trace_hash);
+    assert_eq!(manifest["backend"], "Vulkan");
+    let frames = manifest["frames"].as_array().unwrap();
+    assert_eq!(frames.len(), 2);
+    for (index, frame) in frames.iter().enumerate() {
+        assert_eq!(frame["tick"], index);
+        assert_eq!(frame["frameId"], index);
+        assert_eq!(frame["authoredScene"]["tick"], index);
+        let bytes = fs::read(root.join(format!("shot/tick-{index}.png"))).unwrap();
+        assert_eq!(frame["pngSha256"], format!("{:x}", Sha256::digest(&bytes)));
+    }
+    assert_eq!(frames[1]["authoredScene"], baseline["authoredScene"]);
+    let restored = replay(
+        &root,
+        "assets/empty.json",
+        &[
+            "--checkpoint",
+            "edit.json",
+            "--offscreen",
+            "restored",
+            "--capture-ticks",
+            "1@801x480",
+        ],
+    );
+    assert_eq!(
+        restored["capture"]["frames"][0]["pngSha256"],
+        frames[1]["pngSha256"]
+    );
+    // An edit on an unselected tick still replaces the resident geometry.
+    fs::write(
+        root.join("assets/gap.json"),
+        r#"[{"nudgeMarker":125},{"advance":0}]"#,
+    )
+    .unwrap();
+    let gap = replay(
+        &root,
+        "assets/gap.json",
+        &["--offscreen", "gap", "--capture-ticks", "2@801x480"],
+    );
+    assert_eq!(
+        gap["capture"]["frames"][0]["pngSha256"],
+        frames[1]["pngSha256"]
+    );
+    for (trace, ticks, path, extra, error) in [
+        ("edit", "1", "shot", &[][..], "E_CAPTURE_EXISTS"),
+        (
+            "edit",
+            "1",
+            ".loop/receipts/reserved",
+            &[][..],
+            "E_CAPTURE_OUTPUT",
+        ),
+        ("edit", "0,5", "missing", &[][..], "E_CAPTURE_MISSING"),
+        ("stale", "0,1", "stale", &[][..], "E_SCENE_REVISION"),
+        (
+            "edit",
+            "0",
+            "pin",
+            &["--trace-sha256", "bad"][..],
+            "E_CAPTURE_TRACE",
+        ),
+        ("bad-hud", "0", "invalid", &[][..], "E_HUD_JSON"),
+    ] {
+        denied(
+            &root,
+            &[
+                &[
+                    "run",
+                    ".",
+                    "--offline",
+                    "--headless",
+                    "--trace",
+                    &format!("assets/{trace}.json"),
+                    "--offscreen",
+                    path,
+                    "--capture-ticks",
+                    ticks,
+                ][..],
+                extra,
+            ]
+            .concat(),
+            error,
+        );
+        if path != "shot" {
+            assert!(!root.join(path).exists());
+        }
+    }
+    assert_eq!(
+        serde_json::from_slice::<Value>(&fs::read(root.join("shot/frames.json")).unwrap()).unwrap(),
+        manifest
+    );
+    // A valid leaf can commit semantically yet emit no overlay geometry.
+    let source = root.join("component/src/lib.rs");
+    let original = fs::read_to_string(&source).unwrap();
+    let modified = original.replace(
+        "fn render_hud_json(_: bool) -> String {",
+        r##"fn render_hud_json(_: bool) -> String {
+        if Self::snapshot().speed_milli == -5 {
+            return r#"{"type":"text","key":"status","text":"Ready"}"#.into();
+        }
+        if Self::snapshot().marker_offset_milli == 125 {
+            STATE.with(|cell| cell.borrow_mut().marker_offset_milli += 10);
+        }"##,
+    );
+    assert_ne!(original, modified);
+    fs::write(source, modified).unwrap();
+    denied(
+        &root,
+        &[
+            "run",
+            ".",
+            "--offline",
+            "--headless",
+            "--trace",
+            "assets/bad-hud.json",
+            "--offscreen",
+            "absent",
+            "--capture-ticks",
+            "1",
+            "--capture-hud",
+        ],
+        "E_CAPTURE_HUD",
+    );
+    assert!(!root.join("absent").exists());
+    denied(
+        &root,
+        &[
+            "run",
+            ".",
+            "--offline",
+            "--headless",
+            "--trace",
+            "assets/edit.json",
+            "--offscreen",
+            "mutated",
+            "--capture-ticks",
+            "1",
+            "--capture-hud",
+        ],
+        "E_CAPTURE_STATE",
+    );
+    assert!(!root.join("mutated").exists());
+    // Only the final interactive HUD mutates, after the sampled frame has passed.
+    fs::write(root.join("component/src/lib.rs"), original.replace(
+        "fn render_hud_json(_: bool) -> String {",
+        "fn render_hud_json(interactive: bool) -> String { if interactive { STATE.with(|cell| cell.borrow_mut().marker_offset_milli += 10); }",
+    )).unwrap();
+    for overlay in [false, true] {
+        let mut args = vec![
+            "run",
+            ".",
+            "--offline",
+            "--headless",
+            "--trace",
+            "assets/edit.json",
+            "--offscreen",
+            "final-hud",
+            "--capture-ticks",
+            "1",
+        ];
+        if overlay {
+            args.push("--capture-hud");
+        }
+        denied(&root, &args, "E_CAPTURE_STATE");
+        assert!(!root.join("final-hud").exists());
     }
 }
 
@@ -253,4 +637,515 @@ fn authored_native_smoke() {
     );
     assert!(before != after, "occluder edit was not presented");
     assert!(after == restart, "restored scene pixels changed");
+}
+
+// Read only the host encoder's single IDAT with stored DEFLATE blocks and
+// filter 0. Fail on encoding changes rather than comparing compressed bytes.
+#[cfg(windows)]
+fn shot_pixels(png: &[u8], width: usize, height: usize) -> Vec<u8> {
+    assert_eq!(&png[..8], b"\x89PNG\r\n\x1a\n");
+    assert_eq!(&png[16..20], &(width as u32).to_be_bytes());
+    assert_eq!(&png[20..24], &(height as u32).to_be_bytes());
+    assert_eq!(&png[24..29], &[8, 6, 0, 0, 0]);
+    assert_eq!(&png[37..43], b"IDAT\x78\x01");
+    let mut data = &png[43..];
+    let mut raw = Vec::new();
+    loop {
+        let last = data[0];
+        assert!(last <= 1);
+        let len = u16::from_le_bytes([data[1], data[2]]);
+        assert_eq!(!len, u16::from_le_bytes([data[3], data[4]]));
+        raw.extend_from_slice(&data[5..5 + usize::from(len)]);
+        data = &data[5 + usize::from(len)..];
+        if last == 1 {
+            break;
+        }
+    }
+    let stride = width * 4 + 1;
+    assert_eq!(raw.len(), stride * height);
+    raw.chunks_exact(stride)
+        .flat_map(|row| {
+            assert_eq!(row[0], 0);
+            &row[1..]
+        })
+        .copied()
+        .collect()
+}
+
+#[cfg(windows)]
+#[test]
+#[ignore = "real Windows Vulkan surface with COPY_SRC, 1x scale, offline Rust guest cache"]
+fn authored_native_smoke_surface_parity() {
+    let work = fixture();
+    let root = work.path().join("authored-game");
+    let receipt = replay(
+        &root,
+        "assets/edit.json",
+        &[
+            "--offscreen",
+            "both",
+            "--capture-ticks",
+            "0,1",
+            "--capture-hud",
+        ],
+    );
+    let resized = replay(
+        &root,
+        "assets/edit.json",
+        &[
+            "--offscreen",
+            "small",
+            "--capture-ticks",
+            "1@800x480",
+            "--capture-hud",
+        ],
+    );
+    for (trace, name, tick, w, h, frame) in [
+        (
+            "empty",
+            "both",
+            0,
+            960,
+            540,
+            &receipt["capture"]["frames"][0],
+        ),
+        (
+            "edit",
+            "both",
+            1,
+            960,
+            540,
+            &receipt["capture"]["frames"][1],
+        ),
+        (
+            "edit",
+            "small",
+            1,
+            800,
+            480,
+            &resized["capture"]["frames"][0],
+        ),
+    ] {
+        let trace_path = format!("assets/{trace}.json");
+        let png = format!("{name}-{tick}.png");
+        let mut args = vec![
+            "run",
+            ".",
+            "--offline",
+            "--scope",
+            "authored",
+            "--smoke",
+            "--trace",
+            &trace_path,
+            "--screenshot",
+            &png,
+        ];
+        if w == 800 {
+            args.push("--screenshot-after-resize");
+        }
+        let native = json(&root, &args);
+        assert_eq!(
+            native["surfaceCopied"], true,
+            "not an independent surface sample"
+        );
+        assert_eq!(native["adapter"], receipt["capture"]["adapter"]);
+        assert_eq!(native["stateSha256"], frame["stateSha256"]);
+        assert_eq!(authored(&native), &frame["authoredScene"]);
+        assert_ne!(frame["rgbaSha256"], frame["sceneRgbaSha256"]);
+        let off = shot_pixels(
+            &fs::read(root.join(format!("{name}/tick-{tick}.png"))).unwrap(),
+            w,
+            h,
+        );
+        let live = shot_pixels(&fs::read(root.join(png)).unwrap(), w, h);
+        // At the center the foreground must uncover the yellow triangle.
+        let center = (h / 2 * w + w / 2) * 4;
+        let pixel = &off[center..center + 3];
+        assert_eq!(
+            pixel[0] > 200 && pixel[1] > 140 && pixel[2] < 130,
+            tick == 1,
+            "wrong occluder: {pixel:?}"
+        );
+        let mut changed = 0;
+        for (i, (a, b)) in off
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(live.as_chunks::<4>().0)
+            .enumerate()
+        {
+            if a != b {
+                assert!(i % w < 160 && i / w < 64, "scene mismatch at {i}");
+                assert!(a.iter().zip(b).all(|(x, y)| x.abs_diff(*y) <= 1));
+                changed += 1;
+            }
+        }
+        assert!(changed <= 128);
+        eprintln!("{w}x{h} tick {tick}: {changed} HUD pixels within one level, exact scene");
+    }
+}
+
+#[test]
+fn conflicting_interaction_modes_never_reach_project_dispatch() {
+    let root = tempfile::tempdir().unwrap();
+    denied(
+        root.path(),
+        &[
+            "run",
+            ".",
+            "--profile-authored",
+            "no-capture",
+            "--sample-every",
+            "2",
+            "--input-script",
+            "absent",
+            "--record-interaction",
+            "out",
+            "--record-frames",
+            "2",
+        ],
+        "E_PROFILE_MODE",
+    );
+    for extra in [
+        "--record-interaction out --record-frames 1 --replay-interaction take",
+        "--headless --replay-interaction take --offscreen out --capture-ticks 1",
+        "--record-interaction out --record-frames 1 --offscreen other --capture-ticks 1",
+        "--record-interaction out --record-frames 1 --headless",
+        "--config other.ts --input-script x",
+        "--interaction-sha256 aa",
+        "--record-frames 1",
+        "--input-script x",
+        "--sample-every 5",
+        "--profile-authored no-capture",
+        "--record-interaction out --record-frames 1 --profile-authored capture",
+        "--profile-authored capture --input-script x --record-interaction out --record-frames 1 --measure direct",
+        "--replay-interaction take",
+    ] {
+        let args = ["run", "."]
+            .into_iter()
+            .chain(extra.split_whitespace())
+            .collect::<Vec<_>>();
+        let output = cli(root.path(), &args);
+        assert_eq!(output.status.code(), Some(2), "{extra}: {output:?}");
+        assert!(output.stdout.is_empty());
+    }
+    assert_eq!(fs::read_dir(root.path()).unwrap().count(), 0);
+}
+
+#[cfg(windows)]
+#[test]
+#[ignore = "real Windows Vulkan authored timing, input, transfers and capture overhead"]
+fn authored_native_smoke_profile() {
+    use sha2::{Digest, Sha256};
+    let work = fixture();
+    let root = work.path().join("authored-game");
+    let start = replay(
+        &root,
+        "assets/empty.json",
+        &["--save-checkpoint", "start.json"],
+    );
+    let mut runs = Vec::new();
+    for (dir, moving, capture) in [
+        ("still", false, false),
+        ("moving", true, false),
+        ("captured", true, true),
+    ] {
+        let inputs:Vec<_>=(0..12).map(|i| {
+            let held=match i {0..=2=>8,3..=5=>1,9..=11=>2,_=>0};
+            serde_json::json!({"held":if moving {held}else{0},"pressed":if moving && i==6{64}else{0},"dx":0,"dy":0,"elapsedMs":16})
+        }).collect();
+        fs::write(
+            root.join("script.json"),
+            serde_json::to_vec(&inputs).unwrap(),
+        )
+        .unwrap();
+        let args = [
+            "run",
+            ".",
+            "--offline",
+            "--scope",
+            "authored",
+            "--checkpoint",
+            "start.json",
+            "--record-interaction",
+            dir,
+            "--record-frames",
+            "12",
+            "--input-script",
+            "script.json",
+            "--profile-authored",
+            if capture { "capture" } else { "no-capture" },
+            "--json",
+        ];
+        let out = root.join(dir);
+        if !moving {
+            let mut bad = args.to_vec();
+            bad.extend(["--sample-every", "2"]);
+            denied(&root, &bad, "E_PROFILE_MODE");
+            assert!(!out.exists());
+        }
+        let receipt = json(&root, &args);
+        let raw = fs::read_to_string(out.join("frames.jsonl")).unwrap();
+        let p: Value =
+            serde_json::from_slice(&fs::read(out.join("profile.json")).unwrap()).unwrap();
+        assert_eq!(receipt["interaction"]["profile"], p);
+        assert_eq!(p["initial"]["stateSha256"], start["stateSha256"]);
+        assert_eq!(
+            p["framesSha256"],
+            format!("{:x}", Sha256::digest(raw.as_bytes()))
+        );
+        assert_eq!(p["restored"], true);
+        assert_eq!(p["initialUpload"]["vertexBytes"], 216);
+        assert_eq!(p["initialUpload"]["indexBytes"], 24);
+        assert_eq!(p["geometryBytes"], if moving { 960 } else { 0 });
+        assert_eq!(p["geometryBuffersCreated"], if moving { 8 } else { 0 });
+        assert_eq!(p["uniformBytes"], 12 * 112);
+        assert_eq!(p["skippedPresents"], 0);
+        assert_eq!(p["simulationMs"], 192);
+        assert_eq!(p["capturedFrames"], if capture { 12 } else { 0 });
+        assert_eq!(p["milliseconds"]["copyPngSampled"].is_object(), capture);
+        assert_eq!(receipt["surfaceCopied"], capture);
+        assert_eq!(out.join("interaction.json").exists(), capture);
+        assert_eq!(out.join("frame-0000.png").exists(), capture);
+        let rows: Vec<Value> = raw
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        assert_eq!(rows.len(), 12);
+        let mut latencies = Vec::new();
+        for (i, row) in rows.iter().enumerate() {
+            assert_eq!(row["frameId"], i);
+            assert_eq!(row["tick"], i + 1);
+            assert_eq!(row["authoredScene"]["tick"], i + 1);
+            assert_eq!(row["input"]["pressed"], inputs[i]["pressed"]);
+            let w = &row["work"];
+            let update = moving && (3..=6).contains(&i);
+            assert_eq!(w["witMeshPayloadBytes"], if update { 240 } else { 0 });
+            assert_eq!(w["upload"]["vertexBytes"], if update { 216 } else { 0 });
+            assert_eq!(w["upload"]["indexBytes"], if update { 24 } else { 0 });
+            assert_eq!(w["upload"]["uniformBytes"], 112);
+            assert!(w["guestLinearPeakBytes"].as_u64().unwrap() > 0);
+            assert_eq!(row["timing"]["copyPngUs"].as_u64().unwrap() > 0, capture);
+            if i > 0 {
+                assert_eq!(
+                    rows[i - 1]["authoredScene"]["meshSha256"]
+                        != row["authoredScene"]["meshSha256"],
+                    update
+                );
+                assert_eq!(
+                    rows[i - 1]["authoredScene"]["eye"] != row["authoredScene"]["eye"],
+                    moving && !(3..9).contains(&i)
+                );
+            }
+            latencies.push(row["inputToPresentUs"].as_u64().unwrap());
+        }
+        latencies.sort_unstable();
+        for (key, index) in [("p50", 5), ("p95", 11), ("p99", 11), ("worst", 11)] {
+            assert_eq!(
+                p["milliseconds"]["inputToPresent"][key],
+                latencies[index] as f64 / 1000.0
+            );
+        }
+        let missing = rows
+            .iter()
+            .filter(|r| r["work"]["gpuSceneMs"].is_null())
+            .count();
+        assert_eq!(p["missingGpuSamples"], missing);
+        assert_eq!(p["milliseconds"]["gpuScene"].is_null(), missing == 12);
+        assert_eq!(p["finalStateSha256"], receipt["stateSha256"]);
+        eprintln!("{dir}: {}", p["milliseconds"]);
+        runs.push(rows);
+    }
+    // Neither timing queries nor the extra observations may change the public
+    // recording. Compare actual submitted PNG digests, then verify both takes.
+    let plain = json(
+        &root,
+        &[
+            "run",
+            ".",
+            "--offline",
+            "--scope",
+            "authored",
+            "--checkpoint",
+            "start.json",
+            "--record-interaction",
+            "plain",
+            "--record-frames",
+            "12",
+            "--input-script",
+            "script.json",
+            "--json",
+        ],
+    );
+    assert!(plain["interaction"]["profile"].is_null());
+    for dir in ["plain", "captured"] {
+        let manifest = fs::read(root.join(dir).join("interaction.json")).unwrap();
+        let data: Value = serde_json::from_slice(&manifest).unwrap();
+        let ordinary = data["frames"].as_array().unwrap();
+        assert_eq!(ordinary.len(), runs[2].len());
+        for (a, b) in ordinary.iter().zip(&runs[2]) {
+            for key in ["input", "tick", "stateSha256", "authoredScene", "pngSha256"] {
+                assert_eq!(a[key], b[key]);
+            }
+        }
+        let pin = format!("{:x}", Sha256::digest(&manifest));
+        let verified = json(
+            &root,
+            &[
+                "run",
+                ".",
+                "--offline",
+                "--scope",
+                "authored",
+                "--headless",
+                "--replay-interaction",
+                dir,
+                "--interaction-sha256",
+                &pin,
+                "--json",
+            ],
+        );
+        assert_eq!(verified["samplesVerified"], 12);
+        assert_eq!(verified["stateSha256"], plain["stateSha256"]);
+    }
+    for (left, right) in runs[1].iter().zip(&runs[2]) {
+        assert_eq!(left["authoredScene"], right["authoredScene"]);
+        assert_eq!(left["stateSha256"], right["stateSha256"]);
+    }
+    let restored = replay(
+        &root,
+        "assets/empty.json",
+        &["--checkpoint", "moving/final.json"],
+    );
+    assert_eq!(restored["stateSha256"], runs[1][11]["stateSha256"]);
+}
+
+#[cfg(windows)]
+#[test]
+#[ignore = "external authored input, native Windows Vulkan surface copy and windowless verification"]
+fn authored_native_smoke_interaction() {
+    use sha2::{Digest, Sha256};
+    let work = fixture();
+    let root = work.path().join("authored-game");
+    let initial = replay(
+        &root,
+        "assets/empty.json",
+        &["--save-checkpoint", "start.json"],
+    );
+    let inputs = serde_json::json!([
+        {"held":8,"pressed":8,"dx":15.5,"dy":0,"elapsedMs":80},
+        {"held":0,"pressed":64,"dx":0,"dy":0,"elapsedMs":100},
+        {"held":0,"pressed":0,"dx":0,"dy":0,"elapsedMs":100},
+        {"held":0,"pressed":0,"dx":0,"dy":0,"elapsedMs":100},
+        {"held":2,"pressed":2,"dx":-16,"dy":0,"elapsedMs":80}
+    ]);
+    let script = root.join("inputs.json");
+    let record = [
+        "run",
+        ".",
+        "--offline",
+        "--scope",
+        "authored",
+        "--checkpoint",
+        "start.json",
+        "--record-interaction",
+        "take",
+        "--record-frames",
+        "5",
+        "--sample-every",
+        "3",
+        "--input-script",
+        "inputs.json",
+        "--json",
+    ];
+    let take = root.join("take");
+    let mut bad = inputs.clone();
+    bad[0]["elapsedMs"] = 101.into();
+    fs::write(&script, bad.to_string()).unwrap();
+    denied(&root, &record, "E_INTERACTION_INPUT");
+    assert!(!take.exists());
+    fs::write(&script, inputs.to_string()).unwrap();
+    let captured = json(&root, &record);
+    assert_eq!(captured["stoppedBy"], "recording-complete");
+    assert_eq!(captured["surfaceCopied"], true);
+    assert_eq!(captured["interaction"]["samples"], 3);
+    assert_eq!(captured["scene"]["phaseMilli"], 0);
+    assert_eq!(captured["scene"]["markerOffsetMilli"], 100);
+    let manifest = take.join("interaction.json");
+    let bytes = fs::read(&manifest).unwrap();
+    let pin = format!("{:x}", Sha256::digest(&bytes));
+    assert_eq!(captured["interaction"]["manifestSha256"], pin);
+    let mut t: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(t["initial"]["stateSha256"], initial["stateSha256"]);
+    let rows = t["frames"].as_array().unwrap();
+    assert_eq!(rows.len(), 5);
+    assert_ne!(
+        rows[0]["authoredScene"]["eye"],
+        rows[4]["authoredScene"]["eye"]
+    );
+    assert_ne!(
+        rows[0]["authoredScene"]["meshSha256"],
+        rows[1]["authoredScene"]["meshSha256"]
+    );
+    for (i, row) in rows.iter().enumerate() {
+        assert_eq!(row["frameId"], i);
+        assert_eq!(row["tick"], i + 1);
+        assert_eq!(row["authoredScene"]["tick"], i + 1);
+        assert_eq!(row["input"]["held"], inputs[i]["held"]);
+        let sampled = matches!(i, 0 | 3 | 4);
+        assert_eq!(take.join(format!("frame-{i:04}.png")).exists(), sampled);
+        assert_eq!(row["pngSha256"].is_string(), sampled);
+        assert!(row["inputToPresentUs"].as_u64().unwrap() > 0);
+        assert_eq!(row["timing"]["copyPngUs"].as_u64().unwrap() > 0, sampled);
+        if i > 0 {
+            assert!(
+                row["inputAtUs"].as_u64().unwrap() > rows[i - 1]["inputAtUs"].as_u64().unwrap()
+            );
+        }
+    }
+    assert_eq!(rows[4]["simulationMs"], 460);
+    let verify = [
+        "run",
+        ".",
+        "--offline",
+        "--scope",
+        "authored",
+        "--headless",
+        "--replay-interaction",
+        "take",
+        "--json",
+    ];
+    let pinned = [verify.as_slice(), &["--interaction-sha256", &pin]].concat();
+    let verified = json(&root, &pinned);
+    assert_eq!(verified["framesVerified"], 5);
+    assert_eq!(verified["samplesVerified"], 3);
+    assert_eq!(verified["stateSha256"], captured["stateSha256"]);
+    let restored = replay(
+        &root,
+        "assets/empty.json",
+        &["--checkpoint", "take/final.json"],
+    );
+    assert_eq!(restored["stateSha256"], verified["stateSha256"]);
+    denied(&root, &record, "E_CAPTURE_EXISTS");
+    // Change both the submitted image and its declared digest. Even without a pin,
+    // a fresh render must reject this otherwise self-consistent stale sample.
+    let after = take.join("frame-0003.png");
+    let correct = fs::read(&after).unwrap();
+    let wrong = fs::read(take.join("frame-0000.png")).unwrap();
+    assert_ne!(wrong, correct);
+    let yellow = |png: &[u8]| {
+        let pixels = shot_pixels(png, 960, 540);
+        let center = (270 * 960 + 480) * 4;
+        let p = &pixels[center..center + 3];
+        p[0] > 200 && p[1] > 140 && p[2] < 130
+    };
+    assert!(!yellow(&wrong) && yellow(&correct));
+    fs::write(&after, &wrong).unwrap();
+    t["frames"][3]["pngSha256"] = format!("{:x}", Sha256::digest(&wrong)).into();
+    fs::write(&manifest, t.to_string()).unwrap();
+    denied(&root, &pinned, "E_INTERACTION_PIN");
+    denied(&root, &verify, "E_INTERACTION_PIXELS");
+    fs::write(&after, correct).unwrap();
+    fs::write(&manifest, bytes).unwrap();
+    assert_eq!(json(&root, &pinned)["stateSha256"], verified["stateSha256"]);
 }
