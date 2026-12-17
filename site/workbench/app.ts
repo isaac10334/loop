@@ -8,9 +8,10 @@ import { h, type UiEvent, type UiFrame, type UiNode } from "@loop-kit/ui";
 import { createDomSurface, type DomSurface } from "@loop-kit/host-browser";
 import {
   STATIC_CATALOG,
-  mergeCatalogComponents,
   type CatalogComponent,
 } from "./catalog.js";
+import { connection } from "./connection.js";
+import { RegistryError, type Release } from "./registry.js";
 
 type WorkbenchTab = "marketplace" | "playground";
 
@@ -44,7 +45,6 @@ interface PreviewReceipt {
 
 interface WorkbenchState {
   activeTab: WorkbenchTab;
-  cloudUrl: string;
   cloudStatus: string;
   cloudConnected: boolean;
   searchQuery: string;
@@ -251,8 +251,8 @@ async function runLocalSandboxPreview(
     return {
       ok: true,
       mode: "local-sandbox",
-      code: "OK_SANDBOX_EXECUTED",
-      summary: `Sandboxed preview succeeded (${acquired.length} capability grant(s))`,
+      code: "OFFLINE GRANT CHECK",
+      summary: `Simulated ${acquired.length} grant(s). No Component ran.`,
       details: [
         `Component: ${comp.name}@${comp.version}`,
         `WIT World: ${comp.witWorld}`,
@@ -455,8 +455,7 @@ export async function mountWorkbench(container: HTMLElement): Promise<WorkbenchH
 
   const state: WorkbenchState = {
     activeTab: "marketplace",
-    cloudUrl: "https://cloud.loop-kit.dev",
-    cloudStatus: "Offline / Static Catalog active (5 components)",
+    cloudStatus: "Offline examples · not a live registry",
     cloudConnected: false,
     searchQuery: "",
     catalog: [...STATIC_CATALOG],
@@ -500,8 +499,65 @@ export async function mountWorkbench(container: HTMLElement): Promise<WorkbenchH
   let revision = 0;
   const listKeyToCompId = new Map<string, string>();
 
-  const getSelected = (): CatalogComponent =>
-    state.catalog.find((c) => c.id === state.selectedId) ?? state.catalog[0]!;
+  // Leave headroom under Loop UI's 512-node frame budget for grant controls.
+  const pageSize = 30;
+  let firstRow = 0;
+  const getSelected = () => state.catalog.find((c) => c.id === state.selectedId);
+  const reset = (rows: CatalogComponent[], status: string) => {
+    firstRow = 0;
+    state.catalog = rows;
+    state.selectedId = rows[0]?.id ?? "";
+    state.approvals = {};
+    state.cloudStatus = status;
+    state.cloudConnected = false;
+    state.previewReceipt = null;
+    state.searchQuery = "";
+  };
+  const controls = connection(doc, controller.signal, () => {
+    if (state.cloudConnected) {
+      reset([], "Credentials changed. Reconnect to load releases.");
+      render();
+    }
+  });
+  container.prepend(controls.root);
+  let busy = false;
+  const perform = async (action: () => Promise<void>, writing = false) => {
+    if (busy || controller.signal.aborted) return;
+    busy = true;
+    surfaceHostEl.inert = true;
+    controls.setBusy(true);
+    state.previewReceipt = null;
+    state.cloudStatus = "Contacting registry…";
+    render();
+    try {
+      await action();
+    } catch (error) {
+      const message = error instanceof RegistryError ? error.message : "Offline or unreachable. No live result.";
+      controls.clear();
+      reset([], writing ? `${message} Check the destination before retrying the write.` : message);
+    } finally {
+      busy = false;
+      surfaceHostEl.inert = false;
+      controls.setBusy(false);
+      if (!controller.signal.aborted) render();
+    }
+  };
+  const reload = async (created?: Release, operation?: string) => {
+    const client = controls.client!;
+    const rows = await client.list();
+    if (created && !rows.some(r => r.id === created.id && r.sha256 === created.sha256)) {
+      throw new RegistryError("Write returned, but the new release was not found in the catalog.");
+    }
+    reset(rows, `${operation ?? "Connected"} · ${client.origin} · ${rows.length} live releases`);
+    state.cloudConnected = true;
+    if (created) {
+      firstRow = Math.floor(rows.findIndex(r => r.id === created.id) / pageSize) * pageSize;
+      state.selectedId = created.id;
+    }
+  };
+  controls.publish.addEventListener("click", () => {
+    void perform(async () => reload(await controls.publishFile(), "Published"), true);
+  }, { signal: controller.signal });
 
   const buildMarketplaceTab = (): UiNode => {
     const q = state.searchQuery.trim().toLowerCase();
@@ -512,23 +568,24 @@ export async function mountWorkbench(container: HTMLElement): Promise<WorkbenchH
         c.witWorld.toLowerCase().includes(q),
     );
     const selected = getSelected();
-    const compApprovals = state.approvals[selected.id] ?? {};
+    const compApprovals = selected ? state.approvals[selected.id] ?? {} : {};
 
     listKeyToCompId.clear();
-    const listItems: UiNode[] = filtered.map((comp, idx) => {
+    const visible = filtered.slice(firstRow, firstRow + pageSize);
+    const listItems: UiNode[] = visible.map((comp, idx) => {
       const itemKey = `comp-${idx}-${sanitizeKey(comp.id)}`;
       listKeyToCompId.set(itemKey, comp.id);
-      const isSelected = comp.id === selected.id;
+      const isSelected = comp.id === selected?.id;
       const prefix = isSelected ? "▶ " : "";
-      const capsLabel = comp.capabilities.length ? comp.capabilities.join(", ") : "none";
+      const capsLabel = comp.reviewBlocked ? "review unavailable" : comp.capabilities.length ? comp.capabilities.join(", ") : "none";
       return h("text", {
         key: itemKey,
-        text: `${prefix}${comp.name}@${comp.version} [${comp.status}] · ${comp.witWorld} · sha256:${comp.sha256.slice(0, 12)}… · caps: ${capsLabel}`,
+        text: clipText(`${prefix}${comp.name}@${comp.version} [${comp.status}] · ${comp.witWorld} · sha256:${comp.sha256.slice(0, 12)}… · caps: ${capsLabel}`, 500),
       });
     });
 
-    const capControls: UiNode[] = selected.capabilities.map((capId, idx) => {
-      const approved = compApprovals[capId] ?? false;
+    const capControls: UiNode[] = (selected?.capabilities ?? []).map((capId, idx) => {
+      const approved = compApprovals[capId] === true;
       const safeIdx = `${idx}-${sanitizeKey(capId).slice(0, 32)}`;
       return h(
         "row",
@@ -552,21 +609,17 @@ export async function mountWorkbench(container: HTMLElement): Promise<WorkbenchH
       h(
         "row",
         { key: "cloud-bar" },
-        h("input", {
-          key: "cloud-url-input",
-          label: "Loop Cloud URL",
-          value: state.cloudUrl,
-        }),
         h("button", {
           key: "connect-cloud-btn",
-          label: "Connect Live Cloud",
-          text: "Connect Live Cloud",
+          label: state.cloudConnected ? "Refresh releases" : "Connect Live Cloud",
+          text: state.cloudConnected ? "Refresh releases" : "Connect Live Cloud",
           tone: "accent",
         }),
+        h("button", { key: "offline-btn", label: "Disconnect and use examples", text: "Use offline examples" }),
         h("metric", {
           key: "cloud-status-metric",
           label: "Cloud connection status",
-          text: state.cloudStatus,
+          text: clipText(state.cloudStatus),
         }),
       ),
       h(
@@ -580,8 +633,12 @@ export async function mountWorkbench(container: HTMLElement): Promise<WorkbenchH
         h("metric", {
           key: "catalog-count-metric",
           label: "Matching components",
-          text: `${filtered.length} / ${state.catalog.length} shown`,
+          text: filtered.length > pageSize
+            ? `${firstRow + 1}–${firstRow + visible.length} of ${filtered.length} matches`
+            : `${filtered.length} / ${state.catalog.length} shown`,
         }),
+        ...(firstRow > 0 ? [h("button", { key: "page-prev", label: "Previous releases", text: "Previous releases" })] : []),
+        ...(firstRow + pageSize < filtered.length ? [h("button", { key: "page-next", label: "Next releases", text: "Next releases" })] : []),
       ),
       h(
         "list",
@@ -590,7 +647,10 @@ export async function mountWorkbench(container: HTMLElement): Promise<WorkbenchH
           ? listItems
           : [h("text", { key: "empty-list", text: "No components match your filter." })]),
       ),
-      h(
+      ...(selected && visible.includes(selected) && selected.reviewBlocked ? [h("text", {
+        key: "review-blocked",
+        text: `Release ${selected.id} cannot be reviewed. Check for duplicate grants, more than 64 requests, blank or oversized labels.`,
+      })] : selected && visible.includes(selected) ? [h(
         "column",
         { key: "detail-panel" },
         h("text", {
@@ -611,22 +671,25 @@ export async function mountWorkbench(container: HTMLElement): Promise<WorkbenchH
           { key: "detail-actions" },
           h("button", {
             key: "run-preview-btn",
-            label: "Run Sandboxed Preview",
-            text: "Run Sandboxed Preview",
+            label: selected.origin === "cloud" ? "Run Sandboxed Preview" : "Simulate grant check",
+            text: selected.origin === "cloud" ? "Run Sandboxed Preview" : "Simulate grant check",
             tone: "accent",
           }),
-          h("button", {
-            key: "fork-playground-btn",
-            label: "Fork in Playground",
-            text: "Fork in Playground",
-          }),
+          ...(selected.origin === "cloud" ? [
+            h("button", { key: "fetch-btn", label: "Fetch and verify bytes", text: "Fetch and verify bytes" }),
+            ...(controls.client?.authenticated ? [h("button", {
+              key: "fork-registry-btn", label: "Fork to registry", text: "Fork to registry",
+            })] : []),
+          ] : [h("button", {
+            key: "fork-playground-btn", label: "Fork in Playground", text: "Fork in Playground",
+          })]),
         ),
         ...(state.previewReceipt
           ? [
               h("metric", {
                 key: "preview-receipt-badge",
                 label: "Preview result code",
-                text: `${state.previewReceipt.code} — ${state.previewReceipt.summary}`,
+                text: clipText(`${state.previewReceipt.code} — ${state.previewReceipt.summary}`),
                 tone: state.previewReceipt.ok ? "accent" : "danger",
               }),
               h("text", {
@@ -635,7 +698,7 @@ export async function mountWorkbench(container: HTMLElement): Promise<WorkbenchH
               }),
             ]
           : []),
-      ),
+      )] : []),
     );
   };
 
@@ -753,6 +816,7 @@ export async function mountWorkbench(container: HTMLElement): Promise<WorkbenchH
   };
 
   const render = () => {
+    controls.root.hidden = state.activeTab !== "marketplace";
     editorWrapEl.style.display = state.activeTab === "playground" ? "flex" : "none";
     if (editorTextarea.value !== state.draftSource) {
       editorTextarea.value = state.draftSource;
@@ -796,6 +860,7 @@ export async function mountWorkbench(container: HTMLElement): Promise<WorkbenchH
   });
 
   const handleEvent = async (event: UiEvent) => {
+    if (busy || controller.signal.aborted) return;
     if (event.key === "tab-marketplace") {
       state.activeTab = "marketplace";
       render();
@@ -808,44 +873,30 @@ export async function mountWorkbench(container: HTMLElement): Promise<WorkbenchH
     }
 
     // Tab 1 events
-    if (event.key === "cloud-url-input" && typeof event.value === "string") {
-      state.cloudUrl = event.value.trim();
+    if (event.key === "offline-btn") {
+      controls.clear();
+      reset([...STATIC_CATALOG], "Offline examples · not a live registry");
+      state.approvals = initialApprovals;
       render();
       return;
     }
     if (event.key === "connect-cloud-btn") {
-      const baseUrl = state.cloudUrl.replace(/\/+$/, "");
-      if (!baseUrl) {
-        state.cloudConnected = false;
-        state.cloudStatus = "Offline / Static Catalog active (no URL)";
-        render();
-        return;
-      }
-      try {
-        const res = await fetch(`${baseUrl}/api/v1/components`, {
-          signal: AbortSignal.timeout(4000),
-        });
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        const payload = (await res.json()) as unknown;
-        const merged = mergeCatalogComponents(STATIC_CATALOG, payload);
-        state.catalog = merged;
-        for (const comp of merged) {
-          if (!state.approvals[comp.id]) {
-            state.approvals[comp.id] = Object.fromEntries(comp.capabilities.map((c) => [c, true]));
-          }
-        }
-        state.cloudConnected = true;
-        state.cloudStatus = `Connected to ${baseUrl} (${merged.length} components)`;
-      } catch {
-        state.cloudConnected = false;
-        state.catalog = [...STATIC_CATALOG];
-        state.cloudStatus = `Offline / Static Catalog active (cloud unreachable at ${baseUrl})`;
-      }
-      render();
+      await perform(async () => {
+        if (!state.cloudConnected) controls.connect();
+        await reload();
+      });
       return;
     }
     if (event.key === "search-input" && typeof event.value === "string") {
+      firstRow = 0;
       state.searchQuery = event.value;
+      render();
+      return;
+    }
+    if (event.key === "page-prev" || event.key === "page-next") {
+      firstRow = Math.max(0, firstRow + (event.key === "page-next" ? pageSize : -pageSize));
+      state.selectedId = "";
+      state.previewReceipt = null;
       render();
       return;
     }
@@ -860,55 +911,48 @@ export async function mountWorkbench(container: HTMLElement): Promise<WorkbenchH
     }
     if (event.key.startsWith("cap-toggle-")) {
       const selected = getSelected();
+      if (!selected) return;
       const idxStr = event.key.slice("cap-toggle-".length).split("-")[0];
       const idx = Number(idxStr);
       const capId = selected.capabilities[idx];
       if (capId) {
-        const map = state.approvals[selected.id] ?? (state.approvals[selected.id] = {});
+        const map = state.approvals[selected.id] ?? (state.approvals[selected.id] = Object.create(null));
         map[capId] = !(map[capId] ?? false);
         state.previewReceipt = null;
       }
       render();
       return;
     }
-    if (event.key === "run-preview-btn") {
+    if (["run-preview-btn", "fork-registry-btn", "fetch-btn"].includes(event.key)) {
       const selected = getSelected();
-      const compApprovals = state.approvals[selected.id] ?? {};
-      const denied = selected.capabilities.filter((c) => !compApprovals[c]);
-      if (denied.length > 0 || !state.cloudConnected) {
-        state.previewReceipt = await runLocalSandboxPreview(selected, compApprovals);
-      } else {
-        const baseUrl = state.cloudUrl.replace(/\/+$/, "");
-        try {
-          const res = await fetch(`${baseUrl}/api/v1/preview`, {
-            method: "POST",
-            headers: { "content-type": "application/json" },
-            body: JSON.stringify({
-              id: selected.id,
-              version: selected.version,
-              sha256: selected.sha256,
-              capabilities: selected.capabilities,
-            }),
-            signal: AbortSignal.timeout(4000),
-          });
-          if (!res.ok) throw new Error(`HTTP ${res.status}`);
-          const data = (await res.json()) as Record<string, unknown>;
-          state.previewReceipt = {
-            ok: true,
-            mode: "cloud",
-            code: "OK_CLOUD_PREVIEW",
-            summary: `Live Cloud preview succeeded (${baseUrl})`,
-            details: JSON.stringify(data, null, 2),
-          };
-        } catch {
-          state.previewReceipt = await runLocalSandboxPreview(selected, compApprovals);
+      if (!selected || selected.reviewBlocked) return;
+      const approvals = state.approvals[selected.id] ?? {};
+      if (selected.origin !== "cloud") {
+        if (event.key === "run-preview-btn") {
+          state.previewReceipt = await runLocalSandboxPreview(selected, approvals);
+          render();
         }
+        return;
       }
-      render();
+      const client = controls.client;
+      if (!state.cloudConnected || !client) return;
+      await perform(async () => {
+        if (event.key === "fork-registry-btn") {
+          await reload(await client.fork(selected, ...controls.target()), "Forked");
+        } else if (event.key === "fetch-btn") {
+          const size = await client.verify(selected);
+          state.cloudStatus = `Verified ${size} bytes · SHA-256 ${selected.sha256}`;
+        } else {
+          const grants = selected.capabilities.filter(c => approvals[c] === true);
+          state.previewReceipt = { mode: "cloud", ...await client.preview(selected, grants) };
+          state.cloudStatus = `Connected · ${client.origin}`;
+        }
+      }, event.key === "fork-registry-btn");
       return;
     }
     if (event.key === "fork-playground-btn") {
       const selected = getSelected();
+      if (!selected || selected.origin === "cloud") return;
       const compApprovals = state.approvals[selected.id] ?? {};
       const grantedCaps = selected.capabilities.filter((c) => compApprovals[c] !== false);
       state.draftName = `${selected.name}-fork`;
