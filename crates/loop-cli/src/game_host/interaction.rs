@@ -410,6 +410,7 @@ fn read_member(path: &Path, limit: u64) -> Result<Vec<u8>> {
 pub(super) fn replay(
     root: &Path,
     build: &BuildReceipt,
+    component: &wasmtime::component::Component,
     scope: &str,
     brush: &str,
     pin: Option<&str>,
@@ -424,8 +425,8 @@ pub(super) fn replay(
     let t: Timeline = serde_json::from_value(loop_core::json::decode_strict_json(&bytes)?)
         .context("E_INTERACTION_MANIFEST: invalid recording")?;
     let ticks = validate(&t, build, scope, brush)?;
-    let mut runtime =
-        GameComponentRuntime::load(Path::new(&build.component_path), &build.component_sha256)?;
+    guard.check_replay()?;
+    let mut runtime = GameComponentRuntime::instantiate(component)?;
     guard.check_replay()?;
     let initial = runtime.restore(t.initial.scene.clone())?;
     ensure!(
