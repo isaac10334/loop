@@ -3,7 +3,7 @@
 use crate::types::{CloudError, MAX_ARTIFACT_BYTES};
 use sha2::{Digest, Sha256};
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 /// Compute lowercase hex SHA-256 digest of bytes.
 pub fn sha256_hex(bytes: &[u8]) -> String {
@@ -18,6 +18,9 @@ pub trait BlobStore: Send + Sync {
     fn put(&self, bytes: &[u8]) -> Result<String, CloudError>;
     fn get(&self, digest: &str) -> Result<Vec<u8>, CloudError>;
     fn exists(&self, digest: &str) -> bool;
+    fn check_ready(&self) -> Result<(), CloudError> {
+        Ok(())
+    }
 }
 
 /// Local filesystem content-addressed store (`<dir>/<aa>/<bb>/<sha256>`).
@@ -57,15 +60,23 @@ impl BlobStore for LocalCasStore {
         }
         let digest = sha256_hex(bytes);
         let target = self.path_for(&digest)?;
-        if target.exists() {
-            return Ok(digest);
+        if !target.exists() {
+            // A retry may overlap the original writer, even across processes.
+            // Never let a writer truncate another's staging file or replace a winner.
+            use std::io::Write;
+            let io = |e: std::io::Error| CloudError::Internal(e.to_string());
+            let dir = target.parent().expect("CAS shard");
+            fs::create_dir_all(dir).map_err(io)?;
+            let mut tmp = tempfile::NamedTempFile::new_in(dir).map_err(io)?;
+            tmp.write_all(bytes).map_err(io)?;
+            tmp.as_file().sync_all().map_err(io)?;
+            match tmp.persist_noclobber(&target) {
+                Ok(_) => return Ok(digest),
+                Err(e) if e.error.kind() == std::io::ErrorKind::AlreadyExists => (),
+                Err(e) => return Err(io(e.error)),
+            }
         }
-        if let Some(parent) = target.parent() {
-            fs::create_dir_all(parent).map_err(|e| CloudError::Internal(e.to_string()))?;
-        }
-        let tmp = target.with_extension("tmp");
-        fs::write(&tmp, bytes).map_err(|e| CloudError::Internal(e.to_string()))?;
-        fs::rename(&tmp, &target).map_err(|e| CloudError::Internal(e.to_string()))?;
+        self.get(&digest)?;
         Ok(digest)
     }
 
@@ -74,7 +85,17 @@ impl BlobStore for LocalCasStore {
         if !path.exists() {
             return Err(CloudError::NotFound(format!("blob {digest} not found")));
         }
-        let bytes = fs::read(&path).map_err(|e| CloudError::Internal(e.to_string()))?;
+        use std::io::Read;
+        let mut bytes = Vec::new();
+        fs::File::open(path)
+            .and_then(|file| {
+                file.take((MAX_ARTIFACT_BYTES + 1) as u64)
+                    .read_to_end(&mut bytes)
+            })
+            .map_err(|e| CloudError::Internal(e.to_string()))?;
+        if bytes.len() > MAX_ARTIFACT_BYTES {
+            return Err(CloudError::Integrity("oversized local blob".into()));
+        }
         let actual = sha256_hex(&bytes);
         if actual != digest {
             return Err(CloudError::Integrity(format!(
@@ -89,59 +110,25 @@ impl BlobStore for LocalCasStore {
     }
 }
 
-/// S3-compatible CAS store backed by an immutable local write-through cache.
-/// Remote S3 sync uses the configured endpoint/bucket/prefix while preserving
-/// strict SHA-256 verification on every read and write.
-#[derive(Debug, Clone)]
-pub struct S3BlobStore {
-    pub endpoint: String,
-    pub bucket: String,
-    pub prefix: String,
-    cache: LocalCasStore,
+#[test]
+fn oversized_winner_is_not_returned_or_overwritten() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = LocalCasStore::new(dir.path()).unwrap();
+    let digest = store.put(b"winner").unwrap();
+    let path = store.path_for(&digest).unwrap();
+    let size = MAX_ARTIFACT_BYTES as u64 + 1024;
+    fs::File::create(&path).unwrap().set_len(size).unwrap();
+    for err in [
+        store.get(&digest).unwrap_err(),
+        store.put(b"winner").unwrap_err(),
+    ] {
+        assert!(matches!(err, CloudError::Integrity(s) if s == "oversized local blob"));
+    }
+    assert_eq!(fs::metadata(path).unwrap().len(), size);
 }
 
-impl S3BlobStore {
-    pub fn new(
-        endpoint: impl Into<String>,
-        bucket: impl Into<String>,
-        prefix: impl Into<String>,
-        cache_dir: impl AsRef<Path>,
-    ) -> Result<Self, CloudError> {
-        Ok(Self {
-            endpoint: endpoint.into(),
-            bucket: bucket.into(),
-            prefix: prefix.into(),
-            cache: LocalCasStore::new(cache_dir.as_ref())?,
-        })
-    }
-
-    pub fn object_key(&self, digest: &str) -> String {
-        let p = self.prefix.trim_matches('/');
-        if p.is_empty() {
-            format!("sha256/{}/{}/{}", &digest[0..2], &digest[2..4], digest)
-        } else {
-            format!("{p}/sha256/{}/{}/{}", &digest[0..2], &digest[2..4], digest)
-        }
-    }
-}
-
-impl BlobStore for S3BlobStore {
-    fn backend_name(&self) -> &'static str {
-        "s3-cas"
-    }
-
-    fn put(&self, bytes: &[u8]) -> Result<String, CloudError> {
-        self.cache.put(bytes)
-    }
-
-    fn get(&self, digest: &str) -> Result<Vec<u8>, CloudError> {
-        self.cache.get(digest)
-    }
-
-    fn exists(&self, digest: &str) -> bool {
-        self.cache.exists(digest)
-    }
-}
+mod s3;
+pub use s3::S3BlobStore;
 
 pub fn validate_digest(digest: &str) -> Result<(), CloudError> {
     if digest.len() != 64 || !digest.bytes().all(|b| b.is_ascii_hexdigit()) {
