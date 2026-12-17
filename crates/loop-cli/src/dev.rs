@@ -46,8 +46,9 @@ pub struct Create {
     pub template: Option<Template>,
     #[arg(long, value_enum)]
     pub language: Option<Language>,
-    #[arg(long, value_enum, default_value = "generated")]
-    pub host: Host,
+    /// Defaults to generated for legacy templates. Games always use the embedded host.
+    #[arg(long, value_enum)]
+    pub host: Option<Host>,
     #[arg(long)]
     pub yes: bool,
     /// Use a local host checkout instead of the published crate.
@@ -127,8 +128,8 @@ impl Manifest {
                 "game template requires --language rust (no JS prerequisite)"
             );
             ensure!(
-                self.host == "embedded",
-                "E_GAME_HOST: game projects require host = embedded"
+                self.host == "embedded" && self.host_source.is_none(),
+                "E_GAME_HOST: game projects require host = embedded without host_source"
             );
             ensure!(
                 matches!(
@@ -138,6 +139,10 @@ impl Manifest {
                 "game template requires bindings = loopkit:game/game-app@0.1.0 or loopkit:game/authored-game@0.1.0"
             );
         } else {
+            ensure!(
+                self.host != "embedded",
+                "E_GAME_HOST: embedded host requires a game project"
+            );
             let expected = match self.language {
                 Language::Rust => "loopkit:app/application@0.1.0",
                 Language::Typescript => "loopkit:app/application-sync@0.1.0",
@@ -254,8 +259,8 @@ pub fn create(mut options: Create) -> Result<PathBuf> {
             "E_CONFIG_FLAGS: --template game requires --language rust (no JS product prerequisite)"
         );
         ensure!(
-            !matches!(options.host, Host::User),
-            "E_CONFIG_FLAGS: --template game uses the embedded host; remove --host user"
+            options.host.is_none(),
+            "E_CONFIG_FLAGS: --template game uses the embedded host; remove --host"
         );
         ensure!(
             host_source.is_none(),
@@ -275,7 +280,7 @@ pub fn create(mut options: Create) -> Result<PathBuf> {
         language,
         host: if matches!(template, Template::Game) {
             "embedded"
-        } else if matches!(options.host, Host::User) {
+        } else if matches!(options.host, Some(Host::User)) {
             "user"
         } else {
             "generated"
@@ -363,7 +368,7 @@ fn scaffold(dir: &Path, m: &Manifest) -> Result<()> {
         write(
             dir.join("README.md"),
             format!(
-                "# {}\n\nExternal Rust fixed-step Component game hosted by Loop (no JS prerequisite, no checkout override).\n\n## Supported commands\n\n```powershell\nloop inspect . --json\nloop build . --approve-tools\nloop run .                                              # Native wgpu viewport + semantic Loop UI\nloop run . --headless --scope run-1                     # Headless deterministic replay\nloop run . --offline --headless --scope run-1           # Offline frozen replay\nloop stop main --root . --json                          # Stop one named instance\n```\n",
+                "# {}\n\nExternal Rust fixed-step Component game hosted by Loop (no JS prerequisite, no checkout override).\n\n## Supported commands\n\n```powershell\nloop inspect . --json\nloop build . --approve-tools\nloop run .                                              # Native wgpu viewport + semantic Loop UI\nloop run . --headless --scope run-1                     # Headless deterministic replay\nloop run . --offline --headless --scope run-1           # Offline frozen replay\nloop stop native --root . --json                          # Stop one named instance\n```\n",
                 m.name
             ),
         )?;
@@ -452,7 +457,7 @@ pub fn add(workspace: &Path, name: String, language: Language) -> Result<()> {
         path: destination.clone(),
         template: Some(Template::Component),
         language: Some(language),
-        host: Host::Generated,
+        host: Some(Host::Generated),
         yes: true,
         host_source: m.host_source,
         template_dir: None,

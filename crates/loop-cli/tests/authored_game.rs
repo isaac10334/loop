@@ -79,10 +79,62 @@ fn fixture() -> tempfile::TempDir {
         ("edit", r#"[{"nudgeMarker":125}]"#),
         ("stale", r#"[{"nudgeMarker":125},{"adjustSpeed":-1}]"#),
         ("invalid", r#"[{"adjustSpeed":-2}]"#),
+        ("oversized", r#"[{"adjustSpeed":-3}]"#),
+        ("exhaust", r#"[{"adjustSpeed":-4}]"#),
     ] {
         fs::write(root.join(format!("assets/{name}.json")), trace).unwrap();
     }
     work
+}
+
+#[test]
+fn game_dispatch_rejects_unsupported_hosts_and_bad_manifests_before_execution() {
+    let work = fixture();
+    for host in ["generated", "user"] {
+        denied(
+            work.path(),
+            &[
+                "create",
+                "bad",
+                "--template",
+                "game",
+                "--host",
+                host,
+                "--yes",
+            ],
+            "E_CONFIG_FLAGS",
+        );
+        assert!(!work.path().join("bad").exists());
+    }
+    let root = work.path().join("authored-game");
+    for args in [
+        &["build", ".", "--target", "ignored"][..],
+        &["run", ".", "--profile", "ignored"],
+        &["task", "plan", "build", "--", "--target", "ignored"],
+        &["task", "run", "run", "--", "--profile", "ignored"],
+    ] {
+        denied(&root, args, "E_CONFIG_FLAGS");
+    }
+    let path = root.join("loop.toml");
+    let original = fs::read_to_string(&path).unwrap();
+    fs::write(&path, original.replace("embedded", "generated")).unwrap();
+    for args in [
+        &["inspect", "."][..],
+        &["task", "list"],
+        &["task", "plan", "build"],
+        &["task", "run", "run"],
+        &["build", "."],
+        &["run", "."],
+    ] {
+        denied(&root, args, "E_GAME_HOST");
+    }
+    let report = cli(&root, &["inspect", ".", "--json"]);
+    assert!(!report.status.success());
+    assert_eq!(
+        serde_json::from_slice::<Value>(&report.stdout).unwrap()["status"],
+        "failed"
+    );
+    assert!(!root.join(".loop").exists());
 }
 
 fn replay(root: &Path, trace: &str, extra: &[&str]) -> Value {
@@ -187,6 +239,8 @@ fn authored_edit_replay_and_scoped_restart() {
     for (trace, code) in [
         ("assets/stale.json", "E_SCENE_REVISION"),
         ("assets/invalid.json", "E_SCENE_INDEX"),
+        ("assets/oversized.json", "E_SCENE_BUDGET"),
+        ("assets/exhaust.json", "fuel"),
     ] {
         denied(
             &root,
@@ -203,7 +257,21 @@ fn authored_edit_replay_and_scoped_restart() {
             ],
             code,
         );
+        assert!(
+            !root
+                .join(".loop/instances/headless/headless/active.lock")
+                .exists()
+        );
+        let stop: Value = serde_json::from_slice(
+            &fs::read(root.join(".loop/receipts/stop-headless.json")).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(stop["stoppedBy"], "aborted");
     }
+    assert_eq!(
+        authored(&replay(&root, "assets/edit.json", &[])),
+        authored(&edited)
+    );
 }
 
 #[cfg(windows)]

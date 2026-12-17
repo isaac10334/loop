@@ -502,10 +502,12 @@ fn inspect_project_static(root: &Path, config_rel: Option<&Path>) -> Result<Valu
     };
 
     let game_report = if root.join("loop.toml").is_file() {
-        crate::dev::Manifest::read(root)
-            .ok()
-            .filter(|m| m.item_type == "game")
-            .and_then(|_| crate::game_host::inspect_game_project(root).ok())
+        let manifest = crate::dev::Manifest::read(root)
+            .map_err(|e| KitError::from(format!("E_MANIFEST: {e:#}")))?;
+        (manifest.item_type == "game")
+            .then(|| crate::game_host::inspect_game_project(root, &manifest))
+            .transpose()
+            .map_err(|e| KitError::from(format!("E_GAME_INSPECT: {e:#}")))?
     } else {
         None
     };
@@ -773,7 +775,7 @@ fn scaffold(r: &KitRequest) -> Result<Value, KitError> {
         std::fs::write(r.root.join(".gitignore"), "node_modules/\ndist/\n.loop/\n")?;
         std::fs::write(
             r.root.join("README.md"),
-            "# Headless Loop application\n\nRequires the source-built SDK and CLI; npm publication is pending. Prepare reviewed package artifacts and a frozen lock explicitly. This starter does not install dependencies.\n\nPreview without importing configuration: `loop task plan run --root . -- --config loop.config.ts --target service --instance service-local`\n\nRun once after review: `loop run . --config loop.config.ts --target service --instance service-local --trust-local-config`\n\nStop from another terminal: `loop stop service-local --root . --target service`\n\nConfiguration and application code are trusted same-user code, not sandboxed guests. Headless dev has no source watching yet; standalone build is unsupported.\n",
+            "# Headless Loop application\n\nUse compatible SDK packages and a frozen lock. Review any unpublished artifacts before use. This starter does not install dependencies.\n\nPreview without importing configuration: `loop task plan run --root . -- --config loop.config.ts --target service --instance service-local`\n\nRun once after review: `loop run . --config loop.config.ts --target service --instance service-local --trust-local-config`\n\nStop from another terminal: `loop stop service-local --root . --target service`\n\nConfiguration and application code are trusted same-user code, not sandboxed guests. Headless dev has no source watching yet; standalone build is unsupported.\n",
         )?;
         return Ok(envelope(
             r,
