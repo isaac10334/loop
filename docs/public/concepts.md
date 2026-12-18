@@ -1,14 +1,30 @@
 # Concepts
 
+Open the [browser counter](https://isaac10334.github.io/loop/docs/_demo/index.html)
+in two tabs. Increment one, then stop it. The other tab keeps its own count and
+stays usable. To understand why, follow one button press through the app.
+
 ## Applications and host kits
 
-An **application** exports startup behavior. A **host kit** supplies a versioned runtime integration: supported profiles, composition, presentation and startup/shutdown. A **target** selects a kit and entry point in trusted config. An **instance** is one launch, with fresh mutable state and resource ownership.
+An **application** exports a startup function. Its **host kit** creates the
+runtime, connects services and handles shutdown. A **target** in trusted config
+selects the kit and entry point. An **instance** is one launch, with its own
+state and resources. Each tab in the experiment starts its own instance.
 
-The official browser kit runs browser-safe TypeScript and maps semantic UI to DOM controls. The native kit uses Rust/Wasmtime and Tao/Wry; a selected trusted Bun application may supply TypeScript providers through the native surface bridge. That bridge is not a JavaScript sandbox.
+The browser kit runs browser-safe TypeScript. With the DOM renderer it can show
+native HTML controls. A [headless kit](composition.md#run-without-a-window)
+needs no renderer. The private native kit uses Rust/Wasmtime and Tao/Wry; its
+surface bridge can connect a trusted Bun application but doesn't sandbox it.
 
 ## Capabilities, contracts and providers
 
-A **capability** associates an exact identity and version with a service type. A **provider** implements that service. The host registers providers; applications acquire them through scopes. Structural type compatibility does not replace identity matching.
+A **capability** pairs an exact ID and version with a service type. A
+**provider** implements it. The host registers the provider; the app acquires
+access to the service through a scope. In the counter, the app asks for
+`example:counter/value` at version `1`, with service name `primary`. It calls
+`increment` without knowing where the provider stores the count.
+
+Here's a smaller definition for a clock:
 
 ```ts
 import { defineCapability } from '@loop-kit/capabilities';
@@ -16,24 +32,69 @@ interface Clock { now(): number }
 const clock = defineCapability<Clock>({ id: 'example:time/clock', version: '1.0.0' });
 ```
 
-This definition creates neither an implementation nor access rights. [Consume and implement a provider](providers.md) shows the remaining steps.
-
-**WIT contracts** describe language-neutral Component imports/exports and resource ownership. Use them when guest and host languages cross an ABI boundary. Ordinary TypeScript factories, config callbacks and DOM adapters remain TypeScript APIs; they need no matching Rust crate or WIT world.
+The definition neither implements a clock nor authorizes a read. Having the
+same TypeScript shape can't satisfy a different ID or version. Try the
+[standalone provider example](providers.md) to see how registration and
+acquisition work.
 
 ## Semantic UI and Components
 
-A semantic **surface** accepts keyed, revisioned frames and yields ordered events. A renderer maps supported elements to a platform. A stable key identifies a control; it is not an authority token. The DOM renderer uses real buttons, inputs and selects so browser keyboard behavior remains available.
+The counter sends a **surface** a frame describing a button keyed `increment`.
+A **renderer** maps that description to a platform control. A click or keyboard
+activation becomes an event with a key, sequence number and frame revision.
+The app checks the event, calls the provider and renders the next revision.
+The key identifies a control; it isn't a permission token.
 
-A **WebAssembly Component** is executable Component Model bytes with declared imports and exports. It is not a React component. The host must verify the selected world/profile and supply only reviewed, granted imports. The current document profile is specific; loading arbitrary worlds or claiming every guest language works is unsupported.
+A **WebAssembly Component** is an executable with declared imports and exports,
+not a UI element or React component. WebAssembly Interface Types (**WIT**)
+describe those interfaces and resource ownership across languages. The host
+checks the selected world and profile and supplies only granted imports.
+Ordinary TypeScript providers, config callbacks and DOM adapters don't need a
+WIT world, a Rust crate or a Component runtime.
 
 ## Grants and support are separate
 
-A supported document API still requires a grant. A grant identifies a principal, rights and generation; the provider checks them on each use. A support matrix answers whether an implementation exists on a platform. It never authorizes its use.
+The [support catalog](support.md) can tell you whether a host implements a
+document API. A **grant** tells the provider what a particular caller may do.
+For example, a document owner checks the caller, read/write rights and grant
+generation on each operation. Try [revoking a read](providers.md#authority-and-cleanup)
+or [denying a note write](native.md#run-actions-and-inspect-denial).
 
-Likewise, portable semantic input does not imply access to raw DOM, global keyboard capture, native windows, files or network. Those are platform integrations with their own authority and lifetime.
+Receiving a button event doesn't authorize raw DOM access, global keyboard
+capture, native windows, files or network access. Those integrations need their
+own host policy and cleanup.
 
 ## Resources, scopes and disposal
 
-Providers own acquired resources and register cleanup during acquisition. Scopes group leases and tasks. Revoking a scope aborts cooperative work and awaits cleanup; disposing a parent also disposes its owned children. A borrowed application surface belongs to the kit and must not be independently disposed by the application.
+A **resource** is an instance the provider creates. A **lease** represents one
+caller's claim on it. A **scope** groups leases and tasks. When you stop the
+counter, the kit closes pending event reads, cancels work and waits for cleanup.
+The app borrows the surface; the kit disposes it. The second tab owns a
+different resource, which is why its count survives.
 
-Ordinary JavaScript can ignore cancellation. A scope cannot intercept arbitrary service values or undo an already committed write. Component worker termination and native process supervision have different enforcement properties; see [compatibility](compatibility.md).
+Providers register cleanup as they acquire resources. Revoking a parent scope
+also revokes its children. JavaScript can ignore cancellation or keep a copied
+service reference; closing a scope can't intercept that reference or undo a
+write. [Worker termination and native execution](compatibility.md) have different
+limits.
+
+## Debug a missing service
+
+Follow the same path in reverse. Where did the request stop?
+
+- **Nothing started.** Check the selected project, target and instance. Use
+  `loop inspect . --json` in a browser or headless starter before evaluating
+  config. If config trust is missing, [review the inputs](composition.md)
+  rather than treating a trust flag as a general fix.
+- **Acquisition failed.** In trusted host code, check `host.inspect()` for the
+  provider registration, exact capability version, service name and live scope.
+  A named lookup never falls back to the default. Confirm the app uses the kit's
+  host rather than a second one.
+- **An operation was refused.** Check the caller's rights and whether the grant
+  was revoked. A fresh lease doesn't restore a revoked document grant.
+- **Shutdown hangs.** Check outstanding tasks and event reads. A pending task
+  must return when its owner cancels it. Don't have cleanup await the same
+  shutdown that's waiting for that cleanup.
+
+For process-level errors and stale reservations, use the
+[CLI recovery guide](cli.md#errors-and-recovery).

@@ -1,36 +1,73 @@
 # Roadmap and current limits
 
-Loop Kit's next goal is a dependable path from a small application to a composed browser or Windows tool—not a larger package inventory.
+A Windows game can draw a frame with `wgpu` today. Can a guest ask any Loop
+host for a GPU? No. The game host owns its device and renderer. A portable GPU
+service would need a contract, budgets and a decision about who may use it.
+That distinction matters when choosing what to build on Loop.
 
 ## Next user-facing outcomes
 
-1. **Install the demonstrated implementation.** Coordinate a new host crate and CLI release, then publish the reviewed npm packages so examples no longer need local tarball overrides.
-2. **Make Component limits explicit and enforceable.** Close the browser canonical ABI pre-decode allocation gap before describing hostile-guest budget conformance as complete.
-3. **Grow from real applications.** Use a small shell/input/UI specification to identify missing semantic behavior, with independent instances and disposal acceptance.
+These are design goals, not a release schedule:
+
+- Preview a replacement against a copy of your work, inspect what changes and
+  keep a working version available if the candidate fails. A binding change
+  can't itself migrate saved data or undo a purchase, upload or other effect.
+- Move a reviewed project between hosts without silently transferring access.
+  A destination still needs compatible providers and fresh authorization.
+- Limit a browser Component's memory use before the engine decodes guest data.
+  Today's [worker adapter](../../packages/component-polyengine/README.md) checks
+  decoded values. That's too late to bound the first allocation.
 
 ## Limits today
 
-- Initial native presentation is Windows-only and supports a subset of semantic elements.
-- Browser Component evidence is Chromium-family evidence, not Safari, Firefox or every WebView.
-- The async document profile is a reviewed profile, not arbitrary-world execution or proven language parity.
-- Trusted TypeScript configuration/providers are not sandboxed by scopes or process framing.
-- No cloud marketplace, universal capability registry, voxel engine, multiplayer stack or GPU platform is included.
+- **Windows:** the [game starter](quickstart.md) uses a Vulkan viewport. State
+  replay can run without a GPU; offscreen frame capture still needs one. The
+  [desktop notes starter](native.md) uses WebView2. The private TypeScript native
+  kit supports a subset of semantic controls.
+- **Browser:** Component tests in Chromium-family browsers don't establish
+  Safari, Firefox or other WebView behavior. Match the artifact, world and
+  grants to a [specific adapter](compatibility.md).
+- **Trust:** TypeScript config and providers run with host authority. A scope
+  manages resources; it doesn't isolate arbitrary JavaScript.
+- **Distribution:** built-in examples don't need a registry. You can operate
+  your own registry. A listing doesn't promise a managed service, automatic
+  installation or a compatible runtime for every Component.
 
 ## Two demanding applications
 
-**Wizard Tower** is intended to become a multiscale microvoxel simulation game. Its current planetary experiment uses a browser host kit, an import-free simulation Component and application-owned WebGPU shaders. That demonstration is not a microvoxel engine or a GPU-authoritative solver. Loop's experimental browser GPU session helper owns device acquisition, tracked buffers and canvas cleanup; it does not supply a rendering engine, spatial fields or adaptive simulation scheduling.
+**A simulation game.** Keep a trace and replay it to compare state before and
+after a change. A reproducible trace doesn't promise identical pixels across
+GPUs. If you need a multiscale voxel world, spatial fields, adaptive scheduling
+or a multiplayer protocol, those systems still belong to your application.
 
-**Jettbot** is intended to become a Discord voice AI participant with independently labeled incoming audio streams. Its requirements include overlapping speakers, addressee inference, interruptible output and restrained turn-taking. A headless runtime is only its execution foundation: Discord transport, consent/retention policy, speech recognition and synthesis, conversation inference and model integration need their own implementations and acceptance tests. They are not supplied by the generic capability host.
+**A voice assistant.** A [headless service](composition.md#run-without-a-window)
+can own long-running tasks and cancel them at shutdown. You still need to
+separate overlapping speakers, decide which voice may interrupt playback,
+obtain consent and enforce retention limits. The host doesn't supply a chat
+transport, labeled audio streams, recognition, synthesis or model inference.
 
-The [capability matrix](support.md) distinguishes reusable Loop implementation from application-owned behavior and planned work for browser, Rust desktop and headless hosts.
+The [support catalog](support.md) separates application-owned work from
+implemented and proposed capabilities for each host.
 
 ## GPU integration direction
 
-Shader composition, native GPU execution and guest GPU imports are separate layers:
+The [browser kit](../../packages/host-browser/README.md) offers an experimental
+`createGpuSession` helper for trusted application code. It owns one device,
+tracked buffers, textures and query sets, and an exclusively configured canvas.
+You supply shaders, pipelines and any untracked resources.
 
-- [WESL](https://wesl-lang.dev/) adds shader imports, conditional compilation and packages on top of WGSL. It is a candidate for reusable shader libraries, not a device allocator or permission system.
-- [wgpu](https://github.com/gfx-rs/wgpu) is a candidate for native Rust compute/rendering providers. Its backend support does not establish Loop's native GPU support.
-- [wasi:webgpu](https://github.com/WebAssembly/wasi-webgpu) describes GPU imports for WebAssembly Components. The upstream README identifies it as a Phase 2 proposal and excludes window presentation.
-- [wasi-gfx](https://wasi-gfx.dev/) supplies a related ecosystem of WIT interfaces, native runtime and browser shims for graphical Components. It is an integration candidate, not a dependency or supported Loop profile today.
+Related tools solve different problems:
 
-Before exposing GPU work to a guest, pin the interface and implementation, define resource/queue budgets and per-use grants, and verify cancellation, device loss and independent-instance disposal. Browser WebGPU access from trusted application code is not evidence that these guest or native contracts are implemented. GPU floating-point results also need their own reproducibility policy before they can become simulation authority.
+- [WESL](https://wesl-lang.dev/) adds imports, conditional compilation and
+  packages to WGSL. It's a candidate for shader reuse, not a device allocator.
+- [wgpu](https://github.com/gfx-rs/wgpu) powers the native game viewport.
+  Its other backends don't establish Loop support on those platforms.
+- [wasi:webgpu](https://github.com/WebAssembly/wasi-webgpu) proposes GPU
+  imports for Components, separate from window presentation.
+- [wasi-gfx](https://wasi-gfx.dev/) provides related WIT interfaces, a native
+  runtime and browser shims. It isn't a supported Loop profile.
+
+Before exposing a GPU to a guest, pin the interface and implementation. Bound
+queue and resource use, check grants on each operation and test cancellation,
+device loss and independent instance cleanup. If GPU results determine simulation
+state, specify how to handle floating-point differences before relying on replay.

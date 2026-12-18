@@ -1,4 +1,5 @@
-/** Pure static + client-side prompt generator for agentic Loop Kit onboarding. */
+/** The static page and the interactive wizard share one set of starter instructions. */
+import { distribution } from './distribution';
 
 export type AgentHarness = 'dsh' | 'codex' | 'claude' | 'generic';
 export type LoopTarget = 'browser' | 'native' | 'headless';
@@ -9,45 +10,29 @@ export interface PromptWizardOptions {
   goal: string;
 }
 
-const HARNESS_INFO: Record<AgentHarness, { label: string; skillStep: string }> = {
-  dsh: {
-    label: 'DeepSeek Harness',
-    skillStep: 'Run `loop skills list` and install the bundled skills into `.agents/skills/` (`loop skills install --target agents`) so DSH loads them automatically.'
-  },
-  codex: {
-    label: 'OpenAI Codex',
-    skillStep: 'Run `loop skills list` and install the bundled skills for Codex (`loop skills install --target codex`), then read the installed Loop Kit skill before editing.'
-  },
-  claude: {
-    label: 'Claude Code',
-    skillStep: 'Run `loop skills list` and install the bundled skills for Claude Code (`loop skills install --target claude`), then follow the installed skill instructions.'
-  },
-  generic: {
-    label: 'Any coding agent',
-    skillStep: 'Run `loop skills list` and `loop skills inspect <name>` to read the bundled Loop Kit guidance before scaffolding.'
-  }
+const HARNESS_INFO: Record<AgentHarness, { label: string; guidance: string }> = {
+  dsh: { label: 'DeepSeek Harness', guidance: 'Use the loop-host-kits skill if the session lists it.' },
+  codex: { label: 'OpenAI Codex', guidance: 'Read AGENTS.md and any project instructions that apply. Use loop-host-kits if available.' },
+  claude: { label: 'Claude Code', guidance: 'Read any applicable CLAUDE.md before editing.' },
+  generic: { label: 'Any coding agent', guidance: 'Check the project instructions before editing.' }
 };
 
-const TARGET_INFO: Record<LoopTarget, { label: string; kit: string; runHint: string; prereqs: string }> = {
+const TARGET_INFO = {
   browser: {
-    label: 'Browser (TypeScript)',
-    kit: 'browser',
-    runHint: 'Run the local browser host and verify interactive state updates, stop/disposal cleanup, and fresh restart.',
-    prereqs: 'Bun and a local browser. Install the generated project’s pinned dependencies from npm.'
+    label: 'Browser (TypeScript)', create: '--kit browser', target: 'web',
+    prereqs: 'Bun 1.3.14 and a browser.',
+    check: 'Open the printed loopback URL. Activate Next by keyboard and check the greeting changes. Keep the tab open during shutdown.'
   },
   native: {
-    label: 'Desktop (Rust / WASM)',
-    kit: 'native',
-    runHint: 'Compile the guest component to `wasm32-wasip2`, run the native desktop host, and verify window launch, resource cleanup, and clean exit.',
-    prereqs: 'Rust toolchain with `wasm32-wasip2`, MSVC Build Tools, Windows SDK, and WebView2 on Windows.'
+    label: 'Desktop (Rust / WebView2)', create: '--template desktop --language rust',
+    prereqs: 'Rust 1.98.0 with wasm32-wasip2, MSVC C++ Build Tools, the Windows SDK and WebView2. Start with LOOP_HOST_SOURCE unset.'
   },
   headless: {
-    label: 'Headless service (TypeScript)',
-    kit: 'headless',
-    runHint: 'Run `loop run . --config loop.config.ts --target service --instance local --trust-local-config` and verify lifecycle start, health/state, and explicit stop/disposal.',
-    prereqs: 'Bun. Install the generated project’s pinned dependencies from npm before running the service.'
+    label: 'Headless service (TypeScript)', create: '--kit headless', target: 'service',
+    prereqs: 'Bun 1.3.14.',
+    check: 'Look for “Headless application ready” and a message every five seconds. Verify the messages stop on shutdown.'
   }
-};
+} as const;
 
 export function toProjectSlug(goal: string): string {
   const cleaned = goal
@@ -56,35 +41,46 @@ export function toProjectSlug(goal: string): string {
     .replace(/^-+|-+$/g, '')
     .slice(0, 28)
     .replace(/-+$/g, '');
-  return cleaned || 'my-loop-app';
+  if (!cleaned) return 'my-loop-app';
+  // The Rust starter requires a leading letter and rejects Windows device names.
+  return /^(?:\d|(?:con|prn|aux|nul|com[1-9]|lpt[1-9])$)/.test(cleaned) ? `app-${cleaned}` : cleaned;
 }
 
-export function buildAgentPrompt(options: PromptWizardOptions): string {
+export function buildAgentPrompt(options: PromptWizardOptions, site = 'https://isaac10334.github.io/loop/'): string {
   const harness = HARNESS_INFO[options.harness] ?? HARNESS_INFO.dsh;
   const target = TARGET_INFO[options.target] ?? TARGET_INFO.browser;
   const trimmedGoal = options.goal.trim() || 'a small interactive application with typed provider state';
   const slug = toProjectSlug(trimmedGoal);
 
+  const steps = 'target' in target ? [
+    'Review package.json, loop.config.ts and src/app.ts. Keep the generated npm pins.',
+    'With permission, run `bun install --ignore-scripts`. Review bun.lock, then run `bun install --frozen-lockfile --ignore-scripts`.',
+    'Config and application code run with my user permissions. Ask before granting trust for this run:',
+    `  loop run . --config loop.config.ts --target ${target.target} --instance local --trust-local-config`,
+    target.check,
+    `In another terminal in ${slug}, run \`loop stop local --root . --target ${target.target}\`. Check the first process exits.`
+  ] : [
+    'Review loop.toml and component/. This starter uses the Rust application world. The native TypeScript kit requires a private package.',
+    'Ask before building: Cargo can download dependencies and execute build scripts as my user.',
+    'Run `loop run . --headless --actions increment,write-note`. Check count reaches 1 and the read-only note rejects the write.',
+    'With permission, open the WebView2 window with `loop run .`. Close it and verify the process exits.'
+  ];
   return [
     `Build ${trimmedGoal} using Loop Kit (${target.label} target, via ${harness.label}).`,
+    harness.guidance,
     '',
-    '1. Verify the Loop CLI:',
-    '   - Check `loop --help` for the `create --kit` and `skills` subcommands.',
-    '   - If `loop` is missing or only the older v0.1.0 release is installed, build `loop-dev` from source (`git clone https://github.com/isaac10334/loop && cd loop && .\\scripts\\install-dev.ps1`) and use `loop-dev` for the steps below.',
-    `   - Prerequisites: ${target.prereqs}`,
+    `Check \`loop --version\` for the Windows x64 release (loop ${distribution.windows.version}). ${target.prereqs}`,
+    `If anything is missing, stop and ask. See ${site}docs/installation.html`,
+    `Check ${site}llms.txt and ${site}docs/reference/support.html for the limits of this host.`,
     '',
-    '2. Load Loop Kit skills and docs:',
-    `   - ${harness.skillStep}`,
-    '   - Check https://isaac10334.github.io/loop/llms.txt and https://isaac10334.github.io/loop/docs/reference/support.html before assuming any host capability is implemented.',
+    'Start outside an existing workspace. Use a fresh directory and inspect it before running code:',
+    `  loop create ${slug} ${target.create} --yes`,
+    `  loop inspect ${slug} --json`,
+    `  cd ${slug}`,
+    ...steps,
     '',
-    '3. Scaffold the project:',
-    `   - Run \`loop create ${slug} --kit ${target.kit} --yes\` and inspect the generated \`loop.config.ts\` and host entrypoints.`,
-    '',
-    '4. Follow Loop Kit conventions while implementing:',
-    '   - Define capabilities as typed contracts; keep permissions, secrets, and live host callbacks in the trusted host.',
-    '   - Bind every acquired resource to an explicit host scope and verify disposal on stop/restart.',
-    '   - Grant guest components only the imports they need; do not bypass host boundaries with ambient globals.',
-    `   - ${target.runHint}`
+    'Once the starter works, implement the smallest useful version of my goal. Keep secrets and permission checks in the host. Grant guests only the imports they need.',
+    'Track resources in their owning scope. Test cleanup and a fresh restart. Report what ran and what you could not verify.'
   ].join('\n');
 }
 
@@ -92,13 +88,13 @@ function escapeHtml(value: string): string {
   return value.replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch]!);
 }
 
-export function renderPromptWizard(): string {
+export function renderPromptWizard(site = 'https://isaac10334.github.io/loop/'): string {
   const defaultGoal = 'an interactive tool with swappable provider state';
-  const defaultPrompt = buildAgentPrompt({ harness: 'dsh', target: 'browser', goal: defaultGoal });
-  return `<section id="agent-setup" class="wizard-section" aria-labelledby="wizard-title" data-prompt-wizard>
+  const defaultPrompt = buildAgentPrompt({ harness: 'dsh', target: 'browser', goal: defaultGoal }, site);
+  return `<section id="agent-setup" class="wizard-section" aria-labelledby="wizard-title" data-prompt-wizard data-site="${escapeHtml(site)}">
     <div class="section-heading">
       <h2 id="wizard-title">Set up your<br><span>coding agent.</span></h2>
-      <p>Pick your harness, target host, and what you want to build. Copy the generated prompt straight into a new session.</p>
+      <p>Choose a starter for the Windows x64 CLI. Copy the prompt into your coding agent and review each step before granting access.</p>
     </div>
     <div class="wizard-shell">
       <div class="wizard-controls">
@@ -114,9 +110,9 @@ export function renderPromptWizard(): string {
         <div class="wizard-field">
           <span class="wizard-label" id="wizard-target-label">Target host</span>
           <div class="wizard-pills" role="group" aria-labelledby="wizard-target-label">
-            <button type="button" data-wizard-target="browser" aria-pressed="true">Browser (TS)</button>
-            <button type="button" data-wizard-target="native" aria-pressed="false">Desktop (Rust/WASM)</button>
-            <button type="button" data-wizard-target="headless" aria-pressed="false">Headless (TS)</button>
+            <button type="button" data-wizard-target="browser" aria-pressed="true">Browser (Bun / TS)</button>
+            <button type="button" data-wizard-target="native" aria-pressed="false">Desktop (Rust / WebView2)</button>
+            <button type="button" data-wizard-target="headless" aria-pressed="false">Headless (Bun / TS)</button>
           </div>
         </div>
         <div class="wizard-field">
@@ -124,7 +120,7 @@ export function renderPromptWizard(): string {
           <input id="wizard-goal-input" class="wizard-input" type="text" value="${escapeHtml(defaultGoal)}" placeholder="e.g. a 2D tilemap editor with undo history" autocomplete="off">
           <div class="wizard-presets" aria-label="Example ideas">
             <button type="button" data-wizard-preset="an interactive tool with swappable provider state">Interactive tool</button>
-            <button type="button" data-wizard-preset="a 2D simulation sandbox with deterministic ticks">2D game / sim</button>
+            <button type="button" data-wizard-preset="a 2D simulation with an application-owned clock">2D simulation</button>
             <button type="button" data-wizard-preset="a local background watcher service with scoped state">Headless service</button>
           </div>
         </div>
@@ -153,7 +149,7 @@ export function mountPromptWizard(root: HTMLElement): void {
   let target: LoopTarget = 'browser';
 
   const update = () => {
-    codeEl.textContent = buildAgentPrompt({ harness, target, goal: goalInput.value });
+    codeEl.textContent = buildAgentPrompt({ harness, target, goal: goalInput.value }, root.dataset.site);
   };
 
   for (const button of harnessButtons) {

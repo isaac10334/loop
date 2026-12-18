@@ -6,9 +6,15 @@ and [support catalog](public/support.md). Check installation for published versi
 the API references describe this source tree.
 
 The index below is for contributors and internal engineering. Package READMEs and
-TSDoc describe source APIs; specifications describe proposed obligations. Only the
-explicit allowlist in `site/content.ts` is published. Internal Markdown stays here,
-but is excluded from site pages, navigation, search, sitemaps and agent exports.
+TSDoc describe source APIs; specifications describe proposed obligations. The
+[guide list](../site/content.ts), [post list](../site/blog/posts.ts) and
+[site destinations](../site/destinations.ts) define what the build can publish.
+Internal Markdown stays out of the pages, search, feeds and agent exports.
+
+To review a site change, run `bun run docs:build`, `bun test site` and
+`bun run docs:serve`. Open `http://127.0.0.1:3098/loop/` to test the Pages prefix.
+See [writing a post](../site/blog/README.md) and [the optical press](../site/press/README.md)
+for the publication checks, artwork recipes and division between Loop and the browser.
 
 | Need | Read |
 | --- | --- |

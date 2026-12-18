@@ -4,9 +4,14 @@ const digestPattern = /^[a-f0-9]{64}$/;
 const releasePattern = /^[a-f0-9]{32}$/;
 export type Release = CatalogComponent & {
   origin: 'cloud'; org: string; project: string; parent?: string;
+  visibility: 'private' | 'public'; parentDigest?: string;
 };
 
 export class RegistryError extends Error {}
+export function validWorld(world: string) {
+  return /^[A-Za-z0-9:/_.@-]{1,128}$/.test(world);
+}
+export const worldHint = 'Use 1–128 ASCII letters, digits or : / _ . @ - for the WIT world.';
 function check(ok: unknown): asserts ok {
   if (!ok) throw new RegistryError('Invalid registry response. No result verified.');
 }
@@ -45,8 +50,11 @@ function release(value: unknown): Release {
   const reviewable = canReview([org, project, row.name, row.version, world], capabilities);
   const parent = row.forked_from_release_id;
   check(parent === undefined || (typeof parent === 'string' && releasePattern.test(parent)));
+  const parentDigest = row.forked_from_digest;
+  check(parentDigest == null || (typeof parentDigest === 'string' && digestPattern.test(parentDigest)));
   return {
-    id, sha256, org, project, ...(parent ? { parent } : {}),
+    id, sha256, org, project, visibility: row.visibility, ...(typeof parent === 'string' ? { parent } : {}),
+    ...(typeof parentDigest === 'string' ? { parentDigest } : {}),
     name: row.name || '(unnamed)', version: row.version || '(unversioned)', witWorld: world,
     reviewBlocked: !reviewable,
     status: 'Registry', origin: 'cloud', capabilities: reviewable ? capabilities : [],
@@ -76,7 +84,7 @@ export function disposition(value: unknown, selected: CatalogComponent, grants: 
   switch (row.outcome) {
     case 'denied':
       check(row.ok === false && denied.length && row.fuel_used === 0);
-      return { ok: false, code: 'DENIED', summary: `Not run. Missing: ${denied.join(', ')}`, details };
+      return { ok: false, code: 'DENIED', summary: denied.length === 1 ? `Not run. Missing: ${denied[0]}` : `Not run. Missing ${denied.length} approvals. See denied_capabilities below.`, details };
     case 'executed':
       check(row.ok === true && !denied.length && row.fuel_used > 0);
       return { ok: true, code: 'EXECUTED', summary: `Ran invoke-v1 · ${row.fuel_used} fuel`, details };
@@ -106,37 +114,94 @@ async function hash(bytes: ArrayBuffer) {
   return Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, '0')).join('');
 }
 
-/** Bind credentials to the origin reviewed at Connect. Never follow redirects. */
-export function registry(raw: string, token: string) {
+/** Immutable catalog identity. Display names and fork siblings can collide. */
+export function releaseKey(origin: string, release: CatalogComponent) {
+  return JSON.stringify([registryOrigin(origin), release.id, release.sha256]);
+}
+
+/** Cap decoded response bytes even for chunked or compressed transfers. */
+export async function limitedBody(response: Response, limit: number): Promise<ArrayBuffer> {
+  if (!response.body) throw new RegistryError('Missing registry response.');
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let length = 0;
+  try {
+    while (true) {
+      const chunk = await reader.read();
+      if (chunk.done) break;
+      length += chunk.value.byteLength;
+      if (length > limit) {
+        void reader.cancel().catch(() => {});
+        throw new RegistryError('Registry response exceeds the download limit.');
+      }
+      if (chunk.value.byteLength) chunks.push(chunk.value);
+    }
+  } finally { reader.releaseLock(); }
+  const bytes = new Uint8Array(length);
+  let offset = 0;
+  for (const chunk of chunks) { bytes.set(chunk,offset); offset += chunk.byteLength; }
+  return bytes.buffer;
+}
+
+/** Bind credentials and reviewed rows to this connection. Never follow redirects. */
+export function registry(raw: string, token: string, timeoutMs = 15_000) {
   const origin = registryOrigin(raw);
   const lifetime = new AbortController();
+  let records = new Map<string, Release>();
+  function requireCurrent(selected: CatalogComponent) {
+    check(!lifetime.signal.aborted && !selected.reviewBlocked && records.get(releaseKey(origin, selected)) === selected);
+  }
   async function request(path: string, body?: unknown) {
+    lifetime.signal.throwIfAborted();
     const response = await fetch(`${origin}/api/v1/${path}`, {
       method: body === undefined ? 'GET' : 'POST',
       headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}),
         ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       credentials: 'omit', redirect: 'error', cache: 'no-store', referrerPolicy: 'no-referrer',
-      signal: AbortSignal.any([lifetime.signal, AbortSignal.timeout(15_000)]),
+      signal: AbortSignal.any([lifetime.signal, AbortSignal.timeout(timeoutMs)]),
     });
     if (!response.ok) throw new RegistryError(`${[401, 403].includes(response.status) ? 'Access denied' : 'Registry error'} (HTTP ${response.status}).`);
     return response;
   }
   async function json(path: string, body?: unknown) {
     const response = await request(path, body);
-    try { return record(await response.json()); }
+    let raw: string;
+    try { raw = new TextDecoder('utf-8',{ fatal:true }).decode(await limitedBody(response, 8 * 1024 * 1024)); }
+    catch (error) {
+      if (error instanceof RegistryError) throw error;
+      throw new RegistryError('Registry response interrupted or not UTF-8.');
+    }
+    lifetime.signal.throwIfAborted();
+    let data: unknown;
+    try { data = JSON.parse(raw); }
     catch { throw new RegistryError('Invalid registry JSON.'); }
+    // Check decoded strings: JSON escapes must not disguise a reflected bearer.
+    const decoded = JSON.stringify(data);
+    if (/lc_[a-f0-9]{64}/i.test(decoded) || (token.length >= 12 && decoded.includes(token))) {
+      throw new RegistryError('Unsafe registry response.');
+    }
+    return record(data);
   }
   return {
-    origin, close: () => lifetime.abort(), authenticated: Boolean(token),
-    async list(query = '') { return catalog(await json(`components?q=${encodeURIComponent(query)}`)); },
+    origin, close() { lifetime.abort(); token = ''; records.clear(); }, authenticated: Boolean(token),
+    async list() {
+      records.clear();
+      const rows = catalog(await json('components?q='));
+      lifetime.signal.throwIfAborted();
+      records = new Map(rows.map(row => [releaseKey(origin, row), row]));
+      return rows;
+    },
     async preview(selected: CatalogComponent, grants: string[]) {
+      requireCurrent(selected);
+      check(grants.every(grant => selected.capabilities.includes(grant)));
       const reply = await json(`preview?release_id=${selected.id}`, {
         digest: selected.sha256, granted_capabilities: grants, input_json: {},
       });
       return disposition(reply, selected, grants);
     },
     async fork(selected: CatalogComponent, org: string, project: string) {
+      requireCurrent(selected);
       const { component } = await json(`components/${selected.sha256}/fork?release_id=${selected.id}`, {
         target_org_slug: org, target_project_slug: project,
       });
@@ -146,12 +211,15 @@ export function registry(raw: string, token: string) {
       return copy;
     },
     async verify(selected: CatalogComponent) {
+      requireCurrent(selected);
       const response = await request(`blobs/${selected.sha256}`);
-      const bytes = await response.arrayBuffer();
+      const bytes = await limitedBody(response, 16 * 1024 * 1024);
       check(await hash(bytes) === selected.sha256);
+      requireCurrent(selected);
       return bytes.byteLength;
     },
     async publish(file: File, org: string, project: string, name: string, version: string, world: string, requested: string[]) {
+      if (!validWorld(world)) throw new RegistryError(worldHint);
       if (!file.size || file.size > 1024 * 1024) throw new RegistryError('Select a Wasm file up to 1 MiB.');
       if (!canReview([org, project, name, version, world], requested)) {
         throw new RegistryError('Use nonblank labels up to 256 characters and at most 64 distinct capability IDs without whitespace.');

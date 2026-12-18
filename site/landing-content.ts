@@ -1,17 +1,43 @@
-/** Product direction is explicit here; current support always comes from the reviewed catalog. */
-import { icon } from './icons';
-import { renderCapabilityExplorer } from './capability-explorer';
-export function renderProductStories(): string {
-  return `<section class="product-stories" aria-labelledby="possibilities-title">
-    <div class="section-heading reveal"><h2 id="possibilities-title">What Loop Kit is<br><span>built for.</span></h2><p>Interactive applications, tools, and services that share typed contracts and explicit host boundaries.</p></div>
-    <div class="product-story-list">
-      <article class="product-story reveal">${icon('gamepad')}<div><h3>Games and interactive worlds</h3><p>Build simulation, input, rendering, and editor tools as replaceable components with explicit boundaries, so you can swap or extend systems without untangling the whole engine.</p><a href="docs/roadmap.html">Read the simulation roadmap ${icon('arrow-right')}</a></div><span class="story-stage">Engine direction</span></article>
-      <article class="product-story reveal">${icon('code')}<div><h3>Multiple languages, shared interfaces</h3><p>Connect components across languages using the WebAssembly Component Model. Contracts stay stable as implementations change, and each component receives only the imports its host grants.</p><a href="docs/reference/compatibility.html">See current language support ${icon('arrow-right')}</a></div><span class="story-stage">Bounded profiles today</span></article>
-      <article class="product-story reveal">${icon('agent')}<div><h3>Safe boundaries for coding agents</h3><p>Typed operations, owned lifetimes, and inspectable composition give agents clean boundaries to build against. Automated repair and live component replacement are longer-term goals and are not implemented yet.</p><a href="docs/reference/workspace.html">Read source and build contracts ${icon('arrow-right')}</a></div><span class="story-stage">Foundations + future work</span></article>
-    </div>
-    <p class="direction-note">These are long-term directions, not claims that a full game engine, universal language bridge, or autonomous repair system ships today. The capability matrix below shows what works right now.</p>
-  </section>`;
+/** Static page bodies stay readable before any client runs. */
+import { readFileSync } from 'node:fs';
+import { pressMarkup } from './press/markup';
+import { labMarkup } from './labs/markup';
+import { renderPromptWizard } from './prompt-wizard';
+import { distribution } from './distribution';
+
+const source = (name: string) => readFileSync(new URL(name, import.meta.url), 'utf8');
+export function home(base: URL) {
+  const intro = `<div class="intro-copy">
+    <a class="release" href="blog/loop-kit-0-2-0/">Loop Kit ${distribution.windows.tag} <span>Release story ↗</span></a>
+    <h1>Swap a part.<br><span>Keep the work.</span></h1>
+    <p>Build apps and games from replaceable parts. With Loop Kit, your host decides what each part can use and keeps your work when you swap one out.</p>
+    <div class="first-links"><a class="start" href="docs/quickstart.html">Get started <span>→</span></a><a href="#install">Install ↓</a></div>
+    <p class="experiment">Try the press. Print the moth, swap the screen and print again.</p>
+  </div>`;
+  return source('./index.html').replace('<!-- PRESS -->',pressMarkup('./',intro))
+    .replace('<!-- AGENT_PROMPT_WIZARD -->',renderPromptWizard(base.href).replace('id="agent-setup"',''));
 }
-export function renderLandingCapabilities(): string {
-  return `<section class="landing-capabilities reveal" aria-label="Host capability preview">${renderCapabilityExplorer({id:'landing-capabilities',compact:true})}<div class="capability-more"><p>Compare full support details, limits, and test evidence across all 21 capabilities.</p><a href="docs/reference/support.html">Explore all host capabilities ${icon('arrow-right')}</a></div></section>`;
+export const experiments = {
+  press: 'Optical press', relay: 'Tide relay', transform: 'Rosette plotter',
+  author: 'Source desk', studio: 'Studio', counter: 'Browser counter', gears: 'Gears',
+} as const;
+export function playground() {
+  const press = pressMarkup('../',`<div class="intro-copy">
+    <h2>Optical press</h2><p>Print the moth with dots. Change to engraved lines, then pull another print. Compare the wings with the loupe.</p>
+    <p>Both screens use the same drawing. Move the vermilion plate in the drawer; hit Align to bring it back.</p>
+    <p>Runs locally with Canvas 2D and two trusted TypeScript providers. Nothing to install.</p>
+    <a href="https://github.com/isaac10334/loop/tree/main/site/press">Source ↗</a> · <a href="../blog/loop-kit-0-2-0/">Run a swap in Bun →</a></div>`);
+  const sections: Record<keyof typeof experiments, string> = {
+    press,
+    relay: labMarkup('relay'), transform: labMarkup('transform'),
+    author: `<h2>Source desk</h2><p>Start with a built-in sketch. To fork a specific release, <a href="../marketplace/">open its Marketplace page</a>.</p><div id="loop-workbench-root" class="loop-market" data-root="../" data-view="author"></div>`,
+    studio: `<h2>Capability Studio</h2><p>Switch the process drawing the points. Revoke compute, then restore it. This local example uses Loop UI and a WebGPU or Canvas 2D display. <a href="https://github.com/isaac10334/loop/tree/main/site/studio">Source ↗</a></p><div id="loop-studio-root" class="loop-surface-mount"></div>`,
+    counter: `<div class="field-note"><div><h2>Browser counter</h2><p>Increment by five, stop the application and start again. The count returns to zero because the new instance acquired a fresh provider.</p><a href="../docs/quickstart.html">Make your own counter →</a></div><div class="app-window"><iframe title="Live Loop Kit browser counter" src="../docs/_demo/index.html" loading="lazy"></iframe><a href="../docs/_demo/index.html">Open in its own tab ↗</a></div></div>`,
+    gears: `<div class="field-note"><div><h2>The old sign</h2><p>Our original kinetic wordmark. Turn the wheel by hand or use the arrow keys. An illustration, independent of the Loop runtime.</p></div>${source('./kinetic.html')}</div>`,
+  };
+  return `<main id="main" class="launch lab" tabindex="-1"><h1>Playground</h1>
+    <nav class="specimens" aria-label="Examples">${Object.entries(experiments).map(([id,label])=>`<a href="?example=${id}#${id}" data-example="${id}">${label}</a>`).join('')}</nav>
+    <noscript>Examples need JavaScript to run. You can still read the instructions and source below.</noscript>
+    ${Object.entries(sections).map(([id,body])=>`<section id="${id}" data-lab="${id}">${body}</section>`).join('')}
+  </main>`;
 }

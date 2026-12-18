@@ -10,7 +10,7 @@ import { llmsText, markdownExport, siteBase } from './exports';
 const page = (id: string) => pages.find(p => p.id === id)!;
 const internal = /(?:ENGINEERING_PLAN|development-alpha|agent-workflow|execution-plan|agent-prompts|C:\/Users|C:\/src|TickTick)/;
 test('publication is a finite public allowlist, never internal repository discovery', () => {
-  expect(pages.length).toBe(20);
+  expect(pages.length).toBe(21);
   expect(new Set(pages.map(p => p.id)).size).toBe(pages.length);
   expect(new Set(pages.map(p => p.sourcePath)).size).toBe(pages.length);
   for (const item of pages) {
@@ -20,7 +20,7 @@ test('publication is a finite public allowlist, never internal repository discov
   }
 });
 test('application-first navigation keeps source release status explicit', () => {
-  expect(pages.slice(0, 4).map(p => p.id)).toEqual(['index', 'installation', 'quickstart', 'concepts']);
+  expect(pages.slice(0, 5).map(p => p.id)).toEqual(['index', 'examples', 'installation', 'quickstart', 'concepts']);
   // Pin public channels independently of workspace versions on a release branch.
   const installation = page('installation').markdown;
   expect(installation).toContain(distribution.windows.tag);

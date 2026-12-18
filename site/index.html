@@ -1,165 +1,41 @@
-<!doctype html>
-<html lang="en" data-theme="dark">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width,initial-scale=1">
-  <meta name="description" content="Loop Kit is a WebAssembly Component framework for interactive tools, games, and host-controlled applications.">
-  <title>Loop Kit — Composable software with WebAssembly Components</title>
-  <script>try{document.documentElement.dataset.theme=localStorage.getItem('loop-docs-theme')==='light'?'light':'dark'}catch{}</script>
-  <link rel="icon" href="favicon.svg" type="image/svg+xml">
-  <link rel="preload" href="assets/loop-display.ttf" as="font" type="font/ttf" crossorigin>
-  <link rel="stylesheet" href="docs/_assets/docs.css">
-  <link rel="stylesheet" href="assets/landing.css">
-  <script type="module" src="docs/_assets/docs.js"></script>
-</head>
-<body class="landing" data-docs-root="./docs/">
-  <a class="skip-link" href="#main">Skip to content</a>
-  <header class="topbar">
-    <a class="brand" href="./" aria-label="Loop home"><svg class="loop-mark" viewBox="-5 -3 50 30" aria-hidden="true" fill="none"><path class="loop-track" d="M20 12C15 4 13 3 9 3a9 9 0 1 0 0 18c4 0 6-1 11-9S27 3 31 3a9 9 0 1 1 0 18c-4 0-6-1-11-9Z" stroke="currentColor" stroke-width="2.6"/><path class="loop-spark" pathLength="100" d="M20 12C15 4 13 3 9 3a9 9 0 1 0 0 18c4 0 6-1 11-9S27 3 31 3a9 9 0 1 1 0 18c-4 0-6-1-11-9Z" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg><span>loop</span></a>
-    <nav aria-label="Main"><a href="#playground">Playground</a><a href="#agent-setup">Agent setup</a><a href="docs/index.html">Docs</a><a href="https://github.com/isaac10334/loop" rel="noreferrer">GitHub ↗</a><button class="search-trigger" type="button" aria-label="Search documentation">Search <kbd>Ctrl K</kbd></button><button class="theme-toggle orbital-toggle" type="button" aria-label="Switch to light theme"><span class="theme-orbit" aria-hidden="true"><span class="theme-star star-one"></span><span class="theme-star star-two"></span><span class="theme-planet"></span></span></button><button class="landing-menu-toggle" type="button" aria-controls="landing-mobile-nav" aria-expanded="false">Menu</button></nav><nav id="landing-mobile-nav" class="landing-mobile-nav" aria-label="Mobile navigation" hidden><a href="#playground">Playground</a><a href="#agent-setup">Agent setup</a><a href="docs/index.html">Docs</a><a href="https://github.com/isaac10334/loop" rel="noreferrer">GitHub ↗</a></nav>
-  </header>
-  <main id="main" class="workbench">
-    <section class="intro-section" aria-labelledby="hero-title">
-      <div class="intro-grid">
-        <div class="intro-copy">
-          <h1 id="hero-title">Build software<br><span>from swappable parts.</span></h1>
-          <p>A WebAssembly Component framework for interactive tools, games, and long-lived apps. Swap providers, isolate resources, and run the same components in a browser, desktop host, or headless service.</p>
-          <div class="intro-actions"><a class="cta-primary" href="docs/quickstart.html">Start building <span aria-hidden="true">↗</span></a><a class="cta-text" href="#playground">Try the live demo <span aria-hidden="true">↓</span></a></div>
-          <div class="hero-install" data-install-widget aria-label="Install Loop Kit CLI">
-            <div class="install-tabs" role="tablist" aria-label="Install method">
-              <button type="button" role="tab" aria-selected="true" data-install-tab="windows">Windows (PowerShell)</button>
-              <button type="button" role="tab" aria-selected="false" data-install-tab="source">From source (main)</button>
-              <a class="install-doc-link" href="docs/installation.html">All options ↗</a>
-            </div>
-            <div class="install-panel" data-install-panel="windows">
-              <div class="install-command"><span class="install-prompt" aria-hidden="true">&gt;</span><code>irm https://isaac10334.github.io/loop/install.ps1 | iex</code><button type="button" class="install-copy" data-copy-text="irm https://isaac10334.github.io/loop/install.ps1 | iex" aria-label="Copy Windows install command">Copy</button></div>
-              <p class="install-meta">Installs the Windows x64 CLI (<code>v0.2.0</code>). Review the script before running it. <a href="install.ps1">Read script</a></p>
-            </div>
-            <div class="install-panel" data-install-panel="source" hidden>
-              <div class="install-command"><span class="install-prompt" aria-hidden="true">&gt;</span><code>git clone https://github.com/isaac10334/loop &amp;&amp; cd loop &amp;&amp; .\scripts\install-dev.ps1</code><button type="button" class="install-copy" data-copy-text="git clone https://github.com/isaac10334/loop &amp;&amp; cd loop &amp;&amp; .\scripts\install-dev.ps1" aria-label="Copy source build install command">Copy</button></div>
-              <p class="install-meta">Builds <code>loop-dev</code> from <code>main</code> with host kits (<code>--kit</code>) and bundled <code>loop skills</code>. Requires Rust + Bun.</p>
-            </div>
-          </div>
-        </div>
-        <div class="mechanism" data-state="idle" data-direction="1" aria-label="Interactive loop gear mark">
-          <svg class="mechanism-scene" viewBox="0 0 640 360" role="img" aria-labelledby="mechanism-title mechanism-description">
-            <title id="mechanism-title">Loop kinetic wordmark</title><desc id="mechanism-description">The letters L and P frame two meshing gears that form the O's in loop. Drag the gears or use the mechanical switches on the base to run, reverse, or step.</desc>
-            <defs>
-              <linearGradient id="letter-face" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#223449"/><stop offset=".55" stop-color="#142131"/><stop offset="1" stop-color="#0e1824"/></linearGradient>
-              <linearGradient id="letter-rim" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#91cfff"/><stop offset="1" stop-color="#3e5c78"/></linearGradient>
-              <linearGradient id="plinth-top" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#1b2b3d"/><stop offset="1" stop-color="#0f1925"/></linearGradient>
-              <linearGradient id="plinth-front" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#131f2e"/><stop offset="1" stop-color="#0a111a"/></linearGradient>
-            </defs>
-            <!-- Machined plinth base -->
-            <path class="machine-plinth-top" d="M46 270H594L612 288H28Z" fill="url(#plinth-top)"/>
-            <rect class="machine-plinth-front" x="28" y="288" width="584" height="44" rx="4" fill="url(#plinth-front)"/>
-            <path class="machine-wire" d="M62 178H146M436 178H452"/>
-            <path class="machine-bracket" d="M184 270L204 178H248L268 270M316 270L336 178H380L400 270"/>
-            <g class="gear-shadow"><ellipse cx="226" cy="274" rx="76" ry="9"/><ellipse cx="358" cy="274" rx="76" ry="9"/></g>
-            <!-- Letter L -->
-            <g class="wordmark-letter" aria-hidden="true">
-              <path class="letter-body" d="M68 62H106V222H142V256H68Z" fill="url(#letter-face)" stroke="url(#letter-rim)" stroke-width="2" stroke-linejoin="round"/>
-              <path class="letter-chamfer" d="M78 72V246H132"/>
-              <circle class="letter-bolt" cx="87" cy="82" r="3.5"/><circle class="letter-bolt" cx="87" cy="238" r="3.5"/>
-            </g>
-            <!-- Two meshing O gears -->
-            <g class="gear-hit" id="gear-drag-surface" tabindex="0" role="slider" aria-label="Turn the loop gears" aria-valuemin="0" aria-valuemax="360" aria-valuenow="0">
-              <g id="drive-gear" transform="rotate(0 226 178)"><image href="assets/kinetic-gear.svg" x="149" y="101" width="154" height="154"/><path class="gear-index" d="M226 120V128"/></g>
-              <g id="driven-gear" transform="rotate(10 358 178)"><image href="assets/kinetic-gear.svg" x="281" y="101" width="154" height="154"/><path class="gear-index" d="M358 120V128"/></g>
-              <circle class="axle" cx="226" cy="178" r="9"/><path class="axle-slot" d="M221 178H231"/>
-              <circle class="axle" cx="358" cy="178" r="9"/><path class="axle-slot" d="M353 178H363"/>
-            </g>
-            <!-- Letter P -->
-            <g class="wordmark-letter" aria-hidden="true">
-              <path class="letter-body" fill-rule="evenodd" d="M446 106H512C549 106 574 130 574 164C574 198 549 222 512 222H484V256H446ZM484 138V190H508C526 190 538 179 538 164C538 149 526 138 508 138Z" fill="url(#letter-face)" stroke="url(#letter-rim)" stroke-width="2" stroke-linejoin="round"/>
-              <circle class="letter-bolt" cx="465" cy="124" r="3.5"/><circle class="letter-bolt" cx="465" cy="238" r="3.5"/>
-            </g>
-            <!-- Plinth mounting bolts -->
-            <g class="mount-bolts"><circle cx="48" cy="310" r="3.5"/><circle cx="592" cy="310" r="3.5"/></g>
-          </svg>
-          <div class="plinth-deck" role="group" aria-label="Mechanism controls">
-            <button id="machine-run" class="mech-toggle" type="button" aria-pressed="false" disabled title="Run or pause">
-              <span class="toggle-housing" aria-hidden="true"><span class="toggle-lever"></span></span>
-              <span class="mech-led" aria-hidden="true"></span>
-              <span class="run-label">Run</span>
-            </button>
-            <button id="machine-reverse" class="mech-rocker" type="button" aria-pressed="false" disabled title="Reverse direction">
-              <span class="rocker-cap" aria-hidden="true"><span class="rocker-arrow">⇄</span></span>
-              <span class="mech-caption">Rev</span>
-            </button>
-            <button id="machine-step" class="mech-plunger" type="button" disabled title="Step one tooth">
-              <span class="plunger-cap" aria-hidden="true"></span>
-              <span class="mech-caption">Step</span>
-            </button>
-            <output id="machine-phase" class="mech-dial" aria-label="Mechanism phase">0°</output>
-          </div>
-          <noscript><p class="mech-noscript">Enable JavaScript to turn the gears. The live browser app below runs independently.</p></noscript>
-        </div>
-      </div>
-    </section>
-    <!-- PRODUCT_STORIES -->
-    <section id="capability-studio" class="playground-section" aria-labelledby="studio-title">
-      <div class="section-heading reveal">
-        <h2 id="studio-title">Flagship Capability Studio<br><span>WebGPU, hot-swap &amp; live revocation.</span></h2>
-        <p>Driven directly by <code>@loop-kit/host</code>, <code>@loop-kit/ui</code>, and <code>@loop-kit/host-browser</code>. Inspect active grants, attenuate or revoke scopes in real time, and hot-swap live compute providers in milliseconds without losing host state.</p>
-      </div>
-      <div class="demo-stage reveal">
-        <div id="loop-studio-root" class="loop-surface-mount"></div>
-      </div>
-    </section>
-    <section id="cloud-workbench" class="playground-section" aria-labelledby="workbench-title">
-      <div class="section-heading reveal">
-        <h2 id="workbench-title">Component Marketplace &amp; Dev Playground<br><span>backed by Loop Cloud.</span></h2>
-        <p>Connect your registry, review grants and preview a release. Fork it without changing the original, or try the offline examples in the Playground. Inspection checks the header only; execution runs an import-free Component.</p>
-      </div>
-      <div class="demo-stage reveal">
-        <div id="loop-workbench-root" class="loop-surface-mount"></div>
-      </div>
-    </section>
-    <section id="playground" class="playground-section" aria-labelledby="demo-title">
-      <div class="section-heading reveal"><h2 id="demo-title">Live browser host<br><span>running in this page.</span></h2><p>Change the counter, stop the app, or start a fresh instance. Each run creates its own scoped provider state and cleans it up on stop.</p></div>
-      <div class="demo-stage reveal">
-        <div class="demo-layout"><aside class="inspector-card"><div class="surface-heading">What makes it work</div><ol class="composition-list"><li><span class="part-symbol" aria-hidden="true">◇</span><div><strong>Application</strong><span>What it does</span></div></li><li><span class="part-symbol" aria-hidden="true">◎</span><div><strong>Provider</strong><span>Where state lives</span></div></li><li><span class="part-symbol" aria-hidden="true">▧</span><div><strong>Host + renderer</strong><span>How it renders</span></div></li></ol><p class="inspector-foot">Wired at the host boundary and disposed together.</p></aside>
-          <div class="app-window"><div class="window-bar"><span class="window-dots" aria-hidden="true"><i></i><i></i><i></i></span><span>counter.application</span><a href="docs/_demo/index.html" target="_blank" rel="noopener" aria-label="Open live demo in a new tab">↗</a></div><iframe title="Live Loop Kit browser counter" src="docs/_demo/index.html" loading="lazy"></iframe></div>
-        </div><div class="stage-caption"><p>This is the official browser kit running real provider state.</p><a href="docs/quickstart.html">Build your own <span aria-hidden="true">↗</span></a></div>
-      </div>
-    </section>
-    <section class="principles-section" aria-labelledby="principles-title"><div class="section-heading reveal"><h2 id="principles-title">How the runtime<br><span>stays predictable.</span></h2><a class="cta-text" href="docs/concepts.html">Read the concepts <span aria-hidden="true">↗</span></a></div>
-      <div class="principle-cards"><article class="principle-card reveal"><div class="card-diagram contract-diagram" aria-hidden="true"><span>{</span><div><i></i><i></i><i></i></div><span>}</span><b>✓</b></div><h3>Typed capability contracts</h3><p>Capabilities describe what a service does through a typed interface, so you can swap providers without rewriting application code.</p><a href="docs/guides/providers.html">Connect a provider <span aria-hidden="true">↗</span></a></article><article class="principle-card reveal"><div class="card-diagram lifetime-diagram" aria-hidden="true"><span></span><i></i><b>acquire → release</b></div><h3>Scoped resource lifetimes</h3><p>Every acquired resource belongs to a host scope. When a scope stops, its resources are released explicitly.</p><a href="docs/reference/host.html">Follow the lifetime <span aria-hidden="true">↗</span></a></article><article class="principle-card reveal"><div class="card-diagram host-diagram" aria-hidden="true"><span>APP</span><i></i><div><b>WEB</b><b>NATIVE</b><b>HEADLESS</b></div></div><h3>Host-controlled boundaries</h3><p>Each host chooses which providers and renderers to expose. Check the support matrix to see what each runtime implements.</p><a href="docs/reference/compatibility.html">Explore the runtimes <span aria-hidden="true">↗</span></a></article></div>
-    </section>
-    <!-- CAPABILITY_SHOWCASE -->
-    <section class="source-section reveal" aria-labelledby="source-title">
-      <div class="source-copy">
-        <h2 id="source-title">Scaffold and run<br><span>from one CLI.</span></h2>
-        <p>Replay a Rust game without a window or GPU. The same Component runs in a native wgpu viewport with semantic Loop UI. Neither path needs JavaScript or a repository checkout.</p>
-        <a class="cta-text" href="docs/quickstart.html">Build the Rust game <span aria-hidden="true">↗</span></a>
-        <p>Want a long-running service instead? The TypeScript headless kit creates a separate Bun project. Review its dependencies and configuration before starting it with your user permissions.</p>
-        <a class="cta-text" href="docs/quickstart.html#run-a-headless-service">Run and stop the service <span aria-hidden="true">↗</span></a>
-      </div>
-      <aside class="hero-console" aria-label="Windows CLI examples">
-        <div class="console-bar"><span>PowerShell</span><span>Windows x64 · v0.2.0</span></div>
-        <pre><code><span class="console-comment"># Rust game · inspect the tools before approval</span>
-<span class="console-prompt">$</span> loop create my-game --template game --language rust --yes
-<span class="console-prompt">$</span> loop inspect my-game --json
-<span class="console-prompt">$</span> loop build my-game --approve-tools
-
-<span class="console-comment"># Replay once, or open the native viewport</span>
-<span class="console-prompt">$</span> loop run my-game --headless --scope run-1
-<span class="console-prompt">$</span> loop run my-game
-
-<span class="console-comment"># TypeScript service · create and inspect only</span>
-<span class="console-prompt">$</span> loop create ticker --kit headless --yes
-<span class="console-prompt">$</span> loop inspect ticker --json</code></pre>
-        <a href="docs/installation.html">Install the CLI and prerequisites <span aria-hidden="true">↗</span></a>
-      </aside>
-    </section>
-    <!-- AGENT_PROMPT_WIZARD -->
-    <section class="closing-section reveal"><h2>Ready to try<br><span>Loop Kit?</span></h2><div class="closing-bottom"><a class="cta-primary" href="docs/quickstart.html">Follow the quickstart <span aria-hidden="true">↗</span></a><p>Loop Kit is in developer preview.<br>Start with the Rust game host or browser quickstart and inspect the capability matrix.</p></div></section>
-    <aside class="preview-note"><p><strong>Developer preview.</strong> The Windows CLI <code>v0.2.0</code> ships the <code>authored-game</code> world alongside host kits and the original game starter. Check the individual npm and Rust versions before upgrading. <a href="docs/installation.html">Choose an installation route ↗</a></p></aside>
-    <footer class="landing-footer"><a class="brand" href="./" aria-label="Loop home">loop</a><span>MIT / Apache-2.0 · Open source WebAssembly Component toolkit.</span><div><a href="docs/index.html">Read the documentation</a><a href="docs/examples.html">Examples</a><a href="docs/reference/support.html">Capability support</a><a href="docs/roadmap.html">Roadmap &amp; limits</a><a href="llms.txt">llms.txt</a><a href="https://github.com/isaac10334/loop/releases/download/v0.2.0/loop-windows-x64.zip">Windows ZIP</a><a href="install.ps1">Read the installer</a></div></footer>
-  </main>
-  <dialog class="search-dialog" aria-label="Search documentation"><div class="search-head"><input type="search" aria-label="Search documentation pages" placeholder="Search guides, contracts, packages…"><button class="search-close" type="button">Close</button></div><div class="search-results" aria-live="polite"></div><div class="search-footer">Local search · guide and reference content · Escape to close</div></dialog>
-  <script type="module" src="assets/studio.js"></script>
-  <script type="module" src="assets/workbench.js"></script>
-</body>
-</html>
+<main id="main" class="launch" tabindex="-1">
+  <!-- PRESS -->
+  <section class="field-note" id="playground">
+    <div><p class="folio">Under the lens</p>
+      <h2>Where did the dots go?</h2>
+      <p>The drawing tells the press how much ink to use. One screen packs that ink into dots. The other cuts lines along the wing. Neither screen owns the drawing or the prints.</p>
+      <a href="blog/loop-kit-0-2-0/">Read the experiment →</a>
+    </div>
+    <nav aria-label="Try another experiment">
+      <a id="cloud-workbench" href="marketplace/">Browse the Marketplace <span>↗</span></a>
+      <a href="playground/?example=relay">Revoke a tide recorder <span>↗</span></a>
+      <a href="playground/?example=transform">Draw a rosette with JSON <span>↗</span></a>
+      <a id="capability-studio" href="playground/?example=studio">Swap a simulation in Studio <span>↗</span></a>
+      <a href="playground/?example=counter">Run the browser counter <span>↗</span></a>
+      <a id="landing-capabilities" href="docs/reference/support.html">Check host support <span>↗</span></a>
+    </nav>
+  </section>
+  <section class="field-note" id="install">
+    <div><p class="folio">Windows x64 · v0.2.0</p>
+      <h2 id="source-title">Make it yours.</h2>
+      <p>Download the <a href="https://github.com/isaac10334/loop/releases/download/v0.2.0/loop-windows-x64.zip">Windows ZIP</a> and <a href="docs/installation.html">check its SHA-256</a>. For a managed installation, save and inspect the PowerShell script first.</p>
+      <a href="install.ps1">Read the installer</a>
+      <div class="code-block"><div class="code-toolbar"><span>PowerShell</span><button type="button" class="copy-code">Copy</button></div><pre><code>.\install.ps1 -Version 0.2.0</code></pre></div>
+      <p class="preview-note">The CLI includes the original game starter and the <code>authored-game</code> world. For a TypeScript app, <a href="docs/installation.html#published-packages-versus-cli-channel">use the SDK without the CLI</a>.</p>
+    </div>
+    <div class="hero-console">
+      <h3>Start a Rust game</h3>
+      <p>Install <a href="docs/installation.html">the Windows build tools and Rust target</a>. Review the tools before approving a build.</p>
+      <div class="code-block"><div class="code-toolbar"><span>PowerShell</span><button type="button" class="copy-code">Copy</button></div><pre><code>loop create my-game --template game --language rust --yes
+loop inspect my-game --json</code></pre></div>
+      <pre><code>loop build my-game --approve-tools
+loop run my-game --headless --scope run-1
+loop run my-game</code></pre>
+      <h3>Or scaffold a Bun service</h3>
+      <div class="code-block"><div class="code-toolbar"><span>PowerShell</span><button type="button" class="copy-code">Copy</button></div><pre><code>loop create ticker --kit headless --yes
+loop inspect ticker --json</code></pre></div>
+      <a href="docs/quickstart.html#run-a-headless-service">Install dependencies, run and stop →</a>
+    </div>
+  </section>
+  <details id="agent-setup"><summary>Set up a coding agent</summary><!-- AGENT_PROMPT_WIZARD --></details>
+</main>

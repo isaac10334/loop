@@ -6,7 +6,11 @@ export async function checkSite(root: string, paths: readonly string[]): Promise
   for (const path of paths) {
     const ids = new Set<string>(), links: string[] = [];
     const handler = new HTMLRewriter().on("[id]", { element(element) { const id = element.getAttribute("id"); if (id) ids.add(id); } })
-      .on("a[href],link[href],script[src],iframe[src]", { element(element) { const href = element.getAttribute("href") ?? element.getAttribute("src"); if (href) links.push(href); } });
+      .on("a[href],link[href],script[src],iframe[src],img[src],image[href]", { element(element) {
+        const href = element.getAttribute('href') ?? element.getAttribute('src');
+        if (element.tagName === 'link' && element.getAttribute('rel') === 'icon' && href?.startsWith('data:image/svg+xml;base64,')) return;
+        if (href) links.push(href);
+      } });
     await handler.transform(new Response(Bun.file(resolve(rootPath, path)))).text();
     documents.set(path, { ids, links });
   }
