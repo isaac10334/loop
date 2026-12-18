@@ -1,5 +1,20 @@
 # Capability and support catalog
 
-Implementation support is separate from authorization. **Supported** means an implemented preview path with the verification described below, not a published package or platform-wide guarantee. Experimental paths have material limits. Proposed, unsupported and untested are distinct statuses; absence of a row proves nothing.
+Can a guest read a document in a browser? Look up `loop:document-tool/documents`
+and check the **browser-components** entry. It needs a specific guest, worker
+adapter and host-issued grant. A native implementation of the same WIT interface
+has different limits. Installing either package grants no access.
 
-The website generates the matrix and detailed restrictions from the structured [support catalog](../../site/support.ts); a [JSON copy](https://isaac10334.github.io/loop/docs/support.json) is available to tools. WIT rows use exact interface identities. SDK and platform rows describe APIs, not acquirable capabilities. See [installation](installation.md) for distribution status and [compatibility](compatibility.md) for language roles.
+Use the matrix to compare hosts. Then read the API entries for exact interfaces,
+platforms, restrictions, authority checks and evidence. **Supported** applies
+only to the named implementation and evidence. **Experimental** paths have
+material limits. A proposal describes a direction; an untested combination has
+no demonstrated result. Missing rows don't establish support or refusal.
+
+WIT rows identify interfaces. SDK and platform rows describe APIs, not services
+you can necessarily acquire. A game viewport or replay feature doesn't establish
+a general GPU or checkpoint service for every app. Compare [runtime compatibility](compatibility.md)
+and [published versions](installation.md) before choosing a host.
+
+The [catalog source](../../site/support.ts) supplies the matrix and API entries.
+Tools can read the [JSON catalog](https://isaac10334.github.io/loop/docs/support.json).

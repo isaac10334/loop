@@ -128,8 +128,8 @@ function createOrbitalProvider(): Provider<ComputeService> {
             providerId: "orbital-v1",
             points,
             segments,
-            accentCss: "#7cc4ff",
-            accentRgb: [0.486, 0.769, 1.0],
+            accentCss: "#ffab75",
+            accentRgb: [1, 0.671, 0.459],
           };
         },
       };
@@ -231,8 +231,8 @@ function createHarmonicProvider(): Provider<ComputeService> {
             providerId: "harmonic-v3",
             points,
             segments,
-            accentCss: "#c084fc",
-            accentRgb: [0.753, 0.518, 0.988],
+            accentCss: "#ffdf88",
+            accentRgb: [1, 0.875, 0.533],
           };
         },
       };
@@ -265,7 +265,7 @@ fn vs_main(in: VertexIn) -> VertexOut {
 }
 @fragment
 fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
-  return in.color;
+  return vec4<f32>(in.color.rgb * in.color.a, in.color.a);
 }
 `;
 
@@ -409,7 +409,7 @@ async function createWebGpuRenderer(canvas: HTMLCanvasElement): Promise<CanvasRe
           colorAttachments: [
             {
               view: ctx.getCurrentTexture().createView(),
-              clearValue: { r: 0.043, g: 0.067, b: 0.102, a: 1.0 },
+              clearValue: { r: 0, g: 0, b: 0, a: 0 },
               loadOp: "clear",
               storeOp: "store",
             },
@@ -442,7 +442,7 @@ async function createWebGpuRenderer(canvas: HTMLCanvasElement): Promise<CanvasRe
 function createCanvas2dRenderer(canvas: HTMLCanvasElement): CanvasRenderer {
   const ctx = canvas.getContext("2d");
   return {
-    modeLabel: "Renderer: Canvas2D (WebGPU unavailable)",
+    modeLabel: "Renderer: Canvas2D",
     isWebGpu: false,
     draw(frame: SimFrameData, revoked: boolean) {
       if (!ctx) return;
@@ -450,32 +450,13 @@ function createCanvas2dRenderer(canvas: HTMLCanvasElement): CanvasRenderer {
       const h = canvas.height;
       ctx.clearRect(0, 0, w, h);
 
-      ctx.fillStyle = "#0b111a";
-      ctx.fillRect(0, 0, w, h);
-
-      // Subtle reference grid
-      ctx.strokeStyle = "rgba(148, 173, 204, 0.08)";
-      ctx.lineWidth = 1;
-      const step = 36;
-      ctx.beginPath();
-      for (let x = (w / 2) % step; x < w; x += step) {
-        ctx.moveTo(x, 0);
-        ctx.lineTo(x, h);
-      }
-      for (let y = (h / 2) % step; y < h; y += step) {
-        ctx.moveTo(0, y);
-        ctx.lineTo(w, y);
-      }
-      ctx.stroke();
-
       const cx = w / 2;
       const cy = h / 2;
-      const scale = Math.min(w, h) * 0.44;
-      const strokeBase = revoked ? "248, 113, 113" : `${Math.round(frame.accentRgb[0] * 255)}, ${Math.round(frame.accentRgb[1] * 255)}, ${Math.round(frame.accentRgb[2] * 255)}`;
-
-      ctx.lineWidth = 1.25;
+      const scale = Math.min(w, h) * 0.5;
+      ctx.fillStyle = ctx.strokeStyle = revoked ? "#f87171" : frame.accentCss;
+      ctx.lineWidth = 1.5;
       for (const seg of frame.segments) {
-        ctx.strokeStyle = `rgba(${strokeBase}, ${revoked ? seg.alpha * 0.35 : seg.alpha})`;
+        ctx.globalAlpha = revoked ? seg.alpha * 0.35 : seg.alpha;
         ctx.beginPath();
         ctx.moveTo(cx + seg.x1 * scale, cy - seg.y1 * scale);
         ctx.lineTo(cx + seg.x2 * scale, cy - seg.y2 * scale);
@@ -483,7 +464,7 @@ function createCanvas2dRenderer(canvas: HTMLCanvasElement): CanvasRenderer {
       }
 
       for (const pt of frame.points) {
-        ctx.fillStyle = `rgba(${strokeBase}, ${revoked ? pt.alpha * 0.45 : pt.alpha})`;
+        ctx.globalAlpha = revoked ? pt.alpha * 0.45 : pt.alpha;
         ctx.beginPath();
         ctx.arc(cx + pt.x * scale, cy - pt.y * scale, pt.r, 0, Math.PI * 2);
         ctx.fill();
@@ -503,126 +484,107 @@ function ensureStudioStyles(doc: Document): void {
   style.id = STUDIO_STYLE_ID;
   style.textContent = `
 .loop-studio {
-  --studio-bg: #0f1722;
-  --studio-panel: #131d2b;
-  --studio-field: #0b111a;
-  --studio-border: #2c3d52;
-  --studio-fg: #edf3fa;
-  --studio-muted: #93a6bc;
-  --studio-accent: #7cc4ff;
-  --studio-danger: #f87171;
   display: grid;
-  grid-template-columns: minmax(280px, 1.35fr) minmax(280px, 1fr);
-  gap: 18px;
-  padding: 18px;
-  border: 1px solid var(--studio-border);
-  border-radius: 8px;
-  background: var(--studio-bg);
-  color: var(--studio-fg);
-  font-family: 'Loop Sans', system-ui, -apple-system, sans-serif;
-  box-sizing: border-box;
-}
-@media (max-width: 860px) {
-  .loop-studio { grid-template-columns: 1fr; }
+  grid-template: "plot actions" 1fr "metrics actions" auto / minmax(0, 1.12fr) minmax(0, 1fr);
+  gap: 16px clamp(24px, 4vw, 58px);
+  margin-block: 26px;
+  color: var(--ink);
+  line-height: 1.4;
+  overflow-wrap: anywhere;
 }
 .loop-studio__viewport {
+  grid-area: plot;
   position: relative;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  background: var(--studio-field);
-  border: 1px solid var(--studio-border);
-  border-radius: 6px;
-  padding: 12px;
+  min-height: clamp(250px, 28vw, 390px);
+  border-radius: 8px;
+  background:
+    linear-gradient(#d5ffea12 1px, transparent 1px) center / 28px 28px,
+    linear-gradient(90deg, #d5ffea12 1px, transparent 1px) center / 28px 28px,
+    radial-gradient(circle, #164d48, #082e2e);
+  box-shadow: inset 0 0 0 1px #103c3b55, inset 0 2px 10px #001c1d66;
 }
-.loop-studio__canvas {
-  width: 100%;
-  height: 360px;
-  display: block;
-  border-radius: 4px;
-  background: #0b111a;
+.loop-studio__viewport::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  height: 94%;
+  aspect-ratio: 1;
+  max-width: 100%;
+  margin: auto;
+  background: repeating-conic-gradient(#f6f4ed66 0 .4deg, transparent .4deg 5deg);
+  mask: radial-gradient(closest-side, transparent 94%, black 95% 99%, transparent);
 }
-.loop-studio__hud {
-  display: flex;
-  flex-wrap: wrap;
+.loop-studio canvas {
+  position: absolute;
+  width: 100%; height: 100%;
+  object-fit: contain;
+  border: none;
+  background: transparent;
+}
+.loop-studio__controls, .loop-studio [data-loop-key="studio-root"] { display: contents; }
+.loop-studio [data-loop-key="studio-telemetry"] {
+  grid-area: metrics;
+  display: grid;
+  grid-template-columns: auto auto auto;
   justify-content: space-between;
-  gap: 8px;
-  font-size: 12px;
-  color: var(--studio-muted);
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  gap: 5px 12px;
+  font: 15px/1.4 var(--mono);
+  color: var(--muted);
 }
-.loop-studio__controls {
-  display: flex;
-  flex-direction: column;
+.loop-studio [data-loop-key="studio-provider"] { color: var(--ink); font-weight: bold; }
+.loop-studio [data-loop-key="studio-actions"] {
+  grid-area: actions;
+  display: grid;
+  align-content: center;
   gap: 12px;
-  background: var(--studio-panel);
-  border: 1px solid var(--studio-border);
-  border-radius: 6px;
-  padding: 14px;
-}
-.loop-studio [data-layout="column"] {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-.loop-studio [data-layout="row"] {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  align-items: center;
 }
 .loop-studio [data-loop-key^="studio-section-"] {
-  font-size: 11px;
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
-  color: var(--studio-muted);
-  margin-top: 4px;
+  font: 600 21px/1.25 var(--display);
+  letter-spacing: -.04em;
 }
-.loop-studio output {
-  display: inline-block;
-  padding: 4px 8px;
-  border-radius: 4px;
-  background: var(--studio-field);
-  border: 1px solid var(--studio-border);
-  font-size: 12px;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  color: var(--studio-fg);
+.loop-studio [data-layout="row"] {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
 }
-.loop-studio [data-loop-key="studio-denial"] {
-  color: #fca5a5;
-  border-color: rgba(248, 113, 113, 0.45);
+.loop-studio [data-loop-key="provider-buttons"] { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.loop-studio [data-loop-key^="studio-section-"]:not(:first-child) {
+  border-top: 1px solid var(--line);
+  margin-top: 10px;
+  padding-top: 19px;
 }
+.loop-studio [data-loop-key="studio-checkpoint-note"] { color: var(--muted); font-size: 14px; }
+.loop-studio [data-loop-key="studio-denial"] { color: var(--accent); font: 14px/1.45 var(--mono); }
+.loop-studio[data-studio-denial="none"] [data-loop-key="studio-denial"] { display: none; }
 .loop-studio button {
-  cursor: pointer;
   font: inherit;
-  font-size: 12px;
+  font-size: 15px;
   font-weight: 600;
-  padding: 8px 12px;
-  border-radius: 4px;
-  border: 1px solid var(--studio-border);
-  background: #1b2a3d;
-  color: var(--studio-fg);
-  transition: background 120ms ease, border-color 120ms ease;
+  padding: 9px 7px;
+  min-height: 44px;
+  border-radius: 6px;
+  border: 1px solid color-mix(in srgb, var(--ink) 25%, var(--paper));
+  background: var(--paper);
+  color: var(--ink);
+  box-shadow: 0 2px 0 var(--line);
+  text-wrap: balance;
 }
-.loop-studio button:hover:not(:disabled) {
-  background: #243852;
-  border-color: var(--studio-accent);
+.loop-studio button:disabled { background: var(--canvas); color: var(--muted); box-shadow: none; }
+.loop-studio:not([data-studio-status="revoked"]) [data-loop-key="provider-buttons"] button:disabled {
+  background: var(--ink); color: var(--paper); border-color: var(--ink);
 }
-.loop-studio button:disabled {
-  opacity: 0.48;
-  cursor: not-allowed;
+.loop-studio [data-loop-key="btn-revoke"]:enabled { color: var(--accent); }
+.loop-studio button:enabled:hover { border-color: var(--accent); background: var(--accent-soft); }
+.loop-studio button:enabled:active { box-shadow: none; }
+.loop-studio button:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+@media (max-width: 1020px) {
+  .loop-studio { grid-template: "plot" auto "metrics" auto "actions" auto / minmax(0, 1fr); }
+  .loop-studio [data-loop-key="studio-actions"] { margin-top: 12px; }
 }
-.loop-studio button[data-loop-key="btn-restore"] {
-  background: #1a3a35;
-  border-color: #2dd4bf;
-}
-.loop-studio button[data-loop-key="btn-revoke"] {
-  background: #3b1c24;
-  border-color: #f87171;
-}
-.loop-studio button:focus-visible {
-  outline: 2px solid var(--studio-accent);
-  outline-offset: 2px;
+@media (max-width: 580px) {
+  .loop-studio [data-loop-key="studio-telemetry"] { grid-template-columns: auto auto; font-size: 14px; }
+  .loop-studio button { font-size: 14px; padding-inline: 4px; }
+  .loop-studio [data-layout="row"] { gap: 7px; }
 }
 `;
   doc.head?.append(style);
@@ -643,17 +605,9 @@ export async function mountCapabilityStudio(container: HTMLElement): Promise<Stu
 
   const canvas = doc.createElement("canvas");
   canvas.className = "loop-studio__canvas";
-  canvas.width = 640;
-  canvas.height = 360;
+  canvas.width = canvas.height = 480;
   canvas.setAttribute("aria-label", "Real-time capability simulation canvas");
-
-  const hudEl = doc.createElement("div");
-  hudEl.className = "loop-studio__hud";
-  const hudRendererEl = doc.createElement("span");
-  const hudProviderEl = doc.createElement("span");
-  const hudStatusEl = doc.createElement("span");
-  hudEl.append(hudRendererEl, hudProviderEl, hudStatusEl);
-  viewportEl.append(canvas, hudEl);
+  viewportEl.append(canvas);
 
   const controlsEl = doc.createElement("div");
   controlsEl.className = "loop-studio__controls";
@@ -682,7 +636,7 @@ export async function mountCapabilityStudio(container: HTMLElement): Promise<Stu
       create(): ReadoutService {
         return {
           format(s) {
-            return `${s.activeProvider} · ${s.rendererMode} · ticks=${s.tickCount} · swap=${s.swapLatencyMs.toFixed(2)}ms · grants=${s.grantStatus}`;
+            return `Ticks: ${s.tickCount}`;
           },
         };
       },
@@ -719,7 +673,7 @@ export async function mountCapabilityStudio(container: HTMLElement): Promise<Stu
     computeCapability,
     { serviceId: activeProvider },
   );
-  let readoutHandle: CapabilityHandle<ReadoutService> | undefined = await telemetryScope.acquire(readoutCapability);
+  let readoutHandle: CapabilityHandle<ReadoutService> = await telemetryScope.acquire(readoutCapability);
   let checkpointHandle: CapabilityHandle<CheckpointService> | undefined = await checkpointScope.acquire(
     checkpointCapability,
   );
@@ -732,7 +686,7 @@ export async function mountCapabilityStudio(container: HTMLElement): Promise<Stu
   let paused = reducedMotion;
 
   let renderer: CanvasRenderer = createCanvas2dRenderer(canvas);
-  let rendererMode = "Renderer: Canvas2D (probing WebGPU)";
+  let rendererMode = renderer.modeLabel;
   let tickCount = 0;
   let simTimeSec = 0;
   let swapLatencyMs = 0;
@@ -758,65 +712,34 @@ export async function mountCapabilityStudio(container: HTMLElement): Promise<Stu
   let disposed = false;
   let rafId: number | undefined;
 
-  const syncDomAttributes = () => {
-    const statusText = grantStatus === "revoked"
-      ? "revoked"
-      : grantStatus === "attenuated"
-        ? "attenuated (read-only)"
-        : paused
-          ? "paused"
-          : "running";
+  const tickReadout = () => readoutHandle.value.format({
+    activeProvider, rendererMode, tickCount, swapLatencyMs, grantStatus,
+  });
 
+  const renderSurfaceFrame = () => {
+    if (disposed) return;
+    const isRevoked = grantStatus === "revoked";
+    const statusText = isRevoked ? "revoked"
+      : grantStatus === "attenuated" ? "attenuated (read-only)"
+      : paused ? "paused" : "running";
     rootEl.setAttribute("data-studio-status", statusText);
     rootEl.setAttribute("data-studio-provider", activeProvider);
     rootEl.setAttribute("data-studio-denial", denialMessage);
 
-    hudRendererEl.textContent = rendererMode;
-    hudProviderEl.textContent = `Provider: ${activeProvider}`;
-    hudStatusEl.textContent = `Status: ${statusText}`;
-  };
-
-  const renderSurfaceFrame = () => {
-    if (disposed) return;
-    syncDomAttributes();
-    const isRevoked = grantStatus === "revoked";
-    const statusLabel = isRevoked
-      ? "Status: revoked"
-      : grantStatus === "attenuated"
-        ? "Status: attenuated (read-only)"
-        : paused
-          ? "Status: paused"
-          : "Status: running";
-
-    const tree: UiNode = h(
+    const telemetry = h(
       "column",
-      { key: "studio-root", label: "Capability Studio Controls" },
-      h("text", { key: "studio-section-telemetry", text: "Live Telemetry" }),
-      h(
-        "row",
-        { key: "telemetry-row-1" },
-        h("metric", { key: "studio-provider", label: "Active provider", text: `Provider: ${activeProvider}` }),
-        h("metric", { key: "studio-renderer", label: "Renderer mode", text: rendererMode }),
-        h("metric", { key: "studio-ticks", label: "Tick count", text: `Ticks: ${tickCount}` }),
-      ),
-      h(
-        "row",
-        { key: "telemetry-row-2" },
-        h("metric", {
-          key: "studio-latency",
-          label: "Swap latency",
-          text: `Swap: ${swapLatencyMs.toFixed(2)} ms`,
-        }),
-        h("metric", { key: "studio-grants", label: "Grant status", text: `Grants: ${grantStatus}` }),
-        h("metric", { key: "studio-status", label: "Studio status", text: statusLabel }),
-      ),
-      h("metric", {
-        key: "studio-denial",
-        label: "Capability denial",
-        text: `Denial: ${denialMessage}`,
-        tone: denialMessage === "none" ? "muted" : "danger",
-      }),
-      h("text", { key: "studio-section-providers", text: "Hot-Swap Compute Provider" }),
+      { key: "studio-telemetry", label: "Live Telemetry" },
+      h("metric", { key: "studio-provider", label: "Active provider", text: `Provider: ${activeProvider}` }),
+      h("metric", { key: "studio-renderer", label: "Renderer mode", text: rendererMode }),
+      h("metric", { key: "studio-ticks", label: "Tick count", text: tickReadout() }),
+      h("metric", { key: "studio-status", label: "Studio status", text: `Status: ${isRevoked ? "revoked" : paused ? "paused" : "running"}` }),
+      h("metric", { key: "studio-grants", label: "Grant status", text: `Grants: ${grantStatus}` }),
+      h("metric", { key: "studio-latency", label: "Swap latency", text: `Swap: ${swapLatencyMs.toFixed(2)} ms` }),
+    );
+    const actions = h(
+      "column",
+      { key: "studio-actions", label: "Capability Studio Controls" },
+      h("text", { key: "studio-section-providers", text: "Compute provider" }),
       h(
         "row",
         { key: "provider-buttons" },
@@ -839,7 +762,7 @@ export async function mountCapabilityStudio(container: HTMLElement): Promise<Stu
           disabled: isRevoked || activeProvider === "harmonic-v3",
         }),
       ),
-      h("text", { key: "studio-section-grants", text: "Capability Authority & Grants" }),
+      h("text", { key: "studio-section-grants", text: "Capability grants" }),
       h(
         "row",
         { key: "grant-buttons" },
@@ -869,7 +792,14 @@ export async function mountCapabilityStudio(container: HTMLElement): Promise<Stu
           text: "Save Checkpoint",
         }),
       ),
-      h("text", { key: "studio-section-sim", text: "Simulation Transport" }),
+      h("text", { key: "studio-checkpoint-note", text: checkpointNote, tone: "muted" }),
+      h("metric", {
+        key: "studio-denial",
+        label: "Capability denial",
+        text: `Denial: ${denialMessage}`,
+        tone: denialMessage === "none" ? "muted" : "danger",
+      }),
+      h("text", { key: "studio-section-sim", text: "Simulation" }),
       h(
         "row",
         { key: "transport-buttons" },
@@ -886,18 +816,21 @@ export async function mountCapabilityStudio(container: HTMLElement): Promise<Stu
           disabled: isRevoked,
         }),
       ),
-      h("text", {
-        key: "studio-checkpoint-note",
-        text: checkpointNote,
-        tone: "muted",
-      }),
     );
 
     const frame: UiFrame = {
       revision: frameRevision++,
-      root: tree,
+      root: h("column", { key: "studio-root" }, telemetry, actions),
     };
+    const focused = container.ownerDocument.activeElement;
     surface.render(frame);
+    // A retained node can still lose browser focus when it becomes disabled.
+    if (focused instanceof HTMLButtonElement && container.contains(focused) && focused.disabled) {
+      const fallback = isRevoked ? 'btn-restore' : focused.dataset.loopKey === 'btn-attenuate' ? 'btn-revoke' : 'btn-attenuate';
+      const next = focused.parentElement?.querySelector<HTMLButtonElement>('button:enabled') ??
+        container.querySelector<HTMLButtonElement>(`[data-loop-key="${fallback}"]:enabled`);
+      next?.focus();
+    }
   };
 
   const stepSimulation = (dt: number) => {
@@ -909,17 +842,7 @@ export async function mountCapabilityStudio(container: HTMLElement): Promise<Stu
       simTimeSec += dt;
       lastFrameData = compute.step(tickCount, simTimeSec);
       renderer.draw(lastFrameData, false);
-      liveReadout.update({ key: "studio-ticks", text: `Ticks: ${tickCount}` });
-      if (readoutHandle && !telemetryScope.signal.aborted) {
-        const formatted = readoutHandle.value.format({
-          activeProvider,
-          rendererMode,
-          tickCount,
-          swapLatencyMs,
-          grantStatus,
-        });
-        hudStatusEl.textContent = formatted;
-      }
+      liveReadout.update({ key: "studio-ticks", text: tickReadout() });
     } catch {
       grantStatus = "revoked";
       denialMessage = "E_CAPABILITY_DENIED (scope revoked)";
@@ -1047,19 +970,18 @@ export async function mountCapabilityStudio(container: HTMLElement): Promise<Stu
   renderer.draw(lastFrameData, false);
   renderSurfaceFrame();
 
-  // Probe WebGPU asynchronously without blocking initial mount
-  void createWebGpuRenderer(canvas).then((gpuRenderer) => {
+  // The first context locks a canvas to 2D. Keep it visible until WebGPU is ready.
+  const gpuCanvas = canvas.cloneNode() as HTMLCanvasElement;
+  void createWebGpuRenderer(gpuCanvas).then((gpuRenderer) => {
+    if (!gpuRenderer) return;
     if (disposed) {
-      gpuRenderer?.dispose();
+      gpuRenderer.dispose();
       return;
     }
-    if (gpuRenderer) {
-      renderer.dispose();
-      renderer = gpuRenderer;
-      rendererMode = gpuRenderer.modeLabel;
-    } else {
-      rendererMode = "Renderer: Canvas2D (WebGPU unavailable)";
-    }
+    renderer.dispose();
+    renderer = gpuRenderer;
+    rendererMode = renderer.modeLabel;
+    canvas.replaceWith(gpuCanvas);
     renderer.draw(lastFrameData, grantStatus === "revoked");
     renderSurfaceFrame();
   });

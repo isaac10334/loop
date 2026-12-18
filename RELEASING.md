@@ -1,6 +1,6 @@
 # Using and releasing Loop Kit
 
-Install public packages with `bun add @loop-kit/host @loop-kit/capabilities`.
+For published versions and install commands, see [installation](docs/public/installation.md).
 The five public npm packages are `@loop-kit/capabilities`, `@loop-kit/host`, `@loop-kit/ui`,
 `@loop-kit/host-browser`, and `@loop-kit/component-polyengine` (while
 `@loop-kit/host-native`, `@loop-kit/scripting`, and `@loop-kit/workspace` are
@@ -81,18 +81,24 @@ replace a previously published prerelease: advance its sequence. Use the
 
 ## Published versus prepared
 
-Checked December 17, 2026: npm `latest` is **0.1.1** for all five public packages
-above. The three crates are **0.1.1**, non-yanked on crates.io. The Windows x64
-[GitHub release v0.1.1](https://github.com/isaac10334/loop/releases/tag/v0.1.1)
-includes the game starter, but predates the separate `authored-game` world in
-[#84](https://github.com/isaac10334/loop/pull/84). Identify development binaries
-by source revision and SHA-256, not just `loop --version`.
+The Windows x64 [v0.2.0 release](https://github.com/isaac10334/loop/releases/tag/v0.2.0)
+ships both `game-app` and `authored-game`. See the [installation guide](docs/public/installation.md)
+for the matching npm and crates.io versions, previous starter pins and rollback.
+Identify development binaries by source revision and SHA-256, not just `loop --version`.
+
+After promotion, compare [distribution facts](site/distribution.ts) with the public
+release, tag commit, ZIP and checksum, npm `latest` for each package and non-yanked
+crates.io versions. Check the deployed installer and try untouched starters in a
+clean directory. Update the facts and installation guide together, then run
+`bun test site/distribution.test.ts site/content.test.ts`. Set `LOOP_CHECK_PUBLIC_RELEASE=1`
+for the live metadata checks; ordinary tests stay offline. Do not advance a channel
+based on a manifest, a successful dry run or another channel's publication.
 
 ### Host-first Windows release
 
 1. Freeze the reviewed `main` commit through promotion. Pass its full hash as
-   `expected_sha` on **every** dispatch. Use `version: 0.2.0` for both Rust and
-   Windows. Run [Publish Rust host](.github/workflows/publish-host.yml) with
+   `expected_sha` on **every** dispatch. Use the new, unpublished host and CLI
+   version for both workflows. Run [Publish Rust host](.github/workflows/publish-host.yml) with
    `publish: false`. It requires live, non-yanked `loop-core` and `loop-captp`
    0.1.1. Review `verified-host` and its archive metadata. The job runs
    `cargo package --locked -p loop-host` against published dependencies.
@@ -156,8 +162,9 @@ package, including the protected `npm` environment and direct publication permis
 A maintainer must verify scope ownership, email, 2FA and write access; a 404 proves
 no entitlement. Never put an npm token in this repository. Set `base` to the last
 published npm source revision and review the selected order before approving.
-For this train use `base: 1b2b3f8373cce725db1f7bc1d86fc8bfd35039c5`, the full
-reviewed `expected_sha`, and this `packages` value (one line):
+Supply a new reviewed `expected_sha` and `packages` value (one line) for each
+train. The Windows v0.2.0 release illustrates a split selection. These npm
+versions are **already published**; do not reuse them:
 
 ```text
 capabilities@0.1.2 ui@0.1.2 component-polyengine@0.1.2 host@0.1.2 host-browser@0.2.0

@@ -3,6 +3,7 @@
  */
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { illustrationStyles, prints } from './prints.js';
 
 export interface BuildWorkbenchResult {
   readonly outFile: string;
@@ -26,6 +27,9 @@ export async function buildWorkbench(outDir: string): Promise<BuildWorkbenchResu
   }
   const code = await output.text();
   const outFile = join(outDir, "workbench.js");
+  const css = await Bun.file(join(import.meta.dir, 'marketplace.css')).text();
+  for (const [id, svg] of Object.entries(prints)) await writeFile(join(outDir, `print-${id}.svg`), svg);
+  await writeFile(join(outDir, 'marketplace.css'), `${css}\n${illustrationStyles()}\n`);
   await writeFile(outFile, code, "utf8");
   return { outFile, bytes: Buffer.byteLength(code, "utf8") };
 }

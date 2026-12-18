@@ -1,0 +1,117 @@
+# Publish and fork a release
+
+A fork can have **the same bytes and a different release ID**. Try it with a
+small Component in a private test project. You'll be able to verify both copies
+and see exactly which release the fork came from.
+
+If you just want to try a different screen on the [optical press](https://isaac10334.github.io/loop/playground/?example=press),
+stay with the built-in examples. They run locally. Editing a source sketch in
+Playground doesn't compile Wasm or publish anything.
+
+## Connect to a registry
+
+The [Marketplace](https://isaac10334.github.io/loop/marketplace/) can browse a
+self-hosted Loop registry. You need a trusted registry origin and, for this
+exercise, an existing private project and a temporary organization token with
+`read` and `write` scopes. Leave the token blank for public reads. A `read`
+token can see the organization's projects; selecting a project doesn't narrow
+its authority.
+
+If you're running the registry yourself, the [Windows CLI](installation.md)
+can start a local instance. Use an unused data directory, default local storage
+and a loopback bind. Stop if this port is already in use:
+
+```powershell
+loop cloud serve --bind 127.0.0.1:8787 --data-dir ./loop-cloud-data
+```
+
+This starts a server, not an account. On a fresh local server without an
+administrator secret, anyone who can reach the loopback endpoint can create an
+organization. Use that mode only on an isolated test machine. For a private
+pilot, set `LOOP_CLOUD_ADMIN_TOKEN` before startup. See the
+[operator guide](../../crates/loop-cloud/README.md#quick-start) for setup.
+
+On an isolated test server, use a trusted HTTP client to send JSON requests to
+that origin. Keep the responses private; each includes a secret `token`.
+
+| Request | JSON body | Result |
+| --- | --- | --- |
+| `POST /api/v1/orgs` | `{"slug":"workshop","display_name":"Workshop"}` | A new organization, a private `default` project and an organization admin token. With open signup disabled, only the operator can supply the required `X-Loop-Admin-Token` header. |
+| `POST /api/v1/tokens` | `{"label":"marketplace-test","scopes":["read","write"]}` | Authenticate with the organization admin bearer token. Save the new scoped token and its `token_id` for revocation. |
+
+Use only the scoped token in Marketplace. Never enter either admin secret there.
+
+1. Choose **Self-hosted registry**. Enter the origin, for example
+   `http://127.0.0.1:8787`. Use HTTPS away from loopback. Omit paths such as
+   `/dashboard` and `/api/v1`, credentials, queries and fragments.
+2. Check the page and destination before entering a scoped token. Choose
+   **Connect to registry**. An empty registry is a valid result. If you can't
+   connect, check that the server is running and that your browser permits the
+   connection. Don't work around a refusal by pasting credentials into a URL.
+3. For an existing release, inspect the organization, project, visibility,
+   version, WIT world and requested capabilities. Record the **registry origin,
+   release ID and SHA-256 digest** together. Neither a name nor a digest alone
+   identifies the release you reviewed.
+
+## Publish a test Component
+
+Use a non-secret, import-free Component you trust. For a reproducible example,
+save the [echo source](https://github.com/isaac10334/loop/blob/v0.2.0/crates/loop-cloud/tests/echo.wat)
+as `echo.wat` in a new directory. If you have `wasm-tools`, run:
+
+```powershell
+wasm-tools parse echo.wat -o echo.wasm
+Get-FileHash .\echo.wasm -Algorithm SHA256
+```
+
+The fixture exports `invoke-v1` and returns its input bytes. It doesn't use
+storage. We'll declare one request in the release metadata to exercise the
+registry's refusal path.
+
+1. Reopen **Connection and publishing**. Under **Write destination**, enter
+   the organization and private project slugs (`workshop` and `default` in
+   this example). Open **Publish a Wasm release**. Publishing writes a
+   persistent record; don't use a production project for this exercise.
+2. Enter a new name such as `test-echo`, version `0.1.0`, WIT world `invoke-v1`
+   and requested capability `demo:store/read`. Select `echo.wasm`. The browser
+   accepts files up to 1 MiB.
+3. Review the destination, then choose **Publish to registry**. Compare the
+   returned digest with the local SHA-256, ignoring letter case. Fetch and
+   verify the bytes from the selected release. A match verifies bytes, not
+   authorship, compatibility or permission to run them.
+
+## Read the preview outcome
+
+Choose **Run Sandboxed Preview** without approving the request. Expect `denied`
+and zero fuel used. Now approve only `demo:store/read` and run the preview again.
+Expect `executed`: the echo returns the Marketplace input `{}`. Approvals reset
+after each preview. They satisfy the metadata check; they don't connect a store,
+pass credentials to the guest or grant access to real documents.
+
+Read the host's outcome, not just the HTTP status or the guest's message:
+
+| Outcome | Meaning |
+| --- | --- |
+| `denied` | A requested capability wasn't approved. No guest code ran. |
+| `executed` | The import-free `invoke-v1` call completed. Fuel measures guest work, not compilation time. |
+| `inspection_only` | The registry checked the Wasm header and requests. It didn't establish ABI compatibility or run the guest. |
+| `failed` | Execution didn't complete successfully. Inspect the failure before retrying. |
+
+If the page can't show the complete request list, don't approve a partial view.
+Ask the publisher for a reviewable release. A receipt hash alone doesn't attest
+to the selected release or its grants.
+
+## Fork and verify lineage
+
+With the original selected, check the write destination again and choose
+**Fork to registry**. A private release requires a private destination. Look
+for a new release ID, the original digest and a parent reference to the exact
+release you selected. Review requests again for the fork. If you see the same
+bytes at a different origin, treat it as a separate trust decision.
+
+Disconnect when finished. Have the administrator revoke the temporary token
+with `DELETE /api/v1/tokens/{token_id}` using its saved ID. Disconnecting the
+browser doesn't invalidate it on the server. Reconnecting or
+restarting the registry with the same data directory should leave both records
+available to authorized readers. Playground rollback can't undo a publish or
+fork. If a response is lost, check the destination before submitting again.

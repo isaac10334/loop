@@ -1,91 +1,121 @@
 # Run a Rust application headlessly
 
-Use the existing Rust starter to exercise a Component, semantic views and scoped
-note access without opening a desktop window. This legacy `loop.toml` application
-route is separate from the newer TypeScript-config native kit.
+Run the same **Save count** action twice, first with a read-only note and then
+with write access. You'll see the denial in the application's output without
+opening a window. You can then package the same guest with a Windows desktop host.
+
+This is the `loop.toml` desktop starter. For a fixed-step game or a long-running
+TypeScript service, use the [quickstart](quickstart.md) instead. Those projects
+have different hosts and different meanings of *headless*.
 
 ## Prerequisites
 
-Use Windows x64, a current source-built Loop CLI, Rust 1.98.0 and the
-`wasm32-wasip2` target. Building the CLI or a desktop distribution also requires
-MSVC C++ Build Tools and the Windows SDK. A visible Tao/Wry desktop window requires
-WebView2; the headless commands below do not open one. See
-[installation](installation.md) for source-build and published-release differences.
+Use Windows 11 x64, the [Windows CLI](installation.md), Rust 1.98.0 with the
+`wasm32-wasip2` target, MSVC C++ Build Tools and the Windows SDK. The visible
+Tao/Wry window also needs WebView2. These commands use PowerShell. You don't need
+Bun or a Loop checkout.
 
-Only build trusted projects: Cargo build scripts execute with your user authority.
-Component import restrictions do not sandbox the build toolchain. The commands
-below assume dependencies and the Rust target are already available. Offline mode
-fails rather than fetching missing Cargo dependencies.
+Cargo can fetch dependencies on the first run. Review projects before building:
+Cargo build scripts run with your user permissions, outside the guest's import
+restrictions.
 
-## Create a fresh starter from the selected checkout
+## Create a desktop starter with the installed CLI
 
-From the Loop checkout root, after building the CLI:
+Start outside any workspace with `LOOP_HOST_SOURCE`
+unset. The CLI includes the template. Choose an unused directory name; `create`
+refuses to overwrite a project.
+
+```powershell
+loop create hello --template desktop --language rust --yes
+Get-Content .\hello\loop.toml
+```
+
+Check for `host = "generated"` and `notes = "read-only"`. With CLI v0.2.0,
+`host_version` selects the exact `loop-host` 0.2.0 crate when you package the
+application. Review `hello/component` before the first build.
+
+### Create a fresh starter from the selected checkout
+
+**Only for host development.** If you created `hello`, skip to
+[Run actions and inspect denial](#run-actions-and-inspect-denial). To compile
+the desktop host from source instead, use a separate project. From your Loop
+checkout after a debug build:
 
 ```powershell
 $checkout = (Get-Location).Path
 $loop = Join-Path $checkout 'target/debug/loop.exe'
-$demo = Join-Path $env:TEMP ('loop-native-' + [guid]::NewGuid())
+$demo = Join-Path $env:TEMP ('loop-native-' + [guid]::NewGuid() + '\hello')
 & $loop create $demo --template desktop --language rust --host-source $checkout --yes
 ```
 
-Create refuses an existing destination. The project contains a Rust guest and
-`loop.toml` with a read-only note grant. `--host-source` selects this checkout for
-generated host compilation; it does **not** replace the runtime already compiled
-into the selected CLI. Ordinary generated-host `run --headless` uses that CLI's
-runtime. Keep checkout-specific host paths out of distributed projects.
+`--host-source` overrides `LOOP_HOST_SOURCE` for host compilation. Neither
+changes the runtime already compiled into the CLI for `run --headless`.
+Keep checkout-specific paths out of distributed projects. In the commands below,
+use `& $loop` in place of `loop` and `$demo` for the project path. The project
+is still named `hello`, so run the packaged check with
+`& "$demo\dist\hello\hello.exe" --headless`.
 
 ## Run actions and inspect denial
 
+From the parent of `hello`:
+
 ```powershell
-$previousOffline = $env:CARGO_NET_OFFLINE
-$env:CARGO_NET_OFFLINE = 'true'
-try {
-  & $loop run $demo --headless --actions refresh,increment,delayed-increment,read-note,write-note
-  & $loop run $demo --headless --actions write-note,read-note --writable
-} finally {
-  $env:CARGO_NET_OFFLINE = $previousOffline
-}
+loop run hello --headless --actions refresh,increment,delayed-increment,read-note,write-note
 ```
 
-The first command builds the guest and prints one JSON view per action. Increment
-and delayed increment should move the count from zero to one to two. The default
-read-only grant permits reading the note and denies `write-note` with an
-`AccessError` named `denied`. The second command explicitly permits writes for
-this invocation; it should report `Note saved.` followed by `Saved count: 0`.
-Each invocation starts fresh in-memory guest and note state.
+The CLI builds the guest and prints one JSON view per action. Check `count` and
+`status` rather than judging the write by the process exit code:
 
-`--writable` is specific to this example's notes provider. It does not grant
-filesystem access or general document rights. The raw `.wasm` run route supports
-these application worlds, not arbitrary Component worlds.
+- The count starts at zero, reaches one, then reaches two after the timer.
+- `read-note` returns `A small note, scoped to this application.`
+- `write-note` reports a denied write. The guest handled the access error and
+  returned a view. The read-only policy is working.
+
+Now grant writes to this note for one invocation:
+
+```powershell
+loop run hello --headless --actions write-note,read-note --writable
+```
+
+Expect `Note saved.` followed by `Saved count: 0`. Why zero? Each invocation
+starts a fresh guest and in-memory note. `--writable` changes neither the
+manifest nor filesystem permissions. Run the first command again to see the
+same denial.
+
+For a repeat run without dependency downloads, add `--offline` to `loop run hello`
+after preparing the project's Cargo lockfile, target and cache. Missing inputs
+fail the build. Omit `--offline` for a prebuilt `.wasm` file: that route has
+no source build and expects a supported application world. For a custom
+import-free world, see [the WIT CLI example](cli.md#call-your-own-wit-world-without-host-access).
 
 ## Build a desktop directory separately
 
-Building the native executable can be substantially slower than the guest-only
-headless run:
+The desktop build compiles a native host too, so it can take substantially
+longer than the guest-only run:
 
 ```powershell
-& $loop build $demo
+loop build hello
+.\hello\dist\hello\hello.exe --headless
 ```
 
-The bundle is written under the project's `dist` directory. Keep its executable,
-`component.wasm` and README together. Build refuses an existing bundle directory.
-The packaged executable's `--headless` option runs its own built-in count check;
-it does not accept the CLI's full action grammar.
+Look for `PASS: relocated bundle guest count=2`. The executable runs its own
+count check; it doesn't accept the CLI action list. Keep `hello.exe`,
+`component.wasm` and `README.txt` together when moving the directory. Preserve
+the previous directory before rebuilding; `build` refuses an existing bundle.
 
-Running the executable **without** `--headless`, or running `loop run $demo`
-without that flag, opens a Tao/Wry/WebView2 window. Do that only when you explicitly
-want visible desktop execution. Headless success does not prove pointer/keyboard
-rendering, WebView2 lifecycle, installed distribution or clean-machine behavior.
+To see the desktop UI, run the executable without `--headless`, or use
+`loop run hello`. Test the buttons and window close behavior there. A headless
+check tells you nothing about WebView2 input or window cleanup.
 
 ## New native kit
 
-The official `@loop-kit/host-native` package is a separate source-build and
-reviewed-pack preview. Its Windows adapter composes Wasmtime execution, Tao/Wry
-presentation and, when selected, trusted TypeScript providers through a checked
-semantic-surface bridge. Its UI supports a restricted semantic subset; a legacy
-starter success does not verify this bridge or the new Component profiles.
+`loop create … --kit native` selects a separate, private TypeScript package,
+`@loop-kit/host-native`. It needs a reviewed artifact, not a public npm install.
+The Windows adapter combines Wasmtime, Tao/Wry and an optional trusted Bun
+application through a checked semantic UI bridge. Running the Rust desktop
+starter doesn't test that bridge or the async document profile.
 
-See the [support matrix](support.md), [compatibility guide](compatibility.md) and
-[package contract](../../packages/host-native/README.md) before selecting that
-route. Use the [browser quickstart](quickstart.md) for the currently demonstrated
-TypeScript application shell and editable input.
+Compare the [native kit contract](../../packages/host-native/README.md),
+[platform support](support.md) and [compatibility limits](compatibility.md).
+For a TypeScript application you can install from public packages, use the
+[browser starter](quickstart.md#run-the-installed-browser-starter).
