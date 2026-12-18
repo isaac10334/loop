@@ -21,8 +21,10 @@ themeButton?.addEventListener('click', () => {
   setTheme(dark);
   try { localStorage.setItem("loop-docs-theme", dark ? "dark" : "light"); } catch { /* A theme remains usable without persistent storage. */ }
 });
-const demoFrame = document.querySelector<HTMLIFrameElement>('.app-window iframe');
-demoFrame?.addEventListener('load', () => setTheme(document.documentElement.dataset.theme === 'dark'));
+// Home inserts its counter only after resolving legacy bookmarks.
+document.querySelector('.app-window')?.addEventListener('load', event => {
+  if (event.target instanceof HTMLIFrameElement) setTheme(document.documentElement.dataset.theme === 'dark');
+}, {capture:true});
 document.body.classList.add('enhanced');
 const menu = document.querySelector<HTMLButtonElement>('.menu-toggle');
 const sidebar = document.querySelector<HTMLElement>('.sidebar');

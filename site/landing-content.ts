@@ -1,20 +1,20 @@
 /** Static page bodies stay readable before any client runs. */
 import { readFileSync } from 'node:fs';
-import { pressMarkup } from './press/markup';
+import { pressMarkup, pressPreview } from './press/markup';
+import { filmMarkup } from './film/markup';
+import { escapeHtml } from './render';
 import { labMarkup } from './labs/markup';
 import { renderPromptWizard } from './prompt-wizard';
 import { distribution } from './distribution';
 
 const source = (name: string) => readFileSync(new URL(name, import.meta.url), 'utf8');
 export function home(base: URL) {
-  const intro = `<div class="intro-copy">
-    <a class="release" href="blog/loop-kit-0-2-0/">Loop Kit ${distribution.windows.tag} <span>Release story ↗</span></a>
-    <h1>Swap a part.<br><span>Keep the work.</span></h1>
-    <p>Build apps and games from replaceable parts. With Loop Kit, your host decides what each part can use and keeps your work when you swap one out.</p>
-    <div class="first-links"><a class="start" href="docs/quickstart.html">Get started <span>→</span></a><a href="#install">Install ↓</a></div>
-    <p class="experiment">Try the press. Print the moth, swap the screen and print again.</p>
-  </div>`;
-  return source('./index.html').replace('<!-- PRESS -->',pressMarkup('./',intro))
+  return source('./index.html')
+    .replace('<!-- RELEASE -->',distribution.windows.tag)
+    .replace('<!-- INSTALL -->',escapeHtml(distribution.windows.installCommand).replace('/loop/', '/<wbr>loop/<wbr>'))
+    .replace('INSTALLER_URL',distribution.windows.installer)
+    .replace('<!-- PRESS -->',pressPreview())
+    .replace('<!-- REPLAY -->',filmMarkup('./'))
     .replace('<!-- AGENT_PROMPT_WIZARD -->',renderPromptWizard(base.href).replace('id="agent-setup"',''));
 }
 export const experiments = {
@@ -23,9 +23,8 @@ export const experiments = {
 } as const;
 export function playground() {
   const press = pressMarkup('../',`<div class="intro-copy">
-    <h2>Optical press</h2><p>Print the moth with dots. Change to engraved lines, then pull another print. Compare the wings with the loupe.</p>
-    <p>Both screens use the same drawing. Move the vermilion plate in the drawer; hit Align to bring it back.</p>
-    <p>Runs locally with Canvas 2D and two trusted TypeScript providers. Nothing to install.</p>
+    <h2>Optical press</h2><p>Swap image processors while the host keeps the drawing and your prints. Both implement the same interface using trusted TypeScript and Canvas 2D.</p>
+    <p>Print once with each screen to compare the wings. Open the press to test what each processor can read.</p>
     <a href="https://github.com/isaac10334/loop/tree/main/site/press">Source ↗</a> · <a href="../blog/loop-kit-0-2-0/">Run a swap in Bun →</a></div>`);
   const sections: Record<keyof typeof experiments, string> = {
     press,

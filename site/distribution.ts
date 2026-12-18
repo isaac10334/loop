@@ -2,6 +2,7 @@
 const repository = 'https://github.com/isaac10334/loop';
 const version = '0.2.0';
 const tag = `v${version}`;
+const installer = 'https://isaac10334.github.io/loop/install.ps1';
 const zip = `${repository}/releases/download/${tag}/loop-windows-x64.zip`;
 
 export const distribution = {
@@ -14,7 +15,8 @@ export const distribution = {
     zip,
     checksum: `${zip}.sha256`,
     sha256: '47bdc9bdbc3e69cb8424a073770a65cf87e383f6e3f5eec4ce319fa5a873584f',
-    installer: 'https://isaac10334.github.io/loop/install.ps1',
+    installer,
+    installCommand: `powershell -c "irm ${installer} | iex"`,
   },
   npm: {
     '@loop-kit/capabilities': '0.1.2',

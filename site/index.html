@@ -1,41 +1,71 @@
-<main id="main" class="launch" tabindex="-1">
-  <!-- PRESS -->
-  <section class="field-note" id="playground">
-    <div><p class="folio">Under the lens</p>
-      <h2>Where did the dots go?</h2>
-      <p>The drawing tells the press how much ink to use. One screen packs that ink into dots. The other cuts lines along the wing. Neither screen owns the drawing or the prints.</p>
-      <a href="blog/loop-kit-0-2-0/">Read the experiment →</a>
+<main id="main" class="launch product-page" tabindex="-1">
+  <section class="product-intro" aria-labelledby="product-title">
+    <div class="intro-copy">
+      <a class="release" href="blog/loop-kit-0-2-0/">Loop Kit <!-- RELEASE --> · Preview <span>What’s new ↗</span></a>
+      <h1 id="product-title">Build apps, games<br> <span>and services.</span></h1>
+      <p>Loop Kit lets you run Rust as WebAssembly Components or build apps in TypeScript. You can replace a service without rewriting the app and choose what each part can access.</p>
+      <section id="install" aria-label="Install Loop Kit on Windows">
+        <div class="install-routes"><span id="source-title">Windows x64 CLI</span><a href="docs/installation.html#published-packages-versus-cli-channel">TypeScript SDK · No CLI</a></div>
+        <div class="code-block">
+          <div class="code-toolbar"><span>PowerShell</span><a href="INSTALLER_URL">Review installer</a><button type="button" class="copy-code" aria-label="Copy install command">Copy</button></div>
+          <pre><code><!-- INSTALL --></code></pre>
+        </div>
+        <p>This downloads and runs a script immediately. It adds the latest CLI to your user PATH and sets up Rust. In a new terminal, run <a href="docs/installation.html#choose-tools-for-your-project"><code>loop doctor</code></a>.</p>
+        <div class="install-options"><a href="docs/installation.html#save-and-review-the-installer">Save, review &amp; pin</a><a href="docs/installation.html#portable-zip">Portable ZIP</a></div>
+      </section>
+      <div class="first-links"><a class="start" href="docs/quickstart.html">Get started <span>→</span></a><a href="#browser-app">Try in browser ↓</a></div>
     </div>
-    <nav aria-label="Try another experiment">
-      <a id="cloud-workbench" href="marketplace/">Browse the Marketplace <span>↗</span></a>
-      <a href="playground/?example=relay">Revoke a tide recorder <span>↗</span></a>
-      <a href="playground/?example=transform">Draw a rosette with JSON <span>↗</span></a>
-      <a id="capability-studio" href="playground/?example=studio">Swap a simulation in Studio <span>↗</span></a>
-      <a href="playground/?example=counter">Run the browser counter <span>↗</span></a>
-      <a id="landing-capabilities" href="docs/reference/support.html">Check host support <span>↗</span></a>
-    </nav>
+    <!-- PRESS -->
   </section>
-  <section class="field-note" id="install">
-    <div><p class="folio">Windows x64 · v0.2.0</p>
-      <h2 id="source-title">Make it yours.</h2>
-      <p>Download the <a href="https://github.com/isaac10334/loop/releases/download/v0.2.0/loop-windows-x64.zip">Windows ZIP</a> and <a href="docs/installation.html">check its SHA-256</a>. For a managed installation, save and inspect the PowerShell script first.</p>
-      <a href="install.ps1">Read the installer</a>
-      <div class="code-block"><div class="code-toolbar"><span>PowerShell</span><button type="button" class="copy-code">Copy</button></div><pre><code>.\install.ps1 -Version 0.2.0</code></pre></div>
-      <p class="preview-note">The CLI includes the original game starter and the <code>authored-game</code> world. For a TypeScript app, <a href="docs/installation.html#published-packages-versus-cli-channel">use the SDK without the CLI</a>.</p>
+
+  <section class="field-note" id="browser-app">
+    <div><p class="folio">TypeScript · Live browser app</p>
+      <h2>Give an app one service.</h2>
+      <p>This counter asks its host for a service instead of storing the count in the page. Change the step to 5 and increment. Stop the app and start it again. The count returns to zero because the host creates a fresh service.</p>
+      <pre class="source-sample" tabindex="0"><code><span>const</span> lease = <span>await</span> scope
+  .bind(counter, counterService)
+  .acquire();
+
+lease.value.increment(amount);</code></pre>
+      <div class="sample-links"><a href="docs/quickstart.html#2-build-a-browser-counter-typescript-host-kit">Build the counter →</a><a href="https://github.com/isaac10334/loop/blob/v0.2.0/examples/host-kits/custom-provider/app.ts">View app.ts ↗</a></div>
     </div>
-    <div class="hero-console">
-      <h3>Start a Rust game</h3>
-      <p>Install <a href="docs/installation.html">the Windows build tools and Rust target</a>. Review the tools before approving a build.</p>
-      <div class="code-block"><div class="code-toolbar"><span>PowerShell</span><button type="button" class="copy-code">Copy</button></div><pre><code>loop create my-game --template game --language rust --yes
-loop inspect my-game --json</code></pre></div>
-      <pre><code>loop build my-game --approve-tools
-loop run my-game --headless --scope run-1
-loop run my-game</code></pre>
-      <h3>Or scaffold a Bun service</h3>
-      <div class="code-block"><div class="code-toolbar"><span>PowerShell</span><button type="button" class="copy-code">Copy</button></div><pre><code>loop create ticker --kit headless --yes
+    <div class="app-window" id="playground">
+      <template data-counter><iframe title="Live Loop Kit browser counter" src="docs/_demo/index.html" loading="lazy"></iframe></template>
+      <noscript>Enable JavaScript to run the counter, or follow the source link.</noscript>
+      <a href="playground/?example=counter">Open in Playground ↗</a>
+    </div>
+  </section>
+
+  <section class="field-note" id="native-game">
+    <div><p class="folio">Rust · Windows recording</p>
+      <h2>Replay the frame that changed.</h2>
+      <p>A WebAssembly Component declares the functions it needs and the ones it provides. That boundary lets a game take input from a keyboard during play and a recorded trace during a test.</p>
+      <p>Here a Rust component implements <code>authored-game</code> to supply the camera, lights and mesh. The Windows host renders them with Vulkan. Select <strong>E</strong> to see what was hiding behind the triangle.</p>
+      <div class="sample-links"><a href="docs/quickstart.html">Build the starter game →</a><a href="https://github.com/isaac10334/loop/blob/v0.2.0/crates/loop-cli/WINDOWS.md#supply-your-own-game-scene">Supply your own scene ↗</a></div>
+    </div>
+    <!-- REPLAY -->
+  </section>
+
+  <section class="field-note operations">
+    <div><p class="folio">Capabilities</p>
+      <h2>Change who gets the next event.</h2>
+      <p>A capability is permission to use a particular operation. In the tide relay, two stations receive the same readings. Revoke one subscription and only the other station keeps getting updates.</p>
+      <p>These browser examples use trusted TypeScript. A permission check in the app doesn’t sandbox JavaScript.</p>
+      <div class="sample-links"><a href="playground/?example=relay">Run the relay →</a><a id="capability-studio" href="playground/?example=studio">Try compute in Studio →</a></div>
+    </div>
+    <div class="operation-list">
+      <div><h3>Run a background service</h3>
+        <p>Generate a Bun service and inspect its configuration before trusting the code.</p>
+        <div class="code-block"><div class="code-toolbar"><span>Loop CLI</span><button type="button" class="copy-code">Copy</button></div><pre><code>loop create ticker --kit headless --yes
 loop inspect ticker --json</code></pre></div>
-      <a href="docs/quickstart.html#run-a-headless-service">Install dependencies, run and stop →</a>
+        <a href="docs/quickstart.html#run-a-headless-service">Install dependencies, run and stop →</a></div>
+      <div><h3>Share a Component</h3>
+        <p>Browse built-in examples without an account. Connect your own registry to verify a release by its SHA-256, review its requested access and fork it into your project.</p>
+        <div class="sample-links"><a id="cloud-workbench" href="marketplace/">Browse Marketplace →</a><a href="docs/guides/marketplace.html">Set up a local registry →</a></div></div>
     </div>
   </section>
+  <nav class="more-tools" aria-label="More developer resources">
+    <a href="docs/guides/native.html">Build a desktop app</a><a href="docs/guides/composition.html">Compose an app</a><a href="playground/?example=transform">Validate a JSON draft</a><a id="landing-capabilities" href="docs/reference/support.html">Check host support</a>
+  </nav>
   <details id="agent-setup"><summary>Set up a coding agent</summary><!-- AGENT_PROMPT_WIZARD --></details>
 </main>

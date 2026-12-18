@@ -24,7 +24,7 @@ The [Windows v0.2.0 CLI](installation.md) ships the host kits, the original `gam
 
 ## Call your own WIT world without host access
 
-Use the [v0.2.0 ZIP](installation.md) and check that `loop run --help` lists `--wit-input`. You need Rust 1.98.0 with `wasm32-wasip2` to build a guest. You don't need a Loop checkout or a JavaScript runtime.
+Use the [v0.2.0 CLI](installation.md) and check that `loop run --help` lists `--wit-input`. You need Rust 1.98.0 with `wasm32-wasip2` to build a guest. You don't need a Loop checkout or a JavaScript runtime.
 
 For example, put a Rust `cdylib` named `batch-check` in `component/`. In `component/wit/contract.wit`, declare the interface and world in one file:
 

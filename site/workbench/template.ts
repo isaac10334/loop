@@ -4,7 +4,7 @@ import { examples } from './gallery.js';
 export function marketplaceMarkup(root = '../'): string {
   return `<section id="cloud-workbench" class="loop-market" aria-labelledby="workbench-title">
     <div class="market-head"><h1 id="workbench-title">Marketplace</h1>
-      <p>Try an example in Playground, fork a source sketch or inspect a release from your own registry.</p>
+      <p>Run a browser example, edit a local copy of a project or verify a Component from your own registry.</p>
     </div>
     <div id="loop-workbench-root" data-root="${root}">
       <div class="market-static">${examples.map(({ id, title, summary }) => `

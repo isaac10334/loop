@@ -1,6 +1,6 @@
 # Nocturne · an optical press you can take apart
 
-The cassette changes a rule for depositing ink. It does not contain a second drawing. [Open the press](https://isaac10334.github.io/loop/), pull a proof, change the screen and print again. Move a loupe across the sky above the antennae. A second lens follows the same coordinates on the other print, even where the ink runs thin.
+The cassette changes a rule for depositing ink. It does not contain a second drawing. [Open the press](https://isaac10334.github.io/loop/), pull a proof, change the screen and print again. Follow **View 2 prints** to Playground. Move a loupe across the sky above the antennae. A second lens follows the same coordinates on the other print, even where the ink runs thin.
 
 ## What runs where
 

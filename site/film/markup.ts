@@ -30,19 +30,19 @@ export function scene(index: number) {
 }
 
 const source = 'https://github.com/isaac10334/loop/blob/v0.2.0';
-const still = (index: number) => `../../film/${index}.png`;
 // Only numeric and boolean fields from the fixed take. Keep copyable bytes exact, even on narrow screens.
 const fields = (data: typeof frames[number]['input'] | ReturnType<typeof scene>) =>
   JSON.stringify(data).replaceAll(',', ',<wbr>');
 
 /** Static first frame, with the entire take and its evidence available without scripting. */
-export function filmMarkup(): string {
+export function filmMarkup(root = '../../'): string {
+  const still = (index: number) => `${root}film/${index}.png`;
   return `<figure data-film>
     <div class="film-deck">
       <div aria-live="polite" aria-atomic="true">${frames.map((f, i) => `
         <div data-film-still${i ? ' hidden' : ''}>
           <div class="film-gate">
-            <img width="960" height="540" src="${still(i)}" alt="${f.alt}">
+            <img width="960" height="540"${root === './' ? ' loading="lazy"' : ''} src="${still(i)}" alt="${f.alt}">
             <span class="film-sample" role="img" aria-label="Center pixel ${f.pixel}">
               <svg aria-hidden="true" width="14" height="14"><rect width="14" height="14" fill="${f.pixel}"/></svg>${f.pixel}
             </span>

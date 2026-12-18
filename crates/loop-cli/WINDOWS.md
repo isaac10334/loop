@@ -4,30 +4,32 @@ Loop currently ships for Windows 11 x64.
 
 ## Install
 
+[Read the PowerShell installer](https://isaac10334.github.io/loop/install.ps1).
+This command downloads and runs it as your user. To install the latest GitHub
+release, run it from any folder:
+
 ```powershell
 powershell -c "irm https://isaac10334.github.io/loop/install.ps1 | iex"
 ```
 
 The installer checks the release SHA-256 checksum, installs the CLI into
-`%LOCALAPPDATA%\Loop\bin`, and adds that directory to your user PATH. It also
-installs rustup if missing, then Rust 1.98.0 and `wasm32-wasip2`. Existing default
-toolchains stay unchanged. It never modifies system PATH.
+`%LOCALAPPDATA%\Loop\bin`, adds that directory to your user PATH and registers
+Loop CLI in Windows Settings. It also installs rustup if missing and prepares
+the release's Rust toolchain (1.98.0 for v0.2.0) and `wasm32-wasip2`. Existing
+default toolchains stay unchanged. It never modifies system PATH.
 
 Open a new terminal after installation, then run `loop doctor`.
 
+To pin v0.2.0 or skip Rust with `-SkipRust`, [save and review the installer](../../docs/public/installation.md#save-and-review-the-installer)
+instead. To avoid installation and PATH changes, use the [portable ZIP](../../docs/public/installation.md#portable-zip).
+
 > [!IMPORTANT]
-> Install [Microsoft C++ Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/)
+> For Rust builds, install [Microsoft C++ Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/)
 > with **Desktop development with C++**, including MSVC and the Windows SDK.
-> Desktop windows also need [WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/).
+> Desktop webviews also need [WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/).
+> The game window needs hardware Vulkan instead. Headless game replay needs neither.
 > The installer does not install these system components. Rust compilation may
 > require substantial disk space and time on the first build.
-
-For CLI-only installation, or a specific release:
-
-```powershell
-& ([scriptblock]::Create((irm https://isaac10334.github.io/loop/install.ps1))) -SkipRust
-& ([scriptblock]::Create((irm https://isaac10334.github.io/loop/install.ps1))) -Version 0.1.0
-```
 
 An older Rust installation is fine: Loop installs its pinned toolchain alongside
 it. If another `loop` command exists, the installer stops and identifies it.
@@ -42,12 +44,20 @@ Cargo's shared PATH entry.
 ```powershell
 loop create my-game --template game --language rust --yes
 loop inspect my-game --json
+```
+
+Review the project and the resolved Cargo and rustc paths and hashes. If you
+trust them, approve the tools, build and replay the game without a window:
+
+```powershell
 loop build my-game --approve-tools
-loop run my-game
 loop run my-game --headless --scope run-1
 loop run my-game --offline --headless --scope run-1
-loop stop native --root my-game --json
 ```
+
+To play instead, run `loop run my-game`. While the window is open, you can
+stop it from another terminal in the same parent directory with
+`loop stop native --root my-game --json`.
 
 `--template game --language rust` creates an external fixed-step Rust Wasm Component with two independently disposable modes: a real native `wgpu` viewport with keyboard-accessible semantic Loop UI (right-click to capture pointer, `Escape` or focus loss to release, `Tab` for HUD controls), and deterministic headless replay from scoped checkpoints. It never falls back to a web window and requires no JavaScript tooling or `--host-source` override.
 

@@ -9,9 +9,21 @@
 
 Loop Kit is an experimental SDK and runtime architecture for building software out of swappable, typed parts.
 
-The core idea is straightforward: define capabilities as explicit typed contracts, wire concrete providers at the host boundary, acquire resources inside a scope with deterministic cleanup, and keep UI semantics decoupled from whatever renderer draws them. The same contracts are meant to span ordinary in-process TypeScript and WebAssembly Component Model guests without locking your application into one host, one renderer, or a pile of ambient global singletons.
+An app asks for a service through a typed contract. The host chooses the provider, decides what the app may access and releases resources when their scope closes. For example, a game can take input from a keyboard during play and from a saved trace during replay.
 
-> **Pre-alpha:** [Install the SDK or Windows CLI](docs/public/installation.md). The TypeScript runtime and Rust Wasmtime host remain separate implementations. Check the [capability support matrix](docs/public/support.md) before relying on a particular bridge, renderer or guest profile.
+> **Pre-alpha:** The TypeScript runtime and Rust Wasmtime host remain separate implementations. Check the [capability support matrix](docs/public/support.md) before relying on a particular bridge, renderer or guest profile.
+
+## Get started
+
+For a **Windows x64** project, [read the PowerShell installer](https://isaac10334.github.io/loop/install.ps1). This command downloads and runs it as your user from any folder. It installs the latest GitHub release, updates your user PATH and sets up Rust:
+
+```powershell
+powershell -c "irm https://isaac10334.github.io/loop/install.ps1 | iex"
+```
+
+Open a new terminal and run `loop doctor`. To use exactly v0.2.0, [save and review the installer](docs/public/installation.md#save-and-review-the-installer) or [verify the portable ZIP](docs/public/installation.md#portable-zip) instead.
+
+Choose a [Rust game, browser app or TypeScript service](docs/public/quickstart.md). To add Loop to an existing TypeScript app without the CLI, [try the SDK directly](#a-quick-look-at-the-api).
 
 ---
 

@@ -1,26 +1,37 @@
 # Quickstart: external Rust game host (Windows) and browser counter
 
-Start with an external Rust game hosted by the [Windows Loop CLI](installation.md). The original `game-app` starter needs no repository clone, `--host-source` override or JavaScript.
+Try the [live counter](https://isaac10334.github.io/loop/playground/?example=counter) without installing anything, or [build two counters in TypeScript](providers.md) with Bun and the standalone SDK. Neither needs the CLI.
+
+For a new project, [install the Windows x64 CLI](installation.md), then pick **one** starter. These examples use v0.2.0 without a Loop checkout.
+
+- [Rust game](#1-create-inspect-build-and-run-a-native-rust-game-host) — replay saved input or open a native window. Install the [Rust and Windows build tools](installation.md#choose-tools-for-your-project). The CLI includes the game host.
+- [Browser app](#run-the-installed-browser-starter) — change a greeting with a button. Use [Bun](https://bun.sh/) 1.3.14 and a browser. The separate [counter](#2-build-a-browser-counter-typescript-host-kit) also uses npm.
+- [Headless service](#run-a-headless-service) — run a timer until you stop it. Use Bun 1.3.14. No browser or Rust required.
+
+For either TypeScript starter, `loop create` writes the SDK versions to `package.json`. Install them with Bun **inside the project** as shown below. To use Loop in an existing TypeScript app without the CLI, try the [standalone SDK](providers.md).
 
 ## 1. Create, inspect, build, and run a native Rust game host
 
-Use Windows 11 x64, the published Loop CLI v0.2.0, Rust `1.98.0` with `wasm32-wasip2`, MSVC C++ Build Tools and the Windows SDK. Only the native viewport needs a Vulkan-capable GPU. Run these commands in PowerShell outside any workspace. The first build downloads dependencies and runs trusted Cargo code.
+Use Windows 11 x64, Rust `1.98.0` with `wasm32-wasip2`, MSVC C++ Build Tools and the Windows SDK. Only the native viewport needs a Vulkan-capable GPU. The `game-app` starter runs a fixed-step simulation as a WebAssembly Component. It needs no JavaScript or `--host-source` override.
+
+In PowerShell outside any workspace, create and inspect the project. Paths with spaces are fine.
 
 ```powershell
-# 1. Scaffold an external Rust fixed-step Component game (works in paths with spaces)
 loop create my-game --template game --language rust --yes
-
-# 2. Review the manifest, lockfile hashes and resolved Cargo and rustc paths and hashes.
 loop inspect my-game --json
+```
 
-# 3. Only if those are the tools you trust, approve them and build.
+Review the manifest, lockfile hashes and resolved Cargo and rustc paths and hashes. The first build downloads dependencies and runs Cargo code with your permissions. If you trust the project and tools, approve them and build:
+
+```powershell
 loop build my-game --approve-tools
+```
 
-# 4. Save the first part of the trace and resume from that checkpoint.
+Run the first part of the saved input (the trace), then resume from the checkpoint. Compare that result with a full offline replay using the cached dependencies:
+
+```powershell
 loop run my-game --headless --scope run-1 --trace my-game/assets/trace-prefix.json --save-checkpoint my-game/.loop/cp.json
 loop run my-game --headless --scope run-1 --checkpoint my-game/.loop/cp.json --trace my-game/assets/trace-suffix.json
-
-# 5. Replay the full trace offline with the cached dependencies.
 loop run my-game --offline --headless --scope run-1
 ```
 
@@ -81,20 +92,28 @@ terminal in the **parent** of `ticker`, stop that instance:
 loop stop service-local --root ticker --target service
 ```
 
-The first command exits and the messages stop. Without `--trust-local-config`
+The service exits and the messages stop. Without `--trust-local-config`
 a new project refuses to run with `E_CONFIG_TRUST`. See [headless composition](composition.md#run-without-a-window) for service ownership and cleanup.
 
 ## Run the installed browser starter
 
-Use the [matching CLI and npm versions](installation.md). Start outside any workspace:
+Use the [Windows CLI](installation.md), Bun 1.3.14 and a browser. Start outside any workspace:
 
 ```powershell
 loop create greetings --kit browser --yes
 cd greetings
 loop inspect . --json
-# Review the pinned dependencies first.
+```
+
+Check `package.json`. CLI v0.2.0 pins `@loop-kit/host`, `@loop-kit/capabilities` and `@loop-kit/ui` at `0.1.2`, and `@loop-kit/host-browser` at `0.2.0`. Install those dependencies without running lifecycle scripts:
+
+```powershell
 bun install --ignore-scripts
-# Review bun.lock, loop.config.ts and src before granting trust.
+```
+
+Review `bun.lock`, `loop.config.ts` and `src`. The config runs with your user permissions. If you trust it, check the frozen install and start the web server:
+
+```powershell
 bun install --frozen-lockfile --ignore-scripts
 loop run . --config loop.config.ts --target web --instance greetings-local --trust-local-config
 ```

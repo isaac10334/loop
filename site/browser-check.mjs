@@ -36,13 +36,14 @@ async function openPage(options) {
 async function landing(page) {
   await page.goto(origin + '/');
   const press = page.locator('[data-press]');
-  const heading = press.getByRole('heading', { level: 1 });
-  assert((await heading.innerText()).trim() && /swap|replac/i.test(await press.innerText()) &&
-    await press.locator('a[href="docs/quickstart.html"]').isVisible() && await press.locator('a[href="#install"]').isVisible(),
-    'landing introduces replaceable parts with direct quickstart and installation paths');
+  const intro = page.locator('.intro-copy');
+  const summary = await intro.innerText();
+  assert(['Rust','TypeScript','WebAssembly Components'].every(term => summary.includes(term)) &&
+    await intro.locator('a[href="docs/quickstart.html"]').isVisible() && await intro.locator('a[href="#browser-app"]').isVisible(),
+    'first section names the languages, Component model, quickstart and live example');
   await press.getByRole('button', { name: /print proof/i }).waitFor();
   assert(await press.getByRole('button', { name: /swap/i }).isEnabled() &&
-    await press.locator('[data-table] canvas[role=img]').isVisible(), 'press mounts a live proof and screen controls');
+    await press.locator('.pass-plane canvas').isVisible() && !await press.locator('[data-table]').count(), 'home offers a live print and swap without advanced tools');
   assert(await theme(page) === 'light', 'landing defaults to light');
   await page.keyboard.press('Tab');
   assert(await focused(page.getByRole('link', { name: 'Skip to content' })), 'first keyboard focus is skip link');
@@ -57,24 +58,49 @@ async function landing(page) {
   assert(await page.evaluate(() => ['Loop Sans', 'Loop Display'].every(name => [...document.fonts].some(font => font.family === name && font.status === 'loaded'))), 'self-hosted variable font pairing loaded');
 
   const section = page.locator('#install');
-  const commands = (await section.locator('pre code').allTextContents()).join('\n').trim().split(/\r?\n/).map(line => line.trim()).filter(Boolean);
-  assert(commands.includes('.\\install.ps1 -Version 0.2.0') && (await section.innerText()).toLowerCase().includes('v0.2.0') &&
-    (await section.innerText()).includes('authored-game'), 'Windows starter, pinned installer and authored world identified');
-  assert(JSON.stringify(commands.filter(line => line.startsWith('loop '))) === JSON.stringify([
-    'loop create my-game --template game --language rust --yes',
-    'loop inspect my-game --json', 'loop build my-game --approve-tools',
-    'loop run my-game --headless --scope run-1', 'loop run my-game',
-    'loop create ticker --kit headless --yes', 'loop inspect ticker --json',
-  ]), 'published CLI examples separate Rust replay and service scaffolding');
-  assert(await section.getByRole('link', { name: 'Windows ZIP' }).getAttribute('href') === 'https://github.com/isaac10334/loop/releases/download/v0.2.0/loop-windows-x64.zip', 'real release ZIP preserved');
-  assert(await section.locator('a[href="install.ps1"]').isVisible() && (await page.request.get(origin + '/install.ps1')).ok(), 'installer route preserved');
+  const installer = 'https://isaac10334.github.io/loop/install.ps1';
+  const command = `powershell -c "irm ${installer} | iex"`;
+  assert(await section.locator('pre code').textContent() === command && /new terminal.*loop doctor/.test(await section.innerText()), 'single command from an empty folder; doctor in a new terminal');
+  assert(await section.getByRole('link', { name: 'Review installer' }).getAttribute('href') === installer && (await page.request.get(origin + '/install.ps1')).ok(), 'review links to the exact public payload; preview also ships it');
+  await page.context().grantPermissions(['clipboard-read','clipboard-write']);
+  await section.locator('button').click();
+  await section.getByRole('button', { name: 'Copied' }).waitFor();
+  assert(await page.evaluate(() => navigator.clipboard.readText()) === command, 'clipboard contains exactly the published PowerShell line');
+  await page.context().clearPermissions();
+  await page.context().grantPermissions([]);
+  await section.locator('button').click();
+  await section.getByRole('button', { name: /copy manually/i }).waitFor();
+  assert(await page.evaluate(() => getSelection().toString()) === command, 'denied clipboard selects just the command');
+  await page.reload({ waitUntil:'networkidle' });
+  await page.evaluate(() => scrollTo(0,0));
   for (const mode of ['light', 'dark']) {
     if (mode === 'dark') await page.getByRole('button', { name: 'Switch to dark theme' }).click();
     await page.locator(`html[data-theme=${mode}]`).waitFor();
+    assert(await section.locator('pre code').evaluate(el => {
+      const luminance = rgb => rgb.match(/\d+/g).slice(0,3).map(Number).reduce((l,n,i) => {
+        const s=n/255;
+        return l+[.2126,.7152,.0722][i]*(s<=.04045?s/12.92:((s+.055)/1.055)**2.4);
+      },0);
+      let bg=el;
+      while (getComputedStyle(bg).backgroundColor==='rgba(0, 0, 0, 0)') bg=bg.parentElement;
+      const a=luminance(getComputedStyle(el).color), b=luminance(getComputedStyle(bg).backgroundColor);
+      return (Math.max(a,b)+.05)/(Math.min(a,b)+.05) >= 4.5;
+    }), `${mode} installer contrast meets 4.5:1 against actual backing layer`);
     await capture(page, `home-${mode}`);
     await section.screenshot({ path: `${root}/cli-${mode}.png` });
   }
-  await section.locator('a[href$="#run-a-headless-service"]').click();
+  await intro.locator('a[href="#browser-app"]').click();
+  const live = page.frameLocator('#browser-app iframe');
+  await live.locator('html[data-theme=dark]').waitFor();
+  await live.getByRole('textbox').fill('5');
+  await live.getByRole('button', { name: 'Increment counter' }).click();
+  await live.locator('#app').filter({ hasText:'Count: 5' }).waitFor();
+  await live.getByRole('button', { name:'Stop application' }).click();
+  await live.getByRole('button', { name:'Start a fresh application' }).click();
+  assert((await live.locator('#app').textContent()).includes('Count: 0'), 'live home counter accepts five and restarts with a fresh service');
+  await page.getByRole('button', { name:/Show tick 2/i }).click();
+  assert((await page.locator('[data-film-still]:visible').innerText()).includes('#FCD154'), 'recorded native E frame reveals the yellow center');
+  await page.locator('a[href$="#run-a-headless-service"]').click();
   await page.waitForURL(origin + '/docs/quickstart.html#run-a-headless-service');
   assert(await page.locator('article #run-a-headless-service').isVisible(), 'service link resolves to a visible heading');
   const guide = await page.locator('article').innerText();
@@ -104,7 +130,8 @@ async function releaseStory(page) {
     const still = film.locator('[data-film-still]:visible');
     const proof = film.locator('[data-film-proof]:visible');
     const [, scene, digest] = await proof.locator('code').allTextContents();
-    const pixel = await still.locator('img').evaluate(image => {
+    const pixel = await still.locator('img').evaluate(async image => {
+      await image.decode();
       const context = document.createElement('canvas').getContext('2d');
       context.drawImage(image, -480, -270);
       return '#' + [...context.getImageData(0, 0, 1, 1).data.slice(0, 3)].map(c => c.toString(16).padStart(2, '0')).join('').toUpperCase();
@@ -256,19 +283,43 @@ async function narrow(page) {
   await capture(page, 'docs-mobile');
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.goto(origin + '/');
-  await page.locator('[data-table] canvas[role=img]').waitFor();
+  await page.locator('[data-live] .pass-plane canvas').waitFor();
   assert(await page.locator('main h1').isVisible() && await page.locator('#install').isVisible(), 'reduced motion keeps landing and CLI visible');
-  for (const width of [768, 360, 320]) {
-    await page.setViewportSize({ width, height: 844 });
+  for (const width of [1366, 768, 390, 360, 320]) {
+    await page.setViewportSize({ width, height: width === 320 ? 640 : width === 1366 ? 768 : 844 });
+    assert(await page.locator('#install .code-block').evaluate(el => el.getBoundingClientRect().bottom <= innerHeight && el.getBoundingClientRect().top >= 0 && el.querySelector('button').offsetHeight >= 44 && parseFloat(getComputedStyle(el.querySelector('code')).fontSize)>=14), `${width}px first screen contains full command and Copy`);
     assert(await fits(page), `${width}px landing has no horizontal overflow`);
     assert(await page.locator('#install pre').evaluateAll(blocks => blocks.length > 0 && blocks.every(el => el.clientWidth && el.scrollWidth <= el.clientWidth)), `${width}px CLI commands wrap without horizontal scrolling`);
-    if (width !== 320) await capture(page, width === 360 ? 'home-mobile' : 'home-tablet');
+    await capture(page, `cover-${width}`);
   }
   await page.locator('#install').screenshot({ path: root + '/cli-mobile.png' });
   await example(page, 'gears');
   assert(await page.locator('#machine-run').isDisabled(), 'reduced motion disables continuous mechanism playback');
   await page.locator('#machine-step').click();
   assert(await page.locator('#machine-phase').textContent() === '20°', 'manual mechanism remains usable with reduced motion');
+}
+
+async function onboarding() {
+  const page = await openPage({viewport:{width:1366,height:768}});
+  for (const anchor of ['published-packages-versus-cli-channel','save-and-review-the-installer','portable-zip','2-build-a-browser-counter-typescript-host-kit']) {
+    await page.goto(origin + '/', {waitUntil:'networkidle'});
+    await page.locator(`a[href$="#${anchor}"]`).first().click();
+    await page.waitForURL(url => url.hash === `#${anchor}`, {waitUntil:'networkidle'});
+    const heading=page.locator(`article [id="${anchor}"]`);
+    const top=(await heading.boundingBox()).y;
+    assert(top>70 && top<140 && await page.locator(`.toc a[aria-current=location][href="#${anchor}"]`).count() === 1, `deep link and current reading rail agree: ${anchor}`);
+    if (anchor==='portable-zip') {
+      const zip='https://github.com/isaac10334/loop/releases/download/v0.2.0/loop-windows-x64.zip';
+      for (const suffix of ['', '.sha256']) assert(await page.locator(`article a[href="${zip}${suffix}"]`).first().isVisible(), `real portable release link ${suffix || 'ZIP'}`);
+    }
+  }
+  await page.setViewportSize({width:320,height:640});
+  for (const guide of ['installation','quickstart']) {
+    await page.goto(`${origin}/docs/${guide}.html`,{waitUntil:'networkidle'});
+    assert(await page.locator('article pre, article .table-scroll').evaluateAll(items => items.every(el => el.scrollWidth<=el.clientWidth+1)), `${guide}: mobile commands and tables fit inside the reading column`);
+    assert(await page.locator('article .copy-code').first().evaluate(el => el.offsetHeight>=44), `${guide}: touch-sized copy action`);
+  }
+  await page.close();
 }
 
 async function bookmarks() {
@@ -315,6 +366,7 @@ try {
   await counter(page);
   await docs(page, build.pages);
   await narrow(page);
+  await onboarding();
   await staticReading();
   await bookmarks();
   await sourceDesk(await openPage());

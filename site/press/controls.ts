@@ -7,13 +7,14 @@ export interface View {
 export type Action = 'print'|'swap'|'open'|'reject'|'grant'|'read'|'reset'|'align'|'key'|'spot'|'both'|'copy'|'export'|'clear'|'inspect';
 const button = (key: Action, text: string, label = text) => h('button', { key, label, text });
 const row = (key: string, ...items: UiNode[]) => h('row', { key }, ...items);
-export function controls(state: View, part: 'panel'|'bench'|'inspector'|'figure'): UiNode {
+export function controls(state: View, part: 'panel'|'bench'|'inspector'|'figure'|'preview'): UiNode {
   const { recipe, plate, count } = state;
   const swap = button('swap', `Swap to ${title(other(recipe.screen)).toLowerCase()}`);
   const register = h('range', { key: 'register', label: 'Vermilion register', value: recipe.register, min: -6, max: 6, step: 1 });
   const adjustments = row('offset', h('text', {key:'ink-label',text:'Vermilion register'}), register, h('text', { key: 'shift', text: `${recipe.register > 0 ? '+' : ''}${recipe.register} px` }), button('align', 'Align'));
   const plates = row('plates', ...(['both','key','spot'] as const).map(p => button(p, (p === plate ? '✓ ' : '') + ({ both: 'Both inks', key: 'Petrol', spot: 'Vermilion' }[p]))));
   if (part === 'figure') return h('column', { key: 'plates-demo' }, adjustments, plates);
+  if (part === 'preview') return row('tools', button('print','Print','Print proof'), button('swap','Swap screen',`Swap screen to ${title(other(recipe.screen)).toLowerCase()}`));
   if (part === 'bench') return row('tools', button('print', 'Print proof'), swap, button('open', state.open ? 'Close press' : 'Open the press'), ...(state.open ? [button('inspect','Inspect screen')] : []));
   if (part === 'inspector') return h('column', { key: 'inspector' },
     h('text', { key: 'attached', text: `${specimen} → ${title(recipe.screen)} · ${count} saved` }),

@@ -25,7 +25,8 @@ const transform = locator => locator.evaluate(el => {
 });
 const fits = page => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth);
 
-async function visit({ url = origin, failure, ...options } = {}) {
+const playground = `${origin}playground/?example=press`;
+async function visit({ url = playground, failure, ...options } = {}) {
   const page = await browser.newPage({ viewport: { width: 1440, height: 1000 }, ...options });
   page.setDefaultTimeout(10000);
   page.on('pageerror', e => receipt.errors.push(String(e)));
@@ -56,9 +57,10 @@ async function pull(page, lever, reverse = false) {
   const part = page.locator(lever ? '.pass-palm' : '.pass-tray');
   const stage = page.locator('.press-stage');
   await stage.scrollIntoViewIfNeeded();
-  const { x, y } = await button(page, lever ? /Print proof/i : /Swap to/i).evaluate(el => {
-    const b = el.getBoundingClientRect(), ring = getComputedStyle(el, '::after');
-    return { x: b.x + el.clientLeft + parseFloat(ring.left), y: b.y + el.clientTop + parseFloat(ring.top) };
+  const { x, y } = await button(page, lever ? /Print proof/i : /Swap/i).evaluate(el => {
+    const anchor = el.closest('.press-dock') ?? el;
+    const b = anchor.getBoundingClientRect(), ring = getComputedStyle(el, '::after');
+    return { x: b.x + anchor.clientLeft + parseFloat(ring.left), y: b.y + anchor.clientTop + parseFloat(ring.top) };
   });
   const home = await transform(part), { width } = await stage.boundingBox();
   await page.mouse.move(x, y);
@@ -155,6 +157,26 @@ async function magnify(page) {
   check(!await lens.isVisible(), 'Escape dismisses the loupe');
 }
 
+async function cover() {
+  const page = await visit({ url:origin });
+  const sheet = page.locator('.pass-plane canvas');
+  const a = await pixels(sheet);
+  await page.context().setOffline(true);
+  await pull(page,true,true);
+  check(await page.locator('[data-try]').innerText() === 'Playground →', 'cancel on home leaves no saved print');
+  await pull(page,true);
+  await pull(page,false);
+  await button(page,/Print proof/i).press('Enter');
+  await atRest(page);
+  const b = await pixels(sheet);
+  check(a !== b && !await sheets(page).count(), 'offline home changes the actual print without mounting the editor');
+  await page.context().setOffline(false);
+  await page.getByRole('link',{ name:/View 2 prints/ }).click();
+  await atRest(page);
+  check(await pixels(sheets(page).first()) === b && await pixels(sheets(page).last()) === a, 'both home prints arrive in Playground unchanged');
+  await page.close();
+}
+
 async function desktop() {
   const page = await visit({ permissions: ['clipboard-read', 'clipboard-write'] });
   const first = sheets(page).first(), paper = page.locator('.pass-plane canvas');
@@ -205,13 +227,13 @@ async function desktop() {
   await click(/Copy recipe/i);
   const url = await page.evaluate(() => navigator.clipboard.readText());
   const query = 'screen=engraving&register=-6';
-  check(url === `${origin}?${query}`, 'clipboard carries only screen and registration');
+  check(url === `${playground}&${query}`, 'clipboard carries only the example, screen and registration');
   const fresh = await visit({ url });
   check(await sheets(fresh).count() === 1 && await pixels(sheets(fresh).first(), 'fresh') === final, 'fresh visitor gets identical pixels without the drawer');
   await fresh.close();
-  await page.locator('[data-try]').click();
+  await page.locator('[data-back]').click();
   await atRest(page);
-  check(page.url() === `${origin}playground/?example=press&${query}` && await pixels(first) === final, 'Playground opens the same job');
+  check(page.url() === `${origin}?${query}` && await pixels(paper) === final, 'home opens the same job');
   await page.goBack();
   await atRest(page);
   check(page.url() === url && await sheets(page).count() === 4 && await pixels(first) === final && await pixels(sheets(page).nth(2)) === b, 'browser Back retains the recipe and saved prints');
@@ -224,7 +246,10 @@ async function desktop() {
   check(await pixels(first, 'marketplace') === final && await slider.inputValue() === '-6', 'Marketplace to Playground preserves the adjusted print');
   await page.locator('[data-back]').click();
   await atRest(page);
-  check(page.url() === url && await pixels(first) === final, 'Back to the press returns to the same proof');
+  check(page.url() === `${origin}?${query}` && await pixels(paper) === final, 'Back to homepage returns to the same proof');
+  await page.locator('[data-try]').click();
+  await atRest(page);
+  check(page.url() === url && await pixels(first) === final && await pixels(sheets(page).nth(2)) === b, 'revisiting Playground retains the prior prints');
   await page.close();
 }
 
@@ -265,7 +290,7 @@ async function mobile() {
   await touch('touchEnd');
   await tap(/Copy recipe/i);
   const field = page.getByRole('textbox', { name: /copy recipe link/i });
-  check(await field.inputValue() === `${origin}?screen=engraving&register=0` && await field.evaluate(el => el.readOnly && document.activeElement === el && el.selectionStart === 0 && el.selectionEnd === el.value.length), 'denied clipboard offers a selected, read-only recipe');
+  check(await field.inputValue() === `${playground}&screen=engraving&register=0` && await field.evaluate(el => el.readOnly && document.activeElement === el && el.selectionStart === 0 && el.selectionEnd === el.value.length), 'denied clipboard offers a selected, read-only recipe');
   await tap(/^Reset$/i);
   check(!await field.isVisible() && await pixels(sheets(page).first()) === receipt.rgbaSha256.A, 'reset removes the stale link and restores A');
   await tap(/Clear drawer/i);
@@ -287,6 +312,7 @@ async function fallback(failure) {
 }
 
 try {
+  await cover();
   await desktop();
   await mobile();
   await fallback('image');

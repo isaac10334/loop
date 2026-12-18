@@ -42,10 +42,10 @@ export function destinations(base: URL) {
   const blog = blogPublication(base);
   const canonical = (path: string) => `<link rel="canonical" href="${e(new URL(path,base).href)}">`;
   const files: Record<string,string> = {
-    'index.html': frame('./','Software with swappable parts','Build apps and games with typed capabilities, local services and WebAssembly Components.',
+    'index.html': frame('./','Build apps, games and services','Loop Kit is a toolkit for Rust and TypeScript. Build with WebAssembly Components, control access to resources and swap implementations behind typed interfaces.',
       canonical('') + `<meta property="og:image" content="${e(new URL('press/machine/poster.webp',base).href)}">` +
       ['bed','optics','dots','lines'].map(pass=>`<link rel="preload" as="image" fetchpriority="low" href="press/machine/${pass}.webp">`).join(''),
-      home(base),['press','secondary'],['press']),
+      home(base),['press','secondary','film'],['press']),
     'marketplace/index.html': frame('../','Marketplace','Browse runnable examples or inspect your own registry.',canonical('marketplace/'),
       `<main id="main" tabindex="-1">${marketplaceMarkup()}</main>`,['marketplace'],['workbench']),
     'playground/index.html': frame('../','Playground','Try a Loop Kit example in your browser.',canonical('playground/'),

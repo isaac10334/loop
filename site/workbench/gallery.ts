@@ -6,7 +6,7 @@ import { button, clipText, column, row, text } from './surface.js';
 
 export const examples = [
   { id: 'press', title: 'Optical press', purpose: 'Graphics',
-    summary: 'Print the same moth in dots or engraved lines. Look closely at the wings.',
+    summary: 'Print a moth in dots or lines. Swap image processors without losing earlier results.',
     input: 'One illustration and two inks. The screen changes how each plate lays down ink.',
     result: 'Halftone breaks the shadows into dots. Engraving follows the same tones with fine lines.' },
   { id: 'relay', title: 'Tide relay', purpose: 'Events',

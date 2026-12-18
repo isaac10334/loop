@@ -47,6 +47,17 @@ body:not(.enhanced) .topbar button{visibility:hidden}
 
 /* Leave the reading rail clear of the permanent header, including backwards Tab. */
 html:has(.documentation) { scroll-padding-top:86px }
+/* Native fragment offset = header clearance + heading margin. Match the 104px rail. */
+.documentation .article :is(h1,h2,h3,h4) { scroll-margin-top:18px }
+.documentation:is([data-doc-page=installation],[data-doc-page=quickstart],[data-doc-page="guides/providers"]) .article :is(pre,pre code,pre span) { white-space:pre-wrap; overflow-wrap:anywhere }
+@media(max-width:760px) {
+  .documentation .copy-code { min-height:44px; font-size:14px; padding:6px 12px }
+  .documentation .code-toolbar { padding:3px 10px }
+  .documentation .article pre { font-size:13px; line-height:1.6; padding:14px }
+  [data-doc-page=installation] .article table { table-layout:fixed; width:100%; min-width:0 }
+  [data-doc-page=installation] .article :is(th,td) { min-width:0; padding:8px 5px; font-size:12px; white-space:normal; overflow-wrap:anywhere }
+  [data-doc-page=installation] .article :is(th,td):nth-child(2) { width:24% }
+}
 /* Contain wide content and keep mobile navigation within the viewport. */
 .shell,.documentation .article,article,.code-block,pre,.hero-console,.source-console{min-width:0;max-width:100%}
 pre{overflow-x:auto}.table-scroll{overflow-x:auto;max-width:100%;-webkit-overflow-scrolling:touch}

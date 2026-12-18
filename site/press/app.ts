@@ -77,18 +77,25 @@ async function mountPress(root: HTMLElement, signal: AbortSignal) {
   const initial = parseRecipe(new URLSearchParams(location.search));
   const memory = tabDrawer(prefix);
   const saved = memory.load(initial);
+  const preview = root.hasAttribute('data-preview');
+  // The cover needs one canvas, not a replay of every print in this tab.
+  // Hand off the prior recipes to Playground without granting any access.
+  const prior = preview ? saved.sheets : [];
+  const replay = preview ? [] : saved.sheets;
   // Finish the first live proof during the pass downloads, not after them.
   const job = await createJob(initial, expose);
   const [bench, first] = await Promise.all([machine(root, prefix, signal),
-    saved.sheets.length ? undefined : job.expose(saved.plate),
+    replay.length ? undefined : job.expose(saved.plate),
   ]).catch(async error => { await job.dispose(); throw error; });
   if (signal.aborted) return job.dispose();
-  const message = get('[data-message]'), table = get('[data-table]'), detail = get('[data-detail]');
-  const dialog = get('.press-inside');
+  const message = get('[data-message]');
+  const detail = root.querySelector<HTMLElement>('[data-detail]');
+  const dialog = root.querySelector<HTMLElement>('.press-inside');
   let open = false, busy = false, plate: Plate = saved.plate, current: Impression<HTMLCanvasElement>;
   let persistent = true;
   const pending: {action: Action|'register'; value?: number}[] = [];
-  const sets = (['bench','panel','inspector'] as const).map(part => {
+  const parts = preview ? ['preview'] as const : ['bench','panel','inspector'] as const;
+  const sets = parts.map(part => {
     const node = get(`[data-controls=${part}]`);
     const binding = bind(createDomSurface({ root: node, signal }), (action,value) => { void handle(action,value); });
     return { part, binding };
@@ -104,7 +111,14 @@ async function mountPress(root: HTMLElement, signal: AbortSignal) {
     const { recipe, proofs, ...state } = job.state;
     const view: View = { ...state, recipe, open, plate, count: proofs.length };
     for (const { part,binding } of sets) void binding.render(controls(view,part));
-    dialog.hidden = !open;
+    if (preview) {
+      const link = get<HTMLAnchorElement>('[data-try]');
+      link.href = `playground/?example=press&${recipeQuery(recipe)}`;
+      const count = Math.min(4, proofs.length + prior.length);
+      link.textContent = persistent && count ? `View ${count} print${count === 1 ? '' : 's'} →` : 'Playground →';
+      return;
+    }
+    if (dialog) dialog.hidden = !open;
     const toggle = get('[data-loop-key=open]');
     toggle.setAttribute('aria-expanded',String(open));
     get('[data-recipe]').textContent = `${title(recipe.screen)} · ${plate === 'both' ? '2 inks' : plate === 'key' ? 'Petrol' : 'Vermilion'}`;
@@ -112,12 +126,12 @@ async function mountPress(root: HTMLElement, signal: AbortSignal) {
     get('[data-drawer]').textContent = 'Drawer (' + proofs.length + ') ↓';
     const query = recipeQuery(recipe);
     get<HTMLAnchorElement>('[data-shop]').href = `${prefix}marketplace/?example=press&${query}`;
-    const go = get<HTMLAnchorElement>('[data-try],[data-back]');
-    go.href = go.hasAttribute('data-try') ? `playground/?example=press&${query}` : `../?${query}`;
+    get<HTMLAnchorElement>('[data-back]').href = `../?${query}`;
   }
   function drawer() {
     const { proofs } = job.state;
-    persistent = memory.save(job.state.recipe,plate,proofs.map(p => p.recipe));
+    persistent = memory.save(job.state.recipe,plate,[...proofs.map(p => p.recipe),...prior]);
+    if (preview) return;
     cards.abort(); cards = new AbortController();
     const compare = binocular();
     const nodes = proofs.map(({ image, recipe, number }) => {
@@ -128,14 +142,14 @@ async function mountPress(root: HTMLElement, signal: AbortSignal) {
       return card;
     });
     if (!current.number) nodes.unshift(paper(current.image,`Preview · ${title(current.recipe.screen)}`,cards.signal,compare));
-    table.replaceChildren(...nodes);
+    get('[data-table]').replaceChildren(...nodes);
     get('[data-drawer-label]').textContent = proofs.length ? 'Move across a print or use the arrow keys. The lenses track the same spot. The drawer keeps your last four prints ' + (persistent ? 'in this tab.' : 'on this page.') : 'Inspect the moth with the loupe. Print a sheet to keep it here, then swap the screen and print again.';
   }
   async function refresh(commit = false) {
     const next = await job.expose(plate,commit);
     if (!next || signal.aborted) return;
     current = next;
-    detail.replaceChildren(); // Past inspection does not authorize another crop.
+    detail?.replaceChildren(); // Past inspection does not authorize another crop.
     bench.preview(next.image,next.recipe.screen);
     if (commit) await bench.strike(); else bench.reset();
     if (!signal.aborted) drawer();
@@ -146,6 +160,7 @@ async function mountPress(root: HTMLElement, signal: AbortSignal) {
     else root.removeAttribute('aria-busy');
     // Keep focus, but never carry an inspector command across a change of
     // service. In particular, a pending Revoke must not become a Grant.
+    if (!dialog) return;
     for (const button of dialog.querySelectorAll('button')) button.setAttribute('aria-disabled',String(busy));
   }
   async function handle(action: Action | 'register', value?: number) {
@@ -162,16 +177,16 @@ async function mountPress(root: HTMLElement, signal: AbortSignal) {
       return;
     }
     setBusy(true);
-    if (['copy','reset','register','align','swap'].includes(action)) get('[data-link-fallback]').replaceChildren();
+    if (!preview && ['copy','reset','register','align','swap'].includes(action)) get('[data-link-fallback]').replaceChildren();
     try {
       if (action === 'open') {
         open = !open; render(); await bench.open(open);
         message.textContent = open ? 'Screen socket exposed. Inspect it below.' : 'Ready to print.';
       } else if (action === 'inspect' && open) {
-        dialog.focus();
+        dialog?.focus();
       } else if (action === 'grant' || action === 'read' || action === 'reject') {
-        if (!open) return;
-        if (action === 'grant') { job.grant(!job.state.granted); detail.replaceChildren(); }
+        if (!open || !detail) return;
+        if (action === 'grant') { job.grant(!job.state.granted); detail?.replaceChildren(); }
         if (action === 'reject') await job.swap('incompatible');
         if (action === 'read') {
           const slide = job.readDetail();
@@ -185,7 +200,7 @@ async function mountPress(root: HTMLElement, signal: AbortSignal) {
         message.textContent = job.state.last;
       } else if (action === 'copy') {
         const query = recipeQuery(job.state.recipe);
-        const url = new URL(prefix === './' ? `./?${query}` : `./?example=press&${query}`,location.href);
+        const url = new URL(`./?example=press&${query}`,location.href);
         try { await navigator.clipboard.writeText(url.href); message.textContent = 'Recipe link copied.'; }
         catch {
           const field = document.createElement('input');
@@ -200,19 +215,19 @@ async function mountPress(root: HTMLElement, signal: AbortSignal) {
         if (action === 'print') {
           plate = 'both'; message.textContent = 'Feeding paper…';
           await refresh(true);
-          message.textContent = `Proof #${current.number} in the drawer ↓`;
+          message.textContent = preview ? `${title(current.recipe.screen)} print ready.` : `Proof #${current.number} in the drawer ↓`;
         } else if (action === 'swap') {
           const next = other(job.state.recipe.screen);
           message.textContent = 'Changing screens…';
           await bench.swap(async () => {
-            await job.swap(next,plate); detail.replaceChildren(); await refresh();
+            await job.swap(next,plate); detail?.replaceChildren(); await refresh();
           });
           message.textContent = 'Same moth. Print again to compare.';
         } else {
           if (action === 'clear') job.clear();
           else if (action === 'reset') {
             if (job.state.recipe.screen !== defaults.screen) await job.swap(defaults.screen);
-            job.register(0); job.grant(false); detail.replaceChildren(); plate = 'both';
+            job.register(0); job.grant(false); detail?.replaceChildren(); plate = 'both';
           } else if (action === 'register' || action === 'align') job.register(value ?? 0);
           else if (action === 'key' || action === 'both' || action === 'spot') plate = action;
           await refresh(); message.textContent = job.state.last;
@@ -230,7 +245,7 @@ async function mountPress(root: HTMLElement, signal: AbortSignal) {
     }
   }
   // Reprint the bounded recipe log with fresh, unprivileged handles. No image or grant is deserialized.
-  for (const sheet of saved.sheets.slice().reverse()) {
+  for (const sheet of replay.slice().reverse()) {
     if (signal.aborted) return;
     if (sheet.screen !== job.state.recipe.screen) await job.swap(sheet.screen);
     job.register(sheet.register); await job.expose('both',true);
@@ -242,7 +257,8 @@ async function mountPress(root: HTMLElement, signal: AbortSignal) {
   } else await refresh();
   if (signal.aborted) return;
   render(); bench.connect();
-  message.textContent = saved.sheets.length ? 'Reprinted from recipes in this tab.' : 'Pull the lever, then swap the screen.';
+  message.textContent = preview ? 'Live TypeScript demo · Swap the renderer, keep the artwork.' :
+    replay.length ? 'Reprinted from recipes in this tab.' : 'Pull the lever, then swap the screen.';
 }
 
 async function mountFigure(root: HTMLElement, signal: AbortSignal) {

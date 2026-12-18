@@ -40,6 +40,28 @@
   .press-tools button { padding-inline:11px; font-size:13px }
   .press-tools [data-loop-key=open] { top:-1%; left:-10px }
 }
+/* Keep both physical drag targets on the model. The same buttons provide a
+   stationary alternative below it, without callouts covering the model. */
+.press-preview { text-align:center; min-width:0; width:100%; max-width:610px; justify-self:center }
+.press-preview .press-stage { margin-bottom:52px }
+.press-dock { position:absolute; inset:0; display:flex; justify-content:center; align-items:flex-end; gap:16px; pointer-events:none }
+.press-dock .press-tools { position:static; width:auto; height:auto; margin-bottom:-40px }
+.press-dock .press-tools [data-layout=row] { display:flex; gap:8px }
+.press-dock a { display:flex; align-items:center; min-height:44px; margin-bottom:-40px; font-size:14px; font-weight:600; pointer-events:auto }
+.press-preview:not([data-live]) .press-dock { display:none }
+.press-preview [data-message] { display:block; font-size:14px; line-height:1.45; color:var(--muted); min-height:1.45em }
+.press-dock .press-tools button[data-loop-key] { position:static; translate:none; transform:none; box-shadow:none; min-height:44px; padding:8px 16px }
+.press-dock .press-tools button[data-loop-key]::before { display:none }
+.press-dock .press-tools button[data-loop-key]::after { border-color:transparent; box-shadow:none }
+.press-dock .press-tools [data-loop-key=print]::after { top:var(--grip-y); left:var(--grip-x) }
+.press-dock .press-tools [data-loop-key=swap]::after { top:var(--latch-y); left:var(--latch-x) }
+.press-dock .press-tools button[data-loop-key]:is(:hover,:focus-visible)::after { border-color:#fff; box-shadow:0 0 0 2px #df4625 }
+.press-dock .press-tools [data-loop-key=print]:hover { background:var(--ink); color:var(--paper) }
+@container (max-width:360px) {
+  .press-dock .press-tools button[data-loop-key] { padding:6px 10px; font-size:13px }
+  .press-dock { gap:10px }
+  .press-dock a { font-size:13px }
+}
 .press-inside,.press-work { border-top:1px solid var(--edge); padding-block:38px; display:grid; grid-template-columns:.85fr 1.15fr; gap:6%; align-items:start }
 .press-inside[hidden] { display:none }
 .press .press-inside button[aria-disabled=true] { color:var(--muted); background:var(--canvas); cursor:wait }
