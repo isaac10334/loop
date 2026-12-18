@@ -3,6 +3,7 @@ import { mkdir, readdir, writeFile, realpath, rm } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { pages } from "./content";
+import { distribution } from './distribution';
 import { renderMarkdown, escapeHtml as e, pageHref } from "./render";
 import { documentShell } from "./shell";
 import { checkSite } from "./check";
@@ -73,7 +74,7 @@ const search = pages.map(page => ({ title: page.title, group: page.group, href: 
 await writeFile(join(output, "search-index.json"), JSON.stringify(search));
 await writeFile(join(output, "build-receipt.json"), JSON.stringify({ format: "loop-docs-v1", contentSha256: identity, toolchain: `bun@${Bun.version}`, pages: records }, null, 2) + "\n");
 const evidenceReceipts = JSON.parse(await Bun.file(join(root, 'site/generated-evidence.json')).text());
-await writeFile(join(output, 'support.json'), JSON.stringify({ format: 'loop-support-v1', reviewedAt: '2026-12-10', distribution: 'source/packed preview', entries: support, capabilityMatrix, evidenceReceipts }, null, 2) + '\n');
+await writeFile(join(output, 'support.json'), JSON.stringify({ format: 'loop-support-v1', reviewedAt: '2026-12-10', distribution: 'Source API coverage; see publishedChannels for released versions.', publishedChannels: distribution, entries: support, capabilityMatrix, evidenceReceipts }, null, 2) + '\n');
 await writeFile(join(publication, 'llms.txt'), llmsText(pages, base));
 await writeFile(join(publication, 'sitemap.xml'), '<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">' + ['', ...pages.map(page => 'docs/' + pageHref(page.id))].map(path => `<url><loc>${e(new URL(path, base).href)}</loc></url>`).join('') + '</urlset>\n');
 await buildDemo(join(output, '_demo'));

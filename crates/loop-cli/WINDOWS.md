@@ -53,7 +53,7 @@ loop stop native --root my-game --json
 
 #### Supply your own game scene
 
-This requires a build with the `authored-game` world. The [v0.1.1 ZIP](https://github.com/isaac10334/loop/releases/tag/v0.1.1) predates it. Generate the starter with the same compatible CLI you use to run it.
+The [v0.2.0 ZIP](https://github.com/isaac10334/loop/releases/tag/v0.2.0) includes the `authored-game` world. The [v0.1.1 ZIP](https://github.com/isaac10334/loop/releases/tag/v0.1.1) predates it. Generate the starter with the same compatible CLI you use to run it.
 
 Use the `game` starter and keep `host = "embedded"`. Set `bindings = "loopkit:game/authored-game@0.1.0"` in `loop.toml` and select `world: "authored-game"` in `wit_bindgen::generate!`. Implement both `simulation::Guest` and `viewport::Guest` in the same Component. See the [WIT contract](../../contracts/game/wit/game.wit) and [external fixture](../../tests/fixtures/authored-game/lib.rs). The original `game-app` world still uses the sample workload. A mismatch between world and viewport export fails the build.
 
@@ -87,7 +87,7 @@ For an independent window comparison, run the same trace with `--smoke --screens
 
 ### Verify a native interaction against submitted pixels
 
-Use a source-built CLI with an external `authored-game` project, approved tools and a hardware Vulkan adapter. For a reproducible first run, the [triangle guest](../../tests/fixtures/authored-game/lib.rs) moves the camera with D, changes the occluder with E and returns with A. Run in PowerShell from the project directory. Use a new output name for every recording.
+Use the v0.2.0 CLI or a compatible source build with an external `authored-game` project, approved tools and a hardware Vulkan adapter. For a reproducible first run, the [triangle guest](../../tests/fixtures/authored-game/lib.rs) moves the camera with D, changes the occluder with E and returns with A. Run in PowerShell from the project directory. Use a new output name for every recording.
 
 ```powershell
 @'
@@ -188,7 +188,7 @@ This is not a dependency installer or a network sandbox for trusted builds.
 > native code on your computer; component capability restrictions do not sandbox
 > the development tools.
 
-New desktop projects from CLI 0.2.0 pin `loop-host = 0.2.0` exactly. Packaging and user-host builds require that version on crates.io. Before it is published, pass `--host-source <checkout>` at project creation for local testing only. This is not a portable release. Generated-host runs use the embedded runtime; existing projects retain their saved host versions. User-owned hosts live in `host/`; generated hosts live in `.loop/host/`.
+New desktop projects from CLI 0.2.0 pin `loop-host = 0.2.0` exactly. Packaging and user-host builds require that version on crates.io. Use the published crate for portable projects. The optional `--host-source <checkout>` override at project creation is for local testing only. Generated-host runs use the embedded runtime; existing projects retain their saved host versions. User-owned hosts live in `host/`; generated hosts live in `.loop/host/`.
 
 ## Upgrade and uninstall
 

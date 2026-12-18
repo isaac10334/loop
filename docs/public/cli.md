@@ -1,6 +1,6 @@
 # CLI and configuration reference
 
-The Windows v0.1.1 release includes host-kit commands and the original game starter. The separate `authored-game` world requires the v0.2.0 CLI. Check [release availability](installation.md), `loop --version` and `loop --help` on the binary you actually invoke.
+The [Windows v0.2.0 CLI](installation.md) ships the host kits, the original `game-app` starter and the separate `authored-game` world. Check `loop --version` and `loop run --help` on the binary you actually invoke. The v0.1.1 ZIP supports host kits and `game-app`, but not authored scenes or custom WIT calls.
 
 ## Rust game host and desktop commands (no JS prerequisite)
 
@@ -11,18 +11,20 @@ The Windows v0.1.1 release includes host-kit commands and the original game star
 | Consent to pinned tools + run build DAG | `loop build <path> --approve-tools [--offline] [--release]` |
 | Run native wgpu viewport + semantic Loop UI | `loop run <path> [--instance <name>] [--smoke] [--screenshot <png>] [--measure direct\|hud]` |
 | Run deterministic headless replay | `loop run <path> --headless --scope <id> [--trace <file>] [--checkpoint <file>] [--save-checkpoint <file>] [--offline]` |
-| Capture authored ticks without a window (source preview, Windows Vulkan hardware) | `loop run <path> --headless --trace <file> --offscreen <new-dir> --capture-ticks 0,1@800x480 [--trace-sha256 <hex>] [--capture-hud]` |
-| Record an authored viewport (source preview, Windows Vulkan hardware) | `loop run <path> --scope <id> --record-interaction <new-dir> --record-frames 240 --sample-every 10 [--input-script <file>] --json` |
-| Profile scripted authored frames (source preview, Windows Vulkan hardware) | `loop run <path> --record-interaction <new-dir> --input-script <file> --record-frames 32 --profile-authored no-capture\|capture --json` |
+| Capture authored ticks without a window (Windows Vulkan hardware) | `loop run <path> --headless --trace <file> --offscreen <new-dir> --capture-ticks 0,1@800x480 [--trace-sha256 <hex>] [--capture-hud]` |
+| Record an authored viewport (Windows Vulkan hardware) | `loop run <path> --scope <id> --record-interaction <new-dir> --record-frames 240 --sample-every 10 [--input-script <file>] --json` |
+| Profile scripted authored frames (Windows Vulkan hardware) | `loop run <path> --record-interaction <new-dir> --input-script <file> --record-frames 32 --profile-authored no-capture\|capture --json` |
 | Verify the interaction without a window | `loop run <path> --scope <id> --headless --replay-interaction <dir> --interaction-sha256 <manifest-hex> --json` |
 | Stop one named instance | `loop stop <instance> --root <path> --json` |
 | Scaffold WebView2 desktop starter | `loop create <path> --template desktop --language rust --yes` |
 
-`--template game --language rust` runs a real native Vulkan `wgpu` viewport and never falls back to a web window. `--template desktop --language rust` uses WebView2 (`wry`). `--kit native` selects the TypeScript `@loop-kit/host-native` host kit.
+`--template game --language rust` creates a `game-app` project with a built-in renderer. For [authored scenes](https://github.com/isaac10334/loop/blob/v0.2.0/crates/loop-cli/WINDOWS.md#supply-your-own-game-scene), select `loopkit:game/authored-game@0.1.0` and implement both simulation and viewport. Games use the embedded host; omit `--host` and `--host-source`. The native `wgpu` viewport requires hardware Vulkan and never falls back to a web window. Ordinary headless replay checks state, not pixels. Capturing or verifying frames needs a GPU even without a window. Compare timing with and without capture separately.
+
+`--template desktop --language rust` uses WebView2 (`wry`). `--kit native` selects the private TypeScript `@loop-kit/host-native` kit.
 
 ## Call your own WIT world without host access
 
-Use a [source build](installation.md) whose `loop run --help` lists `--wit-input`. The v0.1.1 ZIP predates this command. You need Rust 1.98.0 with `wasm32-wasip2` to build a guest. You don't need a Loop checkout or a JavaScript runtime to run the resulting CLI.
+Use the [v0.2.0 ZIP](installation.md) and check that `loop run --help` lists `--wit-input`. You need Rust 1.98.0 with `wasm32-wasip2` to build a guest. You don't need a Loop checkout or a JavaScript runtime.
 
 For example, put a Rust `cdylib` named `batch-check` in `component/`. In `component/wit/contract.wit`, declare the interface and world in one file:
 
@@ -91,7 +93,7 @@ The `literal` starter (`loop create <path> --kit literal --yes`) requires no Bun
 
 The renderer-free `headless()` kit is configured through `@loop-kit/host`, not the legacy `--headless` flag. It supports run/dev/stop/restart; `dev` does not yet watch sources, and standalone build returns `E_BUILD_UNSUPPORTED`. `loop create <path> --kit headless --yes` creates a renderer-free service starter; it does not install dependencies. See [headless composition](composition.md#run-without-a-window).
 
-Static inspect reads literal metadata (`loop.package.json`, `loop.lock.json`, `--plan`, `--snapshot`) natively in Rust without Bun and without importing config. Evaluation, run, dev and config-mode build execute same-user trusted code. There is no durable blanket trust grant. `--port` and `--profile` select resources; they do not authorize guest operations.
+Static inspect reads literal metadata (`loop.package.json`, `loop.lock.json`, `--plan`, `--snapshot`) natively in Rust without Bun and without importing config. Evaluation, run, dev and config-mode build execute same-user trusted code. Use `--trust-local-config` once, or add `--remember-here` to save that specific approval and `--use-remembered` on a later invocation to recheck it. This is not blanket trust. `--port` and `--profile` select resources; they do not authorize guest operations.
 
 ## Pinned import-free CLI plugins
 
@@ -120,7 +122,7 @@ For config-mode `loop dev`, place `.loop-cli-version` directly in the explicit
 project root with one exact numeric version, for example:
 
 ```text
-0.1.1
+0.2.0
 ```
 
 Only `X.Y.Z` is accepted (no leading zeroes, ranges, `v`/`=` prefixes, suffixes,
@@ -135,9 +137,9 @@ reported on stderr, leaving `--json` stdout unchanged. A match still requires
 The file is optional: absence keeps old-project behavior. Only the explicit root
 is checked, never ancestors or dependencies. This guard does not apply to run,
 build, inspect, restart or legacy `loop.toml` operations. Legacy `host_version`
-selects the generated host crate; it does not pin the CLI. Older CLI binaries lack
-this enforcement: check the actual command path and use a source build containing
-the guard. To resolve a mismatch, invoke a compatible binary by explicit path or
+selects the generated host crate; it does not pin the CLI. The v0.2.0 ZIP includes
+this guard; older binaries may ignore the file. Check the actual command path.
+To resolve a mismatch, invoke a compatible binary by explicit path or
 correct PATH; change the project pin only after reviewing compatibility.
 
 An exact version is a compatibility check, not executable artifact or source
@@ -167,4 +169,4 @@ loop run hello --headless --actions refresh,increment
 loop build hello --release
 ```
 
-These are legacy `loop.toml` commands, not arbitrary Component-world execution. Native `loop run hello` without `--headless` opens a window. Generated host builds resolve an exact host crate; published `loop-host 0.1.0` is not compatible with the new native-kit API. Use the reviewed development route rather than treating a local path patch as a public installation check.
+These are legacy `loop.toml` commands, not arbitrary Component-world execution. Native `loop run hello` without `--headless` opens a WebView2 window. The v0.2.0 desktop starter pins `loop-host` at `0.2.0` for generated host builds. Ordinary generated-host runs use the CLI's embedded runtime. The separate `--kit native` route requires a reviewed private `@loop-kit/host-native` artifact, not a public npm install.

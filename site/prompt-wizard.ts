@@ -33,7 +33,7 @@ const TARGET_INFO: Record<LoopTarget, { label: string; kit: string; runHint: str
     label: 'Browser (TypeScript)',
     kit: 'browser',
     runHint: 'Run the local browser host and verify interactive state updates, stop/disposal cleanup, and fresh restart.',
-    prereqs: 'Bun + a local browser. Note: `@loop-kit/*` npm publication is pending, so use reviewed packed packages from a source checkout if needed.'
+    prereqs: 'Bun and a local browser. Install the generated project’s pinned dependencies from npm.'
   },
   native: {
     label: 'Desktop (Rust / WASM)',
@@ -45,7 +45,7 @@ const TARGET_INFO: Record<LoopTarget, { label: string; kit: string; runHint: str
     label: 'Headless service (TypeScript)',
     kit: 'headless',
     runHint: 'Run `loop run . --config loop.config.ts --target service --instance local --trust-local-config` and verify lifecycle start, health/state, and explicit stop/disposal.',
-    prereqs: 'Bun. Use reviewed packed `@loop-kit/*` packages from a source checkout until npm publication completes.'
+    prereqs: 'Bun. Install the generated project’s pinned dependencies from npm before running the service.'
   }
 };
 

@@ -4,32 +4,33 @@ Start with an external Rust game hosted by the [Windows Loop CLI](installation.m
 
 ## 1. Create, inspect, build, and run a native Rust game host
 
-Prerequisites: Windows 11 x64, Rust `1.98.0` with `wasm32-wasip2`, MSVC Build Tools, a Vulkan-capable GPU for the native viewport (headless replay runs without a GPU), and the installed Loop CLI (`loop`, v0.1.1 or v0.2.0).
+Use Windows 11 x64, the published Loop CLI v0.2.0, Rust `1.98.0` with `wasm32-wasip2`, MSVC C++ Build Tools and the Windows SDK. Only the native viewport needs a Vulkan-capable GPU. Run these commands in PowerShell outside any workspace. The first build downloads dependencies and runs trusted Cargo code.
 
 ```powershell
 # 1. Scaffold an external Rust fixed-step Component game (works in paths with spaces)
 loop create my-game --template game --language rust --yes
 
-# 2. Inspect manifest, lockfile hashes, and pinned tools inertly (executes nothing)
+# 2. Review the manifest, lockfile hashes and resolved Cargo and rustc paths and hashes.
 loop inspect my-game --json
 
-# 3. Approve pinned Rust tools (cargo/rustc SHA-256) and run the build DAG
+# 3. Only if those are the tools you trust, approve them and build.
 loop build my-game --approve-tools
 
-# 4. Run the real native wgpu viewport + keyboard-accessible semantic Loop UI
-#    Right-click viewport to capture pointer; Escape or focus loss releases; Tab navigates HUD
-loop run my-game
-
-# 5. Replay the exact input trace headlessly from a scoped checkpoint
+# 4. Save the first part of the trace and resume from that checkpoint.
 loop run my-game --headless --scope run-1 --trace my-game/assets/trace-prefix.json --save-checkpoint my-game/.loop/cp.json
 loop run my-game --headless --scope run-1 --checkpoint my-game/.loop/cp.json --trace my-game/assets/trace-suffix.json
 
-# 6. Offline frozen replay (no downloads, verifies Cargo.lock & build DAG cache)
+# 5. Replay the full trace offline with the cached dependencies.
 loop run my-game --offline --headless --scope run-1
+```
 
-# 7. Stop a named running instance without disturbing siblings
+Both the resumed run and the full replay should end at `scene.tick` 8 with the same `stateSha256`. Use a new checkpoint filename if you repeat the first run. To open the native window, run `loop run my-game`. Right-click to capture the pointer, press Escape or switch windows to release it, and use Tab to navigate the controls. While it's running, stop just that instance from another terminal in the same parent directory:
+
+```powershell
 loop stop native --root my-game --json
 ```
+
+The starter uses the sample renderer. For your own camera, lights and mesh, use v0.2.0's separate [authored scene contract](https://github.com/isaac10334/loop/blob/v0.2.0/crates/loop-cli/WINDOWS.md#supply-your-own-game-scene).
 
 > **Choosing the right template:**
 > - `--template game --language rust --yes`: Native `wgpu` viewport + semantic Loop UI + fixed-step Rust Component + headless replay (no WebView2, no JS).
@@ -54,7 +55,7 @@ loop inspect ticker --json
 
 Review `ticker/loop.config.ts`, `ticker/src/app.ts` and the dependencies in
 `ticker/package.json`. This starter pins `@loop-kit/host` and
-`@loop-kit/capabilities` at `0.1.0` with CLI v0.1.1, or `0.1.2` with the v0.2.0 candidate.
+`@loop-kit/capabilities` at `0.1.2` with CLI v0.2.0, or `0.1.0` with v0.1.1.
 Keep the generated pins. Use the [published CLI and matching SDKs](installation.md) rather than substituting versions.
 Install without lifecycle scripts and inspect the new `bun.lock` before use:
 
@@ -115,41 +116,42 @@ the DOM adapter.
 
 ## Prerequisites
 
-This is a **source-build and reviewed-pack preview**. Use Bun 1.3.14, npm, `tar`,
-a browser and a current source-built Loop CLI. The Windows v0.1.1 CLI includes
-config commands, but this example checks a matching source build and packs.
-Follow [installation](installation.md) first. The
-commands below use PowerShell from the Loop checkout root. They do not publish
-packages or open a native window.
-
-Obtain reviewed package tarballs and their checksum inventory using the
-[release preparation instructions](../../RELEASING.md). The example needs
-`@loop-kit/capabilities`, `@loop-kit/host` and `@loop-kit/ui` at `0.1.2`,
-plus `@loop-kit/host-browser` at `0.2.0`. These are prepared versions. Do not
-substitute workspace links or assume these versions are on npm.
+Use the [Windows v0.2.0 CLI](installation.md), Bun 1.3.14, npm and a browser.
+The [tagged counter](https://github.com/isaac10334/loop/tree/v0.2.0/examples/host-kits/custom-provider)
+uses the same four public packages as the browser starter. You only need the
+example files, not the Loop workspace.
 
 ## Prepare a standalone application
 
-Choose a **new, absent** output directory outside the checkout:
+In PowerShell outside any workspace, download the example into a new directory:
 
 ```powershell
-$output = Join-Path $env:TEMP ('loop-counter-' + [guid]::NewGuid())
-bun examples/host-kits/custom-provider/prepare-fixture.ts target/npm-pack $output
-$consumer = Join-Path $output 'consumer'
+$base = 'https://raw.githubusercontent.com/isaac10334/loop/v0.2.0/examples/host-kits/custom-provider'
+New-Item -ItemType Directory counter -ErrorAction Stop
+cd counter
+$files = 'package.json','loop.package.json','official.config.ts','loop.config.ts',
+         'counter-kit.ts','counter-runtime.ts','counter.ts','counter-provider.ts','app.ts'
+foreach ($file in $files) {
+  Invoke-WebRequest "$base/$file" -OutFile $file -UseBasicParsing -ErrorAction Stop
+}
 ```
 
-The preparer inspects the four required package archives, copies their exact bytes,
-records SHA-256 hashes and installs offline with lifecycle scripts disabled. Only
-the generated consumer receives relative tarball pins and lockfiles. An existing
-output directory is refused rather than overwritten.
+Review the files and pins. The source inventory includes both package locks,
+so create the npm lock first, then let Bun import it. Review the locks and
+installed packages before trusting the application.
+
+```powershell
+npm install --package-lock-only --ignore-scripts
+bun install --ignore-scripts
+bun install --frozen-lockfile --ignore-scripts
+```
 
 ## Inspect, run and stop
 
 ```powershell
-$loop = './target/debug/loop.exe'
-& $loop inspect $consumer --json
-& $loop inspect $consumer --evaluate-config --config official.config.ts --trust-local-config --target counter --json
-& $loop dev $consumer --config official.config.ts --trust-local-config --target counter --instance counter-demo --json
+loop inspect . --json
+loop inspect . --evaluate-config --config official.config.ts --trust-local-config --target counter --json
+loop dev . --config official.config.ts --trust-local-config --target counter --instance counter-demo --json
 ```
 
 The first inspection does not execute config. The next two commands explicitly
@@ -162,10 +164,10 @@ Click **Increment**: `Count: 0` becomes `Count: 1`. Change the labeled amount to
 Space to add five. An amount of `0`, a fraction or text disables the button and
 shows validation feedback. The provider also rejects invalid direct calls.
 
-From another terminal, set the same `$consumer` and stop the named instance:
+From another terminal in `counter`, stop the named instance:
 
 ```powershell
-& ./target/debug/loop.exe stop counter-demo --root $consumer --json
+loop stop counter-demo --root . --json
 ```
 
 Keep the browser tab open until the command returns. Stop waits for the application
@@ -177,7 +179,7 @@ first, disposal may go unconfirmed; see [errors and recovery](cli.md#errors-and-
 After stopping the development instance:
 
 ```powershell
-& $loop build $consumer --config official.config.ts --trust-local-config --target counter --json
+loop build . --config official.config.ts --trust-local-config --target counter --json
 ```
 
 Serve the reported `dist/counter` directory with your static HTTP server. Its HTML

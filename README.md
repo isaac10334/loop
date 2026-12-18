@@ -30,7 +30,13 @@ Loop Kit approaches this from a few narrow, composable primitives:
 
 ## A quick look at the API
 
-Ordinary TypeScript can define a capability, register a provider, acquire a handle inside a scope, and tear everything down cleanly — no WebAssembly required:
+Try the published TypeScript SDK in a new directory with [Bun](https://bun.sh/). No CLI, checkout or WebAssembly required:
+
+```sh
+bun add --exact @loop-kit/host@0.1.2 @loop-kit/capabilities@0.1.2
+```
+
+Save this as `hello.ts` and run `bun hello.ts`. It prints `Hello, world`, releases the handle and closes the scope and host.
 
 ```ts
 import { defineCapability } from "@loop-kit/capabilities";
@@ -70,7 +76,7 @@ bun run typecheck
 bun test
 ```
 
-From there, see the [browser application quick start](docs/public/quickstart.md) and [runnable examples](docs/public/examples.md).
+For a project outside the checkout, use the [Windows v0.2.0 release](https://github.com/isaac10334/loop/releases/tag/v0.2.0) and the [quickstart](docs/public/quickstart.md). The [installation guide](docs/public/installation.md) lists the matching versions on npm and crates.io. See [runnable examples](docs/public/examples.md) for other routes.
 
 You can also inspect portable workspace snapshots without executing any project code:
 

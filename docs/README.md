@@ -1,9 +1,9 @@
 # Loop documentation
 
 For application development, start with the [public overview](public/overview.md),
-[browser quick start](public/quickstart.md), [installation](public/installation.md)
-and [support catalog](public/support.md). These are the source/packed preview docs;
-public release availability is labeled separately.
+[Rust and TypeScript quickstart](public/quickstart.md), [installation](public/installation.md)
+and [support catalog](public/support.md). Check installation for published versions;
+the API references describe this source tree.
 
 The index below is for contributors and internal engineering. Package READMEs and
 TSDoc describe source APIs; specifications describe proposed obligations. Only the

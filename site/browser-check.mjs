@@ -28,8 +28,8 @@ try {
     '$ loop run my-game --headless --scope run-1', '$ loop run my-game',
     '$ loop create ticker --kit headless --yes', '$ loop inspect ticker --json',
   ]), 'published CLI examples separate Rust replay and service scaffolding');
-  assert((await page.locator('[data-install-panel="windows"]').innerText()).includes('v0.1.1') &&
-    (await page.locator('.preview-note').innerText()).includes('authored-game'), 'Windows starter and source-only authored world are identified');
+  assert((await page.locator('[data-install-panel="windows"]').innerText()).includes('v0.2.0') &&
+    (await page.locator('.preview-note').innerText()).includes('authored-game'), 'published Windows starter and authored world are identified');
   assert(await page.locator('html').getAttribute('data-theme') === 'dark', 'landing defaults to dark');
   assert(await page.locator('.mechanism-scene image').count() === 2 && (await page.request.get(origin + '/assets/kinetic-gear.svg')).ok(), 'VectorCraft gear artwork loaded');
   assert(await page.locator('.hero-object, .stage-grid, .section-index, .stage-note, .card-number, em').count() === 0, 'rings, grids, eyebrows and cursive typography removed');
@@ -41,7 +41,7 @@ try {
   assert(support.entries.length > 0 && support.capabilityMatrix.length >= 21, 'API catalog and engine capability matrix exported together');
   assert(support.evidenceReceipts && support.evidenceReceipts.receiptCount >= 5 && support.evidenceReceipts.staleCount === 0, 'evidence-backed capability matrix receipts are present and fresh (LK-12)');
   assert(support.capabilityMatrix.find(item => item.id === 'gpu-resources').hosts.browser.status === 'experimental', 'GPU lifecycle helper is not advertised as a complete GPU platform');
-  assert(await page.getByRole('link', { name: 'Windows ZIP', exact: true }).getAttribute('href') === 'https://github.com/isaac10334/loop/releases/latest/download/loop-windows-x64.zip', 'real release ZIP preserved');
+  assert(await page.getByRole('link', { name: 'Windows ZIP', exact: true }).getAttribute('href') === 'https://github.com/isaac10334/loop/releases/download/v0.2.0/loop-windows-x64.zip', 'real release ZIP preserved');
   assert(await page.getByRole('link', { name: 'Read the installer', exact: true }).getAttribute('href') === 'install.ps1', 'installer route preserved');
   await page.keyboard.press('Tab'); assert(await page.locator('.skip-link').evaluate(e => e === document.activeElement), 'first keyboard focus is skip link');
   // Flagship Capability Studio (Loop UI + WebGPU/Canvas2D + live hot-swap & revocation)

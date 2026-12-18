@@ -21,6 +21,6 @@ Loop Kit is not a game engine, a CSS framework, a permission system for arbitrar
 
 ## Developer preview
 
-The working browser/host-kit implementation is currently a **source-build and reviewed-pack preview**, not an npm installation promise. The public Windows CLI release is older and does not establish support for the new config commands. See [installation](installation.md), the [support matrix](support.md) and [language compatibility](compatibility.md) before selecting a runtime.
+The [Windows CLI v0.2.0](https://github.com/isaac10334/loop/releases/tag/v0.2.0) creates browser and headless starters that use public npm packages. Keep the versions each starter pins. The TypeScript native kit still needs a private package. Check [installation](installation.md) for each distribution channel, then compare [host support](support.md) and [language compatibility](compatibility.md).
 
 Continue with [concepts](concepts.md) for the ownership model, or [composition](composition.md) to extend an application without replacing its host.

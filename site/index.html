@@ -33,7 +33,7 @@
             </div>
             <div class="install-panel" data-install-panel="windows">
               <div class="install-command"><span class="install-prompt" aria-hidden="true">&gt;</span><code>irm https://isaac10334.github.io/loop/install.ps1 | iex</code><button type="button" class="install-copy" data-copy-text="irm https://isaac10334.github.io/loop/install.ps1 | iex" aria-label="Copy Windows install command">Copy</button></div>
-              <p class="install-meta">Installs the Windows x64 CLI (<code>v0.1.1</code>). Review the script before running it. <a href="install.ps1">Read script</a></p>
+              <p class="install-meta">Installs the Windows x64 CLI (<code>v0.2.0</code>). Review the script before running it. <a href="install.ps1">Read script</a></p>
             </div>
             <div class="install-panel" data-install-panel="source" hidden>
               <div class="install-command"><span class="install-prompt" aria-hidden="true">&gt;</span><code>git clone https://github.com/isaac10334/loop &amp;&amp; cd loop &amp;&amp; .\scripts\install-dev.ps1</code><button type="button" class="install-copy" data-copy-text="git clone https://github.com/isaac10334/loop &amp;&amp; cd loop &amp;&amp; .\scripts\install-dev.ps1" aria-label="Copy source build install command">Copy</button></div>
@@ -137,7 +137,7 @@
         <a class="cta-text" href="docs/quickstart.html#run-a-headless-service">Run and stop the service <span aria-hidden="true">↗</span></a>
       </div>
       <aside class="hero-console" aria-label="Windows CLI examples">
-        <div class="console-bar"><span>PowerShell</span><span>Windows x64 · v0.1.1</span></div>
+        <div class="console-bar"><span>PowerShell</span><span>Windows x64 · v0.2.0</span></div>
         <pre><code><span class="console-comment"># Rust game · inspect the tools before approval</span>
 <span class="console-prompt">$</span> loop create my-game --template game --language rust --yes
 <span class="console-prompt">$</span> loop inspect my-game --json
@@ -155,8 +155,8 @@
     </section>
     <!-- AGENT_PROMPT_WIZARD -->
     <section class="closing-section reveal"><h2>Ready to try<br><span>Loop Kit?</span></h2><div class="closing-bottom"><a class="cta-primary" href="docs/quickstart.html">Follow the quickstart <span aria-hidden="true">↗</span></a><p>Loop Kit is in developer preview.<br>Start with the Rust game host or browser quickstart and inspect the capability matrix.</p></div></section>
-    <aside class="preview-note"><p><strong>Developer preview.</strong> The Windows CLI <code>v0.1.1</code> includes host kits and the original game starter. The separate <code>authored-game</code> world requires a compatible source build. Five <code>@loop-kit/*</code> npm packages and three Rust crates (<code>loop-core</code>, <code>loop-captp</code>, <code>loop-host</code>) are published at <code>0.1.1</code>. <a href="docs/installation.html">Choose an installation route ↗</a></p></aside>
-    <footer class="landing-footer"><a class="brand" href="./" aria-label="Loop home">loop</a><span>MIT / Apache-2.0 · Open source WebAssembly Component toolkit.</span><div><a href="docs/index.html">Read the documentation</a><a href="docs/examples.html">Examples</a><a href="docs/reference/support.html">Capability support</a><a href="docs/roadmap.html">Roadmap &amp; limits</a><a href="llms.txt">llms.txt</a><a href="https://github.com/isaac10334/loop/releases/latest/download/loop-windows-x64.zip">Windows ZIP</a><a href="install.ps1">Read the installer</a></div></footer>
+    <aside class="preview-note"><p><strong>Developer preview.</strong> The Windows CLI <code>v0.2.0</code> ships the <code>authored-game</code> world alongside host kits and the original game starter. Check the individual npm and Rust versions before upgrading. <a href="docs/installation.html">Choose an installation route ↗</a></p></aside>
+    <footer class="landing-footer"><a class="brand" href="./" aria-label="Loop home">loop</a><span>MIT / Apache-2.0 · Open source WebAssembly Component toolkit.</span><div><a href="docs/index.html">Read the documentation</a><a href="docs/examples.html">Examples</a><a href="docs/reference/support.html">Capability support</a><a href="docs/roadmap.html">Roadmap &amp; limits</a><a href="llms.txt">llms.txt</a><a href="https://github.com/isaac10334/loop/releases/download/v0.2.0/loop-windows-x64.zip">Windows ZIP</a><a href="install.ps1">Read the installer</a></div></footer>
   </main>
   <dialog class="search-dialog" aria-label="Search documentation"><div class="search-head"><input type="search" aria-label="Search documentation pages" placeholder="Search guides, contracts, packages…"><button class="search-close" type="button">Close</button></div><div class="search-results" aria-live="polite"></div><div class="search-footer">Local search · guide and reference content · Escape to close</div></dialog>
   <script type="module" src="assets/studio.js"></script>
