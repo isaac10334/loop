@@ -3291,6 +3291,8 @@ dependencies = [
  "getrandom 0.4.3",
  "hex",
  "hmac 0.12.1",
+ "hyper",
+ "hyper-util",
  "loop-core",
  "loop-host",
  "object_store",

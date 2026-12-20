@@ -1,0 +1,14 @@
+version = 1
+name = "swatches"
+type = "component"
+source = "component"
+language = "rust"
+host = "embedded"
+bindings = "loop:swatches/palette@1.0.0"
+grants = "none"
+
+[runtime]
+wit = "component/wit/contract.wit"
+world = "palette"
+max_fuel = 100000
+wasi = "deny"

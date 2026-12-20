@@ -47,7 +47,7 @@ loop-dev task plan run --root hello -- --offline --headless
 
 List, plan and read receipts use `schemaVersion: 1`. A plan grants nothing.
 `--expect` rejects a changed preview. It pins the selected binding and literal
-inputs, not the entire build tree. Read receipts grant only `read:manifest`.
+inputs, not the entire build tree. Manifest inspection grants only `read:manifest`.
 `task run inspect` describes the binding, whereas `inspect` still validates
 project metadata, plans and snapshots. Execution providers keep their own
 output: put provider options after `--`, including `--json` for a host kit.
@@ -72,11 +72,37 @@ For a custom **read-only** name, put this literal in `hello/loop.tasks.json`:
 ```
 
 Run `loop-dev task run explain --root hello --json`. The current extension
-accepts only this pinned provider, not arbitrary commands. IDs start with a
+accepts only pinned read providers, not arbitrary commands. IDs start with a
 lowercase ASCII letter and contain at most 64 lowercase letters, digits or
 hyphens. Duplicate names, reserved names (`dev`, `build`, `run`, `inspect`),
 unknown providers, unexpected fields and arguments to read tasks are errors.
 The TOML and task files each have a 64 KiB limit.
+
+### Check a local rehearsal transcript (source build)
+
+To review a completed SQLite recovery drill, put the two service binaries
+(`prior` and `candidate`, each 1 byte to 128 MiB) and `events.jsonl` in a
+trusted, stable directory. Use this `loop.tasks.json` there:
+
+```json
+{"version":1,"tasks":[{"id":"history","provider":"local:rehearsal@1"}]}
+```
+
+Run `loop-dev task plan history --root trial --json` or use `plan history` in
+`task browse`. Compare `plan.rehearsal.head` with a digest retained independently
+from the drill. Then use `loop-dev task run history --root trial --json --expect DIGEST`
+with the **plan** digest. The run rereads the files and grants `read:manifest`
+and `read:rehearsal` only. Neither command starts a binary or contacts a host.
+
+The [checker](../crates/loop-cli/src/tasks/rehearsal.rs) accepts seven compact,
+key-sorted JSON records with LF terminators, at most 64 KiB total. Each `id`
+is lowercase SHA-256 over that record without `id` or LF. Each `prior` links
+to the preceding ID, starting with `null`. It checks the two binary hashes,
+public and private release identities, failed artifact probe despite healthy
+status, rollback, same-candidate retry, fresh-directory recovery and cleanup.
+`consistent` means the records agree. Anyone who can replace the evidence can
+write a new chain. It does not attest to a probe, establish the current host
+state or authorize promotion.
 
 ## Check an import-free Component before running it (source build)
 

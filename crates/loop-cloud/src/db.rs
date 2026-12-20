@@ -104,6 +104,12 @@ impl<'a> From<&'a ComponentRecord> for PublishInput<'a> {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RegistryAccess {
+    Initialize,
+    ReadOnly,
+}
+
 enum Backend {
     Local(Mutex<Connection>),
     Managed(Box<pg::Pg>),
@@ -114,11 +120,21 @@ pub struct MetadataDb {
 }
 
 impl MetadataDb {
-    pub(crate) fn open_postgres(url: &str, namespace: &str) -> Result<Self, CloudError> {
+    pub(crate) fn open_postgres(
+        url: &str,
+        namespace: &str,
+        access: RegistryAccess,
+    ) -> Result<Self, CloudError> {
         Ok(Self {
-            backend: Backend::Managed(Box::new(pg::Pg::open(url, namespace)?)),
+            backend: Backend::Managed(Box::new(pg::Pg::open(url, namespace, access)?)),
         })
     }
+    pub(crate) async fn wait_for_disconnect(&self) {
+        if let Backend::Managed(pg) = &self.backend {
+            pg.wait_for_disconnect().await;
+        }
+    }
+
     fn sqlite(&self) -> Result<std::sync::MutexGuard<'_, Connection>, CloudError> {
         match &self.backend {
             Backend::Local(conn) => conn

@@ -1,4 +1,10 @@
-import { featured, type FeaturedEntry, type FeaturedDetail } from './featured.js';
+import { compareFeatured, featured, openSnapshot, snapshotFile, type FeaturedEntry, type FeaturedDetail } from './featured.js';
+
+function downloadFile(doc: Document, blob: Blob, filename: string) {
+  const url = URL.createObjectURL(blob);
+  const link = doc.createElement('a'); link.href = url; link.download = filename;
+  link.click(); setTimeout(() => URL.revokeObjectURL(url), 0);
+}
 
 /** Independent anonymous opt-in: never shares the registry client or its credentials. */
 export function featuredPanel(doc: Document, signal: AbortSignal) {
@@ -25,12 +31,30 @@ export function featuredPanel(doc: Document, signal: AbortSignal) {
   const status = doc.createElement('p'); status.dataset.featured = 'status'; status.setAttribute('role', 'status');
   const list = doc.createElement('div'); list.dataset.featured = 'list';
   const detail = doc.createElement('div'); detail.dataset.featured = 'detail';
-  root.append(summary, note, label, actions, status, list, detail);
+  const offline = doc.createElement('label'); offline.textContent = 'Open an offline snapshot';
+  const file = doc.createElement('input'); file.type = 'file'; file.accept = '.json'; file.dataset.featured = 'load-snapshot';
+  offline.append(file);
+  root.append(summary, note, label, actions, offline, status, list, detail);
+  let reference: FeaturedEntry | undefined;
+  file.addEventListener('change', async () => {
+    const selected = file.files?.[0]; file.value = '';
+    if (!selected) return;
+    reset('Checking local file…');
+    const ticket = generation;
+    try {
+      const snapshot = await openSnapshot(selected);
+      if (signal.aborted || generation !== ticket) return;
+      status.textContent = `Offline snapshot · ${snapshot.fetched} · ${snapshot.origin}. Freshness unknown. Hashes match the file; origin and date are unverified.`;
+      render(snapshot.detail);
+    } catch {
+      if (!signal.aborted && generation === ticket) reset('Invalid offline snapshot. Nothing opened.');
+    }
+  }, { signal });
   let client: ReturnType<typeof featured> | undefined;
   let generation = 0;
   let verified: FeaturedDetail | undefined;
   function reset(message = 'Disconnected. Freshness unknown.') {
-    generation++; client?.close(); client = undefined; verified = undefined;
+    generation++; client?.close(); client = undefined; verified = undefined; reference = undefined;
     list.replaceChildren(); detail.replaceChildren(); status.textContent = message;
   }
   function current(ticket: number, active: ReturnType<typeof featured>, origin: string) {
@@ -68,31 +92,65 @@ export function featuredPanel(doc: Document, signal: AbortSignal) {
     try {
       const result = await active.detail(row);
       if (!current(ticket, active, raw)) return;
-      verified = result;
-      status.textContent = `Verified ${new Date().toLocaleString()} from ${active.origin}; availability may change.`;
-      const heading = doc.createElement('h3'); heading.textContent = `${row.name} · ${row.version}`;
-      const meta = doc.createElement('dl');
-      for (const [name, value] of Object.entries(row)) {
-        const term = doc.createElement('dt'); term.textContent = name;
-        const description = doc.createElement('dd'); description.textContent = value;
-        meta.append(term, description);
-      }
-      const sourceLabel = doc.createElement('h4'); sourceLabel.textContent = 'Verified source';
-      const source = doc.createElement('pre'); source.tabIndex = 0; source.textContent = result.source;
-      const download = makeButton('Download verified WebAssembly', 'download');
-      download.addEventListener('click', () => {
-        if (!current(ticket, active, raw) || verified !== result) return;
-        const url = URL.createObjectURL(new Blob([result.wasm.slice()], { type: 'application/wasm' }));
-        const link = doc.createElement('a'); link.href = url; link.download = `${row.release_id}.wasm`;
-        link.click(); setTimeout(() => URL.revokeObjectURL(url), 0);
-      }, { signal });
-      detail.append(heading, meta, sourceLabel, source, download);
+      const fetched = new Date().toISOString();
+      status.textContent = `Verified ${fetched} from ${active.origin}; availability may change.`;
+      render(result, { origin: active.origin, fetched, raw });
     } catch {
       if (current(ticket, active, raw)) {
         verified = undefined; detail.replaceChildren();
         status.textContent = 'Release unavailable, withdrawn or failed verification; freshness unknown.';
       }
     }
+  }
+  function render(result: FeaturedDetail, live?: { origin: string; fetched: string; raw: string }) {
+    verified = result;
+    const row = result.entry;
+    const heading = doc.createElement('h3'); heading.textContent = `${row.name} · ${row.version}`;
+    const comparison = doc.createElement('p'); comparison.dataset.featured = 'comparison';
+    comparison.setAttribute('role', 'status');
+    if (reference) comparison.textContent = `Compared with ${reference.name} ${reference.version} (${reference.release_id}): ${compareFeatured(reference, row)}`;
+    const meta = doc.createElement('dl');
+    for (const [name, value] of Object.entries(row)) {
+      const term = doc.createElement('dt'); term.textContent = name;
+      const description = doc.createElement('dd'); description.textContent = value;
+      meta.append(term, description);
+    }
+    const grants = doc.createElement('p');
+    grants.textContent = 'Requested grants are not reported by this catalog format. No access granted.';
+    const sourceLabel = doc.createElement('h4'); sourceLabel.textContent = live ? 'Verified source' : 'Snapshot source';
+    const source = doc.createElement('pre'); source.tabIndex = 0; source.textContent = result.source;
+    const buttons = doc.createElement('div'); buttons.className = 'market-featured-actions';
+    function action(text: string, key: string, run: () => void) {
+      const button = makeButton(text, key);
+      button.onclick = () => {
+        if (!signal.aborted && verified === result && (!live || input.value === live.raw)) run();
+      };
+      buttons.append(button);
+      return button;
+    }
+    if (live) {
+      action('Compare with another', 'compare', () => {
+        reference = row;
+        comparison.textContent = `${row.name} pinned. Choose another release above to compare.`;
+      });
+      action('Save offline snapshot', 'save-snapshot', () =>
+        downloadFile(doc, snapshotFile(result, live.origin, live.fetched), `${row.release_id}.json`));
+    }
+    action(live ? 'Download verified WebAssembly' : 'Download snapshot WebAssembly', 'download', () =>
+      downloadFile(doc, new Blob([result.wasm.slice()], { type: 'application/wasm' }), `${row.release_id}.wasm`));
+    const fork = action('Fork source locally', 'fork', () => {
+      fork.disabled = true;
+      const label = doc.createElement('label');
+      label.textContent = 'Local draft only. Save before switching releases. Edits do not change the original WebAssembly.';
+      const draft = doc.createElement('textarea'); draft.dataset.featured = 'draft';
+      draft.spellcheck = false; draft.rows = 10; draft.value = result.source;
+      label.append(draft); detail.append(label);
+      action('Reset draft', 'rollback', () => { draft.value = result.source; draft.focus(); });
+      action('Save draft text', 'save-draft', () =>
+        downloadFile(doc, new Blob([draft.value], { type: 'text/plain' }), `${row.release_id}.draft.txt`));
+      draft.focus();
+    });
+    detail.append(heading, comparison, meta, grants, sourceLabel, source, buttons);
   }
   reset();
   return { root, reset };

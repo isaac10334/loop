@@ -1,0 +1,6 @@
+[
+  {"call":{"export":"swatch","args":{"index":0}},"expect":1063995},
+  {"call":{"export":"swatch","args":{"index":1}},"expect":3319455},
+  {"call":{"export":"swatch","args":{"index":2}},"expect":16184557},
+  {"call":{"export":"swatch","args":{"index":4294967295}},"expect":1063995}
+]
