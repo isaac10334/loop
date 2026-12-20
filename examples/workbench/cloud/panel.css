@@ -1,0 +1,21 @@
+.wb-cloud { container-type:inline-size; overflow-wrap:anywhere; font-variant-numeric:tabular-nums }
+.wb-cloud .split { display:grid; grid-template-columns:minmax(0,3fr) minmax(340px,2fr); gap:14px; align-items:start }
+.wb-cloud section { background:white; border:1px solid #cad5ce; border-radius:10px; min-width:0; padding:16px }
+.wb-cloud :is(.tools,[data-layout=row]) { display:flex; align-items:center; flex-wrap:wrap; gap:8px }
+.wb-cloud .tools { justify-content:space-between }
+.wb-cloud h2 { margin:0; font-size:16px }
+.wb-cloud :is(select,button) { font:inherit; border:1px solid #a8bdb6; border-radius:6px; background:white; color:inherit; padding:7px 11px; cursor:pointer }
+.wb-cloud button:enabled:hover { background:#eaf3ed; border-color:#145c4a }
+.wb-cloud :is([data-cmd=submit],[data-loop-key=open]):enabled { background:#145c4a; color:white; border-color:#145c4a }
+.wb-cloud button:disabled { opacity:.55; cursor:default }
+.wb-cloud select { width:100%; margin:12px 0; font-size:14px }
+.wb-cloud textarea { width:100%; min-height:330px; height:48vh; margin:12px 0 4px; padding:14px; border:0; border-radius:6px; resize:vertical; background:#112e30; color:#e2f6e8; font:14px/1.6 Consolas,monospace; tab-size:2 }
+.wb-cloud :is(.timing,.draft) { color:#42655a; font-size:14px }
+.wb-cloud :is(.diagnostic,.issue,.delivery):not(:empty) { color:#932c14; margin:10px 0 }
+.wb-cloud .status { display:block; margin-top:14px }
+.wb-cloud .output { margin-top:12px; border-left:3px solid #145c4a; background:#edf5f0; padding:10px; max-height:10rem; overflow:auto }
+.wb-cloud details { margin:12px 0 16px }
+.wb-cloud summary { cursor:pointer }
+.wb-cloud :is(.events,.receipt) { white-space:pre-wrap; font:13px/1.6 Consolas,monospace; margin:8px 0 0; max-height:14rem; overflow:auto }
+.wb-cloud .events { border-top:1px solid #cad5ce; padding-top:8px }
+@container (max-width:780px) { .wb-cloud .split { grid-template-columns:minmax(0,1fr) } }

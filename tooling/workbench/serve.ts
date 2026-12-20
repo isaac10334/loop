@@ -4,7 +4,10 @@ import { randomBytes } from 'node:crypto';
 import { openSession, type Configuration } from './session.js';
 import { openProviders } from './providers.js';
 
-export async function serve(config: Configuration, port = 0) {
+import { connectCompiler, type CompilerAccess } from './cloud.js';
+
+export async function serve(config: Configuration, port = 0, access?: CompilerAccess) {
+  const cloud=access && connectCompiler(access);
   const handle = await openSession(config);
   const build = await Bun.build({ entrypoints: [resolve(import.meta.dir, '../../examples/workbench/app.ts')], target:'browser', naming:'[name].[ext]' });
   if (!build.success) throw new AggregateError(build.logs);
@@ -26,7 +29,15 @@ export async function serve(config: Configuration, port = 0) {
       if (request.method !== 'POST' || url.pathname !== '/operation' || request.headers.get('origin') !== host.url.origin || request.headers.get('authorization') !== `Bearer ${token}` || request.headers.get('content-type') !== 'application/json') return new Response(null,{status:403});
       try {
         const command=await request.json();
-        return Response.json(command.op==='provider' ? await providers(command) : await handle(command),{headers});
+        if (command.op==='cloud') {
+          if (!cloud) throw Error('Compiler access is not enabled');
+          return Response.json(await cloud(command),{headers});
+        }
+        const result=command.op==='provider' ? await providers(command) : await handle(command);
+        if (command.op==='inspect' && result && typeof result==='object') {
+          return Response.json({...result,compiler:!!cloud},{headers});
+        }
+        return Response.json(result,{headers});
       }
       catch(error) { return Response.json({error:String(error)},{status:409,headers}); }
     },
@@ -37,7 +48,10 @@ export async function serve(config: Configuration, port = 0) {
 if (import.meta.main) {
   const file = Bun.argv[2];
   if (!file) throw Error('Expected path to a trusted local session configuration');
-  const host = await serve(await Bun.file(file).json(), Number(Bun.argv[3] ?? 0));
+  const access = Bun.argv[4]==='--compiler-stdin'
+    ? await Bun.stdin.json().catch(()=>{throw Error('Expected private compiler access JSON on stdin');})
+    : undefined;
+  const host = await serve(await Bun.file(file).json(), Number(Bun.argv[3] ?? 0), access);
   console.log(`Open privately: ${host.url}`);
   process.once('SIGINT',()=>void host.dispose());
 }
