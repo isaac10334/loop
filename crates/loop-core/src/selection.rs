@@ -10,7 +10,8 @@ pub const MAX_INPUT: usize = 2 * 1024 * 1024;
 #[cfg(test)]
 mod tests;
 
-const FORMAT: &str = "loop-object-selection-v1";
+/// Schema and hash domain for this provider.
+pub const FORMAT: &str = "loop-object-selection-v1";
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -366,6 +367,18 @@ impl Request {
             candidate: snapshot,
         })
     }
+}
+
+/// Validate a standalone snapshot and identify it exactly as the proposal engine
+/// would. This verifies structure and budgets, not history or authority.
+pub fn snapshot_generation(input: &[u8]) -> Result<String> {
+    if input.len() > MAX_INPUT {
+        return Err(Refusal::Invalid);
+    }
+    let value = decode_strict_json(input).map_err(|_| Refusal::Invalid)?;
+    let snapshot: Snapshot = serde_json::from_value(value).map_err(|_| Refusal::Invalid)?;
+    snapshot.reverse_edges()?;
+    snapshot.generation()
 }
 
 /// Evaluate one bounded strict JSON request without accessing any host state.

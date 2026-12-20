@@ -5,6 +5,8 @@
 //! event log (`events.jsonl`) + content-addressed blob store (`blobs/`) is the
 //! primary Source of Truth.
 
+mod decisions;
+
 use crate::toolchain_host::file_sha256;
 use anyhow::{Context, Result, ensure};
 use clap::{Args, Subcommand};
@@ -33,6 +35,8 @@ pub struct Options {
 pub enum WorkspaceCommand {
     /// Propose or preview pinned object replacements from strict JSON on stdin. Never writes a store.
     Selection,
+    /// Review and accept object snapshots in a private, single-operator SQLite store.
+    Decisions(decisions::Options),
     /// Ingest a repository checkout into an append-only Truth Store (Git as ingress-only).
     Ingest {
         #[arg(long, default_value = ".")]
@@ -516,6 +520,7 @@ pub fn reconcile_view(
 /// Execute `loop workspace ...`.
 pub fn execute(options: Options) -> Result<()> {
     match options.command {
+        WorkspaceCommand::Decisions(options) => decisions::execute(options),
         WorkspaceCommand::Selection => {
             use loop_core::selection::{MAX_INPUT, evaluate};
             use std::io::Read;
