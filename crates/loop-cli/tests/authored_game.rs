@@ -883,6 +883,263 @@ fn conflicting_interaction_modes_never_reach_project_dispatch() {
     assert_eq!(fs::read_dir(root.path()).unwrap().count(), 0);
 }
 
+fn field_fixture() -> tempfile::TempDir {
+    let work = fixture();
+    let root = work.path().join("authored-game");
+    let manifest = root.join("loop.toml");
+    fs::write(
+        &manifest,
+        fs::read_to_string(&manifest)
+            .unwrap()
+            .replace("game/authored-game@", "game/field-game@"),
+    )
+    .unwrap();
+    let example = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/field-pages");
+    for name in [
+        "lib.rs",
+        "cpu_mesh.rs",
+        "checkpoint.rs",
+        "capacity_tests.rs",
+    ] {
+        fs::copy(example.join(name), root.join("component/src").join(name)).unwrap();
+    }
+    work
+}
+
+fn field_run(root: &Path, args: &[&str], force: bool) -> Value {
+    let out = command(root)
+        .env("CARGO_PROFILE_DEV_OPT_LEVEL", "3")
+        .env("LOOP_RESIDENT_FULL", if force { "1" } else { "0" })
+        .env_remove("LOOP_FIELD_CPU")
+        .args(["run", ".", "--offline", "--scope", "field", "--json"])
+        .args(args)
+        .output()
+        .unwrap();
+    serde_json::from_slice(&ok(out).stdout).unwrap()
+}
+
+#[test]
+#[ignore = "headless checkpoint guest and post-load state mutation; requires offline Rust guest cache"]
+fn logical_save_checks_both_halves_after_restore() {
+    let work = field_fixture();
+    let root = work.path().join("authored-game");
+    let run = |args: &[&str], force: bool| field_run(&root, args, force);
+    let original_receipt = run(
+        &[
+            "--approve-tools",
+            "--headless",
+            "--trace",
+            "assets/empty.json",
+            "--save-checkpoint",
+            "start.json",
+        ],
+        false,
+    );
+
+    let restored = run(
+        &[
+            "--headless",
+            "--trace",
+            "assets/empty.json",
+            "--checkpoint",
+            "start.json",
+        ],
+        false,
+    );
+    assert_eq!(authored(&restored)["contract"], "field-v1");
+    assert_eq!(authored(&restored)["pages"], 64);
+    assert_eq!(authored(&restored), authored(&original_receipt));
+    assert_eq!(restored["scene"], original_receipt["scene"]);
+    assert_eq!(
+        restored["scene"]["logical"]["bytes"]
+            .as_array()
+            .unwrap()
+            .len(),
+        18
+    );
+    // Rebuild and save under the changed Component identity. Only its load
+    // path mutates a scalar; rechecking the opaque bytes alone won't catch it.
+    let file = root.join("component/src/checkpoint.rs");
+    let original = fs::read_to_string(&file).unwrap();
+    let mutated = original.replace(
+        "state.edits = edits;",
+        "state.edits = edits; state.scene.gain = 3;",
+    );
+    assert_ne!(mutated, original);
+    fs::write(file, mutated).unwrap();
+    run(
+        &[
+            "--approve-tools",
+            "--headless",
+            "--trace",
+            "assets/empty.json",
+            "--save-checkpoint",
+            "mutated.json",
+        ],
+        false,
+    );
+    let rejected = command(&root)
+        .env("CARGO_PROFILE_DEV_OPT_LEVEL", "3")
+        .env_remove("LOOP_FIELD_CPU")
+        .args([
+            "run",
+            ".",
+            "--offline",
+            "--scope",
+            "field",
+            "--headless",
+            "--trace",
+            "assets/empty.json",
+            "--checkpoint",
+            "mutated.json",
+            "--save-checkpoint",
+            "must-not-exist.json",
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert!(!rejected.status.success() && rejected.stdout.is_empty());
+    assert!(
+        String::from_utf8_lossy(&rejected.stderr).contains("E_SAVE_ROUNDTRIP"),
+        "{rejected:?}"
+    );
+    assert!(!root.join("must-not-exist.json").exists());
+}
+
+#[cfg(windows)]
+#[test]
+#[ignore = "real Windows Vulkan field compute, forced rebuilds and cold logical restore"]
+fn authored_native_smoke_field_pages_match_full_frames_and_cold_restart() {
+    let work = field_fixture();
+    let root = work.path().join("authored-game");
+    let run = |args: &[&str], force: bool| field_run(&root, args, force);
+    run(
+        &[
+            "--approve-tools",
+            "--headless",
+            "--trace",
+            "assets/empty.json",
+            "--save-checkpoint",
+            "start.json",
+        ],
+        false,
+    );
+    let inputs: Vec<Value> =
+        serde_json::from_str(include_str!("../../../examples/field-pages/input.json")).unwrap();
+    let record = |name: &str, cp: &str, script: &[Value]| {
+        fs::write(root.join("input.json"), serde_json::to_vec(script).unwrap()).unwrap();
+        let receipt = run(
+            &[
+                "--checkpoint",
+                cp,
+                "--record-interaction",
+                name,
+                "--record-frames",
+                &script.len().to_string(),
+                "--input-script",
+                "input.json",
+                "--profile-authored",
+                "capture",
+            ],
+            name == "full",
+        );
+        let lines = fs::read_to_string(root.join(name).join("frames.jsonl")).unwrap();
+        let rows: Vec<Value> = lines
+            .lines()
+            .map(|s| serde_json::from_str(s).unwrap())
+            .collect();
+        assert_eq!(rows.len(), script.len());
+        (receipt, rows)
+    };
+    let (receipt, inc) = record("inc", "start.json", &inputs);
+    let (_, full) = record("full", "start.json", &inputs);
+    let (_, mut split) = record("first", "start.json", &inputs[..5]);
+    split.extend(record("resumed", "first/final.json", &inputs[5..]).1);
+    for (i, a) in inc.iter().enumerate() {
+        for key in ["input", "tick", "stateSha256", "authoredScene", "pngSha256"] {
+            assert_eq!(a[key], full[i][key], "full frame {i}: {key}");
+            assert_eq!(a[key], split[i][key], "resumed frame {i}: {key}");
+        }
+        assert!(a["pngSha256"].is_string());
+        let u = &a["work"]["upload"];
+        assert_eq!(u["geometryBuffersCreated"], 0);
+        assert_eq!(u["vertexBytes"], 0);
+        assert_eq!(u["indexBytes"], 0);
+        assert_eq!(u["drawCount"], if matches!(i, 4 | 5) { 63 } else { 64 });
+        assert_eq!(
+            u["field"]["descriptorBytes"],
+            [0, 0, 64, 64, 0, 0, 64, 64][i]
+        );
+        assert_eq!(u["field"]["witBytes"], [0, 0, 44, 44, 4, 0, 44, 44][i]);
+        assert_eq!(full[i]["work"]["upload"]["fullRebuild"], true);
+    }
+    assert_ne!(inc[1]["pngSha256"], inc[2]["pngSha256"]);
+    assert_ne!(inc[2]["pngSha256"], inc[3]["pngSha256"]);
+    let read = |name: &str| -> Value {
+        serde_json::from_slice(&fs::read(root.join(name)).unwrap()).unwrap()
+    };
+    let profile = read("inc/profile.json");
+    assert_eq!(profile["field"]["dispatches"], 4);
+    assert_eq!(
+        profile["initialUpload"]["field"]["computePipelinesCreated"],
+        1
+    );
+    assert_eq!(profile["field"]["computePipelinesCreated"], 0);
+    let probe = &profile["field"]["finalProbe"];
+    assert_eq!(probe["bytes"], 2304);
+    assert!(probe["maxAbsoluteError"].as_f64().unwrap() < 0.00002);
+    let pin = receipt["interaction"]["manifestSha256"].as_str().unwrap();
+    let replay = run(
+        &[
+            "--headless",
+            "--replay-interaction",
+            "inc",
+            "--interaction-sha256",
+            pin,
+        ],
+        true,
+    );
+    assert_eq!(replay["samplesVerified"], 8);
+    let saved = read("inc/final.json");
+    assert_eq!(saved["version"], 2);
+    assert_eq!(read("resumed/final.json"), saved);
+    let headless = run(
+        &[
+            "--headless",
+            "--trace",
+            "assets/empty.json",
+            "--checkpoint",
+            "inc/final.json",
+        ],
+        false,
+    );
+    assert_eq!(headless["scene"], saved["scene"]);
+    assert_eq!(headless["authoredScene"], inc[7]["authoredScene"]);
+
+    let fallback = command(&root)
+        .env("CARGO_PROFILE_DEV_OPT_LEVEL", "3")
+        .env("LOOP_FIELD_CPU", "1")
+        .args([
+            "run",
+            ".",
+            "--offline",
+            "--scope",
+            "field",
+            "--headless",
+            "--trace",
+            "assets/empty.json",
+            "--checkpoint",
+            "inc/final.json",
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    let fallback: Value = serde_json::from_slice(&ok(fallback).stdout).unwrap();
+    assert_eq!(fallback["scene"], saved["scene"]);
+    assert_eq!(authored(&fallback)["contract"], "field-cpu-v1");
+    assert!(authored(&fallback)["meshBytes"].as_u64().unwrap() > 4_000_000);
+}
+
 fn resident_fixture() -> tempfile::TempDir {
     let work = fixture();
     let root = work.path().join("authored-game");

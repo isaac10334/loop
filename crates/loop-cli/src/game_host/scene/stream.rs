@@ -439,6 +439,7 @@ impl Resident {
         self.receipt["contract"] = "stream-v1".into();
         Ok(Frame {
             view,
+            field: None,
             stream: Some(StreamFrame {
                 epoch,
                 base,

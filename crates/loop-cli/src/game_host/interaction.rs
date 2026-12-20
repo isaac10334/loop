@@ -116,7 +116,7 @@ fn digest(state: &SceneState) -> Result<String> {
 }
 fn checkpoint(config: &NativeRunConfig, scene: SceneState) -> Result<ScopedCheckpoint> {
     Ok(ScopedCheckpoint {
-        version: 1,
+        version: scene.checkpoint_version(),
         scope: config.scope.clone(),
         component_sha256: config.component_sha256.clone(),
         brush_sha256: config.brush_sha256.clone(),
@@ -335,10 +335,7 @@ impl Recorder {
         } else {
             None
         };
-        fs::write(
-            self.staging.path().join("final.json"),
-            serde_json::to_vec_pretty(&last)?,
-        )?;
+        fs::write(self.staging.path().join("final.json"), last.encode()?)?;
         ensure!(
             self.start.elapsed() <= DEADLINE,
             "E_INTERACTION_TIMEOUT: finalizing recording exceeded 90s"
@@ -365,7 +362,7 @@ fn validate(t: &Timeline, build: &BuildReceipt, scope: &str, brush: &str) -> Res
         t.schema_version == 1
             && matches!(t.source.as_str(), "live" | "script")
             && matches!(t.viewport, [960, 540] | [1920, 1080])
-            && initial.version == 1
+            && initial.version == initial.scene.checkpoint_version()
             && initial.scope == scope
             && initial.component_sha256 == build.component_sha256
             && initial.brush_sha256 == brush
@@ -519,7 +516,7 @@ pub(super) fn replay(
         &read_member(&root.join("final.json"), 64 * 1024)?,
     )?)?;
     ensure!(
-        last.version == 1
+        last.version == last.scene.checkpoint_version()
             && last.scope == scope
             && last.brush_sha256 == brush
             && last.component_sha256 == build.component_sha256

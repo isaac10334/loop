@@ -32,6 +32,8 @@ pub(in crate::game_host) struct Work {
     pub working_set_bytes: Option<usize>,
     pub post_present_ns: u64,
     pub gpu_scene_ms: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gpu_compute_ms: Option<f64>,
 }
 
 pub(in crate::game_host) fn working_set() -> Option<usize> {
@@ -51,6 +53,7 @@ pub(in crate::game_host) struct Series {
     pub refresh_millihertz: Option<u32>,
     pub work: Vec<Work>,
     pub timestamp_queries: bool,
+    pub field_summary: Option<Value>,
 }
 
 // Timestamps are relative to a recording bounded to 90 seconds. Compare
@@ -179,6 +182,21 @@ impl Series {
             "betweenInputsOver":work.windows(2).filter(|p|over(p[1].input_at_ns-p[0].input_at_ns)).count(),
             "intervals":rows.len()-1
         });
+        if let Some(probe) = self.field_summary {
+            let batches = || work.iter().filter_map(|w| w.upload.field);
+            let compute: Vec<_> = work.iter().filter_map(|w| w.gpu_compute_ms).collect();
+            let dispatches = batches().filter(|b| b.changed_pages > 0).count();
+            report["field"] = json!({
+                "witBytes":batches().map(|b|b.wit_bytes).sum::<usize>(),
+                "computePipelinesCreated":batches().map(|b|b.compute_pipelines_created).sum::<u32>(),
+                "descriptorBytes":batches().map(|b|b.descriptor_bytes).sum::<usize>(),
+                "generatedVertices":batches().map(|b|u64::from(b.generated_vertices)).sum::<u64>(),
+                "workgroups":batches().map(|b|b.workgroups).sum::<u32>(),
+                "dispatches":dispatches,"missingComputeSamples":dispatches-compute.len(),
+                "gpuComputeMs":summary(compute),"finalProbe":probe,
+                "peakGpuCapacityBytes":work.iter().map(|w|w.upload.retained_bytes).chain([self.initial_upload.retained_bytes]).max()
+            });
+        }
         if work[0].stream.is_some() {
             let payloads = || work.iter().filter_map(|w| w.stream);
             report["resident"] = json!({

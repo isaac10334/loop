@@ -93,3 +93,38 @@ world resident-game {
     export viewport;
     export stream-v1;
 }
+
+/// Optional logical state alongside the existing simulation scalars. No file,
+/// device, host handle or guest-selected path crosses this boundary.
+interface checkpoint-v1 {
+    record payload { schema: string, version: u32, bytes: list<u8> }
+    save-logical: func() -> payload;
+    load-logical: func(data: payload) -> result<_, string>;
+}
+
+/// Optional, fixed host-owned compute package. The Component authors data, not
+/// a pipeline or resource handles. Active slots have independent resolutions.
+interface field-v1 {
+    use viewport.{frame, xyz};
+    record limits { slots: u32, max-cells: u32 }
+    record tile {
+        cells: u32,
+        origin: tuple<f32, f32>, extent: f32, base-height: f32,
+        amplitude: f32, moisture: f32, rgb: xyz,
+    }
+    record page { slot: u32, data: tile }
+    /// None retires a page. Rows in a batch are strictly ordered by slot.
+    record edit { slot: u32, value: option<tile> }
+    variant change { replace(list<page>), patch(list<edit>), reuse }
+    /// view.mesh must be absent. Echo the epoch and requested base. None asks
+    /// for a full table; use a newer revision for each different active table.
+    record proposal { epoch: u64, base: option<u64>, view: frame, update: change }
+    render-field: func(epoch: u64, base: option<u64>, capacity: limits) -> proposal;
+}
+
+world field-game {
+    export simulation;
+    export viewport;
+    export field-v1;
+    export checkpoint-v1;
+}

@@ -1,6 +1,7 @@
 //! Per-viewport authored triangle resources. No guest data or GPU handles escape.
 use wgpu::{self as gpu, util::DeviceExt};
 
+mod atlas;
 #[path = "scene_gpu_stream.rs"]
 mod stream;
 
@@ -20,10 +21,13 @@ pub(super) struct Upload {
     pub retained_bytes: usize,
     pub draw_count: usize,
     pub full_rebuild: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub field: Option<atlas::Batch>,
 }
 
 pub(crate) struct SceneGpu {
     stream: stream::StreamGpu,
+    atlas: Option<atlas::Atlas>,
     stream_active: bool,
     legacy_bytes: usize,
     mesh_pipeline: gpu::RenderPipeline,
@@ -131,6 +135,7 @@ impl SceneGpu {
         Self {
             stream,
             stream_active: false,
+            atlas: None,
             legacy_bytes: 0,
             mesh_pipeline: pipeline(false),
             sky_pipeline: pipeline(true),
@@ -152,8 +157,44 @@ impl SceneGpu {
         frame: &scene::Frame,
         aspect: f32,
     ) -> Upload {
+        self.upload(device, queue, frame, aspect, None)
+    }
+    pub(super) fn field_summary(
+        &self,
+        device: &gpu::Device,
+        queue: &gpu::Queue,
+    ) -> anyhow::Result<Option<serde_json::Value>> {
+        self.atlas
+            .as_ref()
+            .map(|atlas| atlas.probe(device, queue))
+            .transpose()
+    }
+    pub(super) fn upload(
+        &mut self,
+        device: &gpu::Device,
+        queue: &gpu::Queue,
+        frame: &scene::Frame,
+        aspect: f32,
+        stamp: Option<(&gpu::QuerySet, u32)>,
+    ) -> Upload {
         let mut upload = Upload::default();
-        if let Some(stream) = &frame.stream {
+        if frame.field.is_none() {
+            self.atlas = None;
+        }
+        if let Some(field) = &frame.field {
+            if self.stream_active {
+                self.stream.clear();
+                self.stream_active = false;
+            }
+            self.vertices = None;
+            self.indices = None;
+            self.index_count = 0;
+            self.revision = None;
+            self.legacy_bytes = 0;
+            self.atlas
+                .get_or_insert_with(|| atlas::Atlas::new(device))
+                .update(device, queue, field, frame.revision, stamp, &mut upload);
+        } else if let Some(stream) = &frame.stream {
             self.stream
                 .set(device, queue, stream, frame.revision, &mut upload);
             self.stream_active = true;
@@ -288,7 +329,10 @@ impl SceneGpu {
         pass.set_bind_group(0, &self.bindings, &[]);
         pass.set_pipeline(&self.sky_pipeline);
         pass.draw(0..3, 0..1);
-        if self.stream_active {
+        if let Some(atlas) = &self.atlas {
+            pass.set_pipeline(&self.mesh_pipeline);
+            atlas.draw(&mut pass);
+        } else if self.stream_active {
             self.stream.encode(&mut pass);
         } else if let (Some(vertices), Some(indices)) = (&self.vertices, &self.indices) {
             pass.set_pipeline(&self.mesh_pipeline);

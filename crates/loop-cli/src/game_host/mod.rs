@@ -17,6 +17,7 @@ mod offscreen;
 mod presentation;
 #[cfg(windows)]
 mod readback;
+mod save;
 mod scene;
 #[cfg(windows)]
 mod scene_gpu;
@@ -27,6 +28,7 @@ mod window_metrics;
 #[cfg(windows)]
 mod workload;
 pub const AUTHORED: &str = "loopkit:game/authored-game@0.1.0";
+pub const FIELD: &str = "loopkit:game/field-game@0.1.0";
 pub const RESIDENT: &str = "loopkit:game/resident-game@0.1.0";
 
 use anyhow::{Context, Result, bail, ensure};
@@ -81,9 +83,15 @@ pub struct SceneState {
     pub marker_offset_milli: i32,
     pub gain: i32,
     pub show_details: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub logical: Option<save::Logical>,
 }
 
 impl SceneState {
+    fn checkpoint_version(&self) -> u32 {
+        if self.logical.is_some() { 2 } else { 1 }
+    }
+
     pub fn phase_seconds(&self) -> f32 {
         self.phase_milli as f32 / 1000.0
     }
@@ -96,6 +104,7 @@ impl SceneState {
 impl From<exports::loopkit::game::simulation::SceneState> for SceneState {
     fn from(s: exports::loopkit::game::simulation::SceneState) -> Self {
         Self {
+            logical: None,
             tick: s.tick,
             phase_milli: s.phase_milli,
             paused: s.paused,
@@ -183,6 +192,9 @@ pub struct GameComponentRuntime {
     instance: GameApp,
     authored: Option<scene::viewport::Guest>,
     stream: Option<scene::stream_v1::Guest>,
+    field: Option<scene::field_v1::Guest>,
+    field_cpu: bool,
+    save: Option<scene::checkpoint_v1::Guest>,
     resident: scene::Resident,
 }
 
@@ -230,7 +242,19 @@ impl GameComponentRuntime {
         let has_stream = component
             .get_export_index(None, "loopkit:game/stream-v1@0.1.0")
             .is_some();
-        if has_stream {
+        let has_field = component
+            .get_export_index(None, "loopkit:game/field-v1@0.1.0")
+            .is_some();
+        let has_save = component
+            .get_export_index(None, "loopkit:game/checkpoint-v1@0.1.0")
+            .is_some();
+        ensure!(
+            !has_field || (has_viewport && !has_stream && has_save),
+            "E_GAME_BINDINGS: field requires viewport and checkpoint, not stream"
+        );
+        if has_field || has_save {
+            store.set_hostcall_fuel(64 * 1024);
+        } else if has_stream {
             store.set_hostcall_fuel(12 * 1024 * 1024);
         }
         // Apply before instantiation, including start functions and legacy guests.
@@ -265,10 +289,25 @@ impl GameComponentRuntime {
         } else {
             None
         };
+        let field = has_field
+            .then(|| {
+                scene::field_v1::GuestIndices::new(&pre).and_then(|i| i.load(&mut store, &raw))
+            })
+            .transpose()
+            .map_err(|e| anyhow::anyhow!("bind field: {e:#}"))?;
+        let save = has_save
+            .then(|| {
+                scene::checkpoint_v1::GuestIndices::new(&pre).and_then(|i| i.load(&mut store, &raw))
+            })
+            .transpose()
+            .map_err(|e| anyhow::anyhow!("bind checkpoint: {e:#}"))?;
         Ok(Self {
             store,
             instance,
             authored,
+            field,
+            field_cpu: has_field && std::env::var_os("LOOP_FIELD_CPU").is_some_and(|v| v == "1"),
+            save,
             stream,
             resident: scene::Resident::default(),
         })
@@ -282,10 +321,10 @@ impl GameComponentRuntime {
             .call_init(&mut self.store, gain)
             .map_err(|e| anyhow::anyhow!("call init: {e:#}"))?
             .map_err(|e| anyhow::anyhow!("component init rejected: {e}"))?;
-        if self.stream.is_some() {
+        if self.stream.is_some() || self.field.is_some() {
             self.resident = scene::Resident::default();
         }
-        Ok(state.into())
+        self.complete_scene(state.into())
     }
 
     fn restore_budget(&self) -> u64 {
@@ -301,13 +340,24 @@ impl GameComponentRuntime {
         let restored = self
             .instance
             .loopkit_game_simulation()
-            .call_restore(&mut self.store, state.into())
+            .call_restore(&mut self.store, state.clone().into())
             .map_err(|e| anyhow::anyhow!("call restore: {e:#}"))?
             .map_err(|e| anyhow::anyhow!("component restore rejected: {e}"))?;
-        if self.stream.is_some() {
+        if self.stream.is_some() || self.field.is_some() {
             self.resident = scene::Resident::default();
         }
-        Ok(restored.into())
+        self.load_logical(state.logical.clone())?;
+        let mut out: SceneState = restored.into();
+        if self.save.is_some() {
+            // load-logical is guest code: its result can invalidate the earlier
+            // scalar restore. Re-read both halves without granting extra fuel.
+            out.logical = state.logical.clone();
+            ensure!(
+                out == state && self.snapshot_with_remaining_fuel()? == state,
+                "E_SAVE_ROUNDTRIP: restored state does not match"
+            );
+        }
+        Ok(out)
     }
 
     pub fn step(&mut self, cmd: GameCommand) -> Result<SceneState> {
@@ -318,17 +368,21 @@ impl GameComponentRuntime {
             .call_step(&mut self.store, cmd.into())
             .map_err(|e| anyhow::anyhow!("call step: {e:#}"))?
             .map_err(|e| anyhow::anyhow!("component step rejected: {e}"))?;
-        Ok(next.into())
+        self.complete_scene(next.into())
     }
 
     pub fn snapshot(&mut self) -> Result<SceneState> {
         self.store.set_fuel(CALL_FUEL)?;
+        self.snapshot_with_remaining_fuel()
+    }
+
+    fn snapshot_with_remaining_fuel(&mut self) -> Result<SceneState> {
         let state = self
             .instance
             .loopkit_game_simulation()
             .call_snapshot(&mut self.store)
             .map_err(|e| anyhow::anyhow!("call snapshot: {e:#}"))?;
-        Ok(state.into())
+        self.complete_scene(state.into())
     }
 
     pub fn render_hud_json(&mut self, interactive: bool) -> Result<String> {
@@ -829,7 +883,7 @@ fn prepare_game(
     let mut cache_hit = false;
     // Authored games may depend on additional modules and path crates. Let Cargo
     // check their dependency graph instead of trusting the starter's fixed input list.
-    if !matches!(manifest.bindings.as_str(), AUTHORED | RESIDENT)
+    if !matches!(manifest.bindings.as_str(), AUTHORED | RESIDENT | FIELD)
         && receipt_file.is_file()
         && expected_wasm.is_file()
         && let Ok(prev) = serde_json::from_slice::<BuildReceipt>(&fs::read(&receipt_file)?)
@@ -918,8 +972,10 @@ fn prepare_game(
     let component = GameComponentRuntime::compile(&expected_wasm, &component_sha256)?;
     let mut rt = GameComponentRuntime::instantiate(&component)?;
     ensure!(
-        rt.is_authored() == matches!(manifest.bindings.as_str(), AUTHORED | RESIDENT)
-            && rt.stream.is_some() == (manifest.bindings == RESIDENT),
+        rt.is_authored() == matches!(manifest.bindings.as_str(), AUTHORED | RESIDENT | FIELD)
+            && rt.stream.is_some() == (manifest.bindings == RESIDENT)
+            && rt.field.is_some() == (manifest.bindings == FIELD)
+            && rt.save.is_some() == (manifest.bindings == FIELD),
         "E_GAME_BINDINGS: viewport export must match the declared game world"
     );
     let init_state = rt.init(2)?;
@@ -1380,7 +1436,7 @@ pub fn run_game_project(options: GameRunOptions) -> Result<Value> {
         )
         .with_context(|| format!("parse checkpoint {}", cp_path.display()))?;
         ensure!(
-            cp.version == 1,
+            cp.version == cp.scene.checkpoint_version(),
             "E_CHECKPOINT_VERSION: unsupported checkpoint version {}",
             cp.version
         );
@@ -1506,7 +1562,7 @@ pub fn run_game_project(options: GameRunOptions) -> Result<Value> {
 
         if let Some(save_path) = &options.save_checkpoint {
             let cp = ScopedCheckpoint {
-                version: 1,
+                version: scene.checkpoint_version(),
                 scope: options.scope.clone(),
                 component_sha256: build.component_sha256.clone(),
                 brush_sha256: brush_sha256.clone(),
@@ -1651,7 +1707,7 @@ fn save_checkpoint_noclobber(
         .unwrap_or(Path::new("."));
     fs::create_dir_all(parent)?;
     let mut temp = tempfile::NamedTempFile::new_in(parent)?;
-    temp.write_all(&serde_json::to_vec_pretty(checkpoint)?)?;
+    temp.write_all(&checkpoint.encode()?)?;
     temp.flush()?;
     before_commit()?;
     temp.persist_noclobber(path).map_err(|e| {

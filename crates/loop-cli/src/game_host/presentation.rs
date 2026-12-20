@@ -39,6 +39,8 @@ pub(crate) struct Presentation {
     recording: bool,
     queries: Option<gpu::QuerySet>,
     profile_frames: u32,
+    compute_queries: Option<gpu::QuerySet>,
+    dispatch_count: u32,
     pub(super) submit_ns: u64,
     pub(super) last_timing: Option<(super::interaction::Timing, Instant)>,
 }
@@ -129,6 +131,8 @@ impl Presentation {
             recording,
             queries: None,
             profile_frames: 0,
+            compute_queries: None,
+            dispatch_count: 0,
             submit_ns: 0,
             last_timing: None,
         };
@@ -158,12 +162,33 @@ impl Presentation {
         let authored = self
             .authored
             .get_or_insert_with(|| SceneGpu::new(&self.device, self.config.format));
-        authored.set_scene(
+        // Count only submitted work. Resolving unwritten timestamp pairs is
+        // not portable; a camera-only or retire-only frame has no compute pass.
+        if frame.field.is_some()
+            && self.compute_queries.is_none()
+            && let Some(draw) = &self.queries
+        {
+            self.compute_queries = Some(self.device.create_query_set(&gpu::QuerySetDescriptor {
+                label: Some("field dispatches"),
+                ty: gpu::QueryType::Timestamp,
+                count: draw.count(),
+            }));
+        }
+        let stamp = self
+            .compute_queries
+            .as_ref()
+            .map(|q| (q, 2 * self.dispatch_count));
+        let upload = authored.upload(
             &self.device,
             &self.queue,
             frame,
             self.config.width as f32 / self.config.height.max(1) as f32,
-        )
+            stamp,
+        );
+        if stamp.is_some() && upload.field.is_some_and(|b| b.changed_pages > 0) {
+            self.dispatch_count += 1;
+        }
+        upload
     }
 
     // Arm only after the initial resident frame. Resolve all pairs in one
@@ -205,6 +230,36 @@ impl Presentation {
         ))
     }
 
+    pub(super) fn resolve_fields(
+        &self,
+        series: &mut super::interaction::profile::Series,
+    ) -> Result<()> {
+        if let Some(authored) = &self.authored {
+            series.field_summary = authored.field_summary(&self.device, &self.queue)?;
+        }
+        if let Some(queries) = &self.compute_queries
+            && self.dispatch_count != 0
+        {
+            let (ticks, period) = super::window_metrics::resolve(
+                &self.device,
+                &self.queue,
+                queries,
+                self.dispatch_count * 2,
+            )?;
+            let mut pairs = ticks.as_chunks::<2>().0.iter();
+            for work in &mut series.work {
+                if work.upload.field.is_some_and(|b| b.changed_pages > 0) {
+                    let [a, b] = pairs.next().context("E_FIELD_PROFILE: missing dispatch")?;
+                    work.gpu_compute_ms = super::window_metrics::delta(*a, *b, period);
+                }
+            }
+            ensure!(
+                pairs.next().is_none(),
+                "E_FIELD_PROFILE: unmatched dispatch"
+            );
+        }
+        Ok(())
+    }
     fn configure(&mut self) {
         self.surface.configure(&self.device, &self.config);
         if let Some(authored) = &mut self.authored {

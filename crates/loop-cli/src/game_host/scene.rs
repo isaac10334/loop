@@ -2,8 +2,24 @@
 use super::{GameComponentRuntime, Result, Value, ensure, json};
 use sha2::{Digest, Sha256};
 
-wasmtime::component::bindgen!({ world: "resident-game", path: "assets/game.wit" });
-pub(super) use exports::loopkit::game::{stream_v1, viewport};
+wasmtime::component::bindgen!({
+   path: "assets/game.wit",
+   // Generate one set of shared viewport types without requiring any one
+   // guest to implement all the mutually exclusive presentation paths.
+   inline: "package loopkit:internal;
+        world host-bindings {
+            export loopkit:game/viewport@0.1.0;
+            export loopkit:game/stream-v1@0.1.0;
+            export loopkit:game/field-v1@0.1.0;
+            export loopkit:game/checkpoint-v1@0.1.0;
+        }",
+   world: "host-bindings",
+});
+pub(super) use exports::loopkit::game::{checkpoint_v1, field_v1, stream_v1, viewport};
+mod field;
+#[cfg(all(test, windows))]
+mod gpu_test;
+pub(super) use field::FieldFrame;
 pub(super) use viewport::Mesh;
 use viewport::{Frame as View, Xyz};
 mod stream;
@@ -15,6 +31,7 @@ pub(super) use stream_v1::Placement;
 pub(crate) struct Frame {
     view: View,
     pub(super) stream: Option<StreamFrame>,
+    pub(super) field: Option<FieldFrame>,
 }
 impl std::ops::Deref for Frame {
     type Target = View;
@@ -95,6 +112,7 @@ pub(super) struct Resident {
     mesh_bytes: usize,
     receipt: Value,
     stream: stream::State,
+    pages: std::sync::Arc<[field_v1::Page]>,
 }
 
 impl Resident {
@@ -190,6 +208,24 @@ impl GameComponentRuntime {
             return Ok(None);
         };
         self.store.set_fuel(super::CALL_FUEL)?;
+        if let Some(field) = &self.field
+            && !self.field_cpu
+        {
+            let base = if self.resident.stream.force_full {
+                None
+            } else {
+                self.resident.revision
+            };
+            let limits = field_v1::Limits {
+                slots: field::SLOTS,
+                max_cells: 32,
+            };
+            let proposal = field
+                .call_render_field(&mut self.store, self.resident.stream.epoch, base, limits)
+                .map_err(|e| anyhow::anyhow!("field render: {e:#}"))?;
+            extracted();
+            return self.resident.accept_field(proposal, tick, base).map(Some);
+        }
         if let Some(stream) = &self.stream {
             let base = if self.resident.stream.force_full {
                 None
@@ -202,12 +238,26 @@ impl GameComponentRuntime {
             extracted();
             return self.resident.accept_stream(proposal, tick, base).map(Some);
         }
-        let view = app
-            .call_render(&mut self.store, self.resident.revision)
-            .map_err(|e| anyhow::anyhow!("viewport render: {e:#}"))?;
+        // The explicit CPU reference renders the guest's conventional mesh.
+        // Only this call needs the larger lift budget, never a checkpoint.
+        if self.field_cpu {
+            self.store.set_hostcall_fuel(12 * 1024 * 1024);
+        }
+        let result = app.call_render(&mut self.store, self.resident.revision);
+        if self.field_cpu {
+            self.store.set_hostcall_fuel(64 * 1024);
+        }
+        let view = result.map_err(|e| anyhow::anyhow!("viewport render: {e:#}"))?;
         extracted();
         self.resident.accept(&view, tick)?;
-        Ok(Some(Frame { view, stream: None }))
+        if self.field_cpu {
+            self.resident.receipt["contract"] = "field-cpu-v1".into();
+        }
+        Ok(Some(Frame {
+            view,
+            stream: None,
+            field: None,
+        }))
     }
 }
 
