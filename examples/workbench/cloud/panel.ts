@@ -41,7 +41,7 @@ export function mountCloud(root: HTMLElement, port: CloudPanel): () => void {
   const editor = box.querySelector('textarea')!, picker = box.querySelector('select')!;
   const bar = createDomSurface({root: find('commands')});
   const model = new Timeline(port, render);
-  const tables=reviewTable(box.querySelector('section')!,port,()=>model.unknown || model.sending ? undefined : model.current,editor);
+  const tables=reviewTable(box.querySelector('section')!,port,()=>model.unknown || model.sending ? undefined : model.current,editor,render);
   let stopped = false, edited = false, retryStarter = false, revision = -1, options = '', controls = '';
   function show(name: string, value: string) {
     const node = find(name);
@@ -66,7 +66,7 @@ export function mountCloud(root: HTMLElement, port: CloudPanel): () => void {
     show('accepted', model.accepted);
     show('delivery', sending ? 'Submitting snapshot…' : pending ?
       'Delivery unknown. Retry sends the original snapshot, not newer edits. Forgetting does not cancel a build.' : '');
-    const state = JSON.stringify([model.id, !!unknown, job?.status, ready(job), opening, cancelling, !!output]);
+    const state = JSON.stringify([model.id, !!unknown, job?.status, ready(job), opening, cancelling, !!output, tables.busy]);
     if (controls !== state) {
       controls = state;
       const action = (key: string, label: string, disabled: boolean) => h('button', {key, label, text: label, disabled});
@@ -74,7 +74,7 @@ export function mountCloud(root: HTMLElement, port: CloudPanel): () => void {
         action('refresh', 'Refresh', false),
         action('cancel', cancelling ? 'Cancelling…' : 'Cancel', !!unknown || cancelling || !job || !active(job)),
         action('open', opening ? 'Opening…' : 'Open', !!unknown || opening || !ready(job)),
-        action('revoke', 'Revoke', !opening && !output))});
+        action('revoke', 'Revoke', !opening && !output && !tables.busy))});
     }
     show('status', unknown || (job ? `${job.status} · ${job.id}` : 'No builds yet'));
     show('timing', job && !unknown ? timing(job, Date.now()) : '');

@@ -64,7 +64,14 @@ test('reject a foreign contract, off-by-one policy, trailing data and cancelled 
 
 // Drive the DOM adapter through its actual callbacks, without compiling a guest.
 // In production the starter can replace the draft without firing an input event.
-for (const interruption of ['programmatic', 'edit', 'selection', 'close'] as const)
+for (const interruption of [
+  'programmatic',
+  'edit',
+  'selection',
+  'compiler',
+  'during invoke',
+  'close',
+] as const)
   test(`late probe after ${interruption} cannot enable export`, async () => {
     const entered = Promise.withResolvers<void>(),
       resume = Promise.withResolvers<void>();
@@ -76,6 +83,10 @@ for (const interruption of ['programmatic', 'edit', 'selection', 'close'] as con
       select: { value: 'surface' },
       '[data-probe]': probe,
       '[data-export]': save,
+      '[data-pack]': {},
+      '[data-file]': {},
+      '[data-use]': {},
+      '[data-import-status]': {},
       'p[role]': status,
     };
     const root = {
@@ -84,10 +95,18 @@ for (const interruption of ['programmatic', 'edit', 'selection', 'close'] as con
     } as unknown as HTMLElement;
     const port = {
       async open() {
-        entered.resolve();
-        await resume.promise;
+        if (interruption !== 'during invoke') {
+          entered.resolve();
+          await resume.promise;
+        }
         return {
-          invoke: oracle('surface', 1),
+          async invoke(input: Uint8Array) {
+            if (interruption === 'during invoke') {
+              entered.resolve();
+              await resume.promise;
+            }
+            return oracle('surface', 1)(input);
+          },
           dispose: async () => {
             disposed++;
           },
@@ -113,7 +132,19 @@ for (const interruption of ['programmatic', 'edit', 'selection', 'close'] as con
         job = { ...job, id };
         panel.update();
       }
-    if (interruption === 'close') panel.dispose();
+    if (interruption === 'compiler') {
+      job = { ...job, pins: { driver: 'new', parser: 'same', wasmtime: 'same' } };
+      panel.update();
+    }
+    if (interruption === 'close' || interruption === 'during invoke') {
+      expect(panel.busy).toBe(true);
+      const detached = probe.onclick;
+      panel.dispose();
+      expect(probe.onclick).toBeNull();
+      await detached();
+      expect(panel.busy).toBe(false);
+      if (interruption === 'during invoke') expect(disposed).toBe(1);
+    }
     resume.resolve();
     await checking;
     expect(disposed).toBe(1);

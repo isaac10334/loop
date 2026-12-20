@@ -15,8 +15,9 @@ function decode(exit: number, bytes: Uint8Array, diagnostic: Uint8Array): Compil
   const prefix = new TextDecoder().decode(diagnostic);
   if (exit === 2 && !bytes.length) {
     const match = /^Error \{ kind: Wast\(Error \{ inner: ErrorInner \{ text: Some\(Text \{ line: (\d{1,5}), col: (\d{1,5}),/.exec(prefix);
-    if (match && +match[1] <= 65536 && +match[2] <= 65536) {
-      return { code: 'malformed', line: +match[1] + 1, column: +match[2] + 1 };
+    const line = Number(match?.[1]), column = Number(match?.[2]);
+    if (line <= 65536 && column <= 65536) {
+      return { code: 'malformed', line: line + 1, column: column + 1 };
     }
     return { code: 'malformed' };
   }

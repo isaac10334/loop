@@ -16,6 +16,10 @@
 .wb-cloud .output { margin-top:12px; border-left:3px solid #145c4a; background:#edf5f0; padding:10px; max-height:10rem; overflow:auto }
 .wb-cloud details { margin:12px 0 16px }
 .wb-cloud summary { cursor:pointer }
+.wb-cloud .policy-review .private-file { margin-top:14px; border-top:1px solid #cad5ce; padding-top:10px; font-size:14px }
+.wb-cloud .private-file label { display:block; margin-top:12px }
+.wb-cloud .private-file input { display:block; max-width:100%; margin:6px 0 }
+.wb-cloud .private-file [data-import-status] { margin:6px 0; color:#354e43 }
 .wb-cloud :is(.events,.receipt) { white-space:pre-wrap; font:13px/1.6 Consolas,monospace; margin:8px 0 0; max-height:14rem; overflow:auto }
 .wb-cloud .events { border-top:1px solid #cad5ce; padding-top:8px }
 @container (max-width:780px) { .wb-cloud .split { grid-template-columns:minmax(0,1fr) } }

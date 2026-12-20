@@ -3,6 +3,13 @@ import type { Build, CloudPanel } from '../../../tooling/cloud-compiler/contract
 type Guest = Awaited<ReturnType<CloudPanel['open']>>;
 export const active = (b: Build) => ['queued', 'running', 'uploaded'].includes(b.status);
 export const ready = (b?: Build) => b?.status === 'succeeded' && !('profile' in b.pins) && /^[a-f0-9]{64}$/.test(b.digest ?? '');
+// A successful result cannot acquire new compiler pins on a refresh. Compare
+// values, not the order in which the service serialized its object keys.
+export function buildIdentity(job: Build) {
+  const pins=job.pins;
+  const tools='profile' in pins ? [pins.profile,pins.recipes.map(r=>[r.language,r.gain,r.sourceSha256,r.sha256])] : [pins.wasmtime,pins.parser,pins.driver];
+  return JSON.stringify([job.id,job.project,job.source_sha256,job.digest,job.generation,tools]);
+}
 export async function sha256(source: string) {
   const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(source));
   return Array.from(new Uint8Array(bytes), byte => byte.toString(16).padStart(2, '0')).join('');
@@ -62,7 +69,7 @@ export class Timeline {
         if (token !== this.request) return;
         if (page.id !== this.id || page.sequence < 1 || page.sequence !== after + page.events.length ||
             page.events.some((event, i) => event.seq !== after + i + 1) ||
-            (this.current && !active(this.current) && page.status !== this.current.status)) {
+            (this.current && !active(this.current) && (page.status !== this.current.status || buildIdentity(page)!==buildIdentity(this.current)))) {
           this.unknown = `Event gap · status unknown. Retrying after #${after}.`;
         } else {
           this.current = {...page, events: [...(this.current?.events ?? []), ...page.events]};

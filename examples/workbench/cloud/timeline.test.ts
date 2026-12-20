@@ -20,6 +20,16 @@ test('revoking a delayed Open aborts loading before inspecting or starting the r
   m.dispose();
 });
 
+test('a refresh cannot replace compiler pins on a settled build', async () => {
+  let drift=false;
+  const m=model({read: async id=>drift ? {...job(id,[]), pins:{driver:'different',parser:'b',wasmtime:'a'}} : job(id)});
+  await m.refresh(); drift=true;
+  await m.refresh(false);
+  expect(m.unknown).toContain('status unknown');
+  expect(m.current?.pins).toEqual(job('a').pins);
+  m.dispose();
+});
+
 const digest = 'ab'.repeat(32);
 function job(id: string, seqs: number[] = [1], status: Build['status'] = 'succeeded'): Build {
   return {id, status, sequence: seqs.at(-1) ?? 1, created_ms: 1, generation: 1, settled: 0,
