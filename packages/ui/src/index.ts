@@ -9,6 +9,7 @@ import { isRangeValue } from "./range.js";
 export * from "./descriptors.js";
 export * from "./elements.js";
 export * from "./live.js";
+export * from "./interaction/index.js";
 export * from "./nodes.js";
 import type { NodeType, UiNode, UiFrame, UiEvent } from "./nodes.js";
 const allowed = new Set([
