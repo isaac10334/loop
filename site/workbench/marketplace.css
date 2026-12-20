@@ -3,7 +3,10 @@
 .loop-market .market-featured[open] {padding-bottom:16px}
 .loop-market .market-featured p {font-size:14px;margin:6px 0 12px}
 .loop-market .market-featured label {display:grid;gap:6px;font-size:14px;font-weight:600;max-width:36rem}
-.loop-market .market-featured input {width:100%}
+.loop-market .market-featured input,.loop-market .market-featured textarea {width:100%;min-width:0;box-sizing:border-box}
+.loop-market .market-featured textarea {padding:10px;resize:vertical;font:14px/1.5 var(--m-mono);background:var(--m-sheet);color:var(--m-ink);border:1px solid var(--m-rule)}
+.loop-market .market-featured p,.loop-market .market-featured h3 {overflow-wrap:anywhere}
+.loop-market .market-featured-actions button {white-space:normal;max-width:100%}
 .loop-market .market-featured-actions,.loop-market [data-featured=list] {display:flex;gap:8px;flex-wrap:wrap;margin:10px 0}
 .loop-market [data-featured=list] button {text-align:left;max-width:100%;white-space:normal;overflow-wrap:anywhere}
 .loop-market [data-featured=detail] dl {display:grid;grid-template-columns:minmax(7rem,auto) minmax(0,1fr);gap:3px 12px;font:13px/1.5 var(--m-mono)}

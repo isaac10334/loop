@@ -30,6 +30,45 @@ async function hash(bytes: Uint8Array<ArrayBuffer>): Promise<string> {
   const digest = await crypto.subtle.digest('SHA-256', bytes);
   return Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('');
 }
+async function verifyDetail(data: Record<string, unknown>, selected?: FeaturedEntry): Promise<FeaturedDetail> {
+  const actual = entry(data.entry);
+  if (data.schema !== 1 || (selected && fields.some(key => actual[key] !== selected[key])) ||
+      typeof data.source !== 'string' || typeof data.wasm_base64 !== 'string') throw invalid();
+  const sourceBytes = new TextEncoder().encode(data.source);
+  if (sourceBytes.length > 64 * 1024 || new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(sourceBytes) !== data.source) throw invalid();
+  const encoded = data.wasm_base64;
+  if (encoded.length > Math.ceil(192 * 1024 / 3) * 4 || !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(encoded)) throw invalid();
+  let binary: string;
+  try { binary = atob(encoded); } catch { throw invalid(); }
+  if (binary.length > 192 * 1024 || !binary.startsWith('\0asm\x0d\0\x01\0') || btoa(binary) !== encoded) throw invalid();
+  const wasm = Uint8Array.from(binary, c => c.charCodeAt(0));
+  if (await hash(sourceBytes) !== actual.source_sha256 || await hash(wasm) !== actual.digest) throw invalid();
+  return { entry: actual, source: data.source, wasm };
+}
+
+/** A user-held copy, never a fallback or evidence of current publication. */
+export function snapshotFile(detail: FeaturedDetail, origin: string, fetched: string): Blob {
+  let binary = '';
+  for (const byte of detail.wasm) binary += String.fromCharCode(byte);
+  return new Blob([JSON.stringify({ format: 'loop-featured-snapshot-v1', origin, fetched,
+    detail: { schema: 1, entry: detail.entry, source: detail.source, wasm_base64: btoa(binary) } })], { type: 'application/json' });
+}
+
+export async function openSnapshot(file: Blob) {
+  if (file.size > 1024 * 1024) throw invalid();
+  const data = record(JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(await file.arrayBuffer())));
+  if (data.format !== 'loop-featured-snapshot-v1' || typeof data.origin !== 'string' || data.origin.length > 2048 ||
+      typeof data.fetched !== 'string' || !Number.isFinite(Date.parse(data.fetched)) ||
+      new Date(data.fetched).toISOString() !== data.fetched) throw invalid();
+  return { origin: featuredOrigin(data.origin), fetched: data.fetched, detail: await verifyDetail(record(data.detail)) };
+}
+
+export function compareFeatured(a: FeaturedEntry, b: FeaturedEntry) {
+  if (a.target !== b.target) return `Different target: ${a.target} vs ${b.target}.`;
+  if (a.wit_world !== b.wit_world) return `Different world: ${a.wit_world} vs ${b.wit_world}.`;
+  return `Same target and world: ${a.target} · ${a.wit_world}. Declared match only; verify behavior separately.`;
+}
+
 export function featured(raw: string, fetcher: (url:string, init:RequestInit)=>Promise<Response> = fetch) {
   const origin = featuredOrigin(raw);
   const lifetime = new AbortController();
@@ -62,21 +101,10 @@ export function featured(raw: string, fetcher: (url:string, init:RequestInit)=>P
     async detail(selected: FeaturedEntry): Promise<FeaturedDetail> {
       if (!entries.includes(selected) || lifetime.signal.aborted) throw invalid();
       const data = await json(`/${selected.release_id}`);
-      const actual = entry(data.entry);
-      if (data.schema !== 1 || fields.some(key => actual[key] !== selected[key]) ||
-          typeof data.source !== 'string' || typeof data.wasm_base64 !== 'string') throw invalid();
-      const sourceBytes = new TextEncoder().encode(data.source);
-      if (sourceBytes.length > 64 * 1024 || new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(sourceBytes) !== data.source) throw invalid();
-      const encoded = data.wasm_base64;
-      if (encoded.length > Math.ceil(192 * 1024 / 3) * 4 || !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(encoded)) throw invalid();
-      let binary: string;
-      try { binary = atob(encoded); } catch { throw invalid(); }
-      if (binary.length > 192 * 1024 || !binary.startsWith('\0asm\x0d\0\x01\0') || btoa(binary) !== encoded) throw invalid();
-      const wasm = Uint8Array.from(binary, c => c.charCodeAt(0));
-      if (await hash(sourceBytes) !== selected.source_sha256 || await hash(wasm) !== selected.digest) throw invalid();
+      const result = await verifyDetail(data, selected);
       lifetime.signal.throwIfAborted();
       if (!entries.includes(selected)) throw invalid();
-      return { entry: actual, source: data.source, wasm };
+      return result;
     },
   };
 }
