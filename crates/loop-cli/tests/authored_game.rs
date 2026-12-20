@@ -970,7 +970,9 @@ fn logical_save_checks_both_halves_after_restore() {
         .replace("impl checkpoint::Guest for Game {", "thread_local! { static ARMED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }\nimpl checkpoint::Guest for Game {")
         .replace("state.edits = edits;", "state.edits = edits; ARMED.set(true);")
         .replacen("let state = state.borrow();", "if ARMED.replace(false) { state.borrow_mut().scene.gain = 3; } let state = state.borrow();", 1);
-    for mutated in [on_load, on_save] {
+    // Checkpoints are create-only. Give each guest its own seed so neither
+    // case can overwrite or accidentally restore the other's state.
+    for (mutated, seed) in [(on_load, "on-load.json"), (on_save, "on-save.json")] {
         assert_ne!(mutated, original);
         fs::write(&file, mutated).unwrap();
         run(
@@ -980,7 +982,7 @@ fn logical_save_checks_both_halves_after_restore() {
                 "--trace",
                 "assets/empty.json",
                 "--save-checkpoint",
-                "mutated.json",
+                seed,
             ],
             false,
         );
@@ -997,7 +999,7 @@ fn logical_save_checks_both_halves_after_restore() {
                 "--trace",
                 "assets/empty.json",
                 "--checkpoint",
-                "mutated.json",
+                seed,
                 "--save-checkpoint",
                 "must-not-exist.json",
                 "--json",
