@@ -331,8 +331,9 @@ impl stream::Guest for Game {
                     if e == epoch
                         && b == r
                         && r < rev
+                        // Site coordinates and colors are anchor-relative. With
+                        // identical local bounds only the authored cell can differ.
                         && old.center == p.center
-                        && old.logical.far == p.logical.far
                         && (old.logical.scale == p.logical.scale || p.center == 0) =>
                 {
                     (stream::Change::Patch(patch(old, p)), None)

@@ -124,6 +124,61 @@ fn jump_and_boundary_scale_require_replacement() {
     assert!(matches!(scale.update, stream::Change::Replace(_)));
 }
 #[test]
+fn switching_sites_only_patches_the_visible_difference() {
+    // Travel, shrink and a lost base still take the full path. Here only the
+    // choice of local site changes, including sites outside the current window.
+    for (scale, center) in [(0, 0), (0, -4), (0, 3), (1, 4), (2, 5), (2, -5)] {
+        for mask in 0..4 {
+            Game::init(0).unwrap();
+            STATE.with(|s| {
+                let mut s = s.borrow_mut();
+                s.logical.scale = scale;
+                s.scene.marker_offset_milli = center * 1000;
+                s.logical.edits = [mask & 1 != 0, mask & 2 != 0];
+            });
+            let start = Game::render_resident(7, None);
+            let mut resident = start.view.mesh.unwrap();
+            let mut revision = start.view.revision;
+            for _ in 0..2 {
+                Game::set_input(0, 128, 0., 0., 0);
+                let next = Game::render_resident(7, Some(revision));
+                assert!(
+                    next.view.mesh.is_none(),
+                    "a rebase must not resend the window"
+                );
+                let stream::Change::Patch(d) = next.update else {
+                    panic!("expected a site patch")
+                };
+                let visible = (-3..=4).contains(&center);
+                assert_eq!(
+                    d.vertices.len(),
+                    usize::from(visible && matches!(mask, 1 | 2))
+                );
+                assert!(d.colors.is_empty() && d.indices.is_empty() && d.placements.is_empty());
+                for span in d.vertices {
+                    assert_eq!(span.values.len(), 4);
+                    let first = span.first as usize;
+                    resident.vertices[first..first + 4].clone_from_slice(&span.values);
+                }
+                let full = STATE.with(|s| mesh(pic(&s.borrow())));
+                assert_eq!(resident.indices, full.indices);
+                for (a, b) in resident.vertices.iter().zip(&full.vertices) {
+                    assert_eq!(
+                        (a.position, a.normal, a.color),
+                        (b.position, b.normal, b.color)
+                    );
+                }
+                revision = next.view.revision;
+            }
+            assert!(matches!(
+                Game::render_resident(8, Some(revision)).update,
+                stream::Change::Replace(_)
+            ));
+        }
+    }
+}
+
+#[test]
 fn rebase_revisit_and_boundary_refusal() {
     Game::init(0).unwrap();
     Game::set_input(0, 64, 0., 0., 0);
