@@ -1,6 +1,24 @@
 import { expect, test } from 'bun:test';
 import type { Build, CloudPanel } from '../../../tooling/cloud-compiler/contract.js';
 import { sha256, Timeline } from './timeline.js';
+import { cloudPort } from './port.js';
+
+test('revoking a delayed Open aborts loading before inspecting or starting the returned component', async()=>{
+  const reply=deferred<object>();
+  let signal:AbortSignal|undefined, accessed=0;
+  const port=cloudPort(async (_command,abort)=>{signal=abort;return reply.promise;});
+  const m=model({open:port.open});
+  await m.refresh();
+  const opening=m.open();
+  expect(signal?.aborted).toBe(false);
+  m.revoke();
+  expect(signal?.aborted).toBe(true);
+  reply.resolve({get sha256(){accessed++;return digest;}});
+  await opening;
+  expect(accessed).toBe(0);
+  expect(m.output).toBe('');
+  m.dispose();
+});
 
 const digest = 'ab'.repeat(32);
 function job(id: string, seqs: number[] = [1], status: Build['status'] = 'succeeded'): Build {

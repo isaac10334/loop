@@ -31,7 +31,7 @@ export async function serve(config: Configuration, port = 0, access?: CompilerAc
         const command=await request.json();
         if (command.op==='cloud') {
           if (!cloud) throw Error('Compiler access is not enabled');
-          return Response.json(await cloud(command),{headers});
+          return Response.json(await cloud(command,request.signal),{headers});
         }
         const result=command.op==='provider' ? await providers(command) : await handle(command);
         if (command.op==='inspect' && result && typeof result==='object') {

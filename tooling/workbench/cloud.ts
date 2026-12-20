@@ -16,11 +16,13 @@ export function connectCompiler({ origin, token, project, paired }:CompilerAcces
       typeof token!=='string' || !/^[A-Za-z0-9_.-]{24,512}$/.test(token) || typeof project!=='string' || !/^[a-z0-9-]{1,64}$/.test(project)) {
     throw Error('Expected a trusted loopback compiler and scoped project token');
   }
-  async function request(path:string,body?:object) {
+  async function request(path:string,body?:object,signal?:AbortSignal) {
+    signal?.throwIfAborted();
+    const timeout=AbortSignal.timeout(5000);
     let response:Response;
     try {
       response=await fetch(origin+route+path,{method:body?'POST':'GET',headers:{authorization:`Bearer ${token}`,'content-type':'application/json'},
-        body:body?JSON.stringify(body):undefined,redirect:'error',proxy:'',credentials:'omit',verbose:false,signal:AbortSignal.timeout(5000)});
+        body:body?JSON.stringify(body):undefined,redirect:'error',proxy:'',credentials:'omit',verbose:false,signal:signal ? AbortSignal.any([signal,timeout]) : timeout});
     } catch {throw Error('Compiler service unavailable');}
     if(!response.ok){
       await response.body?.cancel();
@@ -32,26 +34,28 @@ export function connectCompiler({ origin, token, project, paired }:CompilerAcces
     if (!validId(row?.id) || row.project!==project || (id!==undefined && row.id!==id) || !/^[0-9a-f]{64}$/.test(row.source_sha256)) throw invalid();
     return row;
   }
-  async function read(id:string,after=0) {
+  async function read(id:string,after=0,signal?:AbortSignal) {
     if (!validId(id) || !Number.isSafeInteger(after) || after<0) throw invalid();
-    return check(await (await request(`/${id}?after=${after}`)).json(),id);
+    return check(await (await request(`/${id}?after=${after}`,undefined,signal)).json(),id);
   }
-  async function fetchArtifact(job:Build,pin:string,limit:number){
+  async function fetchArtifact(job:Build,pin:string,limit:number,signal?:AbortSignal){
     if(job.status!=='succeeded'||!pin||job.digest!==pin) throw invalid();
-    const bytes=await (await request(`/${job.id}/output`)).bytes();
+    const bytes=await (await request(`/${job.id}/output`,undefined,signal)).bytes();
+    signal?.throwIfAborted();
     if(bytes.length>limit || digest(bytes)!==pin) throw invalid();
     const artifact=await prepareTranslation(bytes);
+    signal?.throwIfAborted();
     if(artifact.sha256!==pin || artifact.plan.imports.length) throw invalid();
     return artifact;
   }
-  async function layout(source:string,receipt:{id:string;digest:string}):Promise<GuestArtifact> {
+  async function layout(source:string,receipt:{id:string;digest:string},signal:AbortSignal):Promise<GuestArtifact> {
     const pin=identifyLayout(source);
     if(paired!==true || !pin || pin.sha256!==receipt.digest) throw invalid();
-    const job=await read(receipt.id);
+    const job=await read(receipt.id,0,signal);
     if(!('profile' in job.pins) || job.pins.profile!=='layout-v1' || job.source_sha256!==pin.sourceSha256) throw invalid();
-    return {...pin,source,imports:[],...await fetchArtifact(job,pin.sha256,192*1024)};
+    return {...pin,source,imports:[],...await fetchArtifact(job,pin.sha256,192*1024,signal)};
   }
-  async function command(input:CloudCommand) {
+  async function command(input:CloudCommand,signal?:AbortSignal) {
     switch(input.action) {
       case 'starter':return (await Bun.file(join(import.meta.dir,'../../crates/loop-cloud/tests/echo.wat')).text()).replaceAll('\r\n','\n');
       case 'list':{
@@ -73,9 +77,9 @@ export function connectCompiler({ origin, token, project, paired }:CompilerAcces
         await read(input.id);
         return check(await (await request(`/${input.id}/cancel`,{})).json(),input.id);
       case 'open':{
-        const job=await read(input.id);
+        const job=await read(input.id,0,signal);
         if('profile' in job.pins) throw invalid();
-        return fetchArtifact(job,input.digest,128*1024);
+        return fetchArtifact(job,input.digest,128*1024,signal);
       }
       default:throw Error('Unknown compiler operation');
     }

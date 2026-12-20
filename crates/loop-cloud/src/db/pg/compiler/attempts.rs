@@ -65,7 +65,12 @@ impl MetadataDb {
         })
     }
 
-    pub(crate) fn advance_compile(&self, ticket: &Ticket, step: Step<'_>) -> Result<String> {
+    pub(crate) fn advance_compile(
+        &self,
+        ticket: &Ticket,
+        profile: &Value,
+        step: Step<'_>,
+    ) -> Result<String> {
         let Ticket {
             id,
             generation,
@@ -87,7 +92,9 @@ impl MetadataDb {
             let slot:String=row.try_get(0)?;
             let pin:Option<&str>=row.try_get(1)?;
             let status:&str=row.try_get(2)?;
-            if !row.try_get::<_,bool>(3)? {
+            // A process restart can change worker roles and trusted pins while
+            // an otherwise valid, already-uploaded lease is still live.
+            if !row.try_get::<_,bool>(3)? || &row.try_get::<_,Value>(4)? != profile {
                 if tx.execute("UPDATE compile_attempts SET stale_seen=true WHERE job=$1 AND generation=$2 AND NOT stale_seen", &[id,generation]).await?==1 {
                     event(&tx,id,*generation,"stale-rejected",Some(worker)).await?;
                 }

@@ -27,8 +27,8 @@ const el = (id:string) => document.getElementById(id)!;
 const file = el('file') as HTMLSelectElement, editor = el('editor') as HTMLTextAreaElement;
 let revision = '', path = '', dirty = false, running = false;
 const status = (message:unknown) => { el('notice').textContent = String(message); };
-async function rpc(op:string, data:Record<string,unknown> = {}) {
-  const res = await fetch('/operation',{method:'POST',headers:{authorization:`Bearer ${token}`,'content-type':'application/json'},body:JSON.stringify({op,...data})});
+async function rpc(op:string, data:Record<string,unknown> = {}, signal?:AbortSignal) {
+  const res = await fetch('/operation',{method:'POST',signal,headers:{authorization:`Bearer ${token}`,'content-type':'application/json'},body:JSON.stringify({op,...data})});
   const result = await res.json();
   if (!res.ok) throw Error(result.error);
   return result;
@@ -153,7 +153,7 @@ for (const button of document.querySelectorAll<HTMLButtonElement>('[data-page]')
       button.disabled=true;
       try {
         if(page==='cloud') {
-          mounted.set(page,mountCloud(el(page),cloudPort(command=>rpc('cloud',command))));
+          mounted.set(page,mountCloud(el(page),cloudPort((command,signal)=>rpc('cloud',command,signal))));
         } else if(page==='roll') {
           const doc=await openDocument('phrase',initialRoll(),applyRoll);
           const view=mountRoll(el(page),{document:doc}); mounted.set(page,()=>{view.dispose();doc.dispose();});

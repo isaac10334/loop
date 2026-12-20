@@ -22,5 +22,5 @@ export interface CloudPanel {
   list():Promise<Build[]>;
   read(id:string,after:number):Promise<Build>;
   cancel(id:string):Promise<Build>;
-  open(id:string,digest:string):Promise<{invoke(input:Uint8Array):Promise<Uint8Array>;dispose():Promise<void>}>;
+  open(id:string,digest:string,signal:AbortSignal):Promise<{invoke(input:Uint8Array):Promise<Uint8Array>;dispose():Promise<void>}>;
 }

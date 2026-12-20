@@ -24,6 +24,7 @@ export class Timeline {
   cleanup = '';
   private live?: Guest;
   private candidate?: Guest;
+  private loading?: AbortController;
   private selection = 0;
   private request = 0;
   private activation = 0;
@@ -129,6 +130,8 @@ export class Timeline {
   }
   private invalidate() {
     this.activation++;
+    this.loading?.abort();
+    this.loading = undefined;
     this.opening = false;
     void this.release(this.candidate);
     this.candidate = undefined;
@@ -141,7 +144,8 @@ export class Timeline {
     this.issue = '';
     this.changed();
     try {
-      const guest = await this.port.open(build.id, build.digest);
+      this.loading=new AbortController();
+      const guest = await this.port.open(build.id, build.digest, this.loading.signal);
       if (token !== this.activation) return this.release(guest);
       this.candidate = guest;
       const bytes = await guest.invoke(new Uint8Array([65, 66]));
@@ -153,6 +157,7 @@ export class Timeline {
       void this.release(this.live);
       this.live = guest;
       this.candidate = undefined;
+      this.loading = undefined; // live session is released on revoke/replacement
     } catch {
       if (token !== this.activation) return;
       this.issue = 'Could not open or invoke this component.';

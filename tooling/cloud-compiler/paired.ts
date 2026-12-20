@@ -17,7 +17,9 @@ export async function runPaired(options:WorkerOptions={}) {
         return {bytes:Buffer.from(result.bytesBase64,'base64')};
       } catch {
         // Do not hand the queue a compiler diagnostic containing host details.
-        return {code:signal.aborted?'cancelled':'dependency'};
+        // Aborting execFile confirms neither Cargo descendants nor a reusable
+        // target directory. Retire this supervisor even on cancellation.
+        return {code:'dependency'};
       }
     },
     request:fetch,

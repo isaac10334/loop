@@ -300,8 +300,8 @@ async fn worker(
     }
     let db = &host.db;
     let paired = tools.layout_worker.as_ref() == Some(&worker);
+    let profile = if paired { &layout_pins() } else { &tools.pins };
     if action == "claim" {
-        let profile = if paired { &layout_pins() } else { &tools.pins };
         if pins.as_ref() != Some(profile) {
             return Err(CloudError::Forbidden("compiler profile mismatch".into()));
         }
@@ -316,7 +316,7 @@ async fn worker(
         generation: generation.ok_or_else(bad_request)?,
         proof: proof.ok_or_else(bad_request)?,
     };
-    let step = |step| db.advance_compile(&ticket, step);
+    let step = |step| db.advance_compile(&ticket, profile, step);
     let digest = digest.as_deref().unwrap_or_default();
     match action.as_str() {
         "renew" => {

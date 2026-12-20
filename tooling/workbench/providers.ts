@@ -28,7 +28,7 @@ function bounds(panel:Panel,value:number) {
   return value;
 }
 
-type PairedOutput=(source:string,receipt:{id:string;digest:string})=>Promise<GuestArtifact>;
+type PairedOutput=(source:string,receipt:{id:string;digest:string},signal:AbortSignal)=>Promise<GuestArtifact>;
 export function openProviders(config:Pick<Configuration,'scratch'|'runner'|'expected'>,pairedOutput?:PairedOutput) {
   const root=join(config.scratch,'providers');
   const db=new Database(join(config.scratch,'layout.sqlite'),{create:true,strict:true});
@@ -79,7 +79,7 @@ export function openProviders(config:Pick<Configuration,'scratch'|'runner'|'expe
     const source=await guestSource(c.language,c.gain);
     if (hash(source)!==c.sourceDigest) throw Error('E_SOURCE_PIN');
     if (c.paired!==undefined && (!c.paired || !pairedOutput)) throw Error('E_PAIR_DISABLED');
-    const artifact=c.paired ? await pairedOutput!(source,c.paired) :
+    const artifact=c.paired ? await pairedOutput!(source,c.paired,signal) :
       await buildGuest({root,language:c.language,gain:c.gain,signal,expectedSource:source});
     signal.throwIfAborted();
     if (artifact.source!==source || artifact.imports.length || hash(await readFile(config.runner))!==config.expected.runner) throw Error('E_BUILD_PIN');
