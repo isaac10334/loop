@@ -51,10 +51,10 @@ layers today, not a mandate for premature package renames):
      draws patterns from open-source ecosystems such as **Moonrepo** and
      **Dagger** while grounding its own plugin model in **Wasm Components and
      the Loop registry/marketplace**—allowing multiple toolchain plugins to run
-     together behind one abstract capability contract. Crucially, the `loop` CLI
-     ships a **`proto` toolchain plugin** (which also bridges `asdf`,
-     immediately unlocking 1,000+ tools) by default, starting with trusted
-     host-machine execution + explicit checksums/approvals and expanding to
+     together behind one abstract capability contract. Keep `proto` and its
+     `asdf` bridge in the native executor, not the portable planner. Prove real
+     acquisition and offline recovery for each advertised tool before making
+     that provider a default. Start with approved native execution and expand to
      optional microVM/container/remote OCap execution. Build, dependency and
      orchestration logic is authored in **supported real languages (compiled to
      Wasm Components)** rather than a bespoke DSL like Starlark or sprawling YAML.
@@ -86,7 +86,7 @@ layers today, not a mandate for premature package renames):
    crowdsourced/cached on Loop Cloud), and deep support for squeezing high
    quality out of local models (such as Qwen-class models via RustingStrata /
    llama.cpp, LoRAs, and zero-token-cost context prefill steering).
-4. **Programmable, deterministic change, conflict and live-rollout engine:**
+6. **Programmable, deterministic change, conflict and live-rollout engine:**
    Nothing updates silently or magically when an upstream contract or component
    changes. All ingress, conflict resolution, migration and rollout behavior
    flows through one **programmable, deterministic change engine** where orgs
@@ -96,19 +96,37 @@ layers today, not a mandate for premature package renames):
    checks pass; stateful or contract-changing updates require **coded,
    verifiable migrations**, configurable rollout pacing (milliseconds to days)
    and explicit human gates.
-5. **True self-hosting ("closing the loop"):** Loop is built to eventually
+7. **True self-hosting ("closing the loop"):** Loop is built to eventually
    host, build, verify and orchestrate *itself* inside Loop workspaces, Loop
    Cloud and Loop Harness—usurping temporary external harnesses (such as
    DeepSeek Harness and the `dsh-taskboard` stepping-stone fork) over time.
    Unattended 24/7 agent loops start pragmatically on the owner's **local home
    machine** first and graduate to cloud VMs as Loop Harness matures.
-6. **Stand on the shoulders of giants:** Ambitious scope does not mean building
+8. **Stand on the shoulders of giants:** Ambitious scope does not mean building
    everything from scratch. Reuse proven foundations wherever they fit—Wasmtime,
    Bytecode Alliance Component Model tooling, wasmCloud (`wash`), Moonrepo /
    Dagger toolchain plugin patterns, PostgreSQL, Better Auth, established cloud
    IaC (Terraform, Pulumi, Nitric, Alchemy/Effect) and battle-tested
    verification suites—focusing Loop's own code on the minimal capability seams,
    meta-graph, change engine and orchestration glue.
+
+## How Loop should develop itself
+
+A contributor starts from a verified, released CLI, not the binary under test.
+The repository is the reference workspace. Task discovery, the terminal UI,
+agent commands and CI should resolve the same named task to the same inspectable
+plan. Run that plan with the released bootstrap and the candidate. Keep Bun,
+Cargo and other pinned tools as executors and as a recovery route. A partial
+workspace must build a real deliverable and reconcile an edit, not just render a
+dependency graph.
+
+A fast check must still catch a newly added failing test. Reuse pure results
+only when the full input set, toolchain, target, policy and dependency outputs
+match. Explain misses. Authenticate shared results separately from blob integrity.
+Use independent oracles and deliberate broken implementations to check important
+claims. Review one immutable release candidate, verify the bytes consumers
+actually get and update examples, compatibility and recovery instructions with
+that release. Publication is an effect, never a cached task result.
 
 ## Four-layer target stack (directional)
 
@@ -141,6 +159,23 @@ exactly what leaves the workspace for inference or a remote Rust build, who
 will run it and the cost limit. Review a proposed diff before applying it;
 verify the build receipt against the selected snapshot before preview.
 
+The first serious test of that promise is the official site and its own
+Registry. The browser IDE should build the visitor's source, not hash the text
+and call it a build. Capability Studio should fetch a pinned Component and run
+it behind an admitted interface. Compare Rust and TypeScript guests against a
+trusted host implementation in the same unchanged app. A visitor can trace an
+input to a provider, see why a grant was denied, fork one live instance and
+recover after a bad change. The CLI should explain the same decision as a
+keyboard-accessible prompt or a stable machine-readable result. Approval,
+inspection, execution and publication are different outcomes.
+
+For a demanding renderer, keep resources on the GPU. Link typed shader
+functions, run compute over changed regions and draw from the same resident
+buffers. Camera motion should not resend the world. Keep program linking,
+per-frame pass dependencies and build caching distinct. Test incremental
+results against a full reference, measure missed frame deadlines and recover
+from device loss. World rules, art and simulation content belong to the app.
+
 ### 1. Minimal runtime and distributed OCap substrate
 
 Today Loop focuses on local leases, scopes, explicit provider grants,
@@ -165,6 +200,20 @@ network boundaries:
   home box or a hosted backend—can act as a zero-trust capability host exporting
   narrow, revocable interfaces to authorized callers anywhere.
 
+**Self-evolving software** means a running application can propose a change to
+one of its own providers without granting itself new powers. A guest submits
+source to a scoped builder. A separate manager can stage the result on a slot
+it owns, compare effects against a checkpoint and ask the host to activate it.
+Bind approval to the exact artifact, grants and current generation. At cutover,
+fence preceding calls, migrate logical state, rebind resources and commit one
+recoverable generation. A failed edit must not interrupt sibling instances.
+Rollback creates a new generation; it cannot resurrect revoked rights.
+
+CapTP carries references and calls, not automatic trust or durable job state.
+Prove native and browser paths, direct and forced-relay routes, resource drop
+and handoff during interruption. On reconnect, reauthorize before issuing new
+handles. If a write might have committed, reconcile its receipt before retrying.
+
 ### 2. Unified execution environments and portable cloud infrastructure
 
 Loop plans capabilities for describing, leasing and driving heterogeneous
@@ -185,6 +234,23 @@ Loop plans capabilities for describing, leasing and driving heterogeneous
 - **Recovery before scale:** Exercise worker loss, stale leases, partitions and
   restore locally with disposable services now. Require fencing before replicas.
   Defer broad cost and latency simulation until measured staging runs exist.
+
+A **Loop Node** offers bounded execution contexts. A browser workspace can
+lease a build on its owner's desktop, on a friend's opt-in machine or on a
+managed worker. The portable plan names inputs, toolchain, limits and expected
+outputs; the node decides whether to accept it. The caller also decides which
+node may see source and which results it trusts. A narrow lease is not remote
+shell access. Isolate native compilers and build scripts separately from the
+Component they produce. Keep deployment credentials outside the build.
+
+Start with one independently operable server, a public read registry, private
+projects, isolated workers and tested off-host recovery. **Loop Fleet** should
+place builds, persistent Component services and multiplayer sessions across
+owned, rented and consenting third-party nodes. A build can queue; a service
+needs health checks and draining; an authoritative match needs measured player
+latency, simulation deadlines and a recovery policy. An extra worker increases
+throughput, not availability of the database. Qualify a second writer or a
+standby only after testing contention, lost connectivity and recovery.
 
 Existing cloud build proposals live in [specs/cloud-build.md](specs/cloud-build.md);
 broader execution-environment contracts enter `specs/` as bounded RFCs with
@@ -227,6 +293,15 @@ on [identity and distribution](docs/reference/identity-and-distribution.md):
   search result or generated summary suggests a candidate, never a grant or
   proof. Let an agent inspect provenance and rerun the check locally. Respect
   tenant visibility; never publish private source, logs or prompts by default.
+
+The official public Registry should use the same release identities and
+verification rules as a private installation or an offline bundle. Distinguish
+public discovery from permission to fetch private bytes, execute code or sell a
+license. Let operators meter compute, storage and transfer with visible limits,
+reservations and cancellation. A subscription can buy capacity, not capabilities.
+Introduce third-party sales only with publisher identity, license and update
+terms, receipts, refunds, abuse handling and a viable payout process. Preserve
+local operation, portability and a useful free path without a billing account.
 
 ### 4. Loop Harness: 24/7 multi-repo agentic engineering, verification and live rollouts
 
@@ -341,3 +416,7 @@ problem. These guardrails keep the codebase from decaying into spaghetti:
   reusable verification evidence and recovery before Cloud adoption.
 - **2026-12-13:** Selected programmable granularity, target-specific upstream
   policies and composition previews with separate authoritative validation.
+- **2026-12-19:** Made the repository, public Registry and editable site the
+  reference consumers. Connected scoped runtime compilation, recoverable
+  provider changes, resident GPU rendering and remote execution across Loop
+  Nodes. Distinguished worker capacity, service availability and commerce.

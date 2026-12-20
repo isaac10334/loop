@@ -24,6 +24,16 @@ migration steps in the change handoff or owning documentation. Local `loop-dev`
 builds may share a version: identify the checkout/revision and development install
 marker rather than treating the version string as a unique build identifier.
 
+Include a documentation check in every release review. Stage installation,
+CLI help, agent examples, compatibility, migration and rollback changes with
+consumer-visible behavior. Keep candidate instructions distinct from live pins.
+After each channel publishes, verify its public artifact in a clean consumer,
+reconcile the [installation guide](docs/public/installation.md), site and
+release notes with observed versions, and check the deployed instructions.
+If a channel or the site lags, document that gap instead of announcing parity.
+Run `bun test site`, `bun run docs:check` and `bun run docs:build` for the
+updated site. A passing build is not evidence that the new page is live.
+
 Choose the bump against the last published version of each affected artifact,
 using the most significant change included in the release:
 
