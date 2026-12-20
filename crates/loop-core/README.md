@@ -61,6 +61,22 @@ not permission to reuse earlier approval. Refusal returns a JSON `finding` and
 nonzero status, never a partial candidate. The caller owns persistence, source
 validation, policy enforcement, and any eventual activation.
 
+### Compare object generations
+
+Set `snapshot` to the newer graph and `operation` to `{"op":"compare","original":OLD}`,
+where `OLD` is the complete earlier snapshot. Both graphs must validate. The
+`comparison` result identifies `from` and `to` by generation digest. It lists
+changed fields by stable key in `changes` without returning source text. A new
+key and a missing key count as addition and removal, even with identical text.
+
+`affected` includes the changed keys and their transitive consumers in either
+graph. To explain an indirect change, follow `before_via` or `after_via` from
+a consumer toward a changed key. Each map gives one shortest route in its own
+graph. Changes to authority, policy or byte limit appear in `global` and widen
+impact to every key in both snapshots. Matching names across authorities do not
+prove a shared identity. Comparison cannot establish ancestry, approve a change
+or detect undeclared dependencies.
+
 ### Resolve competing writes
 
 After a `collision`, compare the two proposals named by `first` and `second`.

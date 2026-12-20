@@ -37,6 +37,13 @@ enum Action {
         #[arg(long)]
         generation: Option<String>,
     },
+    /// Compare two immutable generations by digest without changing the store.
+    Compare {
+        #[arg(long)]
+        from: String,
+        #[arg(long)]
+        to: String,
+    },
     /// Pin a preview or recheck operation from stdin against the current head.
     Review {
         /// SHA-256 of operator-verified evidence. A reference, not verification by Loop.
@@ -153,6 +160,10 @@ fn head(db: &Connection) -> Result<Head> {
 }
 
 fn snapshot(db: &Connection, id: &str) -> Result<Value> {
+    Ok(decode_strict_json(&snapshot_bytes(db, id)?)?)
+}
+
+fn snapshot_bytes(db: &Connection, id: &str) -> Result<Vec<u8>> {
     let bytes: Vec<u8> = db
         .query_row("SELECT snapshot FROM generations WHERE id=?1", [id], |r| {
             r.get(0)
@@ -162,7 +173,7 @@ fn snapshot(db: &Connection, id: &str) -> Result<Value> {
         selection::snapshot_generation(&bytes)? == id,
         "generation integrity failure"
     );
-    Ok(decode_strict_json(&bytes)?)
+    Ok(bytes)
 }
 
 fn preview(
@@ -278,7 +289,10 @@ fn run(path: &Path, action: Action, input_bytes: &[u8]) -> Result<Value> {
     }
     let write = !matches!(
         action,
-        Action::Show { .. } | Action::Receipt { .. } | Action::ShowReview { .. }
+        Action::Show { .. }
+            | Action::Compare { .. }
+            | Action::Receipt { .. }
+            | Action::ShowReview { .. }
     );
     let mut db = open(path, write)?;
     let tx = db.transaction_with_behavior(if write {
@@ -292,6 +306,11 @@ fn run(path: &Path, action: Action, input_bytes: &[u8]) -> Result<Value> {
         Action::Show { generation } => {
             let id = generation.as_deref().unwrap_or(&state.generation);
             json!({"status":"snapshot","head":state.generation,"epoch":state.epoch,"generation":id,"snapshot":snapshot(&tx,id)?})
+        }
+        Action::Compare { from, to } => {
+            let original = snapshot_bytes(&tx, &from)?;
+            let current = snapshot_bytes(&tx, &to)?;
+            decode_strict_json(&selection::compare_snapshots(&original, &current)?)?
         }
         Action::Review { evidence } => {
             let (review, candidate) = preview(&tx, &state, input_bytes, &evidence)?;

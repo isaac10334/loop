@@ -22,6 +22,73 @@ fn preview(s: &Value, proposals: Value) -> Result<Value> {
 }
 
 #[test]
+fn comparison_preserves_identity_and_traces_both_graphs() {
+    let old = fixture();
+    let mut new = old.clone();
+    let compare = |s: &Value| run(s, json!({"op":"compare", "original":old}));
+    let same = compare(&old).unwrap();
+    assert_eq!(same["from"], same["to"]);
+    assert_eq!(same["affected"], json!([]));
+    new["objects"]["render"]["source"] = json!("hidden");
+    let report = compare(&new).unwrap();
+    assert_eq!(report["changes"], json!({"render":["source"]}));
+    assert_eq!(report["affected"], json!(["panel", "render", "site"]));
+    assert_eq!(
+        report["before_via"],
+        json!({"panel":"render","site":"panel"})
+    );
+    assert_eq!(report["after_via"], report["before_via"]);
+    assert!(!report.to_string().contains("hidden"));
+    let raw = compare_snapshots(old.to_string().as_bytes(), new.to_string().as_bytes()).unwrap();
+    assert_eq!(serde_json::from_slice::<Value>(&raw).unwrap(), report);
+    let removed = new["objects"]
+        .as_object_mut()
+        .unwrap()
+        .remove("render")
+        .unwrap();
+    assert!(matches!(compare(&new), Err(Refusal::Missing { .. })));
+    new["objects"]["renamed"] = removed;
+    let deps = new["objects"]["panel"]["requires"].as_object_mut().unwrap();
+    let pin = deps.remove("render").unwrap();
+    deps.insert("renamed".into(), pin);
+    let changed = compare(&new).unwrap();
+    assert_eq!(
+        changed["changes"],
+        json!({"render":["removed"],"renamed":["added"],"panel":["requires"]})
+    );
+    assert_eq!(
+        changed["affected"],
+        json!(["panel", "renamed", "render", "site"])
+    );
+}
+
+#[test]
+fn comparison_rejects_unresolved_contracts_and_widens_global_changes() {
+    let old = fixture();
+    let mut new = old.clone();
+    let compare = |s: &Value| run(s, json!({"op":"compare", "original":old}));
+    let contract = json!(bytes_digest(b"next"));
+    new["objects"]["controls"]["contract"] = contract.clone();
+    assert!(matches!(compare(&new), Err(Refusal::Contract { .. })));
+    new["objects"]["panel"]["requires"]["controls"] = contract;
+    assert_eq!(
+        compare(&new).unwrap()["changes"],
+        json!({"controls":["contract"],"panel":["requires"]})
+    );
+    for (key, value) in [
+        ("authority", json!("other")),
+        ("policy", json!(bytes_digest(b"new"))),
+        ("byte_limit", json!(7)),
+    ] {
+        let mut next = old.clone();
+        next[key] = value;
+        let report = compare(&next).unwrap();
+        assert_eq!(report["global"], json!([key]));
+        assert_eq!(report["affected"].as_array().unwrap().len(), 5);
+    }
+}
+
+#[test]
 fn independent_views_compose_in_any_order_and_retain_exact_source() {
     let s = fixture();
     let a = propose(&s, "render", "é");

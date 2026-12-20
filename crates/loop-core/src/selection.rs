@@ -7,6 +7,8 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap as Map, BTreeSet as Set};
 
 pub const MAX_INPUT: usize = 2 * 1024 * 1024;
+mod comparison;
+pub use comparison::compare_snapshots;
 #[cfg(test)]
 mod tests;
 
@@ -56,6 +58,9 @@ struct Alternative {
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 enum Operation {
+    Compare {
+        original: Snapshot,
+    },
     Propose {
         object: String,
         source: String,
@@ -85,6 +90,7 @@ struct Request {
 #[derive(Serialize)]
 #[serde(tag = "status", rename_all = "snake_case")]
 enum Outcome {
+    Comparison(comparison::Report),
     Proposed {
         proposal: Proposal,
     },
@@ -330,6 +336,9 @@ impl Request {
         let reverse = snapshot.reverse_edges()?;
         let base = snapshot.generation()?;
         let (proposals, original) = match self.operation {
+            Operation::Compare { original } => {
+                return comparison::compare(&original, &snapshot, &reverse, base);
+            }
             Operation::Propose { object, source } => {
                 snapshot.lookup(&object)?;
                 return Proposal {
@@ -452,11 +461,7 @@ impl Request {
 /// Validate a standalone snapshot and identify it exactly as the proposal engine
 /// would. This verifies structure and budgets, not history or authority.
 pub fn snapshot_generation(input: &[u8]) -> Result<String> {
-    if input.len() > MAX_INPUT {
-        return Err(Refusal::Invalid);
-    }
-    let value = decode_strict_json(input).map_err(|_| Refusal::Invalid)?;
-    let snapshot: Snapshot = serde_json::from_value(value).map_err(|_| Refusal::Invalid)?;
+    let snapshot: Snapshot = decode(input)?;
     snapshot.reverse_edges()?;
     snapshot.generation()
 }
@@ -466,10 +471,13 @@ pub fn snapshot_generation(input: &[u8]) -> Result<String> {
 /// Returns no candidate on refusal. Host adapters must authenticate, validate
 /// source semantics and check policy before treating any result as actionable.
 pub fn evaluate(input: &[u8]) -> Result<Vec<u8>> {
+    serde_json::to_vec(&decode::<Request>(input)?.evaluate()?).map_err(|_| Refusal::Invalid)
+}
+
+fn decode<T: serde::de::DeserializeOwned>(input: &[u8]) -> Result<T> {
     if input.len() > MAX_INPUT {
         return Err(Refusal::Invalid);
     }
     let value = decode_strict_json(input).map_err(|_| Refusal::Invalid)?;
-    let request: Request = serde_json::from_value(value).map_err(|_| Refusal::Invalid)?;
-    serde_json::to_vec(&request.evaluate()?).map_err(|_| Refusal::Invalid)
+    serde_json::from_value(value).map_err(|_| Refusal::Invalid)
 }

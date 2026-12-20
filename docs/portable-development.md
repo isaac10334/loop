@@ -69,6 +69,16 @@ the old record. `show --generation DIGEST` reads a historical snapshot without
 moving the head. `revoke --epoch N` fences outstanding reviews when `N` is still
 current. It does not undo accepted decisions or revoke filesystem access.
 
+To [trace affected consumers](../crates/loop-core/README.md#compare-object-generations)
+across two saved generations, use both exact generation digests, not review IDs:
+
+```sh
+loop workspace decisions --store ./objects.db compare --from "$OLD" --to "$NEW"
+```
+
+This read-only comparison checks both stored snapshots. It does not move the
+head, renew a review or authorize skipping checks outside the declared graph.
+
 Acceptance changes only this store. It does not run the source, update a checkout,
 publish to Cloud or modify existing `workspace log` history.
 

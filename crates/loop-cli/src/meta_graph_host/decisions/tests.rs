@@ -46,6 +46,55 @@ fn submit(path: &Path, id: &str, key: &str) -> Result<Value> {
     )
 }
 
+fn compare(path: &Path, from: &str, to: &str) -> Result<Value> {
+    run(
+        path,
+        Action::Compare {
+            from: from.into(),
+            to: to.into(),
+        },
+        &[],
+    )
+}
+
+#[test]
+fn compare_reads_immutable_pins_without_mutating_the_store() {
+    let (_dir, path) = store();
+    let initial = show(&path);
+    let old = initial["generation"].as_str().unwrap();
+    let id = review(&path, "private replacement", b"checks");
+    let accepted = submit(&path, &id, "decision").unwrap();
+    let new = accepted["generation"].as_str().unwrap();
+    let before = std::fs::read(&path).unwrap();
+
+    // The target is historical, not the current head.
+    let result = compare(&path, new, old).unwrap();
+    assert_eq!(result["status"], "comparison");
+    assert_eq!(result["from"], new);
+    assert_eq!(result["to"], old);
+    assert!(result["changes"].get("label").is_some());
+    assert_eq!(result["affected"], json!(["label"]));
+    let output = result.to_string();
+    assert!(!output.contains(r#""original""#));
+    assert!(!output.contains("private replacement"));
+    assert_eq!(compare(&path, old, old).unwrap()["changes"], json!({}));
+    assert_eq!(std::fs::read(&path).unwrap(), before);
+}
+
+#[test]
+fn compare_refuses_either_unknown_pin_without_mutation() {
+    let (_dir, path) = store();
+    let initial = show(&path);
+    let known = initial["generation"].as_str().unwrap();
+    let unknown = bytes_digest(b"unknown");
+    let before = std::fs::read(&path).unwrap();
+    for (from, to) in [(known, unknown.as_str()), (unknown.as_str(), known)] {
+        let err = compare(&path, from, to).unwrap_err();
+        assert_eq!(err.to_string(), "unknown generation");
+    }
+    assert_eq!(std::fs::read(&path).unwrap(), before);
+}
+
 #[test]
 fn historical_review_reproduces_after_accept_and_revoke_but_not_after_tamper() {
     let (_dir, path) = store();
