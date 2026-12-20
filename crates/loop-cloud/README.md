@@ -28,7 +28,7 @@ For the isolated browser check, build the CLI and site (`bun run docs:build`). S
 
 Open **Curated anonymous releases** in the Marketplace and enter the operator's origin. Or run `loop cloud featured --url http://127.0.0.1:8787`. To save one entry, repeat with `--release-id ID --out NEW_DIRECTORY`. Use a trusted parent directory. `receipt.json` is written last, after `source.txt` and `component.wasm`. If a write fails, use a fresh directory. No login, execution or installation into your workspace occurs.
 
-The two clients compare the selected release metadata and verify both hashes. This checks consistency with that origin, not authorship or reproducibility. An operator can withdraw a selection without removing a public release or recalling downloaded bytes. Refresh to check availability. A failed refresh is not an offline catalog. There is no default public endpoint.
+The two clients compare the selected release metadata and verify both hashes. This checks consistency with that origin, not authorship or reproducibility. An operator can withdraw a selection without removing a public release or recalling downloaded bytes. Refresh to check availability. A failed refresh is not an offline catalog. There is no default public endpoint. For a separate reader without the management API, see the [read-only Registry process](../../deploy/README.md#read-only-registry-process).
 
 ## Recover a compilation
 

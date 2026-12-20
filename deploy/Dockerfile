@@ -1,22 +1,15 @@
 # syntax=docker/dockerfile:1.7
 
-# Multi-stage build for Loop Cloud (`loop cloud serve`).
+# Private service image. Never route public requests to this management API.
 # Uses rust:1.98-bookworm to match workspace rust-version = "1.98" and rust-toolchain.toml.
 FROM rust:1.98-bookworm AS builder
 
 WORKDIR /src
 
-# Copy workspace manifests first to leverage Docker layer caching for dependencies.
+# The service uses neither CLI host kits nor their generated JavaScript worker.
 COPY Cargo.toml Cargo.lock rust-toolchain.toml ./
-COPY crates/loop-captp/Cargo.toml crates/loop-captp/Cargo.toml
-COPY crates/loop-cli/Cargo.toml crates/loop-cli/Cargo.toml
-COPY crates/loop-core/Cargo.toml crates/loop-core/Cargo.toml
-COPY crates/loop-host/Cargo.toml crates/loop-host/Cargo.toml
-
-# Copy workspace sources and build the `loop` binary (`crates/loop-cli` with `loop-cloud` embedded).
 COPY crates/ crates/
-
-RUN cargo build --release --locked -p loop-cli --bin loop
+RUN cargo build --release --locked -p loop-cloud --bin loop-cloud-serve
 
 # Minimal runtime image.
 FROM debian:bookworm-slim AS runtime
@@ -31,7 +24,7 @@ RUN groupadd --system loop \
     && mkdir -p /var/lib/loop-cloud/blobs \
     && chown -R loop:loop /var/lib/loop-cloud
 
-COPY --from=builder /src/target/release/loop /usr/local/bin/loop
+COPY --from=builder /src/target/release/loop-cloud-serve /usr/local/bin/loop-cloud-serve
 
 ENV LOOP_CLOUD_BIND=0.0.0.0:8787 \
     LOOP_CLOUD_DATA_DIR=/var/lib/loop-cloud \
@@ -47,4 +40,4 @@ EXPOSE 8787
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
     CMD ["curl", "-fsS", "http://127.0.0.1:8787/healthz"]
 
-ENTRYPOINT ["/usr/local/bin/loop", "cloud", "serve"]
+ENTRYPOINT ["/usr/local/bin/loop-cloud-serve"]

@@ -15,6 +15,7 @@ type Result<T> = std::result::Result<T, CloudError>;
 pub(super) struct Pg {
     io: RemoteIo,
     client: Mutex<Client>,
+    disconnected: std::sync::Arc<tokio::sync::Notify>,
 }
 
 impl From<tokio_postgres::Error> for CloudError {
@@ -61,7 +62,7 @@ const CHECK_SCHEMA: &str = "
 ";
 
 impl Pg {
-    pub(super) fn open(url: &str, namespace: &str) -> Result<Self> {
+    pub(super) fn open(url: &str, namespace: &str, access: super::RegistryAccess) -> Result<Self> {
         let bad = || {
             CloudError::BadRequest(
                 "use one PostgreSQL host, database and user; TLS is mandatory outside loopback"
@@ -93,12 +94,15 @@ impl Pg {
             .with_root_certificates(roots)
             .with_no_client_auth();
         let io = RemoteIo::new()?;
+        let disconnected = std::sync::Arc::new(tokio::sync::Notify::new());
+        let signal = disconnected.clone();
         let client = io.wait(async {
             let (mut db, driver) = cfg
                 .connect(tokio_postgres_rustls::MakeRustlsConnect::new(tls))
                 .await?;
             tokio::spawn(async move {
                 let _ = driver.await;
+                signal.notify_one();
             });
             db.batch_execute(
                 "SET search_path TO public; SET statement_timeout = '10s'; SET lock_timeout = '3s'",
@@ -113,12 +117,21 @@ impl Pg {
                     "another registry owns this database; replicas disabled".into(),
                 ));
             }
+            // Readers keep the same exclusive lease, but must never initialize, migrate,
+            // or require access to authentication data. Operators supply a SELECT-only role.
+            let reader = access == super::RegistryAccess::ReadOnly;
+            if reader {
+                db.batch_execute("SET default_transaction_read_only = on")
+                    .await?;
+            }
             let tx = db.transaction().await?;
-            tx.batch_execute(
-                "CREATE TABLE IF NOT EXISTS loop_registry_schema(singleton boolean PRIMARY
-                KEY CHECK(singleton), version integer NOT NULL, cas text NOT NULL)",
-            )
-            .await?;
+            if !reader {
+                tx.batch_execute(
+                    "CREATE TABLE IF NOT EXISTS loop_registry_schema(singleton boolean PRIMARY
+                    KEY CHECK(singleton), version integer NOT NULL, cas text NOT NULL)",
+                )
+                .await?;
+            }
             match tx
                 .query_opt(
                     "SELECT version, cas FROM loop_registry_schema WHERE singleton",
@@ -132,6 +145,9 @@ impl Pg {
                             "incompatible registry schema or S3 namespace".into(),
                         ));
                     }
+                }
+                None if reader => {
+                    return Err(CloudError::Conflict("uninitialized registry".into()));
                 }
                 None => {
                     tx.batch_execute(include_str!("../../migrations/postgres/001_initial.up.sql"))
@@ -160,14 +176,24 @@ impl Pg {
                     .await?;
                 }
             }
-            tx.batch_execute(CHECK_SCHEMA).await?;
+            if reader {
+                tx.batch_execute(&format!("{RELEASES} ORDER BY c.release_order LIMIT 0"))
+                    .await?;
+            } else {
+                tx.batch_execute(CHECK_SCHEMA).await?;
+            }
             tx.commit().await?;
             Ok(db)
         })?;
         Ok(Self {
             io,
             client: Mutex::new(client),
+            disconnected,
         })
+    }
+
+    pub(super) async fn wait_for_disconnect(&self) {
+        self.disconnected.notified().await;
     }
 
     fn run<T>(&self, f: impl AsyncFnOnce(&mut Client) -> Result<T>) -> Result<T> {

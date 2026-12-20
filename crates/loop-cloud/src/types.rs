@@ -24,6 +24,68 @@ pub struct CloudConfig {
 }
 
 impl CloudConfig {
+    /// Resolve the same explicit storage selectors for the CLI and standalone services.
+    /// Does not open storage. Never silently replace a remote backend with a local one.
+    pub fn with_storage(
+        mut self,
+        database: Option<String>,
+        store: Option<String>,
+    ) -> Result<Self, CloudError> {
+        if let Some(url) = database {
+            self.db_backend = if url.starts_with("postgres://") || url.starts_with("postgresql://")
+            {
+                DbBackendConfig::Postgres { url }
+            } else if let Some(path) = url
+                .strip_prefix("sqlite://")
+                .filter(|v| !v.trim().is_empty())
+            {
+                DbBackendConfig::Sqlite { path: path.into() }
+            } else {
+                return Err(CloudError::BadRequest(
+                    "invalid database URL: use sqlite:// with a path or postgres://".into(),
+                ));
+            };
+        }
+        if let Some(store) = store {
+            self.blob_backend = if let Some(rest) = store.strip_prefix("s3://") {
+                let (bucket, prefix) = rest.split_once('/').unwrap_or((rest, ""));
+                BlobBackendConfig::S3Compatible {
+                    endpoint: std::env::var("LOOP_CLOUD_S3_ENDPOINT").map_err(|_| {
+                        CloudError::BadRequest("set LOOP_CLOUD_S3_ENDPOINT for S3 storage".into())
+                    })?,
+                    bucket: bucket.into(),
+                    prefix: prefix.into(),
+                    local_cache_dir: self.data_dir.join("s3-cache"),
+                }
+            } else if let Some(path) = store
+                .strip_prefix("local://")
+                .filter(|v| !v.trim().is_empty())
+            {
+                BlobBackendConfig::LocalCas { dir: path.into() }
+            } else {
+                return Err(CloudError::BadRequest(
+                    "invalid blob store: use local:// with a path or s3://bucket/prefix".into(),
+                ));
+            };
+        }
+        if matches!(&self.blob_backend, BlobBackendConfig::LocalCas { .. })
+            && [
+                "LOOP_CLOUD_S3_ENDPOINT",
+                "LOOP_CLOUD_S3_REGION",
+                "LOOP_CLOUD_S3_ACCESS_KEY_ID",
+                "LOOP_CLOUD_S3_SECRET_ACCESS_KEY",
+            ]
+            .iter()
+            .any(|key| std::env::var_os(key).is_some_and(|v| !v.is_empty()))
+        {
+            return Err(CloudError::BadRequest(
+                "S3 settings require PostgreSQL and S3 storage URLs; refusing local fallback"
+                    .into(),
+            ));
+        }
+        Ok(self)
+    }
+
     pub fn local_default(data_dir: impl Into<PathBuf>) -> Self {
         let dir = data_dir.into();
         let db_path = dir.join("cloud.sqlite");
