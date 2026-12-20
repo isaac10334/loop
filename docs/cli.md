@@ -78,6 +78,34 @@ hyphens. Duplicate names, reserved names (`dev`, `build`, `run`, `inspect`),
 unknown providers, unexpected fields and arguments to read tasks are errors.
 The TOML and task files each have a 64 KiB limit.
 
+### Check whether a DAG receipt still covers the declared inputs (source build)
+
+`loop-dev dag verify` checks the historical plan, receipt and output bytes.
+Use the following three flags together to check the source tree as well:
+
+1. Add `--inputs` to `loop-dev plan --json`. Review the graph and retain
+   `inputsDigest` independently. `--out` still saves just the plan.
+2. Add `--expect-inputs DIGEST` to `loop-dev dag run` with the same planner,
+   workspace and runtime. A mismatch stops the run before it leases a tool.
+   A successful pinned run records this digest in `receipt.workspaceDigest`.
+3. Add `--current-inputs` to `loop-dev dag verify --plan PLAN --receipt RECEIPT
+   --workspace ROOT --json`. Compare `inputsDigest` with the retained value.
+   Older or unpinned receipts fail this check. Replan and rerun after changes.
+
+The digest covers the planner bytes, platform, JS profile, canonical graph,
+root manifest summary and each declared input tree, including new files and
+empty directories. It does not cover undeclared reads, the toolchain manifest
+or ambient environment. Use a trusted, stable workspace. Keep plan and receipt
+files outside input trees. A matching digest is neither execution approval nor
+proof of a fresh run. See the [repository example](../scripts/test-repo-dogfood.ps1).
+
+For a named read-only check in `task browse`, save `plan.json` and `receipt.json`
+(each at most 64 KiB) at the workspace root outside the declared inputs. Add
+`{"id":"verify","provider":"local:dag-verify@1"}` to the `tasks` array in
+`loop.tasks.json`. `task plan verify --json` runs the same current-input check
+and returns `plan.dag`. `task run verify --expect DIGEST --json` rechecks it
+against that **task plan** digest without invoking the planner or tools.
+
 ### Review a Registry rollout without starting it (source build)
 
 Use a stable directory containing the exact reader binaries `prior` and `candidate`

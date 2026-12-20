@@ -45,6 +45,9 @@ pub struct PlanOptions {
     /// Runtime/PM-agnostic JS profile (repo planner: `bun`, `node` or `node-pnpm`).
     #[arg(long, default_value = "bun")]
     pub js_runtime: String,
+    /// Include a digest of the planner, graph, runtime, platform and declared input trees.
+    #[arg(long)]
+    pub inputs: bool,
     /// Optional output path to save the deterministic plan JSON.
     #[arg(long)]
     pub out: Option<PathBuf>,
@@ -83,6 +86,9 @@ pub struct DagRunOptions {
     pub js_runtime: String,
     #[arg(long)]
     pub offline: bool,
+    /// Require the inputsDigest from `loop plan --inputs` before leasing tools.
+    #[arg(long)]
+    pub expect_inputs: Option<String>,
     #[arg(long)]
     pub plan_out: Option<PathBuf>,
     #[arg(long)]
@@ -101,6 +107,9 @@ pub enum DagCommand {
         plan: PathBuf,
         #[arg(long)]
         receipt: PathBuf,
+        /// Also require a receipt bound with --expect-inputs and unchanged declared inputs.
+        #[arg(long)]
+        current_inputs: bool,
         #[arg(long, default_value = ".")]
         workspace: PathBuf,
         #[arg(long)]
@@ -157,6 +166,79 @@ pub fn load_and_plan(
     Ok((planner_sha256, plan))
 }
 
+type Inputs<'a> = BTreeMap<&'a String, BTreeMap<String, String>>;
+
+fn snapshot_inputs<'a>(workspace: &Path, plan: &'a TaskPlan) -> Result<Inputs<'a>> {
+    plan.tasks
+        .iter()
+        .map(|(id, node)| Ok((id, hash_task_inputs(workspace, &node.inputs)?)))
+        .collect()
+}
+
+// Keep the planner context independent of its output. Only an explicitly
+// pinned run uses this stronger identity in the receipt's workspaceDigest.
+fn inputs_digest(
+    plan: &TaskPlan,
+    planner: &str,
+    runtime: &str,
+    root: &str,
+    inputs: &Inputs<'_>,
+) -> Result<String> {
+    Ok(bytes_digest(&serde_json::to_vec(&(
+        "loop-declared-inputs-v1",
+        current_platform(),
+        runtime,
+        planner,
+        &plan.graph_digest,
+        root,
+        inputs,
+    ))?))
+}
+
+fn check_current_inputs(receipt: &DagReceipt, plan: &TaskPlan, workspace: &Path) -> Result<()> {
+    // Validate all paths via the canonical plan before reading any of them.
+    verify_dag_outputs(receipt, plan, workspace)?;
+    let digest = inputs_digest(
+        plan,
+        &receipt.planner_sha256,
+        &receipt.js_runtime,
+        &compute_workspace_root_digest(workspace)?,
+        &snapshot_inputs(workspace, plan)?,
+    )?;
+    ensure!(
+        digest == receipt.workspace_digest,
+        "E_DAG_STALE_INPUT: declared inputs changed or receipt lacks --expect-inputs"
+    );
+    Ok(())
+}
+
+/// Shared by the explicit DAG verifier and the read-only task browser.
+pub(crate) fn verify_records(
+    plan: &[u8],
+    receipt: &[u8],
+    workspace: &Path,
+    current_inputs: bool,
+) -> Result<serde_json::Value> {
+    let plan: TaskPlan = serde_json::from_slice(plan).context("E_DAG_PLAN: invalid plan")?;
+    let receipt: DagReceipt =
+        serde_json::from_slice(receipt).context("E_DAG_RECEIPT: invalid receipt")?;
+    if current_inputs {
+        check_current_inputs(&receipt, &plan, workspace)?;
+    } else {
+        verify_dag_outputs(&receipt, &plan, workspace)?;
+    }
+    let mut out = serde_json::json!({
+        "verified": true,
+        "graphDigest": receipt.graph_digest,
+        "receiptDigest": receipt.receipt_digest,
+        "tasks": receipt.tasks.len(),
+    });
+    if current_inputs {
+        out["inputsDigest"] = receipt.workspace_digest.into();
+    }
+    Ok(out)
+}
+
 /// Core DAG runner taking an explicit `ExecutionContext`, `ExecutionGrant`,
 /// `ApprovalPolicy`, and `CancellationToken` (reused by CLI, tests, and PR 3
 /// derived workspace views).
@@ -167,7 +249,7 @@ pub fn execute_dag_plan(
     workspace_digest: &str,
     js_runtime: &str,
     workspace: &Path,
-    _cache_dir: &Path,
+    expect_inputs: Option<&str>,
     manifest: &ToolchainManifest,
     approvals: &ApprovalPolicy,
     grant: &ExecutionGrant,
@@ -179,11 +261,18 @@ pub fn execute_dag_plan(
 
     // Freeze all declared inputs before the first action. An earlier node
     // must not replace a later node's inputs after the user inspected them.
-    let mut initial = BTreeMap::new();
-    if !cancel.is_cancelled() {
-        for (id, node) in &plan.tasks {
-            initial.insert(id, hash_task_inputs(workspace, &node.inputs)?);
-        }
+    let initial = if cancel.is_cancelled() {
+        BTreeMap::new()
+    } else {
+        snapshot_inputs(workspace, plan)?
+    };
+    if let Some(expected) = expect_inputs {
+        ensure!(
+            inputs_digest(plan, planner_sha256, js_runtime, workspace_digest, &initial)?
+                == expected
+                && compute_workspace_root_digest(workspace)? == workspace_digest,
+            "E_DAG_STALE_INPUT: reviewed inputs changed; plan again"
+        );
     }
     for task_id in &plan.order {
         let node = &plan.tasks[task_id];
@@ -369,10 +458,16 @@ pub fn execute_dag_plan(
             "E_DAG_STALE_INPUT: inputs changed after task '{id}'; run again"
         );
     }
+    if expect_inputs.is_some() {
+        ensure!(
+            compute_workspace_root_digest(workspace)? == workspace_digest,
+            "E_DAG_STALE_INPUT: workspace root changed during execution"
+        );
+    }
     let receipt = create_dag_receipt(
         plan,
         planner_sha256.to_string(),
-        workspace_digest.to_string(),
+        expect_inputs.unwrap_or(workspace_digest).to_string(),
         js_runtime.to_string(),
         task_receipts,
     )?;
@@ -444,18 +539,33 @@ pub fn execute_plan(options: PlanOptions) -> Result<()> {
     };
     let (planner_sha256, plan) =
         load_and_plan(&options.planner, options.planner_sha256.as_deref(), &ctx)?;
+    let reviewed = options
+        .inputs
+        .then(|| {
+            inputs_digest(
+                &plan,
+                &planner_sha256,
+                &options.js_runtime,
+                &root_digest,
+                &snapshot_inputs(&workspace, &plan)?,
+            )
+        })
+        .transpose()?;
     if let Some(out_path) = &options.out {
         if let Some(parent) = out_path.parent() {
             fs::create_dir_all(parent)?;
         }
         fs::write(out_path, serde_json::to_string_pretty(&plan)?)?;
     }
-    let out = serde_json::json!({
+    let mut out = serde_json::json!({
         "plannerSha256": planner_sha256,
         "workspaceDigest": root_digest,
         "jsRuntime": options.js_runtime,
         "plan": plan,
     });
+    if let Some(digest) = reviewed {
+        out["inputsDigest"] = digest.into();
+    }
     if options.json {
         println!("{}", serde_json::to_string(&out)?);
     } else {
@@ -480,6 +590,7 @@ pub fn execute_dag(options: DagOptions) -> Result<()> {
                 proto_sha256,
                 js_runtime,
                 offline,
+                expect_inputs,
                 plan_out,
                 receipt_out,
                 json,
@@ -494,13 +605,20 @@ pub fn execute_dag(options: DagOptions) -> Result<()> {
             };
             let (actual_planner_sha, plan) =
                 load_and_plan(&planner, planner_sha256.as_deref(), &ctx)?;
-            if let Some(p_out) = &plan_out {
-                if let Some(parent) = p_out.parent() {
-                    fs::create_dir_all(parent)?;
+            // Preserve the old diagnostic plan on unpinned failures. A stale
+            // pinned attempt must not overwrite the independently reviewed plan.
+            let save_plan = || -> Result<()> {
+                if let Some(p_out) = &plan_out {
+                    if let Some(parent) = p_out.parent() {
+                        fs::create_dir_all(parent)?;
+                    }
+                    fs::write(p_out, serde_json::to_string_pretty(&plan)?)?;
                 }
-                fs::write(p_out, serde_json::to_string_pretty(&plan)?)?;
+                Ok(())
+            };
+            if expect_inputs.is_none() {
+                save_plan()?;
             }
-
             let loaded_manifest = load_manifest(&manifest)?;
             let approvals = load_approvals(&cache_dir)?;
 
@@ -531,7 +649,7 @@ pub fn execute_dag(options: DagOptions) -> Result<()> {
                 &root_digest,
                 &js_runtime,
                 &workspace,
-                &cache_dir,
+                expect_inputs.as_deref(),
                 &loaded_manifest,
                 &approvals,
                 &grant,
@@ -539,6 +657,9 @@ pub fn execute_dag(options: DagOptions) -> Result<()> {
                 &cancel,
             )?;
             verify_dag_outputs(&receipt, &plan, &workspace)?;
+            if expect_inputs.is_some() {
+                save_plan()?;
+            }
 
             if let Some(r_out) = &receipt_out {
                 if let Some(parent) = r_out.parent() {
@@ -558,17 +679,15 @@ pub fn execute_dag(options: DagOptions) -> Result<()> {
             plan,
             receipt,
             workspace,
+            current_inputs,
             json,
         } => {
-            let plan: TaskPlan = serde_json::from_str(&fs::read_to_string(&plan)?)?;
-            let receipt: DagReceipt = serde_json::from_str(&fs::read_to_string(&receipt)?)?;
-            verify_dag_outputs(&receipt, &plan, &workspace)?;
-            let out = serde_json::json!({
-                "verified": true,
-                "graphDigest": receipt.graph_digest,
-                "receiptDigest": receipt.receipt_digest,
-                "tasks": receipt.tasks.len(),
-            });
+            let out = verify_records(
+                &fs::read(plan)?,
+                &fs::read(receipt)?,
+                &workspace,
+                current_inputs,
+            )?;
             if json {
                 println!("{}", serde_json::to_string(&out)?);
             } else {
@@ -757,7 +876,7 @@ mod tests {
             &root_digest,
             "bun",
             &workspace,
-            &cache_dir,
+            None,
             &manifest,
             &approvals,
             &online_grant,
@@ -772,13 +891,22 @@ mod tests {
         // 4. Offline uses cached tools but must rerun both checks.
         fs::remove_dir_all(&fixture_dir).unwrap();
         let offline_grant = ExecutionGrant::for_approved_policy("g-off", ExecutionMode::Offline);
+        assert!(check_current_inputs(&rcpt1, &plan_bun, &workspace).is_err());
+        let reviewed = inputs_digest(
+            &plan_bun,
+            &planner_sha,
+            "bun",
+            &root_digest,
+            &snapshot_inputs(&workspace, &plan_bun).unwrap(),
+        )
+        .unwrap();
         let rcpt2 = execute_dag_plan(
             &plan_bun,
             &planner_sha,
             &root_digest,
             "bun",
             &workspace,
-            &cache_dir,
+            Some(&reviewed),
             &manifest,
             &approvals,
             &offline_grant,
@@ -788,7 +916,28 @@ mod tests {
         .unwrap();
         assert!(!rcpt2.tasks[0].cache_hit);
         assert!(!rcpt2.tasks[1].cache_hit);
+        check_current_inputs(&rcpt2, &plan_bun, &workspace).unwrap();
+        let added = workspace.join("packages/workspace/added.test.ts");
+        fs::write(&added, "throw new Error('new test')").unwrap();
         verify_dag_outputs(&rcpt2, &plan_bun, &workspace).unwrap();
+        assert!(check_current_inputs(&rcpt2, &plan_bun, &workspace).is_err());
+        let refusal = execute_dag_plan(
+            &plan_bun,
+            &planner_sha,
+            &root_digest,
+            "bun",
+            &workspace,
+            Some(&reviewed),
+            &manifest,
+            &approvals,
+            &offline_grant,
+            &exec_ctx,
+            &cancel,
+        )
+        .unwrap_err();
+        assert!(refusal.to_string().contains("E_DAG_STALE_INPUT"));
+        fs::remove_file(added).unwrap();
+        check_current_inputs(&rcpt2, &plan_bun, &workspace).unwrap();
 
         // 5. Mutating a declared input invalidates cache key & forces re-execution!
         fs::write(
@@ -802,7 +951,7 @@ mod tests {
             &root_digest,
             "bun",
             &workspace,
-            &cache_dir,
+            None,
             &manifest,
             &approvals,
             &offline_grant,
@@ -832,7 +981,7 @@ mod tests {
             &root_digest,
             "bun",
             &workspace,
-            &cache_dir,
+            None,
             &manifest,
             &approvals,
             &offline_grant,
@@ -848,7 +997,7 @@ mod tests {
             &root_digest,
             "bun",
             &workspace,
-            &cache_dir,
+            None,
             &manifest,
             &approvals,
             &offline_grant,

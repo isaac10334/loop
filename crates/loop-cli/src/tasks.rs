@@ -7,6 +7,7 @@ use sha2::{Digest, Sha256};
 use std::{fs, io::Read};
 
 const INSPECT: &str = "local:manifest@1";
+const DAG_VERIFY: &str = "local:dag-verify@1";
 const WATCH: &str = "local:toml-watch@1";
 const TOML: &str = "local:toml@1";
 const KIT: &str = "local:host-kit@1";
@@ -77,6 +78,8 @@ struct Plan {
     rehearsal: Option<serde_json::Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     rollout: Option<rollout::Review>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    dag: Option<serde_json::Value>,
 }
 pub(crate) fn literal(root: &Path, name: &str) -> Result<Option<Vec<u8>>> {
     let path = root.join(name);
@@ -142,7 +145,9 @@ impl Catalog {
                     } else {
                         "host execution; may compile or download"
                     },
-                    requested: if provider == rollout::PROVIDER {
+                    requested: if provider == DAG_VERIFY {
+                        vec!["read:manifest", "read:dag", "read:inputs", "read:outputs"]
+                    } else if provider == rollout::PROVIDER {
                         vec!["read:manifest", "read:rollout"]
                     } else if provider == rehearsal::PROVIDER {
                         vec!["read:manifest", "read:rehearsal"]
@@ -156,6 +161,7 @@ impl Catalog {
                     input_digest: digest.clone(),
                     rehearsal: None,
                     rollout: None,
+                    dag: None,
                 });
                 Ok(())
             };
@@ -254,7 +260,10 @@ pub(crate) mod watch;
 pub use browser::browse;
 
 fn read_provider(provider: &str) -> bool {
-    matches!(provider, INSPECT | rehearsal::PROVIDER | rollout::PROVIDER)
+    matches!(
+        provider,
+        INSPECT | rehearsal::PROVIDER | rollout::PROVIDER | DAG_VERIFY
+    )
 }
 
 impl Plan {
@@ -273,6 +282,14 @@ impl Plan {
                 self.rehearsal = Some(rehearsal::read(&self.root)?);
             } else if self.provider == rollout::PROVIDER {
                 self.rollout = Some(rollout::read(&self.root)?);
+            } else if self.provider == DAG_VERIFY {
+                self.dag = Some(crate::dag_host::verify_records(
+                    &literal(&self.root, "plan.json")?.context("E_DAG_PLAN: missing plan.json")?,
+                    &literal(&self.root, "receipt.json")?
+                        .context("E_DAG_RECEIPT: missing receipt.json")?,
+                    &self.root,
+                    true,
+                )?);
             }
             return Ok(None);
         }
@@ -462,6 +479,7 @@ pub fn execute(task: Task) -> Result<()> {
             Some(summary) => {
                 json!({"executedConfig":false,"head":summary["head"],"status":"consistent"})
             }
+            None if plan.dag.is_some() => json!({"executedConfig":false,"status":"current-inputs"}),
             None if plan.rollout.is_some() => {
                 json!({"executedConfig":false,"status":"pins-match","deployed":false})
             }
