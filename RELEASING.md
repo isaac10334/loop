@@ -127,7 +127,9 @@ based on a manifest, a successful dry run or another channel's publication.
    against the published host. The protected job checks the same attempt's archive
    and notes against the producer's digests, with a 24-hour limit. If the revision
    moves or the review expires, qualify again. Never retry an uncertain write:
-   inspect the tag, release and downloaded bytes first.
+   inspect the tag, release and downloaded bytes first. Keep other tag writers
+   stopped. The final tag check and creation are not atomic: a competing writer
+   could attach the version to the wrong revision between those operations.
 
 A local `--host-source` override is not registry proof. The binary ships via
 GitHub, not `cargo publish`: [the crate named loop-cli](https://crates.io/crates/loop-cli)
@@ -145,7 +147,8 @@ Do not use `cargo install loop-cli`: this CLI is not published on crates.io.
 
 For an offline review across channels, `bun tooling/candidate.ts plan.json`
 prints a deterministic plan ID, missing observations and the next review item.
-The plan contains `revision` (full Git SHA), `version` (CLI), and `channels`:
+The plan contains `base` and `revision` (full Git SHAs), `version` (CLI),
+`packageOrder` (all npm asset names in dependency order), and `channels`:
 `npm`, `host` and `windows` each map unique asset names to `sha256:` digests.
 Use `loop-windows-x64.zip` and `release-notes.md` for the Windows assets.
 This inventory describes the named artifacts only; verify the package selection

@@ -6,13 +6,17 @@ import { createHash } from 'node:crypto';
 import { checkBundle, identity, explain } from './candidate.js';
 const digest=(text:string)=>'sha256:'+createHash('sha256').update(text).digest('hex');
 const revision='a'.repeat(40);
-const input={revision,version:'1.0.0',channels:{npm:{sdk:digest('package')},host:{host:digest('crate')},windows:{'loop-windows-x64.zip':digest('zip'),'release-notes.md':digest('notes')}}};
+const input={base:'c'.repeat(40),packageOrder:['sdk'],revision,version:'1.0.0',channels:{npm:{sdk:digest('package')},host:{host:digest('crate')},windows:{'loop-windows-x64.zip':digest('zip'),'release-notes.md':digest('notes')}}};
 const plan=identity(input);
 const observed={plan,revision,name:'sdk',digest:digest('package'),result:'public-verified' as const,observed:100,expires:300,url:'https://example.invalid/verification'};
 
 test('plan identity binds channel, package and revision; partial observations never grant promotion',()=>{
   expect(identity({...input,revision:'b'.repeat(40)})).not.toBe(plan);
-  expect(identity({...input,channels:{...input.channels,npm:{other:digest('package')}}})).not.toBe(plan);
+  expect(identity({...input,packageOrder:['other'],channels:{...input.channels,npm:{other:digest('package')}}})).not.toBe(plan);
+  expect(()=>explain({...input,base:'d'.repeat(40)},[observed],200)).toThrow('E_STALE_EVIDENCE');
+  const pair={...input,packageOrder:['sdk','ui'],channels:{...input.channels,npm:{...input.channels.npm,ui:digest('ui')}}};
+  expect(()=>explain({...pair,packageOrder:['ui','sdk']},[{...observed,plan:identity(pair)}],200)).toThrow('E_STALE_EVIDENCE');
+  expect(()=>identity({...pair,packageOrder:['sdk','sdk']})).toThrow('E_PACKAGE_ORDER');
   expect(explain(input,[],200).windowsRequires).toEqual(['sdk','host']);
   expect(explain(input,[observed],200).windowsRequires).toEqual(['host']);
   expect(explain(input,[observed],300).windowsRequires).toEqual(['sdk','host']);
@@ -20,6 +24,9 @@ test('plan identity binds channel, package and revision; partial observations ne
     expect(()=>explain(input,[{...observed,...change}],200)).toThrow('E_STALE_EVIDENCE');
   }
   expect(()=>explain(input,[observed,observed],200)).toThrow('E_OBSERVATION');
+  for (const url of ['https://','http://example.invalid','https://name:pass@example.invalid']) {
+    expect(()=>explain(input,[{...observed,url}],200)).toThrow('E_OBSERVATION');
+  }
   expect(explain(input,[{...observed,result:'qualified'}],200).next).toContain('review required');
 });
 
