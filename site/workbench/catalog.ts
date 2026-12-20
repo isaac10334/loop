@@ -1,12 +1,4 @@
-/**
- * Pre-seeded offline / GitHub-Pages static catalog for the Loop Cloud Component
- * Marketplace / Explorer (LK-65).
- *
- * Status badges follow LK-53 honesty rules:
- * - "Implemented": backed by working Loop Kit runtime contracts & local sandbox.
- * - "Coming Soon": directional / planned transport not yet enabled in browser.
- */
-
+/** Offline source sketches. Digests identify the UTF-8 snippets, never Wasm binaries. */
 export type ComponentStatus = "Implemented" | "Coming Soon" | "Registry";
 
 export interface CatalogComponent {
@@ -29,7 +21,7 @@ export const STATIC_CATALOG: readonly CatalogComponent[] = [
     name: "loop-notes-editor",
     version: "0.1.0",
     witWorld: "loop:document-tool/documents@0.1.0",
-    sha256: "a3f9c2e18b4d7065f19e3a8c4b2d0e7f91a6c5d8e3b2f4a7091c8d6e5f4a3b21",
+    sha256: "5704aa43b10be4596ff9345230ba526c81760627cf23e5f65599ba29da375445",
     status: "Implemented",
     summary: "Portable structured notes editor backed by capability-gated document storage.",
     capabilities: [
@@ -51,7 +43,7 @@ export const STATIC_CATALOG: readonly CatalogComponent[] = [
     name: "loop-semantic-counter",
     version: "0.1.0",
     witWorld: "loopkit:ui/surfaces@0.1.0",
-    sha256: "b7e41d90c3a58f2e6d1c9b4a7f0e3d8c2b5a6f9e1d4c7b0a3e8f2d5c6b9a1e40",
+    sha256: "30f2b072f9e712f88073e75b0c8f37a300130afb4c3a508c32c0eb7877a3b17e",
     status: "Implemented",
     summary: "Renderer-independent semantic counter emitting keyed UiFrame updates.",
     capabilities: [
@@ -73,7 +65,7 @@ export const STATIC_CATALOG: readonly CatalogComponent[] = [
     name: "loop-pure-validator",
     version: "0.1.0",
     witWorld: "loop:pure/invoke-v1@0.1.0",
-    sha256: "c9d8e7f6a5b4c3d2e1f0a9b8c7d6e5f4a3b2c1d0e9f8a7b6c5d4e3f2a1b0c9d8",
+    sha256: "7082ee7765014f83b7f7de72129e9fd557a07b40a5354aeff3aaaa0377f1a7f8",
     status: "Implemented",
     summary: "Zero-ambient-authority pure schema validator executing in a sealed invocation.",
     capabilities: [
@@ -95,7 +87,7 @@ export const STATIC_CATALOG: readonly CatalogComponent[] = [
     name: "loop-captp-relay-vat",
     version: "0.1.0",
     witWorld: "polymorph:iroh/endpoint@0.1.0",
-    sha256: "d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c0d1e2",
+    sha256: "98ed1a23e70fe4efece27a06539fad7a2e7a0c4cc1c3c80599e4f7187a44b914",
     status: "Coming Soon",
     summary: "Distributed CapTP vat relay over Iroh QUIC endpoints (planned; not yet active in browser).",
     capabilities: [
@@ -115,7 +107,7 @@ export const STATIC_CATALOG: readonly CatalogComponent[] = [
     name: "loop-cloud-truth-sync",
     version: "0.1.0",
     witWorld: "loop:meta-graph/truth-store@0.1.0",
-    sha256: "e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0c1d2e3f4a5b6c7d8e9f0a1b2c3d4e5f6",
+    sha256: "29d239096bf2c547873e47fe23f939d15a5fef5720300f61fe2efc4d1e551974",
     status: "Implemented",
     summary: "Content-addressed meta-graph truth-store synchronizer with explicit lease disposal.",
     capabilities: [

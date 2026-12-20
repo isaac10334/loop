@@ -4,30 +4,32 @@ Loop currently ships for Windows 11 x64.
 
 ## Install
 
+[Read the PowerShell installer](https://isaac10334.github.io/loop/install.ps1).
+This command downloads and runs it as your user. To install the latest GitHub
+release, run it from any folder:
+
 ```powershell
 powershell -c "irm https://isaac10334.github.io/loop/install.ps1 | iex"
 ```
 
 The installer checks the release SHA-256 checksum, installs the CLI into
-`%LOCALAPPDATA%\Loop\bin`, and adds that directory to your user PATH. It also
-installs rustup if missing, then Rust 1.98.0 and `wasm32-wasip2`. Existing default
-toolchains stay unchanged. It never modifies system PATH.
+`%LOCALAPPDATA%\Loop\bin`, adds that directory to your user PATH and registers
+Loop CLI in Windows Settings. It also installs rustup if missing and prepares
+the release's Rust toolchain (1.98.0 for v0.2.0) and `wasm32-wasip2`. Existing
+default toolchains stay unchanged. It never modifies system PATH.
 
 Open a new terminal after installation, then run `loop doctor`.
 
+To pin v0.2.0 or skip Rust with `-SkipRust`, [save and review the installer](../../docs/public/installation.md#save-and-review-the-installer)
+instead. To avoid installation and PATH changes, use the [portable ZIP](../../docs/public/installation.md#portable-zip).
+
 > [!IMPORTANT]
-> Install [Microsoft C++ Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/)
+> For Rust builds, install [Microsoft C++ Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/)
 > with **Desktop development with C++**, including MSVC and the Windows SDK.
-> Desktop windows also need [WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/).
+> Desktop webviews also need [WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/).
+> The game window needs hardware Vulkan instead. Headless game replay needs neither.
 > The installer does not install these system components. Rust compilation may
 > require substantial disk space and time on the first build.
-
-For CLI-only installation, or a specific release:
-
-```powershell
-& ([scriptblock]::Create((irm https://isaac10334.github.io/loop/install.ps1))) -SkipRust
-& ([scriptblock]::Create((irm https://isaac10334.github.io/loop/install.ps1))) -Version 0.1.0
-```
 
 An older Rust installation is fine: Loop installs its pinned toolchain alongside
 it. If another `loop` command exists, the installer stops and identifies it.
@@ -42,18 +44,26 @@ Cargo's shared PATH entry.
 ```powershell
 loop create my-game --template game --language rust --yes
 loop inspect my-game --json
+```
+
+Review the project and the resolved Cargo and rustc paths and hashes. If you
+trust them, approve the tools, build and replay the game without a window:
+
+```powershell
 loop build my-game --approve-tools
-loop run my-game
 loop run my-game --headless --scope run-1
 loop run my-game --offline --headless --scope run-1
-loop stop native --root my-game --json
 ```
+
+To play instead, run `loop run my-game`. While the window is open, you can
+stop it from another terminal in the same parent directory with
+`loop stop native --root my-game --json`.
 
 `--template game --language rust` creates an external fixed-step Rust Wasm Component with two independently disposable modes: a real native `wgpu` viewport with keyboard-accessible semantic Loop UI (right-click to capture pointer, `Escape` or focus loss to release, `Tab` for HUD controls), and deterministic headless replay from scoped checkpoints. It never falls back to a web window and requires no JavaScript tooling or `--host-source` override.
 
 #### Supply your own game scene
 
-This requires a build with the `authored-game` world. The [v0.1.1 ZIP](https://github.com/isaac10334/loop/releases/tag/v0.1.1) predates it. Generate the starter with the same compatible CLI you use to run it.
+The [v0.2.0 ZIP](https://github.com/isaac10334/loop/releases/tag/v0.2.0) includes the `authored-game` world. The [v0.1.1 ZIP](https://github.com/isaac10334/loop/releases/tag/v0.1.1) predates it. Generate the starter with the same compatible CLI you use to run it.
 
 Use the `game` starter and keep `host = "embedded"`. Set `bindings = "loopkit:game/authored-game@0.1.0"` in `loop.toml` and select `world: "authored-game"` in `wit_bindgen::generate!`. Implement both `simulation::Guest` and `viewport::Guest` in the same Component. See the [WIT contract](../../contracts/game/wit/game.wit) and [external fixture](../../tests/fixtures/authored-game/lib.rs). The original `game-app` world still uses the sample workload. A mismatch between world and viewport export fails the build.
 
@@ -87,7 +97,7 @@ For an independent window comparison, run the same trace with `--smoke --screens
 
 ### Verify a native interaction against submitted pixels
 
-Use a source-built CLI with an external `authored-game` project, approved tools and a hardware Vulkan adapter. For a reproducible first run, the [triangle guest](../../tests/fixtures/authored-game/lib.rs) moves the camera with D, changes the occluder with E and returns with A. Run in PowerShell from the project directory. Use a new output name for every recording.
+Use the v0.2.0 CLI or a compatible source build with an external `authored-game` project, approved tools and a hardware Vulkan adapter. For a reproducible first run, the [triangle guest](../../tests/fixtures/authored-game/lib.rs) moves the camera with D, changes the occluder with E and returns with A. Run in PowerShell from the project directory. Use a new output name for every recording.
 
 ```powershell
 @'
@@ -188,7 +198,7 @@ This is not a dependency installer or a network sandbox for trusted builds.
 > native code on your computer; component capability restrictions do not sandbox
 > the development tools.
 
-New desktop projects from CLI 0.2.0 pin `loop-host = 0.2.0` exactly. Packaging and user-host builds require that version on crates.io. Before it is published, pass `--host-source <checkout>` at project creation for local testing only. This is not a portable release. Generated-host runs use the embedded runtime; existing projects retain their saved host versions. User-owned hosts live in `host/`; generated hosts live in `.loop/host/`.
+New desktop projects from CLI 0.2.0 pin `loop-host = 0.2.0` exactly. Packaging and user-host builds require that version on crates.io. Use the published crate for portable projects. The optional `--host-source <checkout>` override at project creation is for local testing only. Generated-host runs use the embedded runtime; existing projects retain their saved host versions. User-owned hosts live in `host/`; generated hosts live in `.loop/host/`.
 
 ## Upgrade and uninstall
 

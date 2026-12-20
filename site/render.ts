@@ -12,6 +12,8 @@ export const relativeHref = (from: string, to: string) => posix.relative(posix.d
 export function resolveLink(href: string, from: PageLink, pages: readonly PageLink[]): string | undefined {
   if (/[\u0000-\u0020\u007f\\]/.test(href)) return undefined;
   if (href.startsWith("#")) return href;
+  const publicBase = 'https://isaac10334.github.io/loop/';
+  if (href.startsWith(publicBase)) return '../'.repeat(from.id.split('/').length) + href.slice(publicBase.length);
   if (/^https?:\/\//i.test(href)) {
     try { const url = new URL(href); return ["http:", "https:"].includes(url.protocol) && !url.username && !url.password ? url.href : undefined; } catch { return undefined; }
   }
@@ -28,7 +30,8 @@ export function resolveLink(href: string, from: PageLink, pages: readonly PageLi
 }
 
 /** Build-time-only renderer. Registry Markdown cannot execute scripts or inject renderer HTML. */
-export function renderMarkdown(source: string, page: PageLink, pages: readonly PageLink[]): { html: string; headings: Heading[] } {
+export function renderMarkdown(source: string, page: PageLink, pages: readonly PageLink[], options: { resolveLink?: (href: string) => string | undefined } = {}): { html: string; headings: Heading[] } {
+  const link = options.resolveLink ?? ((href: string) => resolveLink(href, page, pages));
   const headings: Heading[] = [];
   const seen = new Map<string, number>();
   const text = (value: string) => escapeHtml(value);
@@ -48,13 +51,13 @@ export function renderMarkdown(source: string, page: PageLink, pages: readonly P
     strong: children => `<strong>${children}</strong>`, emphasis: children => `<em>${children}</em>`,
     strikethrough: children => `<del>${children}</del>`,
     codespan: children => `<code>${children}</code>`,
-    code: (children, meta) => `<div class="code-block"><div class="code-toolbar"><span>${text(meta.language || "text")}</span><button class="copy-code" type="button" aria-label="Copy code">Copy</button></div><pre><code>${children}</code></pre></div>`,
+    code: (children, meta) => `<div class="code-block"><div class="code-toolbar"><span>${text(meta?.language || "text")}</span><button class="copy-code" type="button" aria-label="Copy code">Copy</button></div><pre tabindex="0"><code>${children}</code></pre></div>`,
     link: (children, meta) => {
-      const target = resolveLink(meta.href, page, pages);
+      const target = link(meta.href);
       return target ? `<a href="${text(target)}"${target.startsWith("http") ? ' rel="noreferrer"' : ""}>${children}</a>` : `<span class="unsafe-link">${children}</span>`;
     },
     image: (children, meta) => {
-      const target = resolveLink(meta.src, page, pages);
+      const target = link(meta.src);
       return target ? `<a class="image-reference" href="${text(target)}">Image: ${children || text(meta.src)}</a>` : children;
     },
     list: (children, meta) => meta.ordered ? `<ol start="${meta.start ?? 1}">${children}</ol>` : `<ul>${children}</ul>`,

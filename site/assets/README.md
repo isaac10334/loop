@@ -1,6 +1,8 @@
 # Website creative assets
 
-## Current kinetic vector artwork
+The [optical press](../press/README.md) is a new Blender assembly with live two-ink artwork. The vector mechanism remains an interactive [Playground example](https://isaac10334.github.io/loop/playground/?example=gears).
+
+## Kinetic vector artwork
 
 `kinetic-gear.svg` was exported headlessly with VectorCraft CLI 0.24.1. Its
 editable source is `kinetic-gear.vectorcraft`; `create-mechanism.mjs` regenerates
@@ -19,6 +21,8 @@ self-hosted variable fonts from Google Fonts under their adjacent SIL OFL
 licenses (`Space-Grotesk-LICENSE.txt` and `DM-Sans-LICENSE.txt`). Sources:
 <https://github.com/google/fonts/tree/main/ofl/spacegrotesk> and
 <https://github.com/google/fonts/tree/main/ofl/dmsans>.
+
+The site ships the smaller Latin variable WOFF2 subsets: [Space Grotesk 300–700](https://fonts.gstatic.com/s/spacegrotesk/v22/V8mDoQDjQSkFtoMM3T6r8E7mPbF4Cw.woff2) and [DM Sans 100–900](https://fonts.gstatic.com/s/dmsans/v17/rP2Yp2ywxg089UriI5-g4vlH9VoD8Cmcqbu0-K4.woff2). The site never calls the font service. Keep both OFL notices in the output.
 
 The earlier SolidCraft artwork below is retained as source history but is no
 longer included in the publication allowlist or displayed on the landing page.

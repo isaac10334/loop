@@ -9,9 +9,21 @@
 
 Loop Kit is an experimental SDK and runtime architecture for building software out of swappable, typed parts.
 
-The core idea is straightforward: define capabilities as explicit typed contracts, wire concrete providers at the host boundary, acquire resources inside a scope with deterministic cleanup, and keep UI semantics decoupled from whatever renderer draws them. The same contracts are meant to span ordinary in-process TypeScript and WebAssembly Component Model guests without locking your application into one host, one renderer, or a pile of ambient global singletons.
+An app asks for a service through a typed contract. The host chooses the provider, decides what the app may access and releases resources when their scope closes. For example, a game can take input from a keyboard during play and from a saved trace during replay.
 
-> **Pre-alpha:** [Install the SDK or Windows CLI](docs/public/installation.md). The TypeScript runtime and Rust Wasmtime host remain separate implementations. Check the [capability support matrix](docs/public/support.md) before relying on a particular bridge, renderer or guest profile.
+> **Pre-alpha:** The TypeScript runtime and Rust Wasmtime host remain separate implementations. Check the [capability support matrix](docs/public/support.md) before relying on a particular bridge, renderer or guest profile.
+
+## Get started
+
+For a **Windows x64** project, [read the PowerShell installer](https://isaac10334.github.io/loop/install.ps1). This command downloads and runs it as your user from any folder. It installs the latest GitHub release, updates your user PATH and sets up Rust:
+
+```powershell
+powershell -c "irm https://isaac10334.github.io/loop/install.ps1 | iex"
+```
+
+Open a new terminal and run `loop doctor`. To use exactly v0.2.0, [save and review the installer](docs/public/installation.md#save-and-review-the-installer) or [verify the portable ZIP](docs/public/installation.md#portable-zip) instead.
+
+Choose a [Rust game, browser app or TypeScript service](docs/public/quickstart.md). To add Loop to an existing TypeScript app without the CLI, [try the SDK directly](#a-quick-look-at-the-api).
 
 ---
 
@@ -30,7 +42,13 @@ Loop Kit approaches this from a few narrow, composable primitives:
 
 ## A quick look at the API
 
-Ordinary TypeScript can define a capability, register a provider, acquire a handle inside a scope, and tear everything down cleanly — no WebAssembly required:
+Try the published TypeScript SDK in a new directory with [Bun](https://bun.sh/). No CLI, checkout or WebAssembly required:
+
+```sh
+bun add --exact @loop-kit/host@0.1.2 @loop-kit/capabilities@0.1.2
+```
+
+Save this as `hello.ts` and run `bun hello.ts`. It prints `Hello, world`, releases the handle and closes the scope and host.
 
 ```ts
 import { defineCapability } from "@loop-kit/capabilities";
@@ -70,7 +88,7 @@ bun run typecheck
 bun test
 ```
 
-From there, see the [browser application quick start](docs/public/quickstart.md) and [runnable examples](docs/public/examples.md).
+For a project outside the checkout, use the [Windows v0.2.0 release](https://github.com/isaac10334/loop/releases/tag/v0.2.0) and the [quickstart](docs/public/quickstart.md). The [installation guide](docs/public/installation.md) lists the matching versions on npm and crates.io. See [runnable examples](docs/public/examples.md) for other routes.
 
 You can also inspect portable workspace snapshots without executing any project code:
 

@@ -83,6 +83,11 @@ export function mountDocsNavigation(onNavigate: () => void): void {
       main!.replaceWith(nextMain); toc!.replaceWith(nextToc); main=nextMain; toc=nextToc;
       sidebar!.replaceChildren(...nextSidebar.childNodes); sidebar!.scrollTop=sideScroll;
       document.title=parsed.title;
+      for (const selector of ['link[rel=canonical]', 'link[rel=alternate][type="text/markdown"]']) {
+        const next = parsed.querySelector<HTMLLinkElement>(selector);
+        const current = document.querySelector<HTMLLinkElement>(selector);
+        if (next && current) current.href = next.href;
+      }
       const description=parsed.querySelector<HTMLMetaElement>('meta[name=description]');
       const currentDescription=document.querySelector<HTMLMetaElement>('meta[name=description]');
       if (description && currentDescription) currentDescription.content=description.content;

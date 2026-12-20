@@ -1,7 +1,9 @@
 import { expect, test } from 'bun:test';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync } from 'node:fs';
+import { home } from './landing-content';
 import { resolve } from 'node:path';
 import { pages } from './content';
+import { distribution } from './distribution';
 import { support } from './support';
 import { renderMarkdown, resolveLink } from './render';
 import { documentShell } from './shell';
@@ -9,7 +11,7 @@ import { llmsText, markdownExport, siteBase } from './exports';
 const page = (id: string) => pages.find(p => p.id === id)!;
 const internal = /(?:ENGINEERING_PLAN|development-alpha|agent-workflow|execution-plan|agent-prompts|C:\/Users|C:\/src|TickTick)/;
 test('publication is a finite public allowlist, never internal repository discovery', () => {
-  expect(pages.length).toBe(20);
+  expect(pages.length).toBe(21);
   expect(new Set(pages.map(p => p.id)).size).toBe(pages.length);
   expect(new Set(pages.map(p => p.sourcePath)).size).toBe(pages.length);
   for (const item of pages) {
@@ -19,35 +21,37 @@ test('publication is a finite public allowlist, never internal repository discov
   }
 });
 test('application-first navigation keeps source release status explicit', () => {
-  expect(pages.slice(0, 4).map(p => p.id)).toEqual(['index', 'installation', 'quickstart', 'concepts']);
+  expect(pages.slice(0, 5).map(p => p.id)).toEqual(['index', 'examples', 'installation', 'quickstart', 'concepts']);
   // Pin public channels independently of workspace versions on a release branch.
   const installation = page('installation').markdown;
-  expect(installation).toContain('published Windows CLI is **v0.1.1**');
-  expect(installation).toContain('**npm (`0.1.1`)**: `@loop-kit/capabilities`');
-  expect(installation).toContain('**crates.io (`0.1.1`)**: `loop-core`');
-  expect(installation).toContain('The crate named `loop-cli` is unrelated.');
-  expect(installation).toContain('not the `authored-game` world');
-  expect(installation).toContain('use the v0.2.0 ZIP **once published**');
-  expect(installation).toContain('| v0.2.0 candidate |');
-  expect(installation).toContain('`@loop-kit/host-browser` `0.2.0`');
-  const landing = readFileSync(resolve(import.meta.dir, 'index.html'), 'utf8');
+  expect(installation).toContain(distribution.windows.tag);
+  expect(installation).toContain('v0.1.1'); // The old ZIP still lacks authored-game.
+  expect(installation).toContain('authored-game');
+  expect(installation).toMatch(/loop-cli.{0,45}unrelated/);
+  expect(installation).not.toMatch(/once published|v0\.2\.0 candidate/);
+  for (const [name, version] of Object.entries({ ...distribution.npm, ...distribution.crates })) {
+    expect(installation).toContain(name);
+    expect(installation).toContain(version);
+  }
+  const landing = home(new URL('https://example.com/loop/'));
   const router = llmsText(pages, new URL('https://example.com/loop/'));
   for (const text of [landing, router]) {
-    expect(text).toContain('v0.1.1');
+    expect(text).toContain(distribution.windows.tag);
+    expect(text).not.toContain('v0.1.1');
     expect(text).toContain('authored-game');
     expect(text).not.toContain('v0.1.0');
   }
   const guide = page('quickstart').markdown;
   for (const command of ['loop create ticker --kit headless --yes', 'loop inspect ticker --json',
     'loop create my-game --template game --language rust --yes', 'loop build my-game --approve-tools']) {
-    expect(landing).toContain(command);
+    if (command.includes('ticker')) expect(landing).toContain(command);
     expect(guide).toContain(command);
   }
   expect(guide).toContain('loop run ticker --config loop.config.ts --target service --instance service-local --trust-local-config');
   expect(guide).toContain('loop stop service-local --root ticker --target service');
   const rendered = renderMarkdown(page('index').markdown, page('index'), pages);
   const shell = documentShell(page('index'), pages, rendered.html, rendered.headings, 'test');
-  expect(shell).toContain('Current source guide');
+  expect(shell).toContain('>Guide</span>');
   expect(shell).not.toContain('Design &amp; roadmap');
   expect(resolveLink('quickstart.md', page('index'), pages)).toBe('quickstart.html');
   expect(resolveLink('support.md', page('quickstart'), pages)).toBe('reference/support.html');

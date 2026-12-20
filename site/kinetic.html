@@ -1,0 +1,54 @@
+        <div class="mechanism" data-state="idle" data-direction="1" aria-label="Interactive loop gear mark">
+          <svg class="mechanism-scene" viewBox="0 0 640 360" role="group" aria-labelledby="mechanism-title mechanism-description">
+            <title id="mechanism-title">Loop kinetic wordmark</title><desc id="mechanism-description">The letters L and P frame two meshing gears that form the O's in loop. Drag the gears or use the mechanical switches on the base to run, reverse, or step.</desc>
+            <defs>
+              <linearGradient id="letter-face" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#223449"/><stop offset=".55" stop-color="#142131"/><stop offset="1" stop-color="#0e1824"/></linearGradient>
+              <linearGradient id="letter-rim" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#91cfff"/><stop offset="1" stop-color="#3e5c78"/></linearGradient>
+              <linearGradient id="plinth-top" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#1b2b3d"/><stop offset="1" stop-color="#0f1925"/></linearGradient>
+              <linearGradient id="plinth-front" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#131f2e"/><stop offset="1" stop-color="#0a111a"/></linearGradient>
+            </defs>
+            <!-- Machined plinth base -->
+            <path class="machine-plinth-top" d="M46 270H594L612 288H28Z" fill="url(#plinth-top)"/>
+            <rect class="machine-plinth-front" x="28" y="288" width="584" height="44" rx="4" fill="url(#plinth-front)"/>
+            <path class="machine-wire" d="M62 178H146M436 178H452"/>
+            <path class="machine-bracket" d="M184 270L204 178H248L268 270M316 270L336 178H380L400 270"/>
+            <g class="gear-shadow"><ellipse cx="226" cy="274" rx="76" ry="9"/><ellipse cx="358" cy="274" rx="76" ry="9"/></g>
+            <!-- Letter L -->
+            <g class="wordmark-letter" aria-hidden="true">
+              <path class="letter-body" d="M68 62H106V222H142V256H68Z" fill="url(#letter-face)" stroke="url(#letter-rim)" stroke-width="2" stroke-linejoin="round"/>
+              <path class="letter-chamfer" d="M78 72V246H132"/>
+              <circle class="letter-bolt" cx="87" cy="82" r="3.5"/><circle class="letter-bolt" cx="87" cy="238" r="3.5"/>
+            </g>
+            <!-- Two meshing O gears -->
+            <g class="gear-hit" id="gear-drag-surface" tabindex="0" role="slider" aria-label="Turn the loop gears" aria-valuemin="0" aria-valuemax="360" aria-valuenow="0">
+              <g id="drive-gear" transform="rotate(0 226 178)"><image href="../assets/kinetic-gear.svg" x="149" y="101" width="154" height="154"/><path class="gear-index" d="M226 120V128"/></g>
+              <g id="driven-gear" transform="rotate(10 358 178)"><image href="../assets/kinetic-gear.svg" x="281" y="101" width="154" height="154"/><path class="gear-index" d="M358 120V128"/></g>
+              <circle class="axle" cx="226" cy="178" r="9"/><path class="axle-slot" d="M221 178H231"/>
+              <circle class="axle" cx="358" cy="178" r="9"/><path class="axle-slot" d="M353 178H363"/>
+            </g>
+            <!-- Letter P -->
+            <g class="wordmark-letter" aria-hidden="true">
+              <path class="letter-body" fill-rule="evenodd" d="M446 106H512C549 106 574 130 574 164C574 198 549 222 512 222H484V256H446ZM484 138V190H508C526 190 538 179 538 164C538 149 526 138 508 138Z" fill="url(#letter-face)" stroke="url(#letter-rim)" stroke-width="2" stroke-linejoin="round"/>
+              <circle class="letter-bolt" cx="465" cy="124" r="3.5"/><circle class="letter-bolt" cx="465" cy="238" r="3.5"/>
+            </g>
+            <!-- Plinth mounting bolts -->
+            <g class="mount-bolts"><circle cx="48" cy="310" r="3.5"/><circle cx="592" cy="310" r="3.5"/></g>
+          </svg>
+          <div class="plinth-deck" role="group" aria-label="Mechanism controls">
+            <button id="machine-run" class="mech-toggle" type="button" aria-pressed="false" disabled title="Run or pause">
+              <span class="toggle-housing" aria-hidden="true"><span class="toggle-lever"></span></span>
+              <span class="mech-led" aria-hidden="true"></span>
+              <span class="run-label">Run</span>
+            </button>
+            <button id="machine-reverse" class="mech-rocker" type="button" aria-pressed="false" disabled title="Reverse direction">
+              <span class="rocker-cap" aria-hidden="true"><span class="rocker-arrow">⇄</span></span>
+              <span class="mech-caption">Rev</span>
+            </button>
+            <button id="machine-step" class="mech-plunger" type="button" disabled title="Step one tooth">
+              <span class="plunger-cap" aria-hidden="true"></span>
+              <span class="mech-caption">Step</span>
+            </button>
+            <output id="machine-phase" class="mech-dial" aria-label="Mechanism phase">0°</output>
+          </div>
+          <noscript><p class="mech-noscript">Enable JavaScript to turn the gears. </p></noscript>
+        </div>
