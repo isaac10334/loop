@@ -42,25 +42,23 @@ supported promise or a passing unit test into installed-runtime evidence.
    (CI failures and review feedback); next choose an unblocked open issue. If no
    suitable PR or issue exists, or investigation reveals a concrete high-value gap,
    create a concise issue after checking for duplicates, then isolate the task in a
-   fresh worktree from up-to-date `origin/main`, implement, verify, commit, push and
+   fresh branch from up-to-date `origin/main`, implement, verify, commit, push and
    open a draft PR. File separate concise follow-up issues for concrete adjacent or
    deferred work and link them from the PR. An issue provides scope, not authority
    to merge or release; use existing acceptance and discussion, and link the owning
    spec rather than copying it.
-3. **Worktrees and multi-stream sessions:** Keep the primary checkout clean on the
-   default branch. Create a separate root-level Git worktree for each non-trivial
-   task from the up-to-date default branch (for example, `origin/main`), as a
-   sibling of the primary checkout; never nest worktrees. Do not automatically switch
-   `HEAD` in a shared checkout at turn end. Record branch, baseline revision and path.
-   A worktree excludes dirty changes: if those changes are needed, stop and agree on
-   integration rather than copying or committing them silently. In a fresh worktree
-   that touches `crates/loop-cli`, run `bun install --frozen-lockfile && bun run build && bun tooling/host-kit-assets.ts`
-   (or `scripts/build-cli.ps1`) before `cargo test`/`cargo clippy` so the gitignored
-   embedded `crates/loop-cli/host-tools/dist/worker.js` bundle exists. Keep one coherent
-   scope per branch/PR. A session may run independent streams in separate
-   worktrees/branches with separate commits or draft PRs; use one integration owner
-   for shared contracts and review the composed diff. Never remove another task's
-   branch/worktree; check for untracked work before authorized removal of your own.
+3. **One checkout, one integration owner:** Start a fresh branch in the canonical
+   checkout. Confirm ownership before switching branches. Preserve independent work;
+   if it blocks the switch, agree on integration first. Use disjoint paths for
+   parallel contributors. Keep each commit usable and review the combined diff.
+   Do not create a worktree for routine development, review or verification.
+   If isolation is essential, explain why, obtain explicit permission first and
+   record owner, absolute path, base and cleanup plan. Never nest worktrees.
+   Use temporary export or install directories for outside-checkout consumer tests.
+   Keep the normal build cache warm; a fresh consumer need not rebuild the producer.
+   For CLI work, bootstrap with `scripts/build-cli.ps1` before Rust checks when the
+   embedded worker is absent or stale. Never use the CLI under construction to
+   bootstrap itself.
 4. **Backbone issue threads, commits and draft PRs:** Treat long-lived GitHub
    issues as collaborative backbone threads. Before working on an issue or PR,
    read its full comment history and linked issues/PRs. Make clean, scoped
@@ -142,8 +140,8 @@ owners. Do not add a duplicate `lat.md` graph. Defer `trackcn` until at least tw
 actively updated external skill or UI overlays across repositories warrant upstream
 tracking; the current skill catalog already checks vendored content digests.
 
-For site changes, with optional tools already installed, build and serve from each
-worktree (the server honors `PORT`):
+For site changes, with optional tools already installed, build and serve from the
+checkout (the server honors `PORT`):
 
 ```sh
 bun run docs:build
@@ -187,8 +185,17 @@ For Windows clean-room verification, use three tiers:
 
 Use the smallest relevant checks first. Package work uses
 `bun run repo context <package>`, `bun run repo check` and
-`bun run repo verify <package>`. Shared package/packaging changes may require
-`bun run verify`; automation types use `bun run typecheck:tooling`; Markdown lint
+`bun run repo verify <package>`. Before pushing changes to packages, tooling,
+skills or embedded CLI assets, run `bun run verify` once on the final inputs.
+It builds SDK packages and host tools, checks package and automation types, runs
+package, tooling and conformance tests, then verifies packed consumers. Do not
+prebuild or repeat standalone conformance in the same job. Use
+`bun run repo affected --base origin/main` to plan focused iterations, not as proof that a full gate can
+be skipped. Record the revision, dirty input changes, tool versions, target,
+commands, durations, outcomes and artifact digests for reviewers. Reuse build
+outputs only when inputs and trust match; rerun affected gates on changes and
+fall back to a full run if uncertain. A cache hit is not a fresh measurement.
+Use `bun run typecheck:tooling` for standalone automation types; Markdown lint
 and link validation use `bun run docs:check`. Rust formatting and lint checks use
 `bun run rust:fmt` and `bun run rust:clippy`, with full workspace tests documented
 in the [root README](../../README.md#rust-host-and-cli). Documentation-only changes need
@@ -208,8 +215,8 @@ GitHub approval or branch-protection enforcement without checking the actual sta
 
 ## Approval and real blockers
 
-An implementation request permits scoped local edits, task-branch/worktree
-isolation, scoped local commits, read-only `gh` inspection, pushing a task
+An implementation request permits scoped local edits, a fresh task branch,
+scoped local commits, read-only `gh` inspection, pushing a task
 branch / opening a draft PR when working on a scoped task, and relevant
 non-destructive checks. It does not authorize merging, force-pushing, closing
 issues, releases, deployment, workflow dispatch, dependency/tool installation,
@@ -344,7 +351,7 @@ Require changed paths, artifact identities and actual check results in handoffs.
 Codex project roles live in `.codex/agents/`; they inherit parent settings and
 permissions. A read-only instruction is not a sandbox. DSH uses the same AGENTS
 and task cards; changing child cwd does not create a Git worktree or new authority.
-Review dirty sources before creating worktrees from HEAD. Current
+Use the shared checkout and coordinate writes with its integration owner. Current
 [Codex subagent documentation](https://learn.chatgpt.com/docs/agent-configuration/subagents)
 describes custom roles and model selection. Pick cheaper models explicitly when
 available, then compare acceptance quality and total usage.
