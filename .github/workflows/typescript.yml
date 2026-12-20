@@ -34,7 +34,5 @@ jobs:
         with:
           bun-version: '1.3.14'
       - run: bun install --frozen-lockfile
-      - run: bun run build
-      - run: bun crates/loop-cli/host-tools/build.ts
-      - run: bun run typecheck:tooling
+      # The full gate builds SDK exports and the CLI worker before checking automation.
       - run: bun run verify
