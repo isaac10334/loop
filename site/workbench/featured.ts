@@ -66,12 +66,12 @@ export function featured(raw: string, fetcher: (url:string, init:RequestInit)=>P
       if (data.schema !== 1 || fields.some(key => actual[key] !== selected[key]) ||
           typeof data.source !== 'string' || typeof data.wasm_base64 !== 'string') throw invalid();
       const sourceBytes = new TextEncoder().encode(data.source);
-      if (sourceBytes.length > 64 * 1024 || new TextDecoder('utf-8', { fatal: true }).decode(sourceBytes) !== data.source) throw invalid();
+      if (sourceBytes.length > 64 * 1024 || new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(sourceBytes) !== data.source) throw invalid();
       const encoded = data.wasm_base64;
       if (encoded.length > Math.ceil(192 * 1024 / 3) * 4 || !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(encoded)) throw invalid();
       let binary: string;
       try { binary = atob(encoded); } catch { throw invalid(); }
-      if (binary.length > 192 * 1024 || btoa(binary) !== encoded) throw invalid();
+      if (binary.length > 192 * 1024 || !binary.startsWith('\0asm\x0d\0\x01\0') || btoa(binary) !== encoded) throw invalid();
       const wasm = Uint8Array.from(binary, c => c.charCodeAt(0));
       if (await hash(sourceBytes) !== selected.source_sha256 || await hash(wasm) !== selected.digest) throw invalid();
       lifetime.signal.throwIfAborted();

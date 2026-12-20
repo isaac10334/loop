@@ -236,7 +236,7 @@ function mountMarketplace(container: HTMLElement, signal: AbortSignal) {
     if (signal.aborted) return;
     source.commit(row('sources', text('source-title', 'Source'),
       button('offline-btn', 'Built-in'), button('source-registry', 'Self-hosted registry'),
-      text('source-note', live ? 'One registry at a time' : 'No connection needed')));
+      text('source-note', live ? 'One publishing connection at a time' : 'Built-in needs no connection')));
     source.find('offline-btn')!.setAttribute('aria-pressed', String(!live));
     source.find('source-registry')!.setAttribute('aria-pressed', String(live));
     controls.root.hidden = operator.root.hidden = !live;

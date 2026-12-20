@@ -173,6 +173,11 @@ async fn get_one(
     if bytes.len() > 192 * 1024 || sha256_hex(&bytes) != choice.digest {
         return Err(unavailable());
     }
+    // The underlying registry also stores core modules. The curated clients
+    // agree on a Component envelope, not full validation or execution.
+    if !bytes.starts_with(b"\0asm\x0d\0\x01\0") {
+        return Err(missing());
+    }
     // Recheck authorization and operator withdrawal after the object read.
     let current = menu
         .read()

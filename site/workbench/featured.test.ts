@@ -1,8 +1,8 @@
 import { describe, expect, test } from 'bun:test';
 import { featured, featuredOrigin } from './featured.js';
 
-const source = 'package demo:test;';
-const wasm = new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0]);
+const source = '\uFEFFpackage demo:test;';
+const wasm = new Uint8Array([0, 97, 115, 109, 13, 0, 1, 0]);
 async function digest(data: Uint8Array<ArrayBuffer>) {
   return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', data)), b => b.toString(16).padStart(2, '0')).join('');
 }
@@ -36,6 +36,16 @@ describe('anonymous featured catalog', () => {
       expect(options.method).toBe('GET'); expect(options.credentials).toBe('omit');
       expect(options.redirect).toBe('error'); expect(options.cache).toBe('no-store'); expect(options.headers).toBeUndefined();
     }
+  });
+  test('matching hashes do not turn a core module into a Component', async () => {
+    const item = await fixture();
+    const core = new Uint8Array([0,97,115,109,1,0,0,0]);
+    item.entry.digest = await digest(core);
+    item.wasm_base64 = btoa(String.fromCharCode(...core));
+    let count = 0;
+    const client = featured('https://example.org', async () => response(++count === 1 ? {schema:1, entries:[item.entry]} : {schema:1, ...item}));
+    const [entry] = await client.list();
+    await expect(client.detail(entry!)).rejects.toThrow();
   });
   test('rejects malformed and oversized lists', async () => {
     const item = await fixture();

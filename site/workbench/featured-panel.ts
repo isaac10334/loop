@@ -8,7 +8,7 @@ export function featuredPanel(doc: Document, signal: AbortSignal) {
   const summary = doc.createElement('summary');
   summary.textContent = 'Curated anonymous releases';
   const note = doc.createElement('p');
-  note.textContent = 'Optional operator-curated list, not ordinary public/private visibility. Verify and download only; no code runs or permissions are granted. The operator may change or withdraw releases.';
+  note.textContent = 'Separate from the publishing connection. Downloads match this operator’s hashes, not proof of authorship. No code runs. Refresh to check for withdrawals.';
   const label = doc.createElement('label');
   label.textContent = 'Operator origin (HTTPS or HTTP 127.0.0.1)';
   const input = doc.createElement('input');
@@ -53,7 +53,7 @@ export function featuredPanel(doc: Document, signal: AbortSignal) {
       status.textContent = `List fetched ${new Date().toLocaleString()} from ${active.origin}. Current availability may change.`;
       if (!rows.length) { list.textContent = 'No curated releases in this response.'; return; }
       for (const row of rows) {
-        const button = makeButton(`${row.name} · ${row.version} — ${row.org_slug}/${row.project_slug}`, 'open');
+        const button = makeButton(`${row.name} · ${row.version} — ${row.org_slug}/${row.project_slug} · ${row.release_id}`, 'open');
         button.addEventListener('click', () => void select(row, active, raw), { signal });
         list.append(button);
       }
