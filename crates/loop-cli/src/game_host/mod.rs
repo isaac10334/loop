@@ -30,6 +30,7 @@ mod window_metrics;
 #[cfg(windows)]
 mod workload;
 pub const AUTHORED: &str = "loopkit:game/authored-game@0.1.0";
+pub const SPATIAL: &str = "loopkit:game/spatial-game@0.1.0";
 pub const LINKED_FIELD: &str = "loopkit:game/linked-field@0.1.0";
 pub const FIELD: &str = "loopkit:game/field-game@0.1.0";
 pub const RESIDENT: &str = "loopkit:game/resident-game@0.1.0";
@@ -197,6 +198,7 @@ pub struct GameComponentRuntime {
     stream: Option<scene::stream_v1::Guest>,
     field: Option<scene::field_v1::Guest>,
     replica: Option<scene::replica_v1::Guest>,
+    camera: Option<scene::camera_v1::Guest>,
     field_cpu: bool,
     save: Option<scene::checkpoint_v1::Guest>,
     resident: scene::Resident,
@@ -299,6 +301,13 @@ impl GameComponentRuntime {
             })
             .transpose()
             .map_err(|e| anyhow::anyhow!("bind field: {e:#}"))?;
+        let camera = component
+            .get_export_index(None, "loopkit:game/camera-v1@0.1.0")
+            .map(|_| {
+                scene::camera_v1::GuestIndices::new(&pre).and_then(|i| i.load(&mut store, &raw))
+            })
+            .transpose()
+            .map_err(|e| anyhow::anyhow!("bind camera: {e:#}"))?;
         let replica = component
             .get_export_index(None, "loopkit:game/replica-v1@0.1.0")
             .map(|_| {
@@ -318,6 +327,7 @@ impl GameComponentRuntime {
             authored,
             field,
             replica,
+            camera,
             field_cpu: has_field && std::env::var_os("LOOP_FIELD_CPU").is_some_and(|v| v == "1"),
             save,
             stream,
@@ -897,7 +907,7 @@ fn prepare_game(
     // check their dependency graph instead of trusting the starter's fixed input list.
     if !matches!(
         manifest.bindings.as_str(),
-        AUTHORED | RESIDENT | FIELD | LINKED_FIELD
+        AUTHORED | RESIDENT | FIELD | LINKED_FIELD | SPATIAL
     ) && receipt_file.is_file()
         && expected_wasm.is_file()
         && let Ok(prev) = serde_json::from_slice::<BuildReceipt>(&fs::read(&receipt_file)?)
@@ -989,11 +999,12 @@ fn prepare_game(
         rt.is_authored()
             == matches!(
                 manifest.bindings.as_str(),
-                AUTHORED | RESIDENT | FIELD | LINKED_FIELD
+                AUTHORED | RESIDENT | FIELD | LINKED_FIELD | SPATIAL
             )
-            && rt.stream.is_some() == (manifest.bindings == RESIDENT)
+            && rt.stream.is_some() == matches!(manifest.bindings.as_str(), RESIDENT | SPATIAL)
             && rt.field.is_some() == matches!(manifest.bindings.as_str(), FIELD | LINKED_FIELD)
-            && rt.save.is_some() == rt.field.is_some()
+            && rt.save.is_some() == (rt.field.is_some() || manifest.bindings == SPATIAL)
+            && rt.camera.is_some() == (manifest.bindings == SPATIAL)
             && rt.replica.is_some() == (manifest.bindings == LINKED_FIELD),
         "E_GAME_BINDINGS: viewport export must match the declared game world"
     );

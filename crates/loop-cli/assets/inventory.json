@@ -8,8 +8,8 @@
       "sha256": "bd183ce1377c0920c469744131895440c926303b2a8d53e9cc5c2a9fbf10ee39"
     },
     "assets/game.wit": {
-      "bytes": 1677,
-      "sha256": "290a75ccb4acf466e896cc8608b48266c5362b6476b4c1c6035e8010fdae2a24"
+      "bytes": 5775,
+      "sha256": "04e83a9be941e2b7510d4a8f080f242916bed004a3e369aca5ffa0d262025c5c"
     },
     "assets/manage.ps1": {
       "bytes": 11210,
@@ -90,7 +90,7 @@
   },
   "sources": {
     "contracts/application/wit/application.wit": "bd183ce1377c0920c469744131895440c926303b2a8d53e9cc5c2a9fbf10ee39",
-    "contracts/game/wit/game.wit": "290a75ccb4acf466e896cc8608b48266c5362b6476b4c1c6035e8010fdae2a24",
+    "contracts/game/wit/game.wit": "04e83a9be941e2b7510d4a8f080f242916bed004a3e369aca5ffa0d262025c5c",
     "contracts/host-kit-protocol-golden.json": "e21161b431c9f25d8614cfbecdbee207bae5a3dba956abf333cd80cec137c359",
     "crates/loop-cli/host-tools/browser-assets.ts": "0ba57afe347bb3348e957c840790bff91a950a5e8df7512a38b3593c67a6af2f",
     "crates/loop-cli/host-tools/browser-live.ts": "1175e8434d8df497dfca755366b3a7461636a684cd12375f76d6c5cdaba18c95",

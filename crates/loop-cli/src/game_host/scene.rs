@@ -13,13 +13,17 @@ wasmtime::component::bindgen!({
             export loopkit:game/field-v1@0.1.0;
             export loopkit:game/checkpoint-v1@0.1.0;
             export loopkit:game/replica-v1@0.1.0;
+            export loopkit:game/camera-v1@0.1.0;
         }",
    world: "host-bindings",
 });
-pub(super) use exports::loopkit::game::{checkpoint_v1, field_v1, replica_v1, stream_v1, viewport};
+pub(super) use exports::loopkit::game::{
+    camera_v1, checkpoint_v1, field_v1, replica_v1, stream_v1, viewport,
+};
 mod field;
 #[cfg(all(test, windows))]
 mod gpu_test;
+mod pose;
 pub(super) use field::FieldFrame;
 pub(super) use viewport::Mesh;
 use viewport::{Frame as View, Xyz};
@@ -31,6 +35,7 @@ pub(super) use stream_v1::Placement;
 /// permits cold GPU rebuild and skipped captures without replaying old deltas.
 pub(crate) struct Frame {
     view: View,
+    pub(super) basis: Option<pose::Basis>,
     pub(super) stream: Option<StreamFrame>,
     pub(super) field: Option<FieldFrame>,
 }
@@ -233,11 +238,41 @@ impl GameComponentRuntime {
             } else {
                 self.resident.revision
             };
-            let proposal = stream
-                .call_render_resident(&mut self.store, self.resident.stream.epoch, base)
-                .map_err(|e| anyhow::anyhow!("resident render: {e:#}"))?;
+            // Only the mesh lift needs the large budget. In the spatial world
+            // the same instance also exports a tightly bounded checkpoint.
+            if self.camera.is_some() {
+                self.store.set_hostcall_fuel(12 * 1024 * 1024);
+            }
+            let result =
+                stream.call_render_resident(&mut self.store, self.resident.stream.epoch, base);
+            if self.camera.is_some() {
+                self.store.set_hostcall_fuel(64 * 1024);
+            }
+            let proposal = result.map_err(|e| anyhow::anyhow!("resident render: {e:#}"))?;
+            let pose = self
+                .camera
+                .as_ref()
+                .map(|camera| camera.call_view_pose(&mut self.store, tick, proposal.view.revision))
+                .transpose()
+                .map_err(|e| anyhow::anyhow!("spatial camera: {e:#}"))?;
             extracted();
-            return self.resident.accept_stream(proposal, tick, base).map(Some);
+            let basis = if let Some(pose) = &pose {
+                let basis = pose::Basis::checked(pose, tick, proposal.view.revision)?;
+                pose::check_local(&proposal)?;
+                Some(basis)
+            } else {
+                None
+            };
+            let mut frame = self.resident.accept_stream(proposal, tick, base)?;
+            frame.basis = basis;
+            if let (Some(basis), Some(pose)) = (basis, pose) {
+                self.resident.receipt["camera"] = json!({
+                    "contract":"camera-v1", "anchor":pose.anchor, "eye":pose.eye,
+                    "localEye":&basis.eye[..3], "up":&basis.up[..3], "right":basis.right,
+                    "forward":&basis.forward[..3], "near":pose.near,"far":pose.far,"fovY":pose.fov_y
+                });
+            }
+            return Ok(Some(frame));
         }
         // The explicit CPU reference renders the guest's conventional mesh.
         // Only this call needs the larger lift budget, never a checkpoint.
@@ -256,6 +291,7 @@ impl GameComponentRuntime {
         }
         Ok(Some(Frame {
             view,
+            basis: None,
             stream: None,
             field: None,
         }))

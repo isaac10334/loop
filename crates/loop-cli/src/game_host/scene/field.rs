@@ -170,6 +170,7 @@ impl Resident {
             .into();
         Ok(Frame {
             view,
+            basis: None,
             stream: None,
             field: Some(FieldFrame {
                 epoch,

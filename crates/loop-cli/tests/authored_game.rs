@@ -1149,6 +1149,182 @@ fn authored_native_smoke_field_pages_match_full_frames_and_cold_restart() {
     assert!(authored(&fallback)["meshBytes"].as_u64().unwrap() > 4_000_000);
 }
 
+fn spatial_fixture() -> tempfile::TempDir {
+    let work = fixture();
+    let root = work.path().join("authored-game");
+    let manifest = root.join("loop.toml");
+    fs::write(
+        &manifest,
+        fs::read_to_string(&manifest)
+            .unwrap()
+            .replace("game/authored-game@", "game/spatial-game@"),
+    )
+    .unwrap();
+    fs::write(root.join("component/src/lib.rs"), SPATIAL_GUEST).unwrap();
+    work
+}
+
+const SPATIAL_GUEST: &str = include_str!("../../../examples/orbit-yard/lib.rs");
+
+#[test]
+#[ignore = "spatial WIT, cold checkpoint and invalid pose; requires offline Rust guest cache"]
+fn spatial_pose_uses_the_installed_contract_and_rejects_invalid_axes() {
+    let work = spatial_fixture();
+    let root = work.path().join("authored-game");
+    let src = root.join("component/src/lib.rs");
+    let guest = SPATIAL_GUEST;
+    let initial = replay(
+        &root,
+        "assets/empty.json",
+        &["--save-checkpoint", "spatial.json"],
+    );
+    let cold = replay(
+        &root,
+        "assets/empty.json",
+        &["--checkpoint", "spatial.json"],
+    );
+    assert_eq!(authored(&initial), authored(&cold));
+    assert_eq!(authored(&initial)["camera"]["contract"], "camera-v1");
+    assert_eq!(authored(&initial)["placements"], 7);
+    assert_eq!(initial["scene"], cold["scene"]);
+    for (before, after) in [
+        ("up: (u[0], u[1], u[2])", "up: (d[0], d[1], d[2])"),
+        ("near: 0.01", "near: f64::NAN"),
+        (
+            "let (e, d, u) = camera_vectors(l);",
+            "let tick = tick + 1; let (e, d, u) = camera_vectors(l);",
+        ),
+    ] {
+        let mutated = guest.replace(before, after);
+        assert_ne!(mutated, guest);
+        fs::write(&src, mutated).unwrap();
+        denied(
+            &root,
+            &[
+                "run",
+                ".",
+                "--offline",
+                "--approve-tools",
+                "--scope",
+                "authored",
+                "--headless",
+                "--trace",
+                "assets/empty.json",
+                "--save-checkpoint",
+                "denied.json",
+                "--json",
+            ],
+            "E_SCENE_POSE",
+        );
+        assert!(!root.join("denied.json").exists());
+    }
+}
+
+#[cfg(windows)]
+#[test]
+#[ignore = "real Windows Vulkan spatial pose, rebase, motion and edit reference"]
+fn authored_native_smoke_spatial_camera_preserves_geometry_and_rebased_pixels() {
+    let work = spatial_fixture();
+    let root = work.path().join("authored-game");
+    replay(
+        &root,
+        "assets/empty.json",
+        &["--save-checkpoint", "start.json"],
+    );
+    // Roll and undo. Rebase, then pass through the upper pole before breaking
+    // the island and excavating one sample of a moving sector.
+    let mut keys = vec![0, 512, 256, 128];
+    keys.extend([1; 8]);
+    keys.extend([16, 64]);
+    let frames: Vec<_> = keys
+        .into_iter()
+        .map(|key| {
+            serde_json::json!({
+                "held":key,"pressed":key,"dx":0,"dy":0,"elapsedMs":100
+            })
+        })
+        .collect();
+    fs::write(
+        root.join("input.json"),
+        serde_json::to_vec(&frames).unwrap(),
+    )
+    .unwrap();
+    let record = |dest: &str, force: bool| {
+        let out = command(&root)
+            .env("LOOP_RESIDENT_FULL", if force { "1" } else { "0" })
+            .args([
+                "run",
+                ".",
+                "--offline",
+                "--scope",
+                "authored",
+                "--checkpoint",
+                "start.json",
+                "--record-interaction",
+                dest,
+                "--record-frames",
+                &frames.len().to_string(),
+                "--input-script",
+                "input.json",
+                "--profile-authored",
+                "capture",
+                "--json",
+            ])
+            .output()
+            .unwrap();
+        let receipt: Value = serde_json::from_slice(&ok(out).stdout).unwrap();
+        assert_eq!(receipt["interaction"]["surfaceCopied"], true);
+        let rows = fs::read_to_string(root.join(dest).join("frames.jsonl")).unwrap();
+        let rows: Vec<Value> = rows
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        assert_eq!(rows.len(), frames.len());
+        rows
+    };
+    let inc = record("spatial", false);
+    let full = record("reference", true);
+    for (i, (a, b)) in inc.iter().zip(&full).enumerate() {
+        for key in ["tick", "authoredScene", "stateSha256", "pngSha256"] {
+            assert_eq!(a[key], b[key], "frame {i}: {key}");
+        }
+        assert!(a["pngSha256"].is_string());
+        let w = &a["work"];
+        let g = &w["upload"];
+        assert_eq!(g["fullRebuild"], false);
+        assert_eq!(b["work"]["upload"]["fullRebuild"], true);
+        assert_eq!(g["indexBytes"], 0);
+        assert_eq!(g["vertexBytes"], if i == 13 { 36 } else { 0 });
+        assert_eq!(g["placementBytes"], if i >= 12 { 7 * 48 } else { 0 });
+        if i < 12 {
+            assert_eq!(w["witMeshPayloadBytes"], 0);
+        }
+    }
+    assert_ne!(inc[0]["pngSha256"], inc[1]["pngSha256"]);
+    assert_eq!(inc[0]["pngSha256"], inc[2]["pngSha256"]);
+    assert_eq!(inc[0]["pngSha256"], inc[3]["pngSha256"]);
+    assert_eq!(
+        inc[3]["authoredScene"]["camera"]["anchor"][0].as_f64(),
+        Some((1u64 << 38) as f64)
+    );
+    for pair in inc[3..12].windows(2) {
+        let right = |scene: &Value| {
+            scene["authoredScene"]["camera"]["right"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|x| x.as_f64().unwrap())
+                .collect::<Vec<_>>()
+        };
+        let dot: f64 = right(&pair[0])
+            .iter()
+            .zip(right(&pair[1]))
+            .map(|(a, b)| a * b)
+            .sum();
+        assert!(dot > 0.999, "unexpected horizon flip");
+    }
+}
+
 fn resident_fixture() -> tempfile::TempDir {
     let work = fixture();
     let root = work.path().join("authored-game");

@@ -257,30 +257,45 @@ impl SceneGpu {
             upload.retained_bytes = self.legacy_bytes;
             upload.draw_count = usize::from(self.vertices.is_some() && self.indices.is_some());
         }
-        let eye = array(frame.camera.eye);
-        let delta = sub(array(frame.camera.target), eye);
-        // A target specifies direction, not scene scale. Varying the length of
-        // an otherwise identical look vector must not change fog or clipping.
         let distance = 18.0_f32;
-        let forward = normalize(delta, [0.0, 0.0, 1.0]);
-        let world_up = if forward[1].abs() > 0.999 {
-            [0.0, 0.0, 1.0]
+        let [eye, right, up, forward] = if let Some(basis) = frame.basis {
+            basis.rows(aspect)
         } else {
-            [0.0, 1.0, 0.0]
+            let eye = array(frame.camera.eye);
+            let delta = sub(array(frame.camera.target), eye);
+            // A target specifies direction, not scene scale. Varying the length of
+            // an otherwise identical look vector must not change fog or clipping.
+            let forward = normalize(delta, [0.0, 0.0, 1.0]);
+            let world_up = if forward[1].abs() > 0.999 {
+                [0.0, 0.0, 1.0]
+            } else {
+                [0.0, 1.0, 0.0]
+            };
+            let right = normalize(cross(world_up, forward), [1.0, 0.0, 0.0]);
+            let up = cross(forward, right);
+            let tan = (frame.camera.fov_y * 0.5).tan();
+            let near = (distance * 0.001).max(0.001);
+            let far = (distance * 200.0).max(1000.0);
+            [
+                [eye[0], eye[1], eye[2], near],
+                [right[0], right[1], right[2], tan * aspect],
+                [up[0], up[1], up[2], tan],
+                [forward[0], forward[1], forward[2], far],
+            ]
         };
-        let right = normalize(cross(world_up, forward), [1.0, 0.0, 0.0]);
-        let up = cross(forward, right);
-        let tan = (frame.camera.fov_y * 0.5).tan();
-        let near = (distance * 0.001).max(0.001);
-        let far = (distance * 200.0).max(1000.0);
         self.data = [
-            [eye[0], eye[1], eye[2], near],
-            [right[0], right[1], right[2], tan * aspect],
-            [up[0], up[1], up[2], tan],
-            [forward[0], forward[1], forward[2], far],
+            eye,
+            right,
+            up,
+            forward,
             [frame.sun.0, frame.sun.1, frame.sun.2, 0.0],
             [frame.sky.0, frame.sky.1, frame.sky.2, 0.0],
-            [distance, self.encode_gamma, 0.0, 0.0],
+            [
+                distance,
+                self.encode_gamma,
+                f32::from(frame.basis.is_some()),
+                0.0,
+            ],
         ];
         queue.write_buffer(&self.uniform, 0, bytemuck::cast_slice(&self.data));
         upload.uniform_bytes = size_of_val(&self.data);
