@@ -50,8 +50,15 @@ export function personal(pane: Actor, patches: Iterable<LocalPatch> = [], revisi
   return compileInteractionProfile({ revision: String(revision), bindings: [...bindings.values()] });
 }
 
+// Local display sequence only. A captured gesture holds its immutable profile,
+// not a lookup by this number. Keep previews and saves on the same sequence.
+export function nextRevision(profile: InteractionProfile) {
+  const next = Number(profile.revision) + 1;
+  return next >= Number.MAX_SAFE_INTEGER ? 1 : next;
+}
+
 export function change(profile: InteractionProfile, target: InteractionTarget, settings: Settings) {
-  return compileInteractionProfile(patchInteractionProfile(profile, rule(patchFor(settings, target)), String(Number(profile.revision) + 1)));
+  return compileInteractionProfile(patchInteractionProfile(profile, rule(patchFor(settings, target)), String(nextRevision(profile))));
 }
 
 /** Resolve each edge's local hit width without letting a body override swallow the handles. */

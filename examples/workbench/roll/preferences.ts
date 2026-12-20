@@ -1,6 +1,6 @@
 /** Only personal controls live here. No document, audition, history or other pane writes. */
 import { pitches } from "./domain.js";
-import { personal, rule, type Actor, type LocalPatch } from "./profile.js";
+import { nextRevision, personal, rule, type Actor, type LocalPatch } from "./profile.js";
 import { forkLayers, validateFork, type Fork } from "./fork.js";
 
 const utf8 = new TextEncoder();
@@ -58,7 +58,7 @@ export function loadPreferences(actor: Actor) {
 
 export function savePreferences(view: ReturnType<typeof loadPreferences> & { actor: Actor }) {
   const { actor, anchor, patches, fork } = view;
-  const revision = Number(view.profile.profile.revision) + 1;
+  const revision = nextRevision(view.profile.profile);
   view.profile = personal(actor, forkLayers(fork, patches), revision);
   try {
     localStorage.setItem(storageKey(actor), JSON.stringify({ revision, anchor, patches: [...patches.values()], fork }));

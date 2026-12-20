@@ -2,8 +2,18 @@ import { expect, test } from "bun:test";
 import { forkLayers, preset, proposal, refreshFork } from "./fork.js";
 import { decodePreferences } from "./preferences.js";
 import { exportControls, importControls } from "./transfer.js";
-import { personal, rule } from "./profile.js";
+import { nextRevision, personal, rule } from "./profile.js";
 import type { Pane } from "./view.js";
+
+test("a saved profile at the revision boundary stays editable and reloadable", () => {
+  const load = (revision: number) =>
+    decodePreferences("A", JSON.stringify({ revision, anchor: "Center", patches: [] }));
+  const view = load(Number.MAX_SAFE_INTEGER - 1);
+  const revision = nextRevision(view.profile.profile);
+  expect(revision).toBe(1);
+  expect(load(revision).anchor).toBe("Center");
+  expect(nextRevision(load(revision).profile.profile)).toBe(2);
+});
 
 test("reviewed refresh keeps local override and exposes conflict, with separate actors", () => {
   const local = { ...preset(1)[0], threshold: 12 };
