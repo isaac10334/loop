@@ -69,11 +69,29 @@ Independently set `LOOP_CLOUD_FEATURED_FILE` to an absolute operator-owned JSON 
 Use `cargo build --locked --release -p loop-cloud --bin loop-registry-read` for the curated reader. It needs neither Bun nor the desktop CLI. The Compose image runs **`loop-cloud-serve`**, the private management service. Never forward a public origin to that image or to `loop cloud serve`.
 
 1. With the private writer, prepare the public releases and [operator selection](#local-curated-reads). Stop the writer. The reader takes the same exclusive PostgreSQL session lock, checks the existing schema marker and bucket namespace, and opens transactions read-only. It never initializes storage. Allow downtime for a restart or catalog publication.
-2. Inject the [remote storage settings](#remote-registry) with **separate read credentials**. Use a non-owner PostgreSQL login with schema usage and SELECT only on `loop_registry_schema`, `orgs`, `projects` and `components`; grant bucket list and get only for the dedicated prefix. Do not pass an operator token, webhook secret, worker settings, `LOOP_CLOUD_BIND` or `LOOP_CLOUD_FEATURED_FILE`.
+2. Inject the [remote storage settings](#remote-registry) with **separate read credentials**. Use a [restricted PostgreSQL login](#rehearse-reader-permissions) and grant list and get only on a dedicated public-release bucket. Do not pass an operator token, webhook secret, worker settings, `LOOP_CLOUD_BIND` or `LOOP_CLOUD_FEATURED_FILE`.
 3. Set `LOOP_REGISTRY_MENU` to the absolute operator file, `LOOP_REGISTRY_BIND` to `127.0.0.1:8788`, and optionally `LOOP_REGISTRY_ORIGIN` to one exact HTTPS origin without a trailing slash. Omit it to reject requests containing `Origin`. CORS is not access control. The service admits anonymous GETs without cookies or authorization headers.
 4. Start `loop-registry-read`. Probe `/api/v1/featured` and `/api/v1/featured/{release_id}` with a known release and compare [both hashes](../crates/loop-cloud/README.md#read-a-curated-release-without-a-token). Require private and withdrawn IDs, `/healthz`, `/dashboard` and writes to fail. An empty list cannot prove object availability. Invalid selection data can leave the process running but unable to answer; do not promote on a listening socket alone.
 
 The HTTP/1 listener permits four connections and spaces accepts by 50 ms. The socket and sequential remote storage waits share one 12-second deadline. It bounds waiting, not server-side cancellation. A trusted local proxy must terminate TLS, limit per-client requests and connection lifetimes, avoid retries and caching, and forward only the two GET paths. Stop the reader to return to the previous binary and selection, then repeat the probes. No live origin is implied.
+
+#### Rehearse reader permissions
+
+Use a **new, disposable PostgreSQL 16 cluster** dedicated to the Registry. The [reader setup](registry-reader.sql) is not an upgrade script. It creates a cluster role, revokes database creation-of-schemas and temporary-table privileges from `PUBLIC` in the selected database, revokes `CREATE` on the `public` schema and enables row security on three tables. Other non-owner roles may lose access. Keep the writer as the table owner. Do not use a shared database or a pool that changes roles.
+
+After writer bootstrap and shutdown, confirm the cluster identity and database independently. In an administrative `psql` session from the repository root, substitute the **expected** database name below. Do not derive it from the connection.
+
+```sql
+\set ON_ERROR_STOP on
+SET loop.reader_database = 'registry_trial';
+\i deploy/registry-reader.sql
+```
+
+The transaction refuses a different database name, unknown schema version, existing policies on the affected tables and unexpected inherited access to registry tables. A name check cannot distinguish two servers. The new `loop_reader` role has no login. Arrange authentication separately through the operator's secret manager before enabling login. Restrict database connections to the intended database and host. Do not grant membership in other roles.
+
+Test with synthetic releases, including a private release sharing public bytes. Connect as the reader, not the owner. `SELECT release_id FROM public.components` must omit the private release. Access to `public.api_tokens`, `public.audit_events`, `public.truth_events`, project descriptions and writes must fail with insufficient privilege (`42501`). The service sets its own search path to `public`; views in a separate schema won't replace these tables. Probe the real HTTP routes as described above.
+
+**The menu is not a storage boundary.** The database role can see the selected columns of all public releases, not just listed ones. Object-store credentials can read every allowed object without asking PostgreSQL. Keep private bytes out of the reader's bucket. Verify signed list and get, and require put, delete and access to another bucket to fail. Stop the service, revoke both credentials and dispose of the isolated test stores after the rehearsal. Never disable row security to work around a failed probe.
 
 ### Portable registry recovery
 
