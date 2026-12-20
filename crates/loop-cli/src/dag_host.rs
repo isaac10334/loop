@@ -22,7 +22,7 @@ use loop_core::toolchain::{
 };
 use loop_host::task_dag::TaskPlannerComponent;
 mod snapshot;
-use snapshot::hash_task_inputs;
+pub(crate) use snapshot::hash_task_inputs;
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};

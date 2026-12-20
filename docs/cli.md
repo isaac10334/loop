@@ -52,9 +52,13 @@ inputs, not the entire build tree. Read receipts grant only `read:manifest`.
 project metadata, plans and snapshots. Execution providers keep their own
 output: put provider options after `--`, including `--json` for a host kit.
 
-`build` and `run` keep their existing TOML handlers. A TOML-only `dev` reports
-the missing `local:toml-watch@1`; use `run hello --headless` for one build and
-run. No trust flag supplies a watcher. Where both formats exist, use `--config
+`loop-dev dev hello --once --offline` builds a trusted Rust TOML project with
+frozen dependencies. It runs an application headlessly, checks a custom world,
+or builds a game with previously approved tools. Omit `--once` to repeat on
+source edits until Ctrl+C. Changes to the manifest require a restart. Build
+scripts have your account's permissions; offline Cargo is not a sandbox.
+Published 0.2.0 lacks the watcher; use `loop run hello --headless` for an app.
+Where both formats exist, use `--config
 loop.config.ts` to opt into a [trusted host kit](host-kits.md#configuration-is-executable-trusted-code).
 A host task also needs an explicit `--target`; the legacy commands retain their
 single-target selection. Raw Wasm paths still use `run` directly.

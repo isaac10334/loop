@@ -159,10 +159,16 @@ enum Command {
         #[command(flatten)]
         kit: KitSelectors,
     },
-    /// Run an explicitly trusted foreground host-kit instance.
+    /// Rebuild a trusted TOML project on edits or run a foreground host kit.
     Dev {
         #[arg(default_value = ".")]
         root: PathBuf,
+        /// Build and preview once without starting a watcher (TOML only).
+        #[arg(long, conflicts_with = "config")]
+        once: bool,
+        /// Use the frozen Rust dependency cache (TOML only).
+        #[arg(long, conflicts_with = "config")]
+        offline: bool,
         #[command(flatten)]
         kit: KitSelectors,
     },
@@ -593,9 +599,20 @@ fn dispatch(command: Command) -> Result<()> {
                 legacy_run(path, headless, invocation.actions, writable, offline)
             }
         }
-        Command::Dev { root, kit } => {
-            tasks::use_kit(&root, "dev", &kit)?;
-            execute_kit(request("dev", root, kit))
+        Command::Dev {
+            root,
+            kit,
+            once,
+            offline,
+        } => {
+            if tasks::use_kit(&root, "dev", &kit)? {
+                if once || offline {
+                    bail!("E_CONFIG_FLAGS: --once and --offline require a TOML project");
+                }
+                execute_kit(request("dev", root, kit))
+            } else {
+                tasks::watch::run(&root, once, offline)
+            }
         }
         Command::Inspect {
             root,

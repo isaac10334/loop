@@ -1,7 +1,7 @@
 //! Declared source trees are snapshots, not claims of hermetic execution.
 use super::{BTreeMap, Context, Path, Result, ensure, file_sha256, fs};
 
-pub(super) fn hash_task_inputs(root: &Path, inputs: &[String]) -> Result<BTreeMap<String, String>> {
+pub(crate) fn hash_task_inputs(root: &Path, inputs: &[String]) -> Result<BTreeMap<String, String>> {
     let mut snapshot = BTreeMap::new();
     for rel in inputs {
         let mut path = root.to_path_buf();
