@@ -39,7 +39,7 @@ pub struct Invocation {
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Profile {
-    wit: PathBuf,
+    pub(crate) wit: PathBuf,
     world: String,
     max_fuel: u64,
     #[serde(default)]

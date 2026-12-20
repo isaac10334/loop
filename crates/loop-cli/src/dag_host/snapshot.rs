@@ -21,6 +21,21 @@ pub(crate) fn hash_task_inputs(root: &Path, inputs: &[String]) -> Result<BTreeMa
     Ok(snapshot)
 }
 
+pub(super) fn checked_output(root: &Path, rel: &str) -> Result<std::path::PathBuf> {
+    let mut path = root.to_owned();
+    for part in rel.split('/') {
+        path.push(part);
+        match fs::symlink_metadata(&path) {
+            Ok(_) => {
+                check_entry(&path)?;
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => (),
+            Err(error) => return Err(error.into()),
+        }
+    }
+    Ok(path)
+}
+
 fn check_entry(path: &Path) -> Result<fs::Metadata> {
     let meta = fs::symlink_metadata(path)
         .with_context(|| format!("E_DAG_MISSING_INPUT: {}", path.display()))?;

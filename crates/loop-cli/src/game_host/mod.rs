@@ -792,33 +792,11 @@ fn prepare_game(
         manifest.name.replace('-', "_")
     ));
 
-    // Check deterministic build DAG cache hit
     let receipt_file = build_receipt_path(&dir);
-    let mut cache_hit = false;
-    // Authored games may depend on additional modules and path crates. Let Cargo
-    // check their dependency graph instead of trusting the starter's fixed input list.
-    if manifest.bindings != AUTHORED
-        && receipt_file.is_file()
-        && expected_wasm.is_file()
-        && let Ok(prev) = serde_json::from_slice::<BuildReceipt>(&fs::read(&receipt_file)?)
-        && prev.profile == profile
-        && prev.inputs == inputs
-        && prev.tools == tool_hashes
-        && sha256_file(&expected_wasm).ok().as_deref() == Some(prev.component_sha256.as_str())
-    {
-        cache_hit = true;
-    }
-
-    // DAG Step 3: compile fixed-step Rust Wasm Component
+    // DAG Step 3: Even the generated starter can grow modules or path crates.
+    // Always ask Cargo to validate its dependency graph; a prior receipt is not a build.
     let t2 = Instant::now();
-    if cache_hit {
-        dag_steps.push(DagStepReceipt {
-            id: "compile-component".into(),
-            status: "cached".into(),
-            duration_ms: t2.elapsed().as_millis(),
-            detail: "reused SHA-256 verified component.wasm from matching inputs".into(),
-        });
-    } else {
+    {
         if offline {
             let lock = source.join("Cargo.lock");
             ensure!(

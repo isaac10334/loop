@@ -233,6 +233,32 @@ fn game_task_retains_native_selectors_and_direct_routes_ignore_custom_catalogs()
 }
 
 #[test]
+fn typescript_dev_pins_the_generated_entry_without_running_the_compiler() {
+    let work = tempfile::tempdir().unwrap();
+    let create = cli(
+        work.path(),
+        &[
+            "create",
+            "sample",
+            "--template",
+            "component",
+            "--language",
+            "typescript",
+            "--yes",
+        ],
+    );
+    assert!(create.status.success(), "{create:?}");
+    let root = work.path().join("sample");
+    let plan = || json(&root, &["task", "plan", "dev", "--json", "--", "--once"]);
+    let before = plan();
+    let entry = root.join("component/app.ts");
+    assert!(entry.is_file());
+    fs::write(entry, "throw Error('do not run');").unwrap();
+    assert_ne!(before["digest"], plan()["digest"]);
+    assert!(!root.join("component/node_modules").exists());
+}
+
+#[test]
 fn toml_dev_selects_frozen_preview_and_excludes_config() {
     let work = tempfile::Builder::new()
         .prefix("external workspace ")

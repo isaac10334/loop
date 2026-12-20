@@ -344,6 +344,13 @@ pub fn plan_derived_view(
     base_event: &TruthEvent,
     selected_nodes: Vec<String>,
 ) -> Result<DerivedViewManifest, MetaGraphError> {
+    if graph.workspace_id != base_event.workspace_id
+        || graph.state_digest()? != base_event.state_digest
+    {
+        return Err(MetaGraphError::ReconcileConflict(
+            "graph does not match truth head".into(),
+        ));
+    }
     let resolved_nodes = graph.resolve_partial_closure(&selected_nodes)?;
     let mut files = BTreeMap::new();
     for node_id in &resolved_nodes {
@@ -422,6 +429,11 @@ pub fn reconcile_derived_view(
         )));
     }
 
+    if plan_derived_view(graph, head_event, manifest.selected_nodes.clone())? != *manifest {
+        return Err(MetaGraphError::ReconcileConflict(
+            "derived manifest does not match its source".into(),
+        ));
+    }
     let mut changes = Vec::new();
     // Detect modified and deleted files.
     for (path, base_sha) in &manifest.files {
@@ -606,6 +618,14 @@ mod tests {
         assert!(view.files.contains_key("crates/loop-core/src/lib.rs"));
         assert!(view.files.contains_key("Cargo.toml"));
         assert!(!view.files.contains_key("packages/unrelated/index.ts"));
+
+        let mut altered = view.clone();
+        altered.files.clear();
+        assert!(
+            reconcile_derived_view(&mut graph, &genesis, &altered, &view.files, "developer")
+                .is_err()
+        );
+        assert_eq!(graph.state_digest().unwrap(), genesis.state_digest);
 
         // Edit one file in derived view and reconcile back as append-only truth event.
         let mut observed = view.files.clone();

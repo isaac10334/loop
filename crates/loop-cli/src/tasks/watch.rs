@@ -21,6 +21,7 @@ pub(super) fn fingerprint(root: &Path, seed: &str) -> Result<String> {
         ".cargo",
         "assets",
         "component/src",
+        "component/app.ts",
         "component/wit",
         "component/.cargo",
         "component/build.rs",
@@ -28,6 +29,7 @@ pub(super) fn fingerprint(root: &Path, seed: &str) -> Result<String> {
         "component/Cargo.lock",
         "component/package.json",
         "component/bun.lock",
+        "component/package-lock.json",
         "component/tsconfig.json",
         "component/build.mjs",
     ] {
@@ -36,6 +38,10 @@ pub(super) fn fingerprint(root: &Path, seed: &str) -> Result<String> {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
             Err(e) => return Err(e.into()),
         }
+    }
+    if let Some(profile) = dev::Manifest::read(root)?.runtime {
+        profile.validate()?;
+        inputs.push(profile.wit.to_string_lossy().replace('\\', "/"));
     }
     let files = dag_host::hash_task_inputs(root, &inputs)?;
     Ok(format!(
@@ -59,7 +65,13 @@ fn preview(root: &Path, manifest: &dev::Manifest, offline: bool) -> Result<()> {
         );
         Ok(())
     } else {
-        legacy_run(root.to_owned(), true, vec!["refresh".into()], false, offline)
+        legacy_run(
+            root.to_owned(),
+            true,
+            vec!["refresh".into()],
+            false,
+            offline,
+        )
     }
 }
 

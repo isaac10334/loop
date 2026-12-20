@@ -324,6 +324,7 @@ impl Plan {
             self.cost = watch::cost(*once, *offline);
             self.input_digest = watch::fingerprint(&self.root, &self.input_digest)?;
         } else if self.provider == TOML {
+            self.input_digest = watch::fingerprint(&self.root, &self.input_digest)?;
             if self.game {
                 check_game_selectors(kit, &self.id)?;
             } else if !matches!(&cmd, Command::Run { invocation, .. } if invocation.wit_input.is_some())

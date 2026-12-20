@@ -365,6 +365,16 @@ pub fn create_dag_receipt(
 /// Verify a `DagReceipt` against its `TaskPlan` (checks format, digests,
 /// task ordering, declared output completeness, and canonical `receipt_digest`).
 pub fn verify_dag_receipt(receipt: &DagReceipt, plan: &TaskPlan) -> Result<(), DagError> {
+    // Plan JSON is also external input. Never trust order, paths, map keys or
+    // a caller-supplied graphDigest without rebuilding the canonical plan.
+    let canonical = plan_dag(TaskGraph {
+        format: plan.format.clone(),
+        graph_id: plan.graph_id.clone(),
+        tasks: plan.tasks.values().cloned().collect(),
+    })?;
+    if &canonical != plan {
+        return Err(DagError::ReceiptMismatch("noncanonical plan".into()));
+    }
     if receipt.format != DAG_RECEIPT_FORMAT {
         return Err(DagError::ReceiptMismatch(format!(
             "unsupported receipt format: {}",
@@ -430,7 +440,13 @@ pub fn verify_dag_receipt(receipt: &DagReceipt, plan: &TaskPlan) -> Result<(), D
                 task_rcpt.task_id
             )));
         }
-        if !task_rcpt.cancelled && task_rcpt.exit_code == 0 {
+        if task_rcpt.cancelled || task_rcpt.exit_code != 0 {
+            if !task_rcpt.outputs.is_empty() {
+                return Err(DagError::ReceiptMismatch(
+                    "unsuccessful task claims outputs".into(),
+                ));
+            }
+        } else {
             if task_rcpt.outputs.len() != node.outputs.len() {
                 return Err(DagError::ReceiptMismatch(format!(
                     "task '{}' output count mismatch",
@@ -560,6 +576,17 @@ mod tests {
         )
         .unwrap();
         verify_dag_receipt(&rcpt, &plan).unwrap();
+
+        let mut changed_plan = plan.clone();
+        changed_plan
+            .tasks
+            .get_mut("rust-core")
+            .unwrap()
+            .args
+            .push("--changed".into());
+        assert!(verify_dag_receipt(&rcpt, &changed_plan).is_err());
+        changed_plan.tasks.clear();
+        assert!(verify_dag_receipt(&rcpt, &changed_plan).is_err());
 
         // Tamper with output digest -> fails closed.
         rcpt.tasks[0]

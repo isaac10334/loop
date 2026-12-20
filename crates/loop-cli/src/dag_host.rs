@@ -276,6 +276,17 @@ pub fn execute_dag_plan(
             &env,
             action,
         ))?);
+        // Only out/<task>.json is a host-owned check receipt. Other outputs
+        // must be produced into a vacant path by the declared action.
+        for rel in &node.outputs {
+            let path = snapshot::checked_output(workspace, rel)?;
+            if path.exists() {
+                ensure!(
+                    rel == &format!("out/{task_id}.json") && is_check_receipt(&path, task_id)?,
+                    "E_DAG_OUTPUT_OCCUPIED: {rel}; preserve it and use a fresh output root"
+                );
+            }
+        }
         let exec_res = exec_ctx.execute(
             &lease,
             grant,
@@ -306,15 +317,12 @@ pub fn execute_dag_plan(
         // 5. Materialize/verify declared output artifacts and compute exact SHA-256 digests.
         let mut output_digests = BTreeMap::new();
         for rel_out in &node.outputs {
-            let out_path = workspace.join(rel_out);
-            // A prior synthetic receipt must not masquerade as new output on a
-            // cache miss: downstream keys include the digest of these bytes.
-            let synthetic = out_path.is_file()
-                && out_path.metadata()?.len() < 4096
-                && serde_json::from_slice::<serde_json::Value>(&fs::read(&out_path)?).is_ok_and(
-                    |v| v["format"] == "loop-task-artifact-v1" && v["taskId"] == *task_id,
+            let out_path = snapshot::checked_output(workspace, rel_out)?;
+            if rel_out == &format!("out/{task_id}.json") {
+                ensure!(
+                    !out_path.exists() || is_check_receipt(&out_path, task_id)?,
+                    "E_DAG_OUTPUT_OCCUPIED: {rel_out}"
                 );
-            if !out_path.is_file() || synthetic {
                 if let Some(parent) = out_path.parent() {
                     fs::create_dir_all(parent)?;
                 }
@@ -328,8 +336,13 @@ pub fn execute_dag_plan(
                     "stdoutSha256": exec_res.stdout_sha256,
                     "stderrSha256": exec_res.stderr_sha256,
                 });
-                fs::write(&out_path, serde_json::to_string_pretty(&artifact)?)?;
+                let temp = tempfile::NamedTempFile::new_in(
+                    out_path.parent().context("missing output parent")?,
+                )?;
+                serde_json::to_writer_pretty(temp.as_file(), &artifact)?;
+                temp.persist(&out_path)?;
             }
+            ensure!(out_path.is_file(), "E_DAG_OUTPUT_MISSING: {rel_out}");
             let sha = file_sha256(&out_path)?;
             output_digests.insert(rel_out.clone(), sha);
         }
@@ -366,16 +379,26 @@ pub fn execute_dag_plan(
     Ok(receipt)
 }
 
+fn is_check_receipt(path: &Path, id: &str) -> Result<bool> {
+    Ok(path.is_file()
+        && path.metadata()?.len() < 4096
+        && serde_json::from_slice::<serde_json::Value>(&fs::read(path)?).is_ok_and(|v| {
+            v["format"] == "loop-task-artifact-v1" && v["taskId"] == id && v["cacheKey"].is_string()
+        }))
+}
+
 /// Verify a `DagReceipt` against its `TaskPlan` AND verify that every emitted
 /// artifact file on disk matches its recorded SHA-256 digest byte-for-byte.
 pub fn verify_dag_outputs(receipt: &DagReceipt, plan: &TaskPlan, workspace: &Path) -> Result<()> {
     verify_dag_receipt(receipt, plan)?;
     for task in &receipt.tasks {
-        if task.cancelled {
-            continue;
-        }
+        ensure!(
+            !task.cancelled && task.exit_code == 0,
+            "E_DAG_INCOMPLETE: {}",
+            task.task_id
+        );
         for (rel_out, expected_sha) in &task.outputs {
-            let path = workspace.join(rel_out);
+            let path = snapshot::checked_output(workspace, rel_out)?;
             ensure!(
                 path.is_file(),
                 "E_DAG_OUTPUT_MISSING: declared artifact '{}' missing at {}",
@@ -795,5 +818,25 @@ mod tests {
         )
         .unwrap();
         assert!(rcpt_cancel.tasks.iter().all(|t| t.cancelled));
+        assert!(verify_dag_outputs(&rcpt_cancel, &plan_bun, &workspace).is_err());
+        let collision = execute_dag_plan(
+            &plan_bun,
+            &planner_sha,
+            &root_digest,
+            "bun",
+            &workspace,
+            &cache_dir,
+            &manifest,
+            &approvals,
+            &offline_grant,
+            &exec_ctx,
+            &CancellationToken::new(),
+        )
+        .unwrap_err();
+        assert!(collision.to_string().contains("E_DAG_OUTPUT_OCCUPIED"));
+        assert_eq!(
+            fs::read(workspace.join("out/rust-core-wasm-check.json")).unwrap(),
+            b"tampered"
+        );
     }
 }
