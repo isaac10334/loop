@@ -126,7 +126,9 @@ export async function openSession(config: Configuration) {
         if (verified.verified!==true || verified.graphDigest!==plan.graphDigest || verified.receiptDigest!==receipt.receiptDigest ||
             verified.tasks!==plan.order.length || receipt.tasks.length!==plan.order.length ||
             receipt.tasks.some((task:{taskId:string},index:number)=>task.taskId!==plan.order[index])) throw Error('E_VERIFIER_MISMATCH');
-        if ((await capture(build.root)).digest !== build.digest || (await version()).revision !== run.revision) throw Error('E_STALE_INPUT');
+        if ((await capture(build.root)).digest !== build.digest || (await version()).revision !== run.revision ||
+            await digest(join(build.root,'loop-attempt.json'))!==build.marker ||
+            await digest(join(build.root,'rust-toolchain.toml'))!==build.toolchain) throw Error('E_STALE_INPUT');
       });
       signal.throwIfAborted();
       run.receipt = receipt;
@@ -202,7 +204,7 @@ export async function openSession(config: Configuration) {
         }
         if ((await capture(frozen,true)).digest!==full.digest || (await version()).revision!==revision) throw Error('E_STALE_INPUT');
         verified=undefined;
-        const accepted=await publish(config,store,frozen,base,async(next,restored)=>{
+        const accepted=await publish(config,store,frozen,base,full.inventory,async(next,restored)=>{
           const result=await invoke([runner,'workspace','reconcile','--view',frozen,'--store',next,'--json']);
           await invoke([runner,'workspace','materialize','--store',next,'--nodes','package:workspace,crate:loop-core','--dest',restored,'--json']);
           return result;

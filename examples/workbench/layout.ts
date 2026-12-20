@@ -21,6 +21,8 @@ export function mountLayout(root:HTMLElement,rpc:Rpc) {
 function slot(root:HTMLElement,panel:Panel,rpc:Rpc) {
   const history=panel==='history';
   const target=document.getElementById(history?'runs':'editor')!;
+  const slider=history?document.querySelector<HTMLInputElement>('#height'):null;
+  if (slider) slider.disabled=true;
   const box=document.createElement('section');
   box.dataset.panel=panel;
   box.innerHTML=`<h3>${history?'Run history':'Source editor'}</h3>
@@ -46,10 +48,16 @@ function slot(root:HTMLElement,panel:Panel,rpc:Rpc) {
   let review:{head:number;release:string;preview:number}|undefined;
   let busy=false,stopped=false,sourceDigest='',sourceEpoch=0;
   let timer:ReturnType<typeof setTimeout>|undefined;
-  const signal=new AbortController();
+  let signal=new AbortController();
+  let revoking=false;
+  button('grant').disabled=true;
   const settings=()=>({language:language.value,gain:Number(gain.value)});
   async function loadSource() {
     const epoch=++sourceEpoch;
+    if (review || staged) {
+      review=undefined;button('activate').disabled=true;
+      node('preview').textContent='Edited since preview · compile again or reopen the staged source';
+    }
     sourceDigest='';
     const result=await send('source',settings());
     if (epoch!==sourceEpoch || stopped) return;
@@ -57,9 +65,11 @@ function slot(root:HTMLElement,panel:Panel,rpc:Rpc) {
     if (epoch===sourceEpoch) {sourceDigest=result.sourceDigest;node('source').textContent=result.source;}
   }
   async function open(id:string,generation:number) {
+    const lease=signal.signal;
     const artifact:GuestArtifact=await send('download',{release:id});
     if (await digest(JSON.stringify(artifact))!==id || artifact.imports.length) throw Error('E_RELEASE_PIN');
-    const worker=await openGuest(artifact,workerUrl,signal.signal);
+    const worker=await openGuest(artifact,workerUrl,lease);
+    if (lease.aborted) {worker.dispose();lease.throwIfAborted();}
     return {id,worker,artifact,generation};
   }
   function describe(entry?:Live) {
@@ -68,10 +78,13 @@ function slot(root:HTMLElement,panel:Panel,rpc:Rpc) {
     return {id:entry.id, ...pins, byteLength:atob(bytesBase64).length, imports:plan.imports, worker:entry.worker.inspect()};
   }
   function render() {
-    if (state.release) target.style.height=state.px+'px';
+    if (slider || state.release) target.style.height=state.px+'px';
+    if (slider) slider.value=String(state.px);
+    if (!history && state.release) target.style.resize='none';
     const title=state.revoked?'Revoked':live?`${live.artifact.language} ×${live.artifact.gain}`:'Host default';
     node('live').textContent=`${title} · ${state.px}px · generation ${state.generation} · edit ${state.head}`;
     button('grant').textContent=state.revoked?'Restore access':'Revoke';
+    button('grant').disabled=revoking;
     button('plus').disabled=button('minus').disabled=!live;
     button('compile').disabled=state.revoked;
     button('rollback').disabled=!state.previous || state.revoked;
@@ -82,10 +95,12 @@ function slot(root:HTMLElement,panel:Panel,rpc:Rpc) {
     review=undefined;
     button('activate').disabled=true;
     staged?.worker.dispose(); staged=undefined;
+    const lease=signal.signal;
+    const epoch=sourceEpoch;
     const info=await send('inspect');
-    if (stopped) return;
+    if (stopped || lease.aborted) return;
     state=info.state;
-    if (live && (state.revoked || state.release!==live.id || live.generation!==state.generation)) {
+    if (live && (state.revoked || state.release!==live.id || live.generation!==state.generation || live.worker.inspect().closed)) {
       live.worker.dispose();live=undefined;
     }
     if (!state.revoked && state.release && !live) live=await open(state.release,state.generation);
@@ -93,6 +108,7 @@ function slot(root:HTMLElement,panel:Panel,rpc:Rpc) {
     node('error').textContent=info.error??'';
     node('preview').textContent=info.building?'Compiling privately · active layout unchanged':'No staged changes';
     if (info.building) timer=setTimeout(()=>void perform(refresh),500);
+    if (state.revoked && state.orphan) node('preview').textContent=`Revoked · orphan ${state.orphan.release.slice(7,19)} · no activation rights`;
     if (info.draft && !state.revoked) {
       const {release,preview,base,elapsed,rollback}=info.draft;
       staged=await open(release,state.generation+1);
@@ -100,29 +116,52 @@ function slot(root:HTMLElement,panel:Panel,rpc:Rpc) {
       const result=await staged.worker.interpret(request);
       if (base!==state.head || preview!==result.value) throw Error('E_PREVIEW_MISMATCH');
       const before=live?(await live.worker.interpret(request)).value:state.px+10;
+      lease.throwIfAborted();
+      if (epoch!==sourceEpoch) throw Error('Source changed during preview');
+      const artifact=staged.artifact;
+      const pin=await digest(artifact.source);
+      lease.throwIfAborted();
+      if (epoch!==sourceEpoch || pin!=='sha256:'+artifact.sourceSha256) throw Error('E_SOURCE_PIN');
+      language.value=artifact.language; gain.value=String(artifact.gain);
+      node('source').textContent=artifact.source; sourceDigest=pin;
       review={head:base,release,preview};
       node('preview').textContent=`${rollback?'Undo':'Draft'} ${staged.artifact.language} ×${staged.artifact.gain} · ${release.slice(7,19)} · ${Math.round(elapsed)}ms\n+10: ${before}px → ${result.value}px · saved ${state.px}px unchanged`;
       render();
     }
-    node('pins').textContent=JSON.stringify({authority:'Local reviewed templates · no guest imports · numeric layout proposals only',live:describe(live),draft:describe(staged),events:info.events},null,2);
+    node('pins').textContent=JSON.stringify({authority:'Local reviewed templates · no guest imports · numeric layout proposals only',live:describe(live),draft:describe(staged),orphan:state.orphan,events:info.events},null,2);
   }
   async function perform(run:()=>Promise<void>) {
-    if (stopped || busy) return;
+    if (stopped || busy || revoking) return;
+    const lease=signal.signal;
     busy=true;
+    if (slider) slider.disabled=true;
     box.setAttribute('aria-busy','true');
     node('error').textContent='';
-    try { await run(); } catch(e) {node('error').textContent=`${String(e)} · Reopen to refresh the panel`;} finally {busy=false;box.removeAttribute('aria-busy');}
+    try { await run(); } catch(e) {
+      if (!lease.aborted) node('error').textContent=`${String(e)} · Reopen to refresh the panel`;
+    } finally {
+      busy=false;box.removeAttribute('aria-busy');
+      if (slider && state) slider.disabled=false;
+    }
   }
   function on(cmd:string,run:()=>Promise<void>) {button(cmd).onclick=()=>void perform(run);}
   on('compile',async()=>{
     if (!sourceDigest) throw Error('Wait for the reviewed source');
     await send('compile',{head:state.head,...settings(),sourceDigest});await refresh();
   });
+  if (slider) {
+    slider.oninput=()=>{target.style.height=slider.value+'px';};
+    slider.onchange=()=>void perform(async()=>{
+      try {await send('resize',{head:state.head,px:slider.valueAsNumber});}
+      catch(error) {render();throw error;}
+      await refresh();
+    });
+  }
   on('refresh',refresh);
   on('activate',async()=>{
     if (!review || !staged) throw Error('E_NOT_PREVIEWED');
     const next=await send('activate',{...review});
-    if (stopped) return;
+    if (stopped || revoking || !staged) return;
     live?.worker.dispose(); live=staged; staged=undefined; state=next;
     await refresh();
   });
@@ -134,8 +173,27 @@ function slot(root:HTMLElement,panel:Panel,rpc:Rpc) {
     if (stopped) return;
     await send('adjust',{head,delta,result:value});await refresh();
   });
-  on('grant',async()=>{await send(state.revoked?'restore':'revoke',{head:state.head});await refresh();});
+  // The host's escape route must work even while a Worker is loading or calling.
+  button('grant').onclick=async()=>{
+    if (!state || stopped || revoking) return;
+    if (state.revoked) return perform(async()=>{await send('restore',{head:state.head});await refresh();});
+    revoking=true;button('grant').disabled=true;
+    const head=state.head;
+    signal.abort();clearTimeout(timer);review=undefined;
+    live?.worker.dispose();live=undefined;staged?.worker.dispose();staged=undefined;
+    button('activate').disabled=button('plus').disabled=button('minus').disabled=true;
+    node('preview').textContent='Revoking access…';
+    try {
+      state=await send('revoke',{head});
+      if (stopped) return;
+      signal=new AbortController();
+      await refresh();
+    } catch(e) {
+      signal=new AbortController();
+      node('error').textContent=`Revoke not confirmed: ${String(e)} · Reopen and check before continuing`;
+    } finally {revoking=false;button('grant').disabled=false;}
+  };
   language.onchange=gain.onchange=()=>void loadSource().catch(e=>{node('error').textContent=String(e);});
-  void perform(async()=>{await Promise.all([refresh(),loadSource()]);});
+  void perform(async()=>{await loadSource();await refresh();});
   return ()=>{stopped=true;clearTimeout(timer);signal.abort();live?.worker.dispose();staged?.worker.dispose();};
 }

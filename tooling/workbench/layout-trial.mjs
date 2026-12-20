@@ -42,18 +42,46 @@ try {
   assert.match(log.at(-1),/170px → 180px/);
   await cmd(b,'plus').click();await live(b,'380px');
   await page.screenshot({path:join(out,'staged.png')});
+  await a.locator('.gain').selectOption('1');
+  assert.ok(await cmd(a,'activate').isDisabled());
   // Before commit: dropping every browser worker cannot change a saved extent.
   await page.reload();await begin();await live(a,'rust ×1 · 160px');await live(b,'380px');
+  await a.locator('.preview').filter({hasText:'Draft'}).waitFor();
+  assert.equal(await a.locator('.gain').inputValue(),'2');
   await cmd(a,'activate').click();await live(a,'rust ×2 · 160px · generation 2');
   await cmd(a,'plus').click();await live(a,'180px');await height('runs',180);
   await page.reload();await begin();await live(a,'rust ×2 · 180px');await live(b,'380px');
   await cmd(a,'rollback').click();await a.locator('.preview').filter({hasText:'Undo'}).waitFor();
   await cmd(a,'activate').click();await live(a,'rust ×1 · 180px · generation 3');
   await cmd(a,'minus').click();await live(a,'170px');await height('runs',170);
-  await cmd(a,'grant').click();await live(a,'Revoked');assert.equal(await cmd(a,'plus').isDisabled(),true);
+  // Deliberately block the download after staging. Revoke is not a queued Worker command.
+  await page.evaluate(()=>{
+    const fetch=window.fetch.bind(window);
+    window.fetch=async (url,init)=>{
+      const req=JSON.parse(init?.body??'{}');
+      const response=await fetch(url,init);
+      if(req.action==='download' && req.panel==='history') {
+        await new Promise(resolve=>{window.resumePreview=()=>{window.fetch=fetch;resolve();};});
+      }
+      return response;
+    };
+  });
+  await cmd(a,'rollback').click();
+  await page.waitForFunction(()=>typeof window.resumePreview==='function');
+  try {
+    assert.equal(await a.getAttribute('aria-busy'),'true');
+    await cmd(a,'grant').click();await live(a,'Revoked');assert.equal(await cmd(a,'plus').isDisabled(),true);
+    await a.locator('.preview').filter({hasText:'orphan'}).waitFor();
+  } finally {await page.evaluate(()=>window.resumePreview());}
+  await page.locator('[data-panel=history]:not([aria-busy])').waitFor();
+  assert.ok(await cmd(a,'activate').isDisabled());
   await cmd(b,'minus').click();await live(b,'370px');await height('editor',370);
   await cmd(a,'grant').click();await live(a,'generation 5');
   await page.locator('#diagnostic').filter({hasText:'Verified 2 fresh checks'}).waitFor({timeout:180000});
+  const slider=page.locator('#height');
+  await slider.focus();await slider.press('ArrowRight');await live(a,'180px');
+  await cmd(a,'plus').click();await live(a,'190px');await height('runs',190);
+  assert.equal(await slider.inputValue(),'190');
   await page.screenshot({path:join(out,'restored.png')});
   const pins=await page.locator('#layout .pins').allTextContents();
   assert.deepEqual(errors,[]);

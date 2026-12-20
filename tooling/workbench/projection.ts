@@ -74,6 +74,7 @@ export async function project(snapshot: Awaited<ReturnType<typeof capture>>, par
   const lock = await readFile(join(root, 'Cargo.lock'), 'utf8');
   checkSubset(snapshot.files['Cargo.lock']!.toString(), lock);
   const projected = await capture(root);
-  await writeFile(join(root, 'loop-attempt.json'), JSON.stringify({ attempt: randomUUID(), source: snapshot.digest, rustToolchain:hash(rust), files: projected.inventory }), {flag:'wx'});
-  return { root, digest: projected.digest };
+  const marker=JSON.stringify({ attempt: randomUUID(), source: snapshot.digest, rustToolchain:hash(rust), files: projected.inventory });
+  await writeFile(join(root, 'loop-attempt.json'), marker, {flag:'wx'});
+  return { root, digest: projected.digest, marker:hash(marker), toolchain:hash(rust) };
 }

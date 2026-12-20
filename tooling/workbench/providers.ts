@@ -10,7 +10,7 @@ import type { Configuration } from './session.js';
 export type Panel = 'history' | 'source';
 export interface Snapshot {
   panel:Panel; head:number; generation:number; px:number; revoked:boolean;
-  release:string|null; previous:string|null;
+  release:string|null; previous:string|null; orphan?:Draft;
 }
 interface Draft { base:number; release:string; preview:number; elapsed:number; rollback:boolean }
 export type Control = {panel:Panel} & (
@@ -19,6 +19,7 @@ export type Control = {panel:Panel} & (
   | {action:'download'; release:string}
   | {action:'rollback'|'cancel'|'revoke'|'restore'; head:number}
   | {action:'activate'; head:number; release:string; preview:number}
+  | {action:'resize'; head:number; px:number}
   | {action:'adjust'; head:number; delta:number; result:number}
 );
 const request = (base:number,delta:number) => ({op:'interpret' as const,base,delta});
@@ -96,8 +97,11 @@ export function openProviders(config:Pick<Configuration,'scratch'|'runner'|'expe
     const generation=current.generation+1;
     if (c.action==='revoke' || c.action==='restore') {
       if (current.revoked===(c.action==='revoke')) throw Error('E_GRANT_STATE');
-      return append(c.action,current,{generation,revoked:c.action==='revoke'});
+      // Retain identity for inspection only; orphaned drafts cannot be activated.
+      return append(c.action,current,{generation,revoked:c.action==='revoke',orphan:draft(panel)??current.orphan});
     }
+    // Host recovery controls do not invoke or restore a revoked provider.
+    if (c.action==='resize' && panel==='history') return append('resize',current,{px:bounds(panel,c.px)});
     if (current.revoked) throw Error('E_REVOKED');
     if (c.action==='cancel') return append('discard',current,{});
     if (c.action==='adjust') {

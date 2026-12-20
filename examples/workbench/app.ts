@@ -124,10 +124,6 @@ el('save').onclick=editAction(async()=>{
   if(editor.value!==text) return status('Earlier draft saved; newer edits pending');
   dirty=false;await inspect();status('Saved locally · run checks to review');
 });
-const height=el('height') as HTMLInputElement;
-height.value=localStorage.getItem('timeline-height') ?? '150';
-function resize(){el('runs').style.height=`${height.value}px`;localStorage.setItem('timeline-height',height.value);}
-height.oninput=resize;resize();
 const commands=createDomSurface({root:el('commands')});
 commands.render({revision:0,root:h('row',{key:'actions'},...['Run checks','Cancel','Reconcile'].map((text,i)=>h('button',{key:['run','cancel','reconcile'][i]!,text,label:text})))});
 async function observe() {

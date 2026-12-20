@@ -22,7 +22,7 @@ test('a torn graph is not visible, and a committed pointer repairs only its pare
   await create(view);await create(frozen);
   const manifest=join(view,metadata);
   await writeFile(manifest,'before');
-  const commit=(next:(store:string,restored:string)=>Promise<void>)=>publish(paths,store,frozen,hash('before'),next);
+  const commit=(next:(store:string,restored:string)=>Promise<void>)=>publish(paths,store,frozen,hash('before'),{'packages/test.ts':hash('checked')},next);
   await expect(commit(async next=>{
     await writeFile(join(next,'events.jsonl'),'event 2');throw Error('graph locked');
   })).rejects.toThrow('graph locked');
@@ -31,6 +31,11 @@ test('a torn graph is not visible, and a committed pointer repairs only its pare
   await expect(commit(async (_,restored)=>{
     await create(restored);await writeFile(join(restored,'packages','test.ts'),'wrong');
   })).rejects.toThrow('E_RESTORE_MISMATCH');
+  await expect(commit(async (_,restored)=>{
+    await create(restored);
+    for(const dir of [restored,frozen]) await writeFile(join(dir,'packages','test.ts'),'substituted');
+  })).rejects.toThrow('E_UNCHECKED_BYTES');
+  await create(frozen);
   const head=await commit(async (next,restored)=>{
     await writeFile(join(next,'graph.json'),'graph 2');
     await writeFile(join(next,'events.jsonl'),'event 2');

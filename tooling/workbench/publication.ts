@@ -33,7 +33,7 @@ export async function currentStore(paths:Paths) {
   return store;
 }
 
-export async function publish(paths:Paths, current:string, frozen:string, base:string,
+export async function publish(paths:Paths, current:string, frozen:string, base:string, inventory:Record<string,string>,
   reconcile:(store:string,restored:string)=>Promise<unknown>) {
   const dir=await mkdtemp(join(paths.scratch,'truth-'));
   const store=join(dir,'store'), restored=join(dir,'restored');
@@ -45,7 +45,11 @@ export async function publish(paths:Paths, current:string, frozen:string, base:s
     await copyFile(source,join(store,'blobs',hex));
   }
   const result=await reconcile(store,restored);
-  if ((await capture(restored,true)).digest!==(await capture(frozen,true)).digest) throw Error('E_RESTORE_MISMATCH');
+  const actual=await capture(restored,true);
+  if (actual.digest!==(await capture(frozen,true)).digest) throw Error('E_RESTORE_MISMATCH');
+  for (const name of new Set([...Object.keys(inventory),...Object.keys(actual.inventory)])) {
+    if (name!==metadata && actual.inventory[name]!==inventory[name]) throw Error('E_UNCHECKED_BYTES');
+  }
   const head:Head={generation:basename(dir),before:base,after:await pin(join(restored,metadata)),
     graph:await pin(join(store,'graph.json')),events:await pin(join(store,'events.jsonl'))};
   if (await pin(join(paths.view,metadata))!==base || await currentStore(paths)!==current) throw Error('E_CHANGED_BASE');
