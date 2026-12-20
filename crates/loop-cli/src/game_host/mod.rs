@@ -17,6 +17,8 @@ mod offscreen;
 mod presentation;
 #[cfg(windows)]
 mod readback;
+#[cfg(windows)]
+pub(crate) mod replica;
 mod save;
 mod scene;
 #[cfg(windows)]
@@ -28,6 +30,7 @@ mod window_metrics;
 #[cfg(windows)]
 mod workload;
 pub const AUTHORED: &str = "loopkit:game/authored-game@0.1.0";
+pub const LINKED_FIELD: &str = "loopkit:game/linked-field@0.1.0";
 pub const FIELD: &str = "loopkit:game/field-game@0.1.0";
 pub const RESIDENT: &str = "loopkit:game/resident-game@0.1.0";
 
@@ -193,6 +196,7 @@ pub struct GameComponentRuntime {
     authored: Option<scene::viewport::Guest>,
     stream: Option<scene::stream_v1::Guest>,
     field: Option<scene::field_v1::Guest>,
+    replica: Option<scene::replica_v1::Guest>,
     field_cpu: bool,
     save: Option<scene::checkpoint_v1::Guest>,
     resident: scene::Resident,
@@ -295,6 +299,13 @@ impl GameComponentRuntime {
             })
             .transpose()
             .map_err(|e| anyhow::anyhow!("bind field: {e:#}"))?;
+        let replica = component
+            .get_export_index(None, "loopkit:game/replica-v1@0.1.0")
+            .map(|_| {
+                scene::replica_v1::GuestIndices::new(&pre).and_then(|i| i.load(&mut store, &raw))
+            })
+            .transpose()
+            .map_err(|e| anyhow::anyhow!("bind replica: {e:#}"))?;
         let save = has_save
             .then(|| {
                 scene::checkpoint_v1::GuestIndices::new(&pre).and_then(|i| i.load(&mut store, &raw))
@@ -306,6 +317,7 @@ impl GameComponentRuntime {
             instance,
             authored,
             field,
+            replica,
             field_cpu: has_field && std::env::var_os("LOOP_FIELD_CPU").is_some_and(|v| v == "1"),
             save,
             stream,
@@ -883,8 +895,10 @@ fn prepare_game(
     let mut cache_hit = false;
     // Authored games may depend on additional modules and path crates. Let Cargo
     // check their dependency graph instead of trusting the starter's fixed input list.
-    if !matches!(manifest.bindings.as_str(), AUTHORED | RESIDENT | FIELD)
-        && receipt_file.is_file()
+    if !matches!(
+        manifest.bindings.as_str(),
+        AUTHORED | RESIDENT | FIELD | LINKED_FIELD
+    ) && receipt_file.is_file()
         && expected_wasm.is_file()
         && let Ok(prev) = serde_json::from_slice::<BuildReceipt>(&fs::read(&receipt_file)?)
         && prev.profile == profile
@@ -972,10 +986,15 @@ fn prepare_game(
     let component = GameComponentRuntime::compile(&expected_wasm, &component_sha256)?;
     let mut rt = GameComponentRuntime::instantiate(&component)?;
     ensure!(
-        rt.is_authored() == matches!(manifest.bindings.as_str(), AUTHORED | RESIDENT | FIELD)
+        rt.is_authored()
+            == matches!(
+                manifest.bindings.as_str(),
+                AUTHORED | RESIDENT | FIELD | LINKED_FIELD
+            )
             && rt.stream.is_some() == (manifest.bindings == RESIDENT)
-            && rt.field.is_some() == (manifest.bindings == FIELD)
-            && rt.save.is_some() == (manifest.bindings == FIELD),
+            && rt.field.is_some() == matches!(manifest.bindings.as_str(), FIELD | LINKED_FIELD)
+            && rt.save.is_some() == rt.field.is_some()
+            && rt.replica.is_some() == (manifest.bindings == LINKED_FIELD),
         "E_GAME_BINDINGS: viewport export must match the declared game world"
     );
     let init_state = rt.init(2)?;
@@ -1327,6 +1346,9 @@ pub enum ProfileMode {
 
 #[derive(clap::Args, Debug, Default)]
 pub struct CaptureFlags {
+    /// Connect a trusted local supervisor to a linked-field viewport via bounded JSON lines.
+    #[arg(long, requires="json", conflicts_with_all=["smoke","headless","trace","checkpoint","save_checkpoint","offscreen","measure","record_interaction","config","hold_ms","actions","writable","approve_tools"])]
+    pub replica_stdio: bool,
     /// Capture a native GPU screenshot (PNG) from the live wgpu viewport.
     #[arg(long)]
     pub screenshot: Option<PathBuf>,
@@ -1399,6 +1421,7 @@ pub struct GameRunOptions {
 }
 
 pub struct NativeRunConfig {
+    pub replica_stdio: bool,
     pub component_sha256: String,
     pub brush_gain: i32,
     pub brush_sha256: String,
@@ -1416,7 +1439,8 @@ pub struct NativeRunConfig {
 pub fn run_game_project(options: GameRunOptions) -> Result<Value> {
     #[cfg(not(windows))]
     ensure!(
-        options.capture.offscreen.is_none()
+        !options.capture.replica_stdio
+            && options.capture.offscreen.is_none()
             && options.capture.record_interaction.is_none()
             && options.capture.replay_interaction.is_none(),
         "E_CAPTURE_UNAVAILABLE: offscreen replay requires Windows Vulkan hardware"
@@ -1662,6 +1686,7 @@ pub fn run_game_project(options: GameRunOptions) -> Result<Value> {
             let mut receipt = native::run_native_window(
                 component,
                 NativeRunConfig {
+                    replica_stdio: options.capture.replica_stdio,
                     component_sha256: build.component_sha256,
                     brush_gain: brush.gain,
                     brush_sha256,

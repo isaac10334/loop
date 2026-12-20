@@ -12,10 +12,11 @@ wasmtime::component::bindgen!({
             export loopkit:game/stream-v1@0.1.0;
             export loopkit:game/field-v1@0.1.0;
             export loopkit:game/checkpoint-v1@0.1.0;
+            export loopkit:game/replica-v1@0.1.0;
         }",
    world: "host-bindings",
 });
-pub(super) use exports::loopkit::game::{checkpoint_v1, field_v1, stream_v1, viewport};
+pub(super) use exports::loopkit::game::{checkpoint_v1, field_v1, replica_v1, stream_v1, viewport};
 mod field;
 #[cfg(all(test, windows))]
 mod gpu_test;

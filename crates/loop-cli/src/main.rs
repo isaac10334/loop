@@ -522,7 +522,8 @@ fn dispatch(command: Command) -> Result<()> {
                 bail!("E_PROFILE_MODE: --sample-every requires capture");
             }
             let screenshot_after_resize = capture.screenshot_after_resize;
-            if (capture.offscreen.is_some()
+            if (capture.replica_stdio
+                || capture.offscreen.is_some()
                 || screenshot_after_resize
                 || capture.record_interaction.is_some()
                 || capture.replay_interaction.is_some())
@@ -566,6 +567,8 @@ fn dispatch(command: Command) -> Result<()> {
                         "native".to_string()
                     }
                 });
+                #[cfg(windows)]
+                let linked = capture.replica_stdio;
                 let receipt = game_host::run_game_project(game_host::GameRunOptions {
                     project_root: path,
                     headless,
@@ -583,6 +586,10 @@ fn dispatch(command: Command) -> Result<()> {
                     capture: *capture,
                     hold_ms,
                 })?;
+                #[cfg(windows)]
+                if linked {
+                    return game_host::replica::finish_receipt(receipt);
+                }
                 if kit.json {
                     println!("{}", serde_json::to_string(&receipt)?);
                 } else {

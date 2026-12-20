@@ -95,6 +95,10 @@ pub(crate) fn run_native_window(
         app.config.measure.is_none() || app.measured_report.is_some(),
         "1080p benchmark closed before collecting all measured frames"
     );
+    ensure!(
+        !app.config.replica_stdio || app.config.screenshot.is_none() || app.screenshot_captured,
+        "E_REPLICA_SCREENSHOT: requested snapshot was not captured"
+    );
     let scene = app.final_scene.unwrap_or_default();
     let interaction = if let Some(recorder) = app.recorder {
         guard.check_replay()?;
@@ -154,6 +158,7 @@ struct App {
 }
 
 struct Viewport {
+    link: Option<super::replica::Link>,
     gpu: Presentation,
     input: Input,
     hud: Hud,
@@ -306,6 +311,11 @@ impl Viewport {
 
     fn draw(&mut self, screenshot: Option<&std::path::Path>) -> Result<bool> {
         let now = Instant::now();
+        let remote = if let Some(link) = self.link.as_mut() {
+            link.poll(&mut self.runtime)?
+        } else {
+            None
+        };
         let command = match &mut self.commands {
             Some(commands) => commands.next(),
             None if self.runtime.is_authored() => {
@@ -322,7 +332,15 @@ impl Viewport {
                 } else {
                     (0, 0, 0.0, 0.0)
                 };
-                if self.interactive {
+                if let Some(input) = remote {
+                    self.runtime.set_input(
+                        input.held,
+                        input.pressed,
+                        input.dx,
+                        input.dy,
+                        input.elapsed_ms,
+                    )?;
+                } else if self.interactive && self.link.as_ref().is_none_or(|l| l.accepts_input()) {
                     self.runtime.set_input(held, pressed, dx, dy, elapsed_ms)?;
                 }
                 Some(GameCommand::Advance(0))
@@ -342,8 +360,15 @@ impl Viewport {
         if let Some(cmd) = command {
             self.scene = self.runtime.step(cmd)?;
         }
-        self.refresh_scene()?;
-        self.present_loaded(screenshot, now)
+        if let Some(link) = self.link.as_ref() {
+            link.take_intent(&mut self.runtime)?;
+        }
+        let upload = self.refresh_scene()?;
+        let presented = self.present_loaded(screenshot, now)?;
+        if let Some(link) = self.link.as_mut() {
+            link.publish(presented, &self.runtime, upload, now)?;
+        }
+        Ok(presented)
     }
 
     fn refresh_scene(&mut self) -> Result<super::scene_gpu::Upload> {
@@ -462,7 +487,18 @@ impl App {
             Some(state) => runtime.restore(state)?,
             None => runtime.init(self.config.brush_gain)?,
         };
+        let link = if self.config.replica_stdio {
+            Some(super::replica::Link::start(&mut runtime)?)
+        } else {
+            None
+        };
+        let scene = if link.is_some() {
+            runtime.snapshot()?
+        } else {
+            scene
+        };
         let mut view = Viewport {
+            link,
             gpu,
             input: Input::default(),
             hud: Hud::default(),
@@ -485,6 +521,9 @@ impl App {
                 upload.vertex_bytes + upload.index_bytes
             );
             let presented = view.present_loaded(None, start)?;
+            if let Some(link) = view.link.as_mut() {
+                link.publish(presented, &view.runtime, upload, start)?;
+            }
             if let Some(recorder) = &mut self.recorder
                 && let Some(profile) = &mut recorder.profile
             {
@@ -540,6 +579,9 @@ impl App {
                 .join()
                 .with_context(|| format!("stop viewport {slot}"))?;
             eprintln!("[native] viewport={slot} joined frames={}", view.frames);
+            if let Some(link) = view.link {
+                link.finish()?;
+            }
         }
         Ok(())
     }
@@ -794,6 +836,15 @@ impl ApplicationHandler for App {
                     }
                     return;
                 }
+                if self.windows[slot]
+                    .as_ref()
+                    .and_then(|v| v.link.as_ref())
+                    .is_some_and(|l| l.closed())
+                {
+                    self.stopped_by = "replica-closed".into();
+                    event.exit();
+                    return;
+                }
                 let want_shot = slot == 0
                     && !self.screenshot_captured
                     && self.config.screenshot.is_some()
@@ -806,7 +857,7 @@ impl ApplicationHandler for App {
                             // Capture after the last command, not during it. Let the
                             // HUD settle its layout even on a zero-command restore.
                             Some(commands) => commands.len() == 0 && view.frames >= 6,
-                            None => view.frames >= 6,
+                            None => self.config.replica_stdio || view.frames >= 6,
                         }
                     });
                 let shot_path = want_shot
@@ -857,6 +908,19 @@ impl ApplicationHandler for App {
                 let _ = self.close(slot);
             }
             event.exit();
+            return;
+        }
+        // Redraw can be suspended while minimized. A stalled parent or an
+        // unpresentable snapshot must still release the foreground instance.
+        if self.config.replica_stdio
+            && let Err(error) = self
+                .windows
+                .iter()
+                .flatten()
+                .filter_map(|view| view.link.as_ref())
+                .try_for_each(|link| link.check_lease())
+        {
+            self.stop_with_error(event, error);
             return;
         }
         let now = Instant::now();

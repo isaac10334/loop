@@ -128,3 +128,14 @@ world field-game {
     export field-v1;
     export checkpoint-v1;
 }
+
+/// The trusted parent supplies full application snapshots. The guest can
+/// request an edit, never self-assign identity, roles or a network endpoint.
+interface replica-v1 {
+    receive: func(revision:u64, payload:list<u8>) -> result<_,string>;
+    take-intent: func() -> option<list<u8>>;
+}
+world linked-field {
+    include field-game;
+    export replica-v1;
+}

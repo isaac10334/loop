@@ -30,7 +30,7 @@ pub(super) struct Snapshot {
     pub elapsed_ms: u32,
 }
 impl Snapshot {
-    fn validate(&self) -> Result<()> {
+    pub(super) fn validate(&self) -> Result<()> {
         ensure!(
             (self.held | self.pressed) < 4096
                 && self.dx.abs() <= 4096.0
