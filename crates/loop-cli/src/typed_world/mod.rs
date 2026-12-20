@@ -214,7 +214,14 @@ pub fn check_artifact(mut file: fs::File, dir: &Path, expected: &Path) -> Result
     for message in BufReader::new(file).lines() {
         let message: Value = serde_json::from_str(&message?)?;
         if message["reason"] == "compiler-artifact"
-            && message["target"]["crate_types"] == json!(["cdylib"])
+            // Cargo reports both outputs together when a guest also exports an rlib.
+            && message["target"]["crate_types"].as_array().is_some_and(|types| {
+                match types.as_slice() {
+                    [one] => one == "cdylib",
+                    [a, b] => (a == "cdylib" && b == "rlib") || (a == "rlib" && b == "cdylib"),
+                    _ => false,
+                }
+            })
             && message["manifest_path"]
                 .as_str()
                 .and_then(|p| Path::new(p).canonicalize().ok())
@@ -231,6 +238,43 @@ pub fn check_artifact(mut file: fs::File, dir: &Path, expected: &Path) -> Result
         }
     }
     bail!("E_WIT_ARTIFACT: this build did not emit the expected root cdylib")
+}
+
+#[test]
+fn mixed_library_still_requires_a_root_wasm_artifact() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    let manifest = root.join("Cargo.toml");
+    let other = root.join("other.toml");
+    let wasm = root.join("app.wasm");
+    let rlib = root.join("libapp.rlib");
+    for path in [&manifest, &other, &wasm, &rlib] {
+        fs::write(path, [])?;
+    }
+    let check = |types: Value, source: &Path, files: Value| -> Result<()> {
+        let mut log = tempfile::tempfile()?;
+        serde_json::to_writer(
+            &mut log,
+            &json!({
+                "reason": "compiler-artifact", "target": {"crate_types": types},
+                "manifest_path": source, "filenames": files, "fresh": true
+            }),
+        )?;
+        check_artifact(log, root, &wasm)
+    };
+    let both = json!(["cdylib", "rlib"]);
+    check(json!(["cdylib"]), &manifest, json!([wasm]))?;
+    check(both.clone(), &manifest, json!([rlib, wasm]))?;
+    check(json!(["rlib", "cdylib"]), &manifest, json!([wasm, rlib]))?;
+    for rejected in [
+        check(both.clone(), &other, json!([wasm])),
+        check(both, &manifest, json!([rlib])),
+        check(json!(["rlib"]), &manifest, json!([wasm])),
+        check(json!(["cdylib", "bin"]), &manifest, json!([wasm])),
+    ] {
+        assert!(rejected.unwrap_err().to_string().contains("E_WIT_ARTIFACT"));
+    }
+    Ok(())
 }
 
 pub fn verify(root: &Path, manifest: &Manifest, component: &Path) -> Result<()> {
