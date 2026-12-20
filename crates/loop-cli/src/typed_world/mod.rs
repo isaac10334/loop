@@ -441,13 +441,17 @@ fn emit(report: Value, out: Option<&Path>) -> Result<()> {
     Ok(())
 }
 
+pub(crate) fn read_call_input(path: &Path) -> Result<Vec<u8>> {
+    read(path, JSON_BYTES)
+}
+
 pub fn run(root: &Path, offline: bool, input: &Path, limit: Option<u64>) -> Result<()> {
     let manifest = Manifest::parse(
         &crate::tasks::literal(root, "loop.toml")?.context("E_WIT_PROFILE: missing loop.toml")?,
     )?;
     let contract = Contract::read(root, &manifest)?;
     let fuel = manifest.runtime.as_ref().unwrap().fuel(limit)?;
-    let value = loop_core::json::decode_strict_json(&read(input, JSON_BYTES)?)
+    let value = loop_core::json::decode_strict_json(&read_call_input(input)?)
         .context("E_WIT_INPUT: invalid JSON")?;
     ensure!(value.is_object(), "E_WIT_INPUT: expected a call object");
     let call: Call =

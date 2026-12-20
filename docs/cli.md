@@ -78,6 +78,26 @@ hyphens. Duplicate names, reserved names (`dev`, `build`, `run`, `inspect`),
 unknown providers, unexpected fields and arguments to read tasks are errors.
 The TOML and task files each have a 64 KiB limit.
 
+## Check an import-free Component before running it (source build)
+
+```powershell
+$plan = loop-dev ez .\echo.wasm --mode native --inspect --json | ConvertFrom-Json
+if ($plan.supported) { loop-dev ez .\echo.wasm --mode native --expect $plan.digest --json }
+```
+
+Inspection resolves bytes and compiles the Component to check the ABI. It does
+not instantiate or invoke it. `--expect` binds the review to the mode, input,
+component digest and declared metadata. Keep `--input` identical in both calls.
+`--json` disables prompting. For a registry digest, resolution downloads the
+metadata and bytes. A URL override does not forward saved credentials.
+
+This provider implements only import-free `invoke-v1(list<u8>) -> list<u8>`.
+It runs once with a fuel limit and no host grants. A requested capability cannot
+be bound with `--grant` alone. A core module, missing provider or trap now exits
+unsuccessfully instead of producing a success receipt or placeholder view.
+Default `tui` mode requires the guest to return a semantic frame; choose
+`--mode native` for other output.
+
 ## Create a desktop application
 
 Choose a new, absent destination with a lowercase name:

@@ -383,7 +383,18 @@ fn is_check_receipt(path: &Path, id: &str) -> Result<bool> {
     Ok(path.is_file()
         && path.metadata()?.len() < 4096
         && serde_json::from_slice::<serde_json::Value>(&fs::read(path)?).is_ok_and(|v| {
-            v["format"] == "loop-task-artifact-v1" && v["taskId"] == id && v["cacheKey"].is_string()
+            v.as_object().is_some_and(|fields| fields.len() == 8)
+                && v["format"] == "loop-task-artifact-v1"
+                && v["taskId"] == id
+                && v["toolId"].is_string()
+                && v["exitCode"] == 0
+                && ["cacheKey", "toolPinDigest", "stdoutSha256", "stderrSha256"]
+                    .iter()
+                    .all(|key| {
+                        v[*key]
+                            .as_str()
+                            .is_some_and(loop_core::workspace::is_valid_digest)
+                    })
         }))
 }
 
@@ -592,6 +603,18 @@ mod tests {
         }
         let bin_sha = file_sha256(&bin_path).unwrap();
         (archive_sha, bin_sha)
+    }
+
+    #[test]
+    fn incomplete_prior_check_is_not_replaceable() {
+        let root = TempDir::new().unwrap();
+        let path = root.path().join("receipt.json");
+        fs::write(
+            &path,
+            r#"{"format":"loop-task-artifact-v1","taskId":"a","cacheKey":"stale"}"#,
+        )
+        .unwrap();
+        assert!(!is_check_receipt(&path, "a").unwrap());
     }
 
     #[test]

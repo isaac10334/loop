@@ -833,7 +833,10 @@ fn prepare_game(
         if offline {
             cmd.env("RUSTUP_AUTO_INSTALL", "0");
         }
+        let messages = tempfile::tempfile()?;
         let status = cmd
+            .args(["--lib", "--message-format=json-render-diagnostics"])
+            .stdout(messages.try_clone()?)
             .status()
             .context("spawn pinned cargo for game component build")?;
         if !status.success() {
@@ -845,6 +848,7 @@ fn prepare_game(
             }
             bail!("E_BUILD_FAILED: cargo component build failed with {status}");
         }
+        crate::typed_world::check_artifact(messages, &source, &expected_wasm)?;
         ensure!(
             expected_wasm.is_file(),
             "E_BUILD_MISSING_ARTIFACT: expected {}",

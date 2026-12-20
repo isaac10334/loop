@@ -325,6 +325,18 @@ impl Plan {
             self.input_digest = watch::fingerprint(&self.root, &self.input_digest)?;
         } else if self.provider == TOML {
             self.input_digest = watch::fingerprint(&self.root, &self.input_digest)?;
+            if let Command::Run { invocation, .. } = &cmd
+                && let Some(path) = &invocation.wit_input
+            {
+                let input = crate::typed_world::read_call_input(path)?;
+                self.input_digest = format!(
+                    "{:x}",
+                    Sha256::new()
+                        .chain_update(&self.input_digest)
+                        .chain_update(input)
+                        .finalize()
+                );
+            }
             if self.game {
                 check_game_selectors(kit, &self.id)?;
             } else if !matches!(&cmd, Command::Run { invocation, .. } if invocation.wit_input.is_some())
