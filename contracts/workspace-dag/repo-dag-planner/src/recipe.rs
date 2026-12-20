@@ -6,7 +6,7 @@ pub fn plan(ctx: WorkspaceContext) -> Result<TaskGraph, String> {
         return Err("workspace-name must not be empty".into());
     }
     let (tool, args) = match ctx.js_runtime.as_str() {
-        "bun" => ("bun", vec!["test", "packages/workspace"]),
+        "bun" | "bun-legacy" => ("bun", vec!["test", "packages/workspace"]),
         "node-pnpm" => ("pnpm", vec!["--filter", "@loop-kit/workspace", "test"]),
         "node" => ("node", vec!["scripts/check-workspace-snapshot.mjs"]),
         other => {
@@ -15,7 +15,7 @@ pub fn plan(ctx: WorkspaceContext) -> Result<TaskGraph, String> {
             ));
         }
     };
-    let rust = TaskNode {
+    let mut rust = TaskNode {
         id: "rust-core-wasm-check".into(),
         description: "Check portable crates/loop-core against wasm32-wasip2 target".into(),
         tool_id: "cargo".into(),
@@ -61,6 +61,12 @@ pub fn plan(ctx: WorkspaceContext) -> Result<TaskGraph, String> {
         outputs: vec!["out/ts-workspace-conformance.json".into()],
         network_allowed: false,
     };
+    if ctx.js_runtime == "bun-legacy" {
+        // 0.2.0 accepts regular files only. The trusted launcher writes a
+        // per-attempt inventory in the isolated build view, never in source.
+        rust.inputs = vec!["loop-attempt.json".into()];
+        js.inputs = rust.inputs.clone();
+    }
     if tool == "node" {
         js.inputs.extend(
             [
