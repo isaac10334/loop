@@ -73,6 +73,22 @@ Use `cargo build --locked --release -p loop-cloud --bin loop-registry-read` for 
 3. Set `LOOP_REGISTRY_MENU` to the absolute operator file, `LOOP_REGISTRY_BIND` to `127.0.0.1:8788`, and optionally `LOOP_REGISTRY_ORIGIN` to one exact HTTPS origin without a trailing slash. Omit it to reject requests containing `Origin`. CORS is not access control. The service admits anonymous GETs without cookies or authorization headers.
 4. Start `loop-registry-read`. Probe `/api/v1/featured` and `/api/v1/featured/{release_id}` with a known release and compare [both hashes](../crates/loop-cloud/README.md#read-a-curated-release-without-a-token). Require private and withdrawn IDs, `/healthz`, `/dashboard` and writes to fail. An empty list cannot prove object availability. Invalid selection data can leave the process running but unable to answer; do not promote on a listening socket alone.
 
+With BuildKit, build just the reader from the repository root:
+
+```sh
+docker build --target registry-reader -f deploy/Dockerfile -t loop-registry-read .
+```
+
+The [reader target](Dockerfile) copies only the reader executable into a nonroot runtime. Mount the menu read-only, readable by UID 65532. Supply the settings above at runtime. The proxy must share the reader's network namespace; publishing a container port does not expose its loopback listener. The default target is still the private service.
+
+Before switching traffic, run the [probe](probe-registry.py) with Python 3.11+ from the same network namespace. Use an independently retained, reviewed menu, **not** the file the service is watching. The reader image does not include Python.
+
+```sh
+python3 -I -B deploy/probe-registry.py --port 8788 --menu /review/expected.json
+```
+
+Require exit 0. The probe checks the nonempty release set, source and component hashes, matching metadata, `no-store` and denial of unrelated GETs. It does not test writes, TLS, a real withdrawn ID or policy isolation. If the probe fails, keep traffic off, restore the prior binary and compatible menu and repeat it against the prior pins.
+
 The HTTP/1 listener permits four connections and spaces accepts by 50 ms. The socket and sequential remote storage waits share one 12-second deadline. It bounds waiting, not server-side cancellation. A trusted local proxy must terminate TLS, limit per-client requests and connection lifetimes, avoid retries and caching, and forward only the two GET paths. Stop the reader to return to the previous binary and selection, then repeat the probes. No live origin is implied.
 
 #### Rehearse reader permissions
@@ -88,6 +104,8 @@ SET loop.reader_database = 'registry_trial';
 ```
 
 The transaction refuses a different database name, unknown schema version, existing policies on the affected tables and unexpected inherited access to registry tables. A name check cannot distinguish two servers. The new `loop_reader` role has no login. Arrange authentication separately through the operator's secret manager before enabling login. Restrict database connections to the intended database and host. Do not grant membership in other roles.
+
+At startup the [PostgreSQL guard](../crates/loop-cloud/src/db/pg/reader.sql) checks a direct, restricted login, active row security on `components`, `projects` and `orgs`, and permissions in the `public` schema. It rejects privileged roles, memberships, unexpected readable columns and write privileges on registry tables. It does not audit policy predicates, routines, other schemas or bucket credentials. Recheck these independently and restart after permission changes.
 
 Test with synthetic releases, including a private release sharing public bytes. Connect as the reader, not the owner. `SELECT release_id FROM public.components` must omit the private release. Access to `public.api_tokens`, `public.audit_events`, `public.truth_events`, project descriptions and writes must fail with insufficient privilege (`42501`). The service sets its own search path to `public`; views in a separate schema won't replace these tables. Probe the real HTTP routes as described above.
 
