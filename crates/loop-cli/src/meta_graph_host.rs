@@ -31,6 +31,8 @@ pub struct Options {
 
 #[derive(Subcommand)]
 pub enum WorkspaceCommand {
+    /// Propose or preview pinned object replacements from strict JSON on stdin. Never writes a store.
+    Selection,
     /// Ingest a repository checkout into an append-only Truth Store (Git as ingress-only).
     Ingest {
         #[arg(long, default_value = ".")]
@@ -514,6 +516,28 @@ pub fn reconcile_view(
 /// Execute `loop workspace ...`.
 pub fn execute(options: Options) -> Result<()> {
     match options.command {
+        WorkspaceCommand::Selection => {
+            use loop_core::selection::{MAX_INPUT, evaluate};
+            use std::io::Read;
+            let mut input = Vec::new();
+            std::io::stdin()
+                .lock()
+                .take(MAX_INPUT as u64 + 1)
+                .read_to_end(&mut input)?;
+            match evaluate(&input) {
+                Ok(bytes) => {
+                    std::io::stdout().lock().write_all(&bytes)?;
+                    Ok(())
+                }
+                Err(reason) => {
+                    println!(
+                        "{}",
+                        serde_json::json!({"status":"refused", "finding":reason})
+                    );
+                    anyhow::bail!("object selection refused")
+                }
+            }
+        }
         WorkspaceCommand::Ingest {
             repo,
             store,
