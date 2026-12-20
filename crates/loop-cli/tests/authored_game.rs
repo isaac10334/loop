@@ -883,10 +883,7 @@ fn conflicting_interaction_modes_never_reach_project_dispatch() {
     assert_eq!(fs::read_dir(root.path()).unwrap().count(), 0);
 }
 
-#[cfg(windows)]
-#[test]
-#[ignore = "real Windows Vulkan resident edits and forced-full pixel oracle"]
-fn resident_ranges_match_full_frames() {
+fn resident_fixture() -> tempfile::TempDir {
     let work = fixture();
     let root = work.path().join("authored-game");
     let manifest = root.join("loop.toml");
@@ -904,6 +901,45 @@ fn resident_ranges_match_full_frames() {
         include_str!("../../../tests/fixtures/resident-game/input.json"),
     )
     .unwrap();
+    work
+}
+
+#[test]
+#[ignore = "headless external resident guest; needs the offline Rust guest cache"]
+fn resident_edit_survives_cold_restart() {
+    let work = resident_fixture();
+    let root = work.path().join("authored-game");
+    let first = replay(&root, "assets/empty.json", &[]);
+    let edited = replay(
+        &root,
+        "assets/edit.json",
+        &["--save-checkpoint", "edited.json"],
+    );
+    let cold = replay(&root, "assets/empty.json", &["--checkpoint", "edited.json"]);
+    for run in [&first, &edited, &cold] {
+        assert_eq!(authored(run)["contract"], "stream-v1");
+        assert_eq!(authored(run)["placements"], 2);
+    }
+    assert_ne!(
+        authored(&first)["meshSha256"],
+        authored(&edited)["meshSha256"]
+    );
+    // Revisions are scoped to the instance. Compare actual geometry on a new epoch.
+    assert_eq!(
+        authored(&cold)["meshSha256"],
+        authored(&edited)["meshSha256"]
+    );
+    assert_eq!(cold["stateSha256"], edited["stateSha256"]);
+}
+
+// The clean-room runner has no Vulkan surface. Keep this in the explicit
+// hardware suite alongside authored_native_smoke_interaction.
+#[cfg(windows)]
+#[test]
+#[ignore = "real Windows Vulkan resident edits and forced-full pixel oracle"]
+fn authored_native_smoke_resident_ranges_match_full_frames() {
+    let work = resident_fixture();
+    let root = work.path().join("authored-game");
     replay(
         &root,
         "assets/empty.json",
