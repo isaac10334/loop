@@ -23,6 +23,8 @@ W/S tilt, A/D turn, left/right roll, up/down zoom. Space separates or reassemble
 
 ## What to compare
 
+Use [Frame review](../../tooling/frame-review/README.md) to check the two captures against their pins, locate the first changed frame and replay the shortest input prefix that reaches it.
+
 Run [the input trace](input.json) with the native interaction flags described in the [Windows guide](../../crates/loop-cli/WINDOWS.md). In a second run set `LOOP_RESIDENT_FULL=1` and compare captured frames. After the initial mesh, camera-only frames on the intact island leave geometry untouched. Each authored step includes `Advance(0)`. When separated, the gardens move every unpaused step, so digging on a moving garden can change both a vertex and the seven placements. A cold restore needs a full snapshot. Checkpoints contain logical state and camera controls, not a mesh or device cache.
 
 This example changes an analytic surface, not a volumetric channel. For a fixed visible window in a much larger coordinate space, try [Sparse window](../sparse-window/README.md).
