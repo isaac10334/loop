@@ -4,7 +4,7 @@ Status: **Implemented & Verified (PR 2 vertical slice)** — aligns with `VISION
 
 ## Observable Outcome
 
-Build and verification task graphs are authored in a real language (Rust compiled to a sandboxed Wasm Component implementing `loopkit:workspace-dag@0.1.0/task-planner`) rather than YAML or a bespoke DSL. `loop plan` produces a deterministic, topologically ordered `TaskPlan` with zero tool execution; `loop dag run` leases every tool through `ExecutionContext` + `ToolchainProvider`, caches task outputs content-addressed, supports cooperative cancellation with joined cleanup, and emits verifiable `DagReceipt`s checked byte-for-byte by `loop dag verify`.
+Build and verification task graphs are authored in a real language (Rust compiled to a sandboxed Wasm Component implementing `loopkit:workspace-dag@0.1.0/task-planner`) rather than YAML or a bespoke DSL. `loop plan` produces a deterministic, topologically ordered `TaskPlan` with zero tool execution; `loop dag run` leases every tool through `ExecutionContext` + `ToolchainProvider`, reruns native checks even with a warm tool cache, supports cooperative cancellation with joined cleanup, and emits verifiable `DagReceipt`s checked byte-for-byte by `loop dag verify`.
 
 ## Contracts & Boundaries
 
@@ -13,7 +13,7 @@ Build and verification task graphs are authored in a real language (Rust compile
    - Hosted in `crates/loop-host/src/task_dag.rs` (`TaskPlannerComponent`) with Wasmtime fuel limits (`10_000_000`), memory limits (`16 MiB`), and an empty `WasiCtx` (zero preopened directories, zero env, zero network, zero process authority).
 2. **Portable Core DAG Engine (`crates/loop-core/src/task_dag.rs`, `wasm32`-clean):**
    - Validates task IDs, tool IDs, input/output paths, missing dependencies, and cycles; computes deterministic Kahn topological order and canonical `graph_digest`.
-   - Computes content-addressed task cache keys from `(task_id, tool_id, tool_pin_digest, args, working_dir, input_file_digests, dep_output_digests)`.
+   - Computes action identity from the canonical node (including output expectations and network policy), tool pin, sorted input tree and dependency outputs. The native host adds the planner, platform and forwarded environment. It compares declared trees before and after execution and before issuing the receipt. This detects persistent drift, not transient writes or undeclared reads. Native processes are non-hermetic: never restore their results from a prior receipt. Tool acquisition and Cargo compilation can still be warm.
    - Constructs and verifies `DagReceipt` (`loop-dag-receipt-v1`) with fail-closed digest and output completeness checks.
 3. **Real Loop Repo Dogfood (`contracts/workspace-dag/repo-dag-planner/` + `scripts/test-repo-dogfood.ps1`):**
    - Two-target dependent DAG: `rust-core-wasm-check` (`cargo check --locked -p loop-core --target wasm32-wasip2`) -> `ts-workspace-conformance` (runtime/PM-agnostic across `bun` and `node-pnpm`).

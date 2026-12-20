@@ -266,20 +266,14 @@ pub fn compute_task_cache_key(
     }
     #[derive(Serialize)]
     struct CacheKeyPayload<'a> {
-        task_id: &'a str,
-        tool_id: &'a str,
+        node: &'a TaskNode,
         tool_pin_digest: &'a str,
-        args: &'a [String],
-        working_dir: &'a str,
         inputs: &'a BTreeMap<String, String>,
         dep_outputs: &'a BTreeMap<String, BTreeMap<String, String>>,
     }
     let encoded = serde_json::to_string(&CacheKeyPayload {
-        task_id: &node.id,
-        tool_id: &node.tool_id,
+        node,
         tool_pin_digest,
-        args: &node.args,
-        working_dir: &node.working_dir,
         inputs: input_digests,
         dep_outputs: dep_output_digests,
     })
@@ -522,6 +516,18 @@ mod tests {
         let k1 = compute_task_cache_key(&n, &pin, &inputs1, &BTreeMap::new()).unwrap();
         let k2 = compute_task_cache_key(&n, &pin, &inputs2, &BTreeMap::new()).unwrap();
         assert_ne!(k1, k2);
+        let mut altered = n.clone();
+        altered.outputs.push("out/extra.json".into());
+        assert_ne!(
+            k1,
+            compute_task_cache_key(&altered, &pin, &inputs1, &BTreeMap::new()).unwrap()
+        );
+        let mut altered = n;
+        altered.network_allowed = !altered.network_allowed;
+        assert_ne!(
+            k1,
+            compute_task_cache_key(&altered, &pin, &inputs1, &BTreeMap::new()).unwrap()
+        );
     }
 
     #[test]

@@ -36,9 +36,7 @@ pub fn plan(ctx: WorkspaceContext) -> Result<TaskGraph, String> {
             "Cargo.toml",
             "Cargo.lock",
             "crates/loop-core/Cargo.toml",
-            "crates/loop-core/src/lib.rs",
-            "crates/loop-core/src/toolchain.rs",
-            "crates/loop-core/src/task_dag.rs",
+            "crates/loop-core/src",
         ]
         .into_iter()
         .map(String::from)
@@ -56,15 +54,10 @@ pub fn plan(ctx: WorkspaceContext) -> Result<TaskGraph, String> {
         args: args.into_iter().map(String::from).collect(),
         working_dir: ".".into(),
         deps: vec![rust.id.clone()],
-        inputs: [
-            "package.json",
-            "packages/workspace/package.json",
-            "packages/workspace/src/index.ts",
-            "packages/workspace/src/build-recipe.ts",
-        ]
-        .into_iter()
-        .map(String::from)
-        .collect(),
+        inputs: ["package.json", "packages/workspace"]
+            .into_iter()
+            .map(String::from)
+            .collect(),
         outputs: vec!["out/ts-workspace-conformance.json".into()],
         network_allowed: false,
     };

@@ -6,7 +6,7 @@ End-to-end Loop repository dogfood proof for PR 2:
 3. Explicitly approves pinned `cargo` + `bun` toolchains via `loop toolchain approve`.
 4. Executes the multi-target DAG against the real Loop repository (`rust-core-wasm-check` -> `ts-workspace-conformance`).
 5. Verifies emitted artifact bytes match receipt SHA-256 via `loop dag verify`.
-6. Re-runs `--offline` with 100% content-addressed cache hits.
+6. Re-runs `--offline` with cached toolchains but fresh task execution.
 #>
 [CmdletBinding()]
 param(
@@ -141,29 +141,29 @@ try {
         $nodeRaw = & $loopExe @nodeRun --fixture-dir $fixtureDir --plan-out $planPath --receipt-out $receiptPath
         if ($LASTEXITCODE) { throw 'Node execution failed' }
         $nodeReceipt = $nodeRaw | ConvertFrom-Json
-        if (!$nodeReceipt.tasks[0].cacheHit -or $nodeReceipt.tasks[1].cacheHit -or $nodeReceipt.tasks[1].toolId -ne 'node') { throw 'Expected shared Rust hit and distinct Node miss' }
+        if ($nodeReceipt.tasks[0].cacheHit -or $nodeReceipt.tasks[1].cacheHit -or $nodeReceipt.tasks[1].toolId -ne 'node') { throw 'Expected fresh Rust and Node executions' }
         & $loopExe dag verify --plan $planPath --receipt $receiptPath --workspace $repoRoot --json | Out-Null
         if ($LASTEXITCODE) { throw 'Node receipt verification failed' }
     }
-    # 7. Warm-cache OFFLINE re-run after deleting fixture dir -> 100% cache hits!
+    # 7. Warm-cache OFFLINE re-run without the tool source; cached tools must still execute.
     Remove-Owned $fixtureDir $testRoot -Recurse
     if ($NodeVersion) {
         $warm = & $loopExe @nodeRun --offline
         if ($LASTEXITCODE) { throw 'Node offline run failed' }
         $tasks = ($warm | ConvertFrom-Json).tasks
-        if ($tasks.Count -ne 2 -or !$tasks[0].cacheHit -or !$tasks[1].cacheHit) { throw 'Expected both Node graph cache hits' }
-        Write-Host "PASS: Node $NodeVersion after approval refusal, shared Rust hit, distinct Node execution, verified receipt $($nodeReceipt.receiptDigest), offline hits=2/2."
+        if ($tasks.Count -ne 2 -or $tasks[0].cacheHit -or $tasks[1].cacheHit) { throw 'Expected fresh offline checks' }
+        Write-Host "PASS: Node $NodeVersion after approval refusal, verified receipt $($nodeReceipt.receiptDigest), fresh offline checks."
     }
     $offlineRaw = & $loopExe dag run --planner $plannerWasm --planner-sha256 $plannerSha --manifest $manifestPath --workspace $repoRoot --cache-dir $cacheDir --js-runtime bun --offline --json
     if ($LASTEXITCODE -ne 0) { throw "loop dag run --offline failed: $offlineRaw" }
     $offlineReceipt = $offlineRaw | ConvertFrom-Json
     foreach ($task in $offlineReceipt.tasks) {
-        if (!$task.cacheHit) {
-            throw "Expected warm-cache hit for task '$($task.taskId)' in offline mode."
+        if ($task.cacheHit) {
+            throw "Offline task '$($task.taskId)' reused a stale result instead of running."
         }
     }
 
-    Write-Host "PASS: Real Loop repo dogfood DAG verified (plannerSha256=$plannerSha, graphDigest=$($planBun.plan.graphDigest), receiptDigest=$($receipt.receiptDigest), warm-offline-cache-hits=$($offlineReceipt.tasks.Count)/$($offlineReceipt.tasks.Count))."
+    Write-Host "PASS: Real Loop repo dogfood DAG verified (plannerSha256=$plannerSha, graphDigest=$($planBun.plan.graphDigest), receiptDigest=$($receipt.receiptDigest), offline-executions=$($offlineReceipt.tasks.Count))."
 } finally {
     Remove-Owned $testRoot ([IO.Path]::TrimEndingDirectorySeparator([IO.Path]::GetTempPath())) -Recurse
     if ((Get-Item -LiteralPath $outDir).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Output directory changed' }

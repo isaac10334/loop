@@ -3,7 +3,7 @@
 //! Runs a sandboxed Wasm Component planner (`TaskPlannerComponent`), validates
 //! and topologically orders the returned `TaskGraph` via `loop_core::task_dag`,
 //! leases every tool through `HostExecutionContext` (exact pin + approval +
-//! OCap grant + SHA-256 verification), caches task outputs content-addressed,
+//! OCap grant + SHA-256 verification), reruns native checks even offline,
 //! supports cancellation with joined cleanup, and emits/verifies `DagReceipt`s.
 
 use crate::toolchain_host::{
@@ -21,7 +21,8 @@ use loop_core::toolchain::{
     ToolchainManifest, ToolchainRegistry, bytes_digest,
 };
 use loop_host::task_dag::TaskPlannerComponent;
-use serde::{Deserialize, Serialize};
+mod snapshot;
+use snapshot::hash_task_inputs;
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -107,12 +108,6 @@ pub enum DagCommand {
     },
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct CachedTaskEntry {
-    receipt: TaskReceipt,
-}
-
 /// Detect canonical platform string for `WorkspaceContext`.
 pub fn current_platform() -> &'static str {
     if cfg!(windows) {
@@ -162,101 +157,6 @@ pub fn load_and_plan(
     Ok((planner_sha256, plan))
 }
 
-fn hash_task_inputs(workspace: &Path, inputs: &[String]) -> Result<BTreeMap<String, String>> {
-    let mut map = BTreeMap::new();
-    for rel in inputs {
-        let path = workspace.join(rel);
-        ensure!(
-            path.is_file(),
-            "E_DAG_MISSING_INPUT: declared input '{}' not found at {}",
-            rel,
-            path.display()
-        );
-        let sha = file_sha256(&path)?;
-        map.insert(rel.clone(), sha);
-    }
-    Ok(map)
-}
-
-fn dag_cache_entry_dir(cache_dir: &Path, cache_key: &str) -> PathBuf {
-    let hex = cache_key.strip_prefix("sha256:").unwrap_or(cache_key);
-    cache_dir.join("dag").join(hex)
-}
-
-fn try_restore_cached_task(
-    cache_dir: &Path,
-    workspace: &Path,
-    cache_key: &str,
-) -> Result<Option<TaskReceipt>> {
-    let entry_dir = dag_cache_entry_dir(cache_dir, cache_key);
-    let receipt_path = entry_dir.join("receipt.json");
-    if !receipt_path.is_file() {
-        return Ok(None);
-    }
-    let raw = fs::read_to_string(&receipt_path)?;
-    let cached: CachedTaskEntry = serde_json::from_str(&raw)?;
-    ensure!(
-        cached.receipt.cache_key == cache_key,
-        "E_DAG_CACHE_TAMPERED: cached receipt key mismatch"
-    );
-
-    // Restore and SHA-256 verify every declared output artifact.
-    for (rel_out, expected_sha) in &cached.receipt.outputs {
-        let cached_file = entry_dir.join("outputs").join(rel_out);
-        ensure!(
-            cached_file.is_file(),
-            "E_DAG_CACHE_TAMPERED: cached output missing for '{rel_out}'"
-        );
-        let bytes = fs::read(&cached_file)?;
-        let actual_sha = bytes_digest(&bytes);
-        ensure!(
-            &actual_sha == expected_sha,
-            "E_DAG_CACHE_TAMPERED: cached output '{rel_out}' digest mismatch (expected {expected_sha}, got {actual_sha})"
-        );
-        let dest = workspace.join(rel_out);
-        if let Some(parent) = dest.parent() {
-            fs::create_dir_all(parent)?;
-        }
-        fs::write(&dest, &bytes)?;
-    }
-
-    let mut receipt = cached.receipt;
-    receipt.cache_hit = true;
-    Ok(Some(receipt))
-}
-
-fn store_cached_task(cache_dir: &Path, workspace: &Path, receipt: &TaskReceipt) -> Result<()> {
-    let entry_dir = dag_cache_entry_dir(cache_dir, &receipt.cache_key);
-    let staging = entry_dir.with_extension("tmp");
-    if staging.exists() {
-        let _ = fs::remove_dir_all(&staging);
-    }
-    fs::create_dir_all(staging.join("outputs"))?;
-    for rel_out in receipt.outputs.keys() {
-        let src = workspace.join(rel_out);
-        let dst = staging.join("outputs").join(rel_out);
-        if let Some(parent) = dst.parent() {
-            fs::create_dir_all(parent)?;
-        }
-        fs::copy(&src, &dst)?;
-    }
-    let cached = CachedTaskEntry {
-        receipt: receipt.clone(),
-    };
-    fs::write(
-        staging.join("receipt.json"),
-        serde_json::to_string_pretty(&cached)?,
-    )?;
-    if entry_dir.exists() {
-        fs::remove_dir_all(&entry_dir)?;
-    }
-    if let Some(parent) = entry_dir.parent() {
-        fs::create_dir_all(parent)?;
-    }
-    fs::rename(&staging, &entry_dir)?;
-    Ok(())
-}
-
 /// Core DAG runner taking an explicit `ExecutionContext`, `ExecutionGrant`,
 /// `ApprovalPolicy`, and `CancellationToken` (reused by CLI, tests, and PR 3
 /// derived workspace views).
@@ -267,7 +167,7 @@ pub fn execute_dag_plan(
     workspace_digest: &str,
     js_runtime: &str,
     workspace: &Path,
-    cache_dir: &Path,
+    _cache_dir: &Path,
     manifest: &ToolchainManifest,
     approvals: &ApprovalPolicy,
     grant: &ExecutionGrant,
@@ -277,6 +177,14 @@ pub fn execute_dag_plan(
     let mut task_receipts = Vec::with_capacity(plan.order.len());
     let mut outputs_by_task: BTreeMap<String, BTreeMap<String, String>> = BTreeMap::new();
 
+    // Freeze all declared inputs before the first action. An earlier node
+    // must not replace a later node's inputs after the user inspected them.
+    let mut initial = BTreeMap::new();
+    if !cancel.is_cancelled() {
+        for (id, node) in &plan.tasks {
+            initial.insert(id, hash_task_inputs(workspace, &node.inputs)?);
+        }
+    }
     for task_id in &plan.order {
         let node = &plan.tasks[task_id];
         let Some(pin) = manifest.tools.get(&node.tool_id) else {
@@ -310,23 +218,19 @@ pub fn execute_dag_plan(
         let lease = exec_ctx.lease_tool(pin, grant, approvals)?;
 
         // 2. Hash declared inputs + dependency outputs to compute content-addressed cache key.
-        let input_digests = hash_task_inputs(workspace, &node.inputs)?;
+        let input_digests = &initial[task_id];
+        ensure!(
+            &hash_task_inputs(workspace, &node.inputs)? == input_digests,
+            "E_DAG_STALE_INPUT: inputs changed before task '{task_id}'; run again"
+        );
         let mut dep_outputs = BTreeMap::new();
         for dep in &node.deps {
             if let Some(outs) = outputs_by_task.get(dep) {
                 dep_outputs.insert(dep.clone(), outs.clone());
             }
         }
-        let cache_key =
-            compute_task_cache_key(node, &lease.pin_digest, &input_digests, &dep_outputs)?;
-
-        // 3. Check content-addressed task cache.
-        if let Some(cached_receipt) = try_restore_cached_task(cache_dir, workspace, &cache_key)? {
-            outputs_by_task.insert(task_id.clone(), cached_receipt.outputs.clone());
-            task_receipts.push(cached_receipt);
-            continue;
-        }
-
+        // Native execution is not hermetic. A prior receipt proves neither a
+        // complete read set nor a fresh test run. Reuse tools, not outcomes.
         // 4. Execute leased tool directly (no shell, no ambient PATH).
         let task_work_dir = if node.working_dir == "." {
             workspace.to_path_buf()
@@ -364,6 +268,14 @@ pub fn execute_dag_plan(
                 }
             }
         }
+        let action = compute_task_cache_key(node, &lease.pin_digest, input_digests, &dep_outputs)?;
+        let cache_key = bytes_digest(&serde_json::to_vec(&(
+            "native-check-v2",
+            planner_sha256,
+            current_platform(),
+            &env,
+            action,
+        ))?);
         let exec_res = exec_ctx.execute(
             &lease,
             grant,
@@ -387,6 +299,10 @@ pub fn execute_dag_plan(
             );
         }
 
+        ensure!(
+            &hash_task_inputs(workspace, &node.inputs)? == input_digests,
+            "E_DAG_STALE_INPUT: inputs changed during task '{task_id}'; run again"
+        );
         // 5. Materialize/verify declared output artifacts and compute exact SHA-256 digests.
         let mut output_digests = BTreeMap::new();
         for rel_out in &node.outputs {
@@ -430,11 +346,16 @@ pub fn execute_dag_plan(
             outputs: output_digests.clone(),
             cancelled: false,
         };
-        store_cached_task(cache_dir, workspace, &task_receipt)?;
         outputs_by_task.insert(task_id.clone(), output_digests);
         task_receipts.push(task_receipt);
     }
 
+    for (id, snapshot) in initial {
+        ensure!(
+            hash_task_inputs(workspace, &plan.tasks[id].inputs)? == snapshot,
+            "E_DAG_STALE_INPUT: inputs changed after task '{id}'; run again"
+        );
+    }
     let receipt = create_dag_receipt(
         plan,
         planner_sha256.to_string(),
@@ -802,7 +723,7 @@ mod tests {
         assert!(!rcpt1.tasks[1].cache_hit);
         verify_dag_outputs(&rcpt1, &plan_bun, &workspace).unwrap();
 
-        // 4. Warm-cache OFFLINE re-run hits 100% cache even after deleting fixture source!
+        // 4. Offline uses cached tools but must rerun both checks.
         fs::remove_dir_all(&fixture_dir).unwrap();
         let offline_grant = ExecutionGrant::for_approved_policy("g-off", ExecutionMode::Offline);
         let rcpt2 = execute_dag_plan(
@@ -819,8 +740,8 @@ mod tests {
             &cancel,
         )
         .unwrap();
-        assert!(rcpt2.tasks[0].cache_hit);
-        assert!(rcpt2.tasks[1].cache_hit);
+        assert!(!rcpt2.tasks[0].cache_hit);
+        assert!(!rcpt2.tasks[1].cache_hit);
         verify_dag_outputs(&rcpt2, &plan_bun, &workspace).unwrap();
 
         // 5. Mutating a declared input invalidates cache key & forces re-execution!
