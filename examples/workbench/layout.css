@@ -1,0 +1,12 @@
+#layout { margin-top:14px; padding:16px; border-radius:10px; border:1px solid #c7d6ce; background:#eaf0eb }
+#layout summary { font-weight:600; cursor:pointer; padding:6px 0 }
+#layout p { margin:5px 0 10px; overflow-wrap:anywhere }
+#layout .panels { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(375px,100%),1fr)); gap:14px }
+#layout section { background:white; padding:14px; border-radius:8px; min-width:0 }
+#layout h3 { font-size:16px; margin:0 }
+#layout pre { background:#102f32; color:#e2f6e8; padding:10px; overflow:auto; max-height:210px; border-radius:5px; font:13px/1.4 Consolas,monospace }
+#layout select { width:auto }
+#layout .preview { white-space:pre-line; font-variant-numeric:tabular-nums }
+#layout .error { color:#932c14 }
+#layout button[data-cmd=activate]:enabled { background:#145c4a; color:white }
+#layout button:disabled { opacity:.55; cursor:not-allowed }

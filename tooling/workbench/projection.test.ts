@@ -2,8 +2,19 @@ import { test, expect } from 'bun:test';
 import { mkdtemp, mkdir, writeFile, symlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { capture, checkSubset, projectManifest } from './projection.js';
-import { openSession } from './session.js';
+import { capture, checkSubset, hash, projectManifest } from './projection.js';
+import { checkStore, openSession } from './session.js';
+
+test('a revert checks an existing CAS entry, not just its path',async()=>{
+  const store=await mkdtemp(join(tmpdir(),'loop-store-'));
+  const pin=hash('original'), path=join(store,'blobs',pin.slice(7));
+  await mkdir(join(store,'blobs'));
+  await checkStore(store,{file:pin});
+  await writeFile(path,'original');
+  await checkStore(store,{file:pin});
+  await writeFile(path,'tampered');
+  await expect(checkStore(store,{file:pin})).rejects.toThrow('E_TRUTH_BLOB_TAMPERED');
+});
 
 test('a partial member inherits package metadata but never unpins versions or registry bytes',()=>{
   const manifest='[workspace]\nmembers = ["crates/loop-core", "crates/absent"]\n[workspace.package]\nedition = "2024"\n';

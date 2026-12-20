@@ -6,6 +6,7 @@ import { initialRoll, applyRoll } from './roll/domain.js';
 import { initialNotes, applyNote, mountNotes } from './notes/index.js';
 import { openDocument } from './journal.js';
 import './app.css';
+import { mountLayout } from './layout.js';
 
 const token = location.hash.slice(1) || sessionStorage.getItem('session');
 if (token) sessionStorage.setItem('session', token);
@@ -16,7 +17,9 @@ main.innerHTML = `<header class="mast"><strong>◉ &nbsp;Loop <span>Workbench</s
 <section id="checks"><div class="wb-actions"><div><h1>Workspace checks</h1><small id="size"></small></div><div id="commands"></div></div>
 <div class="wb-grid"><aside><h2>Task order</h2><ol id="tasks"></ol><h2>Source</h2><select aria-label="Source file" id="file"></select><button id="add">New test</button><h2>Local changes</h2><ul id="changes"></ul><h2>Inputs &amp; authority</h2><details><summary>Inspect pins</summary><pre id="pins"></pre></details></aside>
 <div class="wb-code"><div><label for="editor" id="filename">Source</label><button id="save">Save edit</button></div><textarea spellcheck="false" id="editor" autocomplete="off"></textarea><div id="diagnostic" tabindex="0"></div></div></div>
-<section id="timeline"><h2>Run history</h2><label>Timeline height <input id="height" type="range" min="100" max="500" step="10"></label><div id="runs"></div></section></section>
+<section id="timeline"><h2>Run history</h2><label>Timeline height <input id="height" type="range" min="100" max="500" step="10"></label><div id="runs"></div></section>
+<details id="layout"><summary>Layout providers · inspect &amp; replace</summary>
+<p>Change how the ±10 buttons resize each panel. Build a private draft, compare the next step, then approve it. Your source and running checks stay in place.</p><div class="panels"></div></details></section>
 <section id="notes" hidden></section><section id="roll" hidden></section>`;
 const el = (id:string) => document.getElementById(id)!;
 const file = el('file') as HTMLSelectElement, editor = el('editor') as HTMLTextAreaElement;
@@ -32,7 +35,7 @@ function action(run:()=>Promise<unknown>) { return () => void run().catch(status
 let editing = false;
 function editAction(run:()=>Promise<unknown>) {
   return action(async()=>{
-    if (editing) return;
+    if (editing || running) return status('Wait for the current operation first');
     editing = editor.readOnly = file.disabled = true;
     try { await run(); } finally { editing = editor.readOnly = file.disabled = false; }
   });
@@ -51,7 +54,8 @@ function failedSource(diagnostic:string) {
 async function load(name:string) {
   if (dirty && !confirm('Discard unsaved changes?')) {file.value=path;return;}
   const data = await rpc('open',{path:name});
-  path=name; file.value=name; editor.value=data.text; revision=data.revision; dirty=false;
+  if (data.revision!==revision) {file.value=path;throw Error('Inputs changed · reload to inspect the full change list');}
+  path=name; file.value=name; editor.value=data.text; dirty=false;
   el('filename').textContent=path;
 }
 function display(data:Awaited<ReturnType<typeof rpc>>) {
@@ -69,8 +73,10 @@ function display(data:Awaited<ReturnType<typeof rpc>>) {
     runs.append(line);
   }
   const last=data.history[0]; running=last?.status==='running';
-  el('diagnostic').textContent=last?.error ?? (last?.receipt ? `Verified ${last.receipt.tasks.length} fresh checks · ${last.receipt.receiptDigest}` : '');
-  if (last?.error) {
+  el('diagnostic').textContent=last?.error ?? (last?.status==='passed' && last.receipt ? `Verified ${last.receipt.tasks.length} fresh checks · ${last.receipt.receiptDigest}` : '');
+  if (last && last.revision!==revision) {
+    el('diagnostic').textContent='Earlier revision · run checks on the current inputs';
+  } else if (last?.error) {
     const selected = failedSource(last.error);
     if (selected) {
       const jump=document.createElement('button'); jump.textContent='Open failed source';
@@ -102,7 +108,7 @@ async function inspect() {
 file.onchange=editAction(()=>load(file.value));
 editor.oninput=()=>{ dirty=true;status('Unsaved draft'); };
 el('add').onclick=()=>{
-  if(dirty) return status('Save or discard the draft first');
+  if(editing || dirty) return status('Save or discard the draft first');
   const name=prompt('New test name (lowercase, digits and hyphens)','discovery');
   if(!name || !/^[a-z][a-z0-9-]*$/.test(name)) return;
   const next=`packages/workspace/${name}.test.ts`;
@@ -129,7 +135,7 @@ async function observe() {
     const event=await commands.nextEvent(); if(!event) break;
     try {
       if(event.key==='cancel'){await rpc('cancel');continue;}
-      if(dirty || running) { status('Save the draft and wait for the current run first'); continue; }
+      if(dirty || running || editing) { status('Save the draft and wait for the current run first'); continue; }
       if(event.key==='reconcile') {
         if(!confirm('Record all changes from this verified view in local history?')) continue;
         await rpc('reconcile',{revision});await inspect();status('Reconciled local revision');
@@ -140,6 +146,7 @@ async function observe() {
   }
 }
 const mounted=new Map<string,()=>void>();
+mounted.set('layout',mountLayout(el('layout').querySelector('.panels')!,rpc));
 for (const button of document.querySelectorAll<HTMLButtonElement>('[data-page]')) {
   button.onclick=action(async()=>{
     const page=button.dataset.page!;
