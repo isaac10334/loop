@@ -117,10 +117,15 @@ host to the [Windows release workflow](workflows/release.yml). It defaults to a
 dry run: check Cargo, build embedded tools, package the ZIP, test the installer
 and bootstrap, verify the published host checksum and source revision, then
 build a checkout-free app. A later unrelated commit will not match the host.
-Inspect the `verified-cli` artifact. On the same reviewed main revision dispatch
-again with `publish: true`. Only the final job can write a release. It verifies
-the archive checksum without checking out source and publishes that run's ZIP
-with [release notes](release-notes.md).
+A dry-only artifact cannot be promoted. For a separately authorized promotion
+request, verify required reviewers and prevention of self-review on `release`,
+then dispatch once on the frozen main revision with `publish: true`. The build
+still has read-only access. Review the `verified-cli-<attempt>` download, source,
+notes and ZIP digests in that run's summary before approving its protected job.
+Only this final job can write a release. Without checking out source, it checks
+that `main` is unchanged, the qualification is less than a day old and the ZIP
+and [release notes](release-notes.md) match the producer. If the outcome is
+uncertain, inspect the tag, assets and checksums before considering another run.
 Its dispatch version must match the source and name an unused `v<version>` tag.
 A local paired-crate test is not a substitute for the registry-only release check.
 

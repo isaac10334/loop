@@ -72,6 +72,15 @@ for (const name of ['npm-publish', 'publish-host', 'release']) {
       expect(checks).toContain('$vcs.git.dirty -or $vcs.git.sha1 -cne $env:GITHUB_SHA');
       expect(checks).toMatch(/Expand-Archive target\/release-assets\/loop-windows-x64\.zip[^]*registry-starters\.ts/);
       const promote = publish.steps.at(-1).run;
+      expect(upload.with.name).toBe('verified-cli-${{ github.run_attempt }}');
+      expect(producer.outputs.archive).toBe('${{ steps.qualified.outputs.archive }}');
+      expect(producer.outputs.notes).toBe('${{ steps.qualified.outputs.notes }}');
+      expect(producer.outputs.artifact).toBe('${{ steps.bundle.outputs.artifact-id }}');
+      expect(checks).toContain('GITHUB_STEP_SUMMARY');
+      expect(promote).toContain('"$QUALIFIED_ATTEMPT" == "$GITHUB_RUN_ATTEMPT"');
+      expect(promote).toContain('$(date +%s) -lt "$EXPIRES"');
+      expect(promote).toContain('"$QUALIFIED_ARCHIVE" "$QUALIFIED_NOTES" | sha256sum --check -');
+      expect(promote).toContain('commits/main');
       expect(promote).toMatch(/sha256sum --check[^]*release\.json[^]*matching-refs\/tags[^]*gh release create[^]*--target "\$GITHUB_SHA"/);
     } else {
       expect(publish.environment).toBe(name === 'npm-publish' ? 'npm' : 'crates');
