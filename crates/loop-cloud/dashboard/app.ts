@@ -8,6 +8,7 @@ import { catalog, disposition, type Release } from "../../../site/workbench/regi
 
 export interface HealthStatus {
   readonly status: string;
+  readonly compiler?: boolean;
   readonly storage?: { db: string; blobs: string };
 }
 
@@ -67,6 +68,7 @@ function lineage(reply: { component: unknown; lineage: LineageNode[] }, selected
 export interface BuildJobRecord {
   readonly id: string;
   readonly status: string;
+  readonly compiler?: boolean;
   readonly org_id: string;
   readonly project_id: string;
   readonly lease_generation?: number;
@@ -122,6 +124,9 @@ export interface LoopCloudClient {
   getComponent(config: LoopCloudClientConfig, selected: Release): Promise<LineageNode[]>;
   previewComponent(config: LoopCloudClientConfig, selected: Release, grants: string[]): Promise<PreviewResult>;
   listBuilds(config: LoopCloudClientConfig): Promise<BuildJobRecord[]>;
+  listCompilations(config: LoopCloudClientConfig): Promise<BuildJobRecord[]>;
+  readCompilation(config: LoopCloudClientConfig, id: string): Promise<BuildJobRecord>;
+  cancelCompilation(config: LoopCloudClientConfig, id: string): Promise<BuildJobRecord>;
   cancelBuild(
     config: LoopCloudClientConfig,
     buildId: string,
@@ -173,6 +178,21 @@ export const LoopCloudClientCapability = defineCapability<LoopCloudClient>({
       ],
     },
     {
+      name: "listCompilations", input: { type: "object" }, output: { type: "array" },
+      effects: [{ operation: "net.fetch", resource: "/api/v1/orgs" },
+        { operation: "net.fetch", resource: "/api/v1/compilations" }],
+    },
+    {
+      name: "readCompilation", input: { type: "object" }, output: { type: "object" },
+      effects: [{ operation: "net.fetch", resource: "/api/v1/orgs" },
+        { operation: "net.fetch", resource: "/api/v1/compilations/:id" }],
+    },
+    {
+      name: "cancelCompilation", input: { type: "object" }, output: { type: "object" },
+      effects: [{ operation: "net.fetch", resource: "/api/v1/orgs" },
+        { operation: "net.fetch", resource: "/api/v1/compilations/:id/cancel" }],
+    },
+    {
       name: "cancelBuild",
       input: { type: "object" },
       output: { type: "object" },
@@ -202,13 +222,17 @@ function safeKeyPart(raw: string, maxLen = 40): string {
   return cleaned.slice(0, maxLen) || "item";
 }
 
+function cancelBuildKey(job: BuildJobRecord, index: number): string {
+  return `btn:cancel-build:${index}:${job.compiler ? "compiler" : "legacy"}:${safeKeyPart(job.id, 40)}`;
+}
+
 function shortDigest(digest: string): string {
   if (!digest) return "unknown";
   const clean = digest.startsWith("sha256:") ? digest.slice(7) : digest;
   return `sha256:${clean.slice(0, 12)}…`;
 }
 
-function createHttpCloudClient(signal: AbortSignal): LoopCloudClient {
+export function createHttpCloudClient(signal: AbortSignal): LoopCloudClient {
   async function request(
     config: LoopCloudClientConfig,
     path: string,
@@ -239,6 +263,46 @@ function createHttpCloudClient(signal: AbortSignal): LoopCloudClient {
   async function requestJson<T>(config: LoopCloudClientConfig, path: string, init?: RequestInit): Promise<T> {
     const response = await request(config, path, init);
     return await response.json() as T;
+  }
+
+  async function compilerScope(config: LoopCloudClientConfig) {
+    if (!config.token || !config.org || !config.project) throw new Error("Select an organization and project for compiler jobs.");
+    const { org, projects } = await requestJson<{
+      org: { id: string; slug: string }; projects: { id: string; org_id: string; slug: string }[];
+    }>(config, "/api/v1/orgs");
+    if (!org?.id || org.slug !== config.org || !Array.isArray(projects)) throw new Error("Token belongs to a different organization.");
+    const project = projects.find(p => p.org_id === org.id && p.slug === config.project);
+    if (!project?.id) throw new Error("Selected project is unavailable.");
+    return { org: org.id, project: project.id };
+  }
+
+  function compilation(value: unknown, config: LoopCloudClientConfig, scope: { org: string; project: string }): BuildJobRecord {
+    const row = value as Record<string, unknown>;
+    if (!row || typeof row !== "object" || typeof row.id !== "string" || !/^[0-9a-f]{32}$/.test(row.id) ||
+        row.project !== config.project || typeof row.status !== "string" || !Array.isArray(row.events)) {
+      throw new Error("Invalid compiler job response.");
+    }
+    const events = row.events.map(value => {
+      const event = value as Record<string, unknown>;
+      if (!event || !Number.isSafeInteger(event.seq) || !Number.isSafeInteger(event.generation) ||
+          typeof event.kind !== "string" || !/^[a-z-]{1,40}$/.test(event.kind) || !Number.isSafeInteger(event.at_ms) ||
+          (event.worker !== undefined && (typeof event.worker !== "string" || !/^[a-z0-9-]{1,32}$/.test(event.worker)))) {
+        throw new Error("Invalid compiler event response.");
+      }
+      return `#${event.seq} · ${event.kind} · generation ${event.generation} · ${event.at_ms}${event.worker ? ` · ${event.worker}` : ""}`;
+    });
+    const facts: string[] = [];
+    for (const [field, label] of [['source_sha256', 'Source'], ['digest', 'Artifact']] as const) {
+      const value = row[field];
+      if (typeof value === 'string' && /^[a-f0-9]{64}$/.test(value)) facts.push(`${label} SHA-256: ${value}`);
+    }
+    if (row.units === 0 || row.units === 1) facts.push(`Settled output units: ${row.units}`);
+    const diagnostic = row.error as Record<string, unknown> | undefined;
+    const error = diagnostic && typeof diagnostic.code === "string" && /^[a-z-]{1,40}$/.test(diagnostic.code)
+      ? `Diagnostic: ${diagnostic.code}${Number.isSafeInteger(diagnostic.line) && Number.isSafeInteger(diagnostic.column) ? ` (${diagnostic.line}:${diagnostic.column})` : ""}` : undefined;
+    return { id: row.id, status: /^[a-z-]{1,40}$/.test(row.status) ? row.status : "unknown", compiler: true, org_id: scope.org, project_id: scope.project,
+      lease_generation: typeof row.generation === "number" ? row.generation : undefined,
+      logs: [...events, ...(error ? [error] : []), ...facts] };
   }
 
   return {
@@ -292,6 +356,27 @@ function createHttpCloudClient(signal: AbortSignal): LoopCloudClient {
       const visible = new Set(projects.filter(p => p.org_id === org.id && (!config.project || p.slug === config.project)).map(p => p.id));
       const { jobs } = await requestJson<{ jobs: BuildJobRecord[] }>(config, "/api/v1/builds");
       return jobs.filter(job => job.org_id === org.id && visible.has(job.project_id));
+    },
+
+    async listCompilations(config) {
+      const scope = await compilerScope(config);
+      const rows = await requestJson<unknown>(config, `/api/v1/compilations?${new URLSearchParams({ project: config.project })}`);
+      if (!Array.isArray(rows)) throw new Error("Invalid compiler job list.");
+      return rows.map(row => compilation(row, config, scope));
+    },
+
+    async readCompilation(config, id) {
+      const scope = await compilerScope(config);
+      const row = compilation(await requestJson(config, `/api/v1/compilations/${encodeURIComponent(id)}?after=0`), config, scope);
+      if (row.id !== id) throw new Error("Compiler job selection changed.");
+      return row;
+    },
+
+    async cancelCompilation(config, id) {
+      const scope = await compilerScope(config);
+      const row = compilation(await requestJson(config, `/api/v1/compilations/${encodeURIComponent(id)}/cancel`, { method: "POST" }), config, scope);
+      if (row.id !== id) throw new Error("Compiler job selection changed.");
+      return row;
     },
 
     async cancelBuild(config, buildId) {
@@ -368,6 +453,9 @@ interface DashboardState {
   buildsError: string | null;
   bootstrapToken: "masked" | "shown" | null;
   selectedBuildId: string | null;
+  selectedBuildCompiler: boolean;
+  compilerDetail: BuildJobRecord | null;
+  compilerError: string | null;
 
   exportResult: ExportBundleResult | null;
 }
@@ -599,16 +687,23 @@ function buildLineageTab(state: DashboardState): UiNode {
 function buildBuildsTab(state: DashboardState): UiNode {
   const terminalStatuses = new Set(["succeeded", "failed", "cancelled", "canceled"]);
   const selectedBuild =
-    state.builds.find((b) => b.id === state.selectedBuildId) ??
-    state.builds[0] ??
+    state.builds.find((b) => b.id === state.selectedBuildId && !!b.compiler === state.selectedBuildCompiler) ??
+    state.builds.find(b => !b.compiler) ??
     null;
 
-  const jobRows = state.builds.slice(0, 32).map((job, idx) => {
+  // Reserve room for both providers when the legacy list fills the frame.
+  const indexed = state.builds.map((job, idx) => ({ job, idx }));
+  const legacy = indexed.filter(item => !item.job.compiler);
+  const compiler = indexed.filter(item => item.job.compiler);
+  const legacyLimit = Math.min(legacy.length, Math.max(16, 32 - compiler.length));
+  const visible = legacy.length && compiler.length
+    ? [...legacy.slice(0, legacyLimit), ...compiler.slice(0, 32 - legacyLimit)] : indexed.slice(0, 32);
+  const jobRows = visible.map(({ job, idx }) => {
     const key = `build:row:${idx}:${safeKeyPart(job.id, 24)}`;
     const lease = job.lease_generation ?? job.leaseGeneration ?? 0;
     const idem = job.idempotency_key ?? job.idempotencyKey ?? "-";
-    const isSel = selectedBuild?.id === job.id;
-    const isTerminal = terminalStatuses.has(job.status.toLowerCase());
+    const isSel = selectedBuild?.id === job.id && !!selectedBuild.compiler === !!job.compiler;
+    const isTerminal = terminalStatuses.has(job.status.toLowerCase()) || (job.compiler && !["queued", "running", "uploaded"].includes(job.status));
 
     return h(
       "row",
@@ -624,7 +719,7 @@ function buildBuildsTab(state: DashboardState): UiNode {
       },
       h("text", {
         key: `${key}:id`,
-        text: `${isSel ? "▶ " : ""}${job.id}`,
+        text: `${isSel ? "▶ " : ""}${job.compiler ? "Compiler · " : ""}${job.id}`,
       }),
       h("text", {
         key: `${key}:status`,
@@ -646,7 +741,7 @@ function buildBuildsTab(state: DashboardState): UiNode {
             h(
               "button",
               {
-                key: `btn:cancel-build:${safeKeyPart(job.id, 40)}`,
+                key: cancelBuildKey(job, idx),
                 label: `Cancel Build ${job.id}`,
                 tone: "danger",
                 disabled: state.busy,
@@ -658,10 +753,11 @@ function buildBuildsTab(state: DashboardState): UiNode {
     );
   });
 
-  const logText = selectedBuild
-    ? Array.isArray(selectedBuild.logs)
-      ? selectedBuild.logs.join("\n")
-      : selectedBuild.logs ?? selectedBuild.error ?? "(no build logs recorded)"
+  const detail = selectedBuild?.compiler ? state.compilerDetail : selectedBuild;
+  const logText = selectedBuild?.compiler && !detail ? state.compilerError ?? "Select a compiler job to load events." : detail
+    ? Array.isArray(detail.logs)
+      ? detail.logs.join("\n") || "(no events recorded)"
+      : detail.logs ?? detail.error ?? "(no build logs recorded)"
     : "";
 
   return h(
@@ -684,6 +780,8 @@ function buildBuildsTab(state: DashboardState): UiNode {
         "Refresh",
       ),
     ),
+    ...(state.buildsError ? [h("text", { key: "builds:error", text: state.buildsError, tone: "danger" })] : []),
+    ...(state.compilerError && !selectedBuild?.compiler ? [h("text", { key: "compiler:error", text: state.compilerError, tone: "danger" })] : []),
     ...(jobRows.length
       ? [h("table", { key: "list:builds", label: "Build Jobs" }, ...jobRows)]
       : [
@@ -700,7 +798,7 @@ function buildBuildsTab(state: DashboardState): UiNode {
             { key: "panel:build-logs" },
             h("text", {
               key: "build-logs:title",
-              text: `LOGS · ${selectedBuild.id} (${selectedBuild.status.toUpperCase()})`,
+              text: `${selectedBuild.compiler ? "EVENTS" : "LOGS"} · ${selectedBuild.id} (${selectedBuild.status.toUpperCase()})`,
             }),
             h("text", {
               key: "build-logs:body",
@@ -841,6 +939,7 @@ async function main() {
   tokenField.spellcheck = false;
   tokenField.maxLength = 4096;
   let bearer = "";
+  let connectionEpoch = 0;
   const state: DashboardState = {
     tab: "components",
     org: "local",
@@ -854,7 +953,7 @@ async function main() {
     page: 0, selected: null, lineage: [], grants: new Set(),
     previewResult: null,
     builds: [], buildsError: null, bootstrapToken: null,
-    selectedBuildId: null,
+    selectedBuildId: null, selectedBuildCompiler: false, compilerDetail: null, compilerError: null,
     exportResult: null,
   };
 
@@ -888,6 +987,9 @@ async function main() {
     state.page = 0;
     state.components = [];
     state.selectedBuildId = null;
+    state.selectedBuildCompiler = false;
+    state.compilerDetail = null;
+    state.compilerError = null;
     state.builds = [];
     state.buildsError = null;
     state.exportResult = null;
@@ -898,15 +1000,26 @@ async function main() {
     reset();
     if (!state.org) throw new Error("Enter an organization.");
     const cfg = currentConfig();
+    const epoch = connectionEpoch;
+    const valid = () => connectionEpoch === epoch && !appScope.signal.aborted && bearer === cfg.token && tokenField.value.trim() === cfg.token && state.org === cfg.org && state.project === cfg.project;
     const [health, releases, builds] = await Promise.allSettled([
       client.getHealth(), client.listComponents(cfg), cfg.token ? client.listBuilds(cfg) : Promise.resolve([]),
     ]);
+    if (!valid()) throw new Error("Connection changed.");
     state.health = health.status === "fulfilled" ? health.value : null;
     state.healthError = state.health ? null : "Health check failed";
     if (releases.status === "rejected") throw releases.reason;
     state.components = releases.value;
     if (builds.status === "fulfilled") state.builds = builds.value;
     else state.buildsError = "Jobs unavailable. Confirm the bearer has read access in this organization.";
+    if (state.health?.compiler === true && cfg.token) {
+      if (!cfg.project) state.compilerError = "Select a project to view compiler jobs.";
+      else {
+        try { const jobs = await client.listCompilations(cfg); if (!valid()) throw new Error("Connection changed."); state.builds.push(...jobs); }
+        catch { state.compilerError = "Compiler jobs unavailable. Confirm the bearer and project have read access."; }
+      }
+    }
+    if (!valid()) throw new Error("Connection changed.");
     if (previous) {
       const index = state.components.findIndex(row => sameRelease(row, previous));
       if (index >= 0) {
@@ -952,8 +1065,16 @@ async function main() {
   }
 
   tokenField.addEventListener("input", () => {
-    // Never leave a replacement credential visible after revealing a bootstrap token.
+    // Revoke visible private state immediately, even if an old request settles late.
     tokenField.type = "password";
+    if (tokenField.value.trim() !== bearer) {
+      connectionEpoch++;
+      reset();
+      state.bootstrapToken = null;
+      state.error = null;
+      state.notice = "Connection changed. Connect to load releases.";
+      void renderNow();
+    }
   }, { signal: appScope.signal });
   tokenField.addEventListener("change", () => {
     void dispatch(connectionChanged);
@@ -977,7 +1098,24 @@ async function main() {
       return;
     }
     if (key === "btn:connect" || key === "btn:refresh-components" || key === "btn:refresh-builds") {
+      const selectedId = key === "btn:refresh-builds" ? state.selectedBuildId : null;
+      const selectedCompiler = state.selectedBuildCompiler;
       await refreshAll();
+      const job = state.builds.find(b => b.id === selectedId && !!b.compiler === selectedCompiler);
+      if (job) {
+        state.selectedBuildId = job.id;
+        state.selectedBuildCompiler = !!job.compiler;
+        if (job.compiler) {
+          const cfg = currentConfig(), epoch = connectionEpoch;
+          try {
+            const detail = await client.readCompilation(cfg, job.id);
+            if (connectionEpoch === epoch && !appScope.signal.aborted && tokenField.value.trim() === cfg.token && bearer === cfg.token) {
+              state.compilerDetail = detail;
+              state.builds[state.builds.indexOf(job)] = detail;
+            }
+          } catch { state.compilerError = "Compiler events unavailable. Refresh or select the job again."; }
+        }
+      }
       if (state.tab === "lineage") await inspect();
       return;
     }
@@ -1039,19 +1177,41 @@ async function main() {
       const idxStr = value.split(":")[2];
       const idx = Number(idxStr);
       const job = Number.isInteger(idx) ? state.builds[idx] : undefined;
-      if (job) {
+      if (job && value === `build:row:${idx}:${safeKeyPart(job.id, 24)}`) {
         state.selectedBuildId = job.id;
+        state.selectedBuildCompiler = !!job.compiler;
+        state.compilerDetail = null;
+        state.compilerError = null;
+        if (job.compiler) {
+          const cfg = currentConfig(), epoch = connectionEpoch;
+          try {
+            const detail = await client.readCompilation(cfg, job.id);
+            if (connectionEpoch === epoch && !appScope.signal.aborted && tokenField.value.trim() === cfg.token && bearer === cfg.token) {
+              state.compilerDetail = detail;
+              state.builds[state.builds.indexOf(job)] = detail;
+            }
+          }
+          catch { state.compilerError = "Compiler events unavailable. Refresh or select the job again."; }
+        }
       }
       return;
     }
 
-    if (key.startsWith("btn:cancel-build:")) {
-      const idPart = key.slice("btn:cancel-build:".length);
-      const job = state.builds.find((b) => safeKeyPart(b.id, 40) === idPart);
-      if (!job) return;
-      await client.cancelBuild(currentConfig(), job.id);
+    if (key.startsWith("btn:cancel-build:") && type === "activate") {
+      const idx = Number(key.slice("btn:cancel-build:".length).split(":")[0]);
+      const job = Number.isInteger(idx) && idx >= 0 ? state.builds[idx] : undefined;
+      if (!job || key !== cancelBuildKey(job, idx) || (job.compiler ? !["queued", "running", "uploaded"].includes(job.status) : ["succeeded", "failed", "cancelled", "canceled"].includes(job.status.toLowerCase()))) return;
+      if (job.compiler) {
+        const cfg = currentConfig(), epoch = connectionEpoch;
+        const result = await client.cancelCompilation(cfg, job.id);
+        if (connectionEpoch !== epoch || appScope.signal.aborted || tokenField.value.trim() !== cfg.token || bearer !== cfg.token) return;
+        state.builds[idx] = result;
+        if (state.selectedBuildId === job.id && state.selectedBuildCompiler) state.compilerDetail = result;
+      } else {
+        await client.cancelBuild(currentConfig(), job.id);
+        await refreshAll();
+      }
       state.notice = `Cancellation requested for build ${job.id}.`;
-      await refreshAll();
       return;
     }
     if (key === "btn:export-bundle") {
@@ -1069,6 +1229,7 @@ async function main() {
   window.addEventListener(
     "pagehide",
     () => {
+      connectionEpoch++;
       bearer = tokenField.value = "";
       tokenField.type = "password";
       state.bootstrapToken = null;
@@ -1086,6 +1247,7 @@ async function main() {
   // also covers the final paint and any blur triggered by disabling inputs.
   async function dispatch(run: () => Promise<void>) {
     if (rootEl!.inert || appScope.signal.aborted) return;
+    const epoch = connectionEpoch;
     state.busy = true;
     rootEl!.inert = true;
     try {
@@ -1097,6 +1259,7 @@ async function main() {
       state.error = err instanceof Error ? err.message : "Request failed";
     } finally {
       state.busy = false;
+      if (connectionEpoch !== epoch || tokenField.value.trim() !== bearer) reset();
       if (!appScope.signal.aborted) {
         await renderNow();
         rootEl!.inert = false;
@@ -1111,7 +1274,7 @@ async function main() {
   }
 }
 
-void main().catch((err) => {
+if (typeof document !== "undefined") void main().catch((err) => {
   const root = document.getElementById("loop-cloud-root");
   if (root) {
     root.textContent = `Loop Cloud Dashboard failed to initialize: ${
