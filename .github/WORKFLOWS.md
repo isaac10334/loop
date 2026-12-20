@@ -8,8 +8,13 @@ published compatibility](../RELEASING.md).
 ## Current run policy
 
 Publication is manual. TypeScript and knowledge checks also run on matching PRs
-and main pushes; the Windows clean room runs on matching PRs. Check the actual
-jobs for the reviewed SHA rather than assuming every green PR exercised Rust.
+and main pushes. The Windows clean room runs on matching PRs and seeds Rust
+dependencies on successful main pushes that touch its build metadata or workflow.
+PRs only restore. A cache miss runs the same build. The CLI, other workspace
+crates, ZIP, starters and receipts are rebuilt, never taken from an earlier run.
+Use manual dispatch for a cold check. Publication workflows do not use the Rust
+cache. Check the actual jobs for the reviewed SHA rather than assuming every
+green PR exercised Rust.
 
 For existing packages, run `pwsh -NoProfile -File scripts/setup-publishers.ps1`
 to preview the upstream bindings. Add `-Apply` in a private interactive terminal

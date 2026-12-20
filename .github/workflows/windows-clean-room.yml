@@ -1,11 +1,22 @@
 name: Windows Clean-Room CLI Gate
 on:
+  # Seed dependencies on main only when the build inputs can change the cache.
+  push:
+    branches: [main]
+    paths:
+      - 'Cargo.lock'
+      - 'Cargo.toml'
+      - 'crates/*/Cargo.toml'
+      - 'rust-toolchain.toml'
+      - '.cargo/config.toml'
+      - '.github/workflows/windows-clean-room.yml'
   pull_request:
     paths:
       - 'crates/**'
       - 'scripts/**'
       - 'Cargo.toml'
       - 'Cargo.lock'
+      - '.cargo/config.toml'
       - '.github/workflows/windows-clean-room.yml'
       - '.github/workflows/release.yml'
       - '.github/workflows/publish-host.yml'
@@ -41,10 +52,38 @@ jobs:
         run: |
           rustup toolchain install 1.98.0 --target wasm32-wasip2
           if ($LASTEXITCODE -ne 0) { throw 'Rust toolchain setup failed.' }
-      - name: Frozen Bun install and Rust CLI release build
+      - name: Restore Cargo dependencies (manual runs stay cold)
+        if: github.event_name != 'workflow_dispatch'
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+          # The virtual workspace manifest owns release settings but isn't a member.
+          key: cli-v1-${{ hashFiles('Cargo.toml') }}
+          cache-on-failure: 'false'
+          cache-bin: 'false'
+          cache-workspace-crates: 'false'
+          # Never archive the whole target tree: it also contains ZIPs and receipts.
+          cache-targets: 'false'
+          cache-directories: |
+            target/release/build
+            target/release/deps
+            target/release/.fingerprint
+      - name: Require fresh workspace crates even on a cache hit
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          git diff --exit-code -- Cargo.lock
+          $metadata = cargo metadata --locked --no-deps --format-version 1 | ConvertFrom-Json
+          $members = foreach ($pkg in $metadata.packages) {
+            if ($pkg.id -in $metadata.workspace_members) { '-p'; $pkg.name }
+          }
+          if (!$members) { throw 'Missing workspace members.' }
+          cargo clean --locked --release @members
+      - name: Frozen Bun install
         run: |
           bun install --frozen-lockfile
           if ($LASTEXITCODE -ne 0) { throw 'Frozen Bun install failed.' }
+      - name: Build Rust CLI and embedded SDK from checkout
+        run: |
           $cli = ./scripts/build-cli.ps1 -Release
           if ($LASTEXITCODE -ne 0) { throw 'CLI release build failed.' }
           $hash = (Get-FileHash -LiteralPath $cli -Algorithm SHA256).Hash.ToLowerInvariant()
