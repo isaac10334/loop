@@ -125,82 +125,88 @@ fn tui_renders_controls_and_dispatches_valid_events() {
     surface.submit_event(&click_ev.to_string()).unwrap();
 }
 
+#[path = "support/echo.rs"]
+mod echo;
+
 #[tokio::test]
-async fn ez_local_wasm_runs_in_tui_and_native_modes_and_respects_deny() {
+async fn ez_requires_actual_guest_output_and_fences_inspected_plans() {
     let dir = tempfile::tempdir().unwrap();
-    let wasm_path = dir.path().join("hello.wasm");
-    let wasm_bytes = wat::parse_str("(module)").unwrap();
-    std::fs::write(&wasm_path, &wasm_bytes).unwrap();
-
-    // --mode tui succeeds
-    let mut out = Vec::new();
-    let mut input = Cursor::new(Vec::<u8>::new());
-    run_with_io(
-        EzOptions {
-            component_ref: wasm_path.to_string_lossy().into_owned(),
-            url: None,
-            token: None,
-            mode: "tui".into(),
-            grants: vec![],
-            allow_all: false,
-            deny: false,
-            input: None,
-        },
-        &mut out,
-        &mut input,
-        false,
+    let path = dir.path().join("hello.wasm");
+    let run = |args: &[&str]| {
+        let opts = TestCli::try_parse_from(
+            ["ez", path.to_str().unwrap()]
+                .into_iter()
+                .chain(args.iter().copied()),
+        )
+        .unwrap()
+        .ez;
+        async move {
+            let mut output = Vec::new();
+            run_with_io(opts, &mut output, &mut Cursor::new(Vec::<u8>::new()), false).await?;
+            Ok::<_, anyhow::Error>(String::from_utf8(output)?)
+        }
+    };
+    std::fs::write(&path, wat::parse_str("(module)").unwrap()).unwrap();
+    for mode in ["native", "tui"] {
+        assert!(
+            run(&["--mode", mode])
+                .await
+                .unwrap_err()
+                .to_string()
+                .contains("E_EZ_UNSUPPORTED")
+        );
+    }
+    let review: serde_json::Value =
+        serde_json::from_str(&run(&["--inspect", "--json"]).await.unwrap()).unwrap();
+    assert_eq!(review["supported"], false);
+    assert_eq!(review["invoked"], false);
+    std::fs::write(&path, echo::fixture("(list u8)", echo::ECHO, "", "")).unwrap();
+    let frame = r#"{"revision":7,"root":{"key":"greeting","type":"text","text":"guest result"}}"#;
+    let tui = run(&["--input", frame]).await.unwrap();
+    assert!(tui.contains("guest result") && tui.contains("rev 7"));
+    assert!(
+        run(&[])
+            .await
+            .unwrap_err()
+            .to_string()
+            .contains("E_EZ_FRAME")
+    );
+    let review: serde_json::Value = serde_json::from_str(
+        &run(&["--mode", "native", "--inspect", "--json"])
+            .await
+            .unwrap(),
     )
-    .await
     .unwrap();
-    let stdout = String::from_utf8(out).unwrap();
-    assert!(stdout.contains("Loop Component Capability Review"));
-    assert!(stdout.contains("┌─ Loop TUI (rev 0) ─"));
-    assert!(stdout.contains("hello (local)"));
-
-    // --mode native succeeds with receipt
-    let mut out = Vec::new();
-    let mut input = Cursor::new(Vec::<u8>::new());
-    run_with_io(
-        EzOptions {
-            component_ref: wasm_path.to_string_lossy().into_owned(),
-            url: None,
-            token: None,
-            mode: "native".into(),
-            grants: vec![],
-            allow_all: false,
-            deny: false,
-            input: None,
-        },
-        &mut out,
-        &mut input,
-        false,
+    let digest = review["digest"].as_str().unwrap();
+    let output: serde_json::Value = serde_json::from_str(
+        &run(&["--mode", "native", "--json", "--expect", digest])
+            .await
+            .unwrap(),
     )
-    .await
     .unwrap();
-    let stdout = String::from_utf8(out).unwrap();
-    assert!(stdout.contains("\"status\": \"approved\""));
-
-    // --deny fails closed
-    let mut out = Vec::new();
-    let mut input = Cursor::new(Vec::<u8>::new());
-    let err = run_with_io(
-        EzOptions {
-            component_ref: wasm_path.to_string_lossy().into_owned(),
-            url: None,
-            token: None,
-            mode: "native".into(),
-            grants: vec![],
-            allow_all: true,
-            deny: true,
-            input: None,
-        },
-        &mut out,
-        &mut input,
-        false,
-    )
-    .await
-    .unwrap_err();
-    assert!(err.to_string().contains("E_CAPABILITY_DENIED"));
+    assert_eq!(output["output"], "{}");
+    assert!(
+        run(&["--mode", "native", "--expect", digest, "--input", "changed"])
+            .await
+            .unwrap_err()
+            .to_string()
+            .contains("E_EZ_STALE")
+    );
+    assert!(
+        run(&["--deny"])
+            .await
+            .unwrap_err()
+            .to_string()
+            .contains("E_CAPABILITY_DENIED")
+    );
+    std::fs::write(&path, echo::fixture("(list u8)", "unreachable", "", "")).unwrap();
+    assert!(
+        run(&["--mode", "native"])
+            .await
+            .unwrap_err()
+            .to_string()
+            .contains("E_EZ_INVOKE")
+    );
 }
 
 async fn spawn_mock_cloud(
@@ -282,6 +288,9 @@ async fn ez_cloud_digest_enforces_capability_grants_and_verifies_sha256() {
             allow_all: false,
             deny: false,
             input: None,
+            inspect: false,
+            expect: None,
+            json: false,
         },
         &mut out,
         &mut input,
@@ -292,10 +301,10 @@ async fn ez_cloud_digest_enforces_capability_grants_and_verifies_sha256() {
     assert!(err.to_string().contains("E_CAPABILITY_DENIED"));
     assert!(err.to_string().contains("net:fetch"));
 
-    // Explicit --grant for all requested capabilities -> succeeds
+    // Explicit --grant for all requested capabilities does not bind providers
     let mut out = Vec::new();
     let mut input = Cursor::new(Vec::<u8>::new());
-    run_with_io(
+    let err = run_with_io(
         EzOptions {
             component_ref: digest.clone(),
             url: Some(url.clone()),
@@ -305,23 +314,27 @@ async fn ez_cloud_digest_enforces_capability_grants_and_verifies_sha256() {
             allow_all: false,
             deny: false,
             input: None,
+            inspect: false,
+            expect: None,
+            json: false,
         },
         &mut out,
         &mut input,
         false,
     )
     .await
-    .unwrap();
+    .unwrap_err();
+    assert!(err.to_string().contains("E_EZ_UNSUPPORTED"));
     let stdout = String::from_utf8(out).unwrap();
     assert!(stdout.contains("cloud-counter (1.0.0)"));
     assert!(stdout.contains("fs:read"));
     assert!(stdout.contains("net:fetch"));
-    assert!(stdout.contains("┌─ Loop TUI (rev 0) ─"));
+    assert!(!stdout.contains("┌─ Loop TUI (rev 0) ─"));
 
-    // Interactive TTY with "y" -> succeeds
+    // Interactive TTY with "y" does not bind providers
     let mut out = Vec::new();
     let mut input = Cursor::new(b"y\n".to_vec());
-    run_with_io(
+    let err = run_with_io(
         EzOptions {
             component_ref: format!("sha256:{digest}"),
             url: Some(url.clone()),
@@ -331,16 +344,20 @@ async fn ez_cloud_digest_enforces_capability_grants_and_verifies_sha256() {
             allow_all: false,
             deny: false,
             input: None,
+            inspect: false,
+            expect: None,
+            json: false,
         },
         &mut out,
         &mut input,
         true,
     )
     .await
-    .unwrap();
+    .unwrap_err();
+    assert!(err.to_string().contains("E_EZ_UNSUPPORTED"));
     let stdout = String::from_utf8(out).unwrap();
     assert!(stdout.contains("Grant capabilities [fs:read, net:fetch]?"));
-    assert!(stdout.contains("\"status\": \"approved\""));
+    assert!(!stdout.contains("\"status\": \"approved\""));
 
     // Corrupt blob from server -> E_DIGEST_MISMATCH
     let bad_url = spawn_mock_cloud(digest.clone(), b"corrupted".to_vec(), vec![]).await;
@@ -356,6 +373,9 @@ async fn ez_cloud_digest_enforces_capability_grants_and_verifies_sha256() {
             allow_all: true,
             deny: false,
             input: None,
+            inspect: false,
+            expect: None,
+            json: false,
         },
         &mut out,
         &mut input,

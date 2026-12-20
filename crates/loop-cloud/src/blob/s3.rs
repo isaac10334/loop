@@ -106,6 +106,28 @@ impl S3BlobStore {
         format!("{}/{}/{}", self.endpoint, self.bucket, self.prefix)
     }
 
+    /// Each attempt has a fresh database-generated slot. Never give the collector
+    /// an object path, or let it target the release namespace or a different attempt.
+    pub(crate) fn attempt(&self, slot: &str) -> Result<Self, CloudError> {
+        validate_digest(slot)?;
+        let mut store = self.clone();
+        store.prefix = format!("{}/compiler-v1/{slot}", self.prefix)
+            .trim_start_matches('/')
+            .to_owned();
+        Ok(store)
+    }
+
+    pub(crate) fn collect_attempt(&self, slot: &str, digest: &str) -> Result<(), CloudError> {
+        validate_digest(digest)?;
+        let key = self.attempt(slot)?.object_key(digest);
+        self.io.wait(async {
+            match self.client.delete(&Path::from(key)).await {
+                Ok(()) | Err(object_store::Error::NotFound { .. }) => Ok(()),
+                Err(error) => Err(unavailable(error)),
+            }
+        })
+    }
+
     pub fn object_key(&self, digest: &str) -> String {
         if validate_digest(digest).is_err() {
             return String::new();

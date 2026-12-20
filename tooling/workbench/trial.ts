@@ -1,0 +1,46 @@
+/** Run only on a disposable prepared view. Creates and reconciles a new source file. */
+import { writeFile } from 'node:fs/promises';
+import { pathToFileURL } from 'node:url';
+import { join } from 'node:path';
+import { randomBytes } from 'node:crypto';
+import assert from 'node:assert/strict';
+const [evidence] = process.argv.slice(2);
+if (!process.env.WORKBENCH_URL || !evidence || !process.env.PLAYWRIGHT_MODULE) throw Error('Expected session, evidence directory and PLAYWRIGHT_MODULE');
+const {chromium}=await import(pathToFileURL(process.env.PLAYWRIGHT_MODULE).href);
+const url = process.env.WORKBENCH_URL;
+const browser=await chromium.launch({channel:'chrome',chromiumSandbox:true});
+const errors:string[]=[];
+try {
+  const page=await browser.newPage({viewport:{width:1300,height:900}});
+  page.on('pageerror',(error:Error)=>errors.push(error.message));
+  const name='trial-'+randomBytes(4).toString('hex');
+  await page.goto(url);
+  page.on('console',(event:{type():string;text():string})=>{if(event.type()==='error') console.error(event.text().slice(0,300));});
+  const button=(label:string)=>page.getByRole('button',{name:label,exact:true});
+  const wait=(text:string)=>page.locator('#notice').filter({hasText:text}).waitFor({timeout:120000});
+  await wait('Workspace ready');
+  page.once('dialog',(dialog:{accept:(input:string)=>Promise<void>})=>dialog.accept(name));
+  await button('New test').click();
+  await button('Save edit').click(); await wait('Saved locally');
+  await button('Run checks').click(); await wait('Checks failed');
+  const failure=await page.locator('#diagnostic').innerText();
+  assert.ok(failure.includes(name) && failure.includes('Received: 41'),failure);
+  await page.screenshot({path:join(evidence,'failed.png')});
+  await button('Open failed source').click();
+  const editor=page.locator('#editor');
+  await page.waitForFunction(()=>!(document.querySelector('#editor') as HTMLTextAreaElement).readOnly);
+  assert.ok((await editor.inputValue()).includes(name));
+  await editor.fill((await editor.inputValue()).replace('expect(41)','expect(42)'));
+  await button('Save edit').click(); await wait('Saved locally');
+  await button('Run checks').click(); await wait('Checks passed');
+  const verified=await page.locator('#diagnostic').innerText();
+  assert.match(verified,/Verified 2 fresh checks/);
+  await page.screenshot({path:join(evidence,'repaired.png')});
+  page.once('dialog',(dialog:{accept:()=>Promise<void>})=>dialog.accept());
+  await button('Reconcile').click(); await wait('Reconciled local revision');
+  await button('Notes').click(); await page.locator('#notes textarea').first().waitFor();
+  await button('Piano roll').click(); await page.locator('#roll button').first().waitFor();
+  assert.deepEqual(errors,[]);
+  await writeFile(join(evidence,'workbench.json'),JSON.stringify({name,failure,verified,errors,version:browser.version()}));
+  console.log(name,verified);
+} catch(err) {console.error(errors);throw err;} finally {await browser.close();}

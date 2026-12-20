@@ -154,7 +154,7 @@ impl Catalog {
             for id in ["build", "run"] {
                 add(id, TOML, "loop.toml", None)?;
             }
-            add("dev",WATCH,"loop.toml",Some("local:toml-watch@1 is not installed for loop.toml; use loop run . --headless for one build and run".into()))?;
+            add("dev", WATCH, "loop.toml", None)?;
         } else if config {
             for id in ["dev", "build", "run"] {
                 add(id,KIT,"loop.config.ts",Some("select --config loop.config.ts and a target; trusted host execution required".into()))?;
@@ -238,6 +238,7 @@ pub fn use_kit(root: &Path, operation: &str, kit: &KitSelectors) -> Result<bool>
 }
 
 mod browser;
+pub(crate) mod watch;
 pub use browser::browse;
 impl Plan {
     // Parse provider flags once using the legacy command grammar, before approval.
@@ -315,7 +316,27 @@ impl Plan {
             } else {
                 None
             };
+        } else if self.provider == WATCH {
+            reject_unselected_kit_flags(kit)?;
+            let Command::Dev { once, offline, .. } = &cmd else {
+                bail!("E_TASK_PROVIDER: expected dev")
+            };
+            self.cost = watch::cost(*once, *offline);
+            self.input_digest = watch::fingerprint(&self.root, &self.input_digest)?;
         } else if self.provider == TOML {
+            self.input_digest = watch::fingerprint(&self.root, &self.input_digest)?;
+            if let Command::Run { invocation, .. } = &cmd
+                && let Some(path) = &invocation.wit_input
+            {
+                let input = crate::typed_world::read_call_input(path)?;
+                self.input_digest = format!(
+                    "{:x}",
+                    Sha256::new()
+                        .chain_update(&self.input_digest)
+                        .chain_update(input)
+                        .finalize()
+                );
+            }
             if self.game {
                 check_game_selectors(kit, &self.id)?;
             } else if !matches!(&cmd, Command::Run { invocation, .. } if invocation.wit_input.is_some())

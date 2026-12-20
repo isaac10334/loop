@@ -224,15 +224,42 @@ fn game_task_retains_native_selectors_and_direct_routes_ignore_custom_catalogs()
         String::from_utf8_lossy(&list.stderr).contains("E_TASK_SCHEMA"),
         "{list:?}"
     );
-    let direct = cli(&root, &["dev"]);
+    let direct = cli(&root, &["dev", "--once", "--offline"]);
+    let message = String::from_utf8_lossy(&direct.stderr);
     assert!(
-        String::from_utf8_lossy(&direct.stderr).contains("local:toml-watch"),
+        !message.contains("E_TASK_SCHEMA") && !message.contains("E_TASK_UNAVAILABLE"),
         "{direct:?}"
     );
 }
 
 #[test]
-fn toml_dev_names_missing_watch_provider_not_config_trust() {
+fn typescript_dev_pins_the_generated_entry_without_running_the_compiler() {
+    let work = tempfile::tempdir().unwrap();
+    let create = cli(
+        work.path(),
+        &[
+            "create",
+            "sample",
+            "--template",
+            "component",
+            "--language",
+            "typescript",
+            "--yes",
+        ],
+    );
+    assert!(create.status.success(), "{create:?}");
+    let root = work.path().join("sample");
+    let plan = || json(&root, &["task", "plan", "dev", "--json", "--", "--once"]);
+    let before = plan();
+    let entry = root.join("component/app.ts");
+    assert!(entry.is_file());
+    fs::write(entry, "throw Error('do not run');").unwrap();
+    assert_ne!(before["digest"], plan()["digest"]);
+    assert!(!root.join("component/node_modules").exists());
+}
+
+#[test]
+fn toml_dev_selects_frozen_preview_and_excludes_config() {
     let work = tempfile::Builder::new()
         .prefix("external workspace ")
         .tempdir()
@@ -255,14 +282,34 @@ fn toml_dev_names_missing_watch_provider_not_config_trust() {
         if mixed {
             fs::write(root.join("loop.config.ts"), "throw Error('never load me')").unwrap();
         }
-        let out = cli(&root, &["dev"]);
-        let message = String::from_utf8_lossy(&out.stderr);
-        assert!(!out.status.success());
-        assert!(
-            message.contains("local:toml-watch")
-                && message.contains("loop run")
-                && !message.contains("E_CONFIG_TRUST"),
-            "{message}"
+        let proposal = json(
+            &root,
+            &["task", "plan", "dev", "--json", "--", "--once", "--offline"],
         );
+        assert_eq!(proposal["plan"]["provider"], "local:toml-watch@1");
+        assert!(proposal["plan"]["unavailable"].is_null());
+        fs::write(
+            root.join("component/src/lib.rs"),
+            format!("compile_error!(\"changed-{mixed}\");"),
+        )
+        .unwrap();
+        let stale = cli(
+            &root,
+            &[
+                "task",
+                "run",
+                "dev",
+                "--expect",
+                proposal["digest"].as_str().unwrap(),
+                "--",
+                "--once",
+                "--offline",
+            ],
+        );
+        assert!(
+            String::from_utf8_lossy(&stale.stderr).contains("E_TASK_STALE"),
+            "{stale:?}"
+        );
+        assert!(!root.join("component/target").exists());
     }
 }

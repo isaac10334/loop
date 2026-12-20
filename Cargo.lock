@@ -3307,6 +3307,7 @@ dependencies = [
  "tower",
  "tower-http",
  "url",
+ "wasmparser 0.254.0",
  "wat",
  "webpki-roots",
 ]

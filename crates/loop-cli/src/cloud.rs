@@ -1,4 +1,4 @@
-//! CLI commands for Loop Cloud v1 (`loop cloud {serve, login, publish, fetch, search, fork, export, import}`).
+//! CLI commands for Loop Cloud v1 (`loop cloud {featured, serve, login, publish, fetch, search, fork, export, import}`).
 
 use anyhow::{Context, Result, bail};
 use base64::Engine as _;
@@ -9,8 +9,20 @@ use loop_cloud::types::{BlobBackendConfig, CloudConfig, DbBackendConfig};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
+mod featured;
+
 #[derive(Subcommand)]
 pub enum CloudCommand {
+    /// List public featured releases, or download a verified release to a new directory.
+    Featured {
+        /// Explicit registry origin; no stored credentials are consulted.
+        #[arg(long)]
+        url: String,
+        #[arg(long, requires = "out")]
+        release_id: Option<String>,
+        #[arg(long, requires = "release_id")]
+        out: Option<PathBuf>,
+    },
     /// Start a self-hosted or managed Loop Cloud server (SQLite + local CAS by default).
     Serve {
         #[arg(long, env = "LOOP_CLOUD_BIND", default_value = "127.0.0.1:8787")]
@@ -185,6 +197,11 @@ pub fn run(command: CloudCommand) -> Result<()> {
 
 async fn run_async(command: CloudCommand) -> Result<()> {
     match command {
+        CloudCommand::Featured {
+            url,
+            release_id,
+            out,
+        } => featured::run(&url, release_id.as_deref(), out.as_deref()).await,
         CloudCommand::Serve {
             bind,
             data_dir,

@@ -207,7 +207,7 @@ pub fn browse(root: &Path) -> Result<()> {
                     println!("No matching task");
                     continue;
                 };
-                if p.provider == TOML {
+                if matches!(p.provider.as_str(), TOML | WATCH) {
                     if fresh
                         .manifest
                         .is_some_and(|m| matches!(m.language, dev::Language::Rust))
@@ -224,7 +224,7 @@ pub fn browse(root: &Path) -> Result<()> {
                 p.bind()?;
                 println!("{}", p.preview()?);
                 if p.unavailable.is_none() {
-                    if p.provider == TOML {
+                    if matches!(p.provider.as_str(), TOML | WATCH) {
                         println!(
                             "Build scripts have same-user authority. Type start trusted-host to execute offline."
                         );

@@ -1,0 +1,38 @@
+[
+  {
+    "language": "rust",
+    "gain": 1,
+    "sourceSha256": "44894f6898382ec1934a84fd46b7387df50e1671afe45575b44b2b0b8b572b12",
+    "sha256": "fb23f987610edf7319759846d30684d997b4dd2cd0016210995bbb3f98fa3aad",
+    "coreSha256": "eecf58a19e9f68496c59cf33d36699fd522bef0461a150da5e4a1cf2eb474897",
+    "codecSha256": "d827ae5b103750cd1666606386d38e7f756510205440ae39e889a3db0d2bedb1",
+    "compiler": "rustc 1.98.1 (48a229cea 2026-09-01)"
+  },
+  {
+    "language": "rust",
+    "gain": 2,
+    "sourceSha256": "f6ac5bcd2fc361dd0f99bb21fa68cfe377ca75cd412ff6589d342ffc6bcd3785",
+    "sha256": "dd73b44ac212e16966fd250233f5c9d40694c17d9ef5ab0e134eba6740d0d305",
+    "coreSha256": "c49d5f8bfb691611463455de9f2b5abc6b91bdabd1f9ee3263d22398e3934154",
+    "codecSha256": "d827ae5b103750cd1666606386d38e7f756510205440ae39e889a3db0d2bedb1",
+    "compiler": "rustc 1.98.1 (48a229cea 2026-09-01)"
+  },
+  {
+    "language": "typescript",
+    "gain": 1,
+    "sourceSha256": "bae4dcbbec4d0c98d5aff40c68c57a76dc9326f77ce98c48c17b48d018fa9ad7",
+    "sha256": "19802a15f260c7a88b9d133d6b4275a6cfa977657bc222495dd10ce14d85ab54",
+    "coreSha256": "1664a5f4db0743b40895a49270c0650d3b1074608f52e51111b3c02536509bd6",
+    "codecSha256": "d827ae5b103750cd1666606386d38e7f756510205440ae39e889a3db0d2bedb1",
+    "compiler": "AssemblyScript Version 0.28.2"
+  },
+  {
+    "language": "typescript",
+    "gain": 2,
+    "sourceSha256": "50221e256cd146a319898d8b84d726980b4f5f2e113da5efbb8c23453fd37107",
+    "sha256": "ac8af3d9a9e3e1aa47106923ad8c9a22dc3fa9e82aa2318abf7653bba7c593ad",
+    "coreSha256": "bfa6bbf1dc0cedf32debf4bb422fcbb9d6fbeee770fe69a25848947580603ed6",
+    "codecSha256": "d827ae5b103750cd1666606386d38e7f756510205440ae39e889a3db0d2bedb1",
+    "compiler": "AssemblyScript Version 0.28.2"
+  }
+]

@@ -104,17 +104,31 @@ impl LocalTruthStore {
     pub fn put_blob(&self, bytes: &[u8]) -> Result<String> {
         let digest = bytes_digest(bytes);
         let path = self.blob_path(&digest);
-        if !path.is_file() {
-            fs::write(&path, bytes)?;
+        if !path.try_exists()? {
+            let mut staging = tempfile::NamedTempFile::new_in(self.root.join("blobs"))?;
+            staging.write_all(bytes)?;
+            staging.as_file().sync_all()?;
+            if let Err(error) = staging.persist_noclobber(&path)
+                && error.error.kind() != std::io::ErrorKind::AlreadyExists
+            {
+                return Err(error.into());
+            }
         }
+        // An existing CAS path is not proof of its contents. In particular a
+        // revert must not append a valid event pointing to an unreadable blob.
+        self.get_blob(&digest)?;
         Ok(digest)
     }
 
     /// Read and SHA-256 verify raw bytes from the content-addressed blob store.
     pub fn get_blob(&self, digest: &str) -> Result<Vec<u8>> {
+        ensure!(
+            loop_core::workspace::is_valid_digest(digest),
+            "E_TRUTH_DIGEST"
+        );
         let path = self.blob_path(digest);
         ensure!(
-            path.is_file(),
+            path.symlink_metadata().is_ok_and(|m| m.is_file()),
             "E_TRUTH_BLOB_MISSING: blob {digest} missing at {}",
             path.display()
         );
@@ -608,6 +622,18 @@ mod tests {
         }
         let bin_sha = file_sha256(&bin_path).unwrap();
         (archive_sha, bin_sha)
+    }
+
+    #[test]
+    fn reverted_source_does_not_accept_a_damaged_prior_blob() {
+        let temp = tempfile::tempdir().unwrap();
+        let store = LocalTruthStore::open(temp.path().into()).unwrap();
+        let digest = store.put_blob(b"original").unwrap();
+        assert_eq!(store.put_blob(b"original").unwrap(), digest);
+        fs::write(store.blob_path(&digest), b"damaged").unwrap();
+        let error = store.put_blob(b"original").unwrap_err();
+        assert!(error.to_string().contains("E_TRUTH_BLOB_TAMPERED"));
+        assert_eq!(fs::read(store.blob_path(&digest)).unwrap(), b"damaged");
     }
 
     #[test]

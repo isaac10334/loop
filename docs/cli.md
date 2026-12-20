@@ -52,9 +52,13 @@ inputs, not the entire build tree. Read receipts grant only `read:manifest`.
 project metadata, plans and snapshots. Execution providers keep their own
 output: put provider options after `--`, including `--json` for a host kit.
 
-`build` and `run` keep their existing TOML handlers. A TOML-only `dev` reports
-the missing `local:toml-watch@1`; use `run hello --headless` for one build and
-run. No trust flag supplies a watcher. Where both formats exist, use `--config
+`loop-dev dev hello --once --offline` builds a trusted Rust TOML project with
+frozen dependencies. It runs an application headlessly, checks a custom world,
+or builds a game with previously approved tools. Omit `--once` to repeat on
+source edits until Ctrl+C. Changes to the manifest require a restart. Build
+scripts have your account's permissions; offline Cargo is not a sandbox.
+Published 0.2.0 lacks the watcher; use `loop run hello --headless` for an app.
+Where both formats exist, use `--config
 loop.config.ts` to opt into a [trusted host kit](host-kits.md#configuration-is-executable-trusted-code).
 A host task also needs an explicit `--target`; the legacy commands retain their
 single-target selection. Raw Wasm paths still use `run` directly.
@@ -73,6 +77,26 @@ lowercase ASCII letter and contain at most 64 lowercase letters, digits or
 hyphens. Duplicate names, reserved names (`dev`, `build`, `run`, `inspect`),
 unknown providers, unexpected fields and arguments to read tasks are errors.
 The TOML and task files each have a 64 KiB limit.
+
+## Check an import-free Component before running it (source build)
+
+```powershell
+$plan = loop-dev ez .\echo.wasm --mode native --inspect --json | ConvertFrom-Json
+if ($plan.supported) { loop-dev ez .\echo.wasm --mode native --expect $plan.digest --json }
+```
+
+Inspection resolves bytes and compiles the Component to check the ABI. It does
+not instantiate or invoke it. `--expect` binds the review to the mode, input,
+component digest and declared metadata. Keep `--input` identical in both calls.
+`--json` disables prompting. For a registry digest, resolution downloads the
+metadata and bytes. A URL override does not forward saved credentials.
+
+This provider implements only import-free `invoke-v1(list<u8>) -> list<u8>`.
+It runs once with a fuel limit and no host grants. A requested capability cannot
+be bound with `--grant` alone. A core module, missing provider or trap now exits
+unsuccessfully instead of producing a success receipt or placeholder view.
+Default `tui` mode requires the guest to return a semantic frame; choose
+`--mode native` for other output.
 
 ## Create a desktop application
 

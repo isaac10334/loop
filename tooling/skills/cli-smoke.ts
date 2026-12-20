@@ -14,19 +14,22 @@ const listed=invoke(['list','--json'],'ok',0,true);
 if(JSON.stringify(listed.entries.map((e:any)=>({id:e.id,version:e.version,digest:e.digest})))!==JSON.stringify(bundle.entries.map(e=>({id:e.id,version:e.version,digest:e.digest}))))throw Error('CLI embedded catalog differs from current source');
 for(const [scope,selected] of [['project',project],['user',user]] as const) {
  const flags=['--scope',scope,'--root',selected,'--adapter','codex-v1'];
- invoke(['inspect','loop-host-kits',...flags],'absent',0,true);
- const plan=invoke(['install','loop-host-kits',...flags,'--dry-run'],'planned',0,true);
- const installed=invoke(['install','loop-host-kits',...flags,'--write','--plan-digest',plan.planDigest],'installed');
- const entry=bundle.entries[0]!;if(installed.payloadDigest!==entry.digest.value)throw Error('CLI installed stale payload digest');
+ for (const entry of bundle.entries) {
+ const id=entry.id;
+ invoke(['inspect',id,...flags],'absent',0,true);
+ const plan=invoke(['install',id,...flags,'--dry-run'],'planned',0,true);
+ const installed=invoke(['install',id,...flags,'--write','--plan-digest',plan.planDigest],'installed');
+ if(installed.payloadDigest!==entry.digest.value)throw Error('CLI installed stale payload digest');
  for(const file of entry.inventory){const bytes=fs.readFileSync(path.join(installed.destination,file.path));if(bytes.length!==file.bytes||hash(bytes)!==file.sha256)throw Error('CLI installed stale payload bytes: '+file.path);}
- invoke(['inspect','loop-host-kits',...flags],'installed',0,true);
- invoke(['install','loop-host-kits',...flags,'--write'],'unchanged',0,true);
- invoke(['update','loop-host-kits',...flags,'--write'],'unchanged',0,true);
- invoke(['remove','loop-host-kits',...flags],'planned',0,true);
- invoke(['remove','loop-host-kits',...flags,'--write'],'removed');
- invoke(['remove','loop-host-kits',...flags,'--write'],'absent',0,true);
- invoke(['recover','loop-host-kits',...flags],'absent',0,true);
- invoke(['install','loop-host-kits',...flags,'--write','--dry-run'],'conflict',2,true);
+ invoke(['inspect',id,...flags],'installed',0,true);
+ invoke(['install',id,...flags,'--write'],'unchanged',0,true);
+ invoke(['update',id,...flags,'--write'],'unchanged',0,true);
+ invoke(['remove',id,...flags],'planned',0,true);
+ invoke(['remove',id,...flags,'--write'],'removed');
+ invoke(['remove',id,...flags,'--write'],'absent',0,true);
+ invoke(['recover',id,...flags],'absent',0,true);
+ invoke(['install',id,...flags,'--write','--dry-run'],'conflict',2,true);
+ }
 }
 const receipt={executable:path.resolve(executable),executableSha256:hash(fs.readFileSync(executable)),root,toolchain:{bun:Bun.version},commands};
 const receiptPath=path.resolve('target/skills-cli-smoke/receipt.json');fs.writeFileSync(receiptPath,JSON.stringify(receipt,null,2));console.log(JSON.stringify({receipt:receiptPath,commands:commands.length,zeroWriteChecks:commands.filter(c=>c.zeroWrite).length}));

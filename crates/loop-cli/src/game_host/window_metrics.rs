@@ -195,7 +195,11 @@ fn round(value: f64) -> f64 {
     (value * 1000.0).round() / 1000.0
 }
 
-fn read<T>(device: &gpu::Device, buffer: &gpu::Buffer, f: impl FnOnce(&[u8]) -> T) -> Result<T> {
+pub(super) fn read<T>(
+    device: &gpu::Device,
+    buffer: &gpu::Buffer,
+    f: impl FnOnce(&[u8]) -> T,
+) -> Result<T> {
     let slice = buffer.slice(..);
     let (tx, rx) = mpsc::channel();
     slice.map_async(gpu::MapMode::Read, move |result| {

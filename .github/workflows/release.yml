@@ -22,6 +22,12 @@ concurrency:
 jobs:
   release:
     runs-on: windows-latest
+    outputs:
+      archive: ${{ steps.qualified.outputs.archive }}
+      notes: ${{ steps.qualified.outputs.notes }}
+      expires: ${{ steps.qualified.outputs.expires }}
+      attempt: ${{ steps.qualified.outputs.attempt }}
+      artifact: ${{ steps.bundle.outputs.artifact-id }}
     defaults:
       run:
         shell: pwsh
@@ -69,10 +75,15 @@ jobs:
           if ($LASTEXITCODE) { throw 'Clippy failed.' }
           cargo build --locked --release -p loop-cli
           if ($LASTEXITCODE) { throw 'Build failed.' }
-      - name: Package and test lifecycle
+      - name: Pin the package before install and public dependency checks
+        id: package
         run: |
           ./scripts/test-cli.ps1 -Binary target/release/loop.exe
           ./scripts/package-release.ps1
+          $archive = (Get-FileHash target/release-assets/loop-windows-x64.zip).Hash.ToLowerInvariant()
+          "archive=$archive" >> $env:GITHUB_OUTPUT
+      - name: Test lifecycle
+        run: |
           ./scripts/test-install.ps1 -ArchivePath target/release-assets/loop-windows-x64.zip
           powershell -NoProfile -ExecutionPolicy Bypass -File scripts/test-bootstrap.ps1
           if ($LASTEXITCODE) { throw 'Clean Rust bootstrap failed.' }
@@ -92,16 +103,39 @@ jobs:
           $vcs = tar -xOf $archive "loop-host-$env:RELEASE_VERSION/.cargo_vcs_info.json" | ConvertFrom-Json
           if ($LASTEXITCODE -or $vcs.git.dirty -or $vcs.git.sha1 -cne $env:GITHUB_SHA) { throw 'Published host is not from the reviewed revision.' }
           ./scripts/test-release.ps1 -Binary target/release/loop.exe
-      - name: Stage tested release assets
-        run: Copy-Item .github/release-notes.md target/release-assets/
+      - name: Bind review to the tested archive and notes for one day
+        id: qualified
+        env:
+          TESTED_ARCHIVE: ${{ steps.package.outputs.archive }}
+        run: |
+          Copy-Item .github/release-notes.md target/release-assets/
+          $archive = (Get-FileHash target/release-assets/loop-windows-x64.zip).Hash.ToLowerInvariant()
+          if ($archive -cne $env:TESTED_ARCHIVE) { throw 'Archive changed during qualification.' }
+          $sidecar = [IO.File]::ReadAllBytes((Resolve-Path target/release-assets/loop-windows-x64.zip.sha256).Path)
+          if ([Text.Encoding]::ASCII.GetString($sidecar) -cne "$archive  loop-windows-x64.zip`r`n") { throw 'Incorrect archive checksum file.' }
+          $notes = (Get-FileHash target/release-assets/release-notes.md).Hash.ToLowerInvariant()
+          $expires = [DateTimeOffset]::UtcNow.AddDays(1).ToUnixTimeSeconds()
+          "archive=$archive", "notes=$notes", "expires=$expires", "attempt=$env:GITHUB_RUN_ATTEMPT" >> $env:GITHUB_OUTPUT
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        id: bundle
         with:
-          name: verified-cli
+          name: verified-cli-${{ github.run_attempt }}
           path: |
             target/release-assets/loop-windows-x64.zip
             target/release-assets/loop-windows-x64.zip.sha256
             target/release-assets/release-notes.md
           if-no-files-found: error
+      - name: Show the exact candidate before protected review
+        env:
+          ZIP: ${{ steps.qualified.outputs.archive }}
+          NOTES: ${{ steps.qualified.outputs.notes }}
+          EXPIRES: ${{ steps.qualified.outputs.expires }}
+          ARTIFACT_URL: ${{ steps.bundle.outputs.artifact-url }}
+          REQUESTED: ${{ inputs.publish }}
+        run: |
+          $until = [DateTimeOffset]::FromUnixTimeSeconds([long]$env:EXPIRES).UtcDateTime.ToString('u')
+          $next = if ($env:REQUESTED -eq 'true' -and $env:GITHUB_REF -ceq 'refs/heads/main') { 'Review these bytes before approving this run in the release environment.' } else { 'Dry only. This artifact cannot be promoted.' }
+          "## Windows CLI $env:RELEASE_VERSION", "", $next, "", "* Source: $env:GITHUB_SHA", "* [Download the tested files]($env:ARTIFACT_URL)", "* ZIP SHA-256: $env:ZIP", "* Notes SHA-256: $env:NOTES", "* Review expires: $until" >> $env:GITHUB_STEP_SUMMARY
   publish:
     needs: release
     if: ${{ inputs.publish && github.ref == 'refs/heads/main' }}
@@ -110,17 +144,35 @@ jobs:
     permissions:
       contents: write
     steps:
+      - name: Require a single same-attempt artifact ID before downloading
+        env:
+          QUALIFIED_ATTEMPT: ${{ needs.release.outputs.attempt }}
+          QUALIFIED_ARTIFACT: ${{ needs.release.outputs.artifact }}
+        run: |
+          [[ "$QUALIFIED_ARTIFACT" =~ ^[1-9][0-9]*$ && "$QUALIFIED_ATTEMPT" == "$GITHUB_RUN_ATTEMPT" ]]
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
-          name: verified-cli
+          artifact-ids: ${{ needs.release.outputs.artifact }}
+          merge-multiple: true
       - name: Publish the tested archive without a source checkout
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           RELEASE_VERSION: ${{ inputs.version }}
+          QUALIFIED_ARCHIVE: ${{ needs.release.outputs.archive }}
+          QUALIFIED_NOTES: ${{ needs.release.outputs.notes }}
+          QUALIFIED_ATTEMPT: ${{ needs.release.outputs.attempt }}
+          QUALIFIED_ARTIFACT: ${{ needs.release.outputs.artifact }}
+          EXPIRES: ${{ needs.release.outputs.expires }}
         run: |
-          expected=$(awk 'NR==1 {print $1}' loop-windows-x64.zip.sha256)
-          echo "$expected  loop-windows-x64.zip" | sha256sum --check -
+          set -euo pipefail
+          [[ "$QUALIFIED_ARTIFACT" =~ ^[0-9]+$ && "$QUALIFIED_ATTEMPT" == "$GITHUB_RUN_ATTEMPT" ]]
+          now=$(date +%s)
+          [[ "$now" =~ ^[1-9][0-9]{9}$ && "$EXPIRES" =~ ^[1-9][0-9]{9}$ && "$now" -lt "$EXPIRES" ]]
+          [[ "$QUALIFIED_ARCHIVE" =~ ^[0-9a-f]{64}$ && "$QUALIFIED_NOTES" =~ ^[0-9a-f]{64}$ ]]
+          printf '%s  loop-windows-x64.zip\r\n' "$QUALIFIED_ARCHIVE" | cmp - loop-windows-x64.zip.sha256
+          printf '%s  loop-windows-x64.zip\n%s  release-notes.md\n' "$QUALIFIED_ARCHIVE" "$QUALIFIED_NOTES" | sha256sum --check -
+          [[ "$(gh api "repos/$GH_REPO/commits/main" --jq .sha)" == "$GITHUB_SHA" ]]
           unzip -p loop-windows-x64.zip release.json | jq -e --arg version "$RELEASE_VERSION" '.version == $version'
           # --target alone does not prevent reusing an existing tag.
           refs=$(gh api "repos/$GH_REPO/git/matching-refs/tags/v$RELEASE_VERSION")

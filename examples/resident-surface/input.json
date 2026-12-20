@@ -1,0 +1,8 @@
+[
+  {"held":1,"pressed":1,"dx":0,"dy":0,"elapsedMs":100},
+  {"held":2,"pressed":2,"dx":0,"dy":0,"elapsedMs":96},
+  {"held":8,"pressed":8,"dx":0,"dy":0,"elapsedMs":96},
+  {"held":0,"pressed":16,"dx":0,"dy":0,"elapsedMs":16},
+  {"held":0,"pressed":64,"dx":0,"dy":0,"elapsedMs":16},
+  {"held":0,"pressed":64,"dx":0,"dy":0,"elapsedMs":16}
+]

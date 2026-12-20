@@ -55,9 +55,9 @@ Read the matching routes before editing; combine routes when the change spans th
   installed packages or worker/transport boundaries do not establish isolation.
 - For source builds, start with `loop task list --root <root> --json`. Preview a
   binding with `loop task plan <id> --root <root> --json`. Never infer execution
-  consent from a plan, a task name or a model response. A TOML-only `dev` needs
-  `local:toml-watch@1`; do not suggest config trust as a fix. Use `loop run <root>
-  --headless` for one build and run after reviewing the build inputs.
+  consent from a plan, a task name or a model response. For a reviewed Rust TOML
+  app use `loop dev <root> --once --offline` if supported. On 0.2.0 use `loop run
+  <root> --headless --offline`. Do not suggest config trust as a watcher fix.
 - For config, distinguish `--trust-local-config` (once) from explicit local
   `--remember-here` and `--use-remembered`. Do not persist trust for the user
   or bypass a changed pin. Inspect with `loop trust inspect --root <root>`.

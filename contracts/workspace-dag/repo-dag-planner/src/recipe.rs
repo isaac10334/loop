@@ -6,7 +6,7 @@ pub fn plan(ctx: WorkspaceContext) -> Result<TaskGraph, String> {
         return Err("workspace-name must not be empty".into());
     }
     let (tool, args) = match ctx.js_runtime.as_str() {
-        "bun" => ("bun", vec!["test", "packages/workspace"]),
+        "bun" | "bun-legacy" => ("bun", vec!["test", "packages/workspace"]),
         "node-pnpm" => ("pnpm", vec!["--filter", "@loop-kit/workspace", "test"]),
         "node" => ("node", vec!["scripts/check-workspace-snapshot.mjs"]),
         other => {
@@ -15,7 +15,7 @@ pub fn plan(ctx: WorkspaceContext) -> Result<TaskGraph, String> {
             ));
         }
     };
-    let rust = TaskNode {
+    let mut rust = TaskNode {
         id: "rust-core-wasm-check".into(),
         description: "Check portable crates/loop-core against wasm32-wasip2 target".into(),
         tool_id: "cargo".into(),
@@ -36,9 +36,7 @@ pub fn plan(ctx: WorkspaceContext) -> Result<TaskGraph, String> {
             "Cargo.toml",
             "Cargo.lock",
             "crates/loop-core/Cargo.toml",
-            "crates/loop-core/src/lib.rs",
-            "crates/loop-core/src/toolchain.rs",
-            "crates/loop-core/src/task_dag.rs",
+            "crates/loop-core/src",
         ]
         .into_iter()
         .map(String::from)
@@ -56,18 +54,19 @@ pub fn plan(ctx: WorkspaceContext) -> Result<TaskGraph, String> {
         args: args.into_iter().map(String::from).collect(),
         working_dir: ".".into(),
         deps: vec![rust.id.clone()],
-        inputs: [
-            "package.json",
-            "packages/workspace/package.json",
-            "packages/workspace/src/index.ts",
-            "packages/workspace/src/build-recipe.ts",
-        ]
-        .into_iter()
-        .map(String::from)
-        .collect(),
+        inputs: ["package.json", "packages/workspace"]
+            .into_iter()
+            .map(String::from)
+            .collect(),
         outputs: vec!["out/ts-workspace-conformance.json".into()],
         network_allowed: false,
     };
+    if ctx.js_runtime == "bun-legacy" {
+        // 0.2.0 accepts regular files only. The trusted launcher writes a
+        // per-attempt inventory in the isolated build view, never in source.
+        rust.inputs = vec!["loop-attempt.json".into()];
+        js.inputs = rust.inputs.clone();
+    }
     if tool == "node" {
         js.inputs.extend(
             [

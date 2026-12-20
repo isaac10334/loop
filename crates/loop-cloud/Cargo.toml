@@ -24,6 +24,7 @@ tokio-postgres = { version = "0.7", features = ["with-serde_json-1"] }
 tokio-postgres-rustls = { version = "0.14", features = ["ring"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 webpki-roots = "1"
+wasmparser = { version = "0.254.0", default-features = false, features = ["std", "validate", "component-model"] }
 url = "2"
 hex = "0.4"
 hmac = "0.12"

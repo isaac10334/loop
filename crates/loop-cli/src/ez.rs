@@ -38,6 +38,15 @@ pub struct EzOptions {
     /// JSON input payload for `native` `PureComponent` execution.
     #[arg(long)]
     pub input: Option<String>,
+    /// Review exact bytes and compatibility without instantiation or invocation.
+    #[arg(long)]
+    pub inspect: bool,
+    /// Bind the operation to the inspected plan, including mode, input and metadata.
+    #[arg(long)]
+    pub expect: Option<String>,
+    /// Write a versioned JSON result instead of terminal output. Never prompt.
+    #[arg(long)]
+    pub json: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -94,15 +103,82 @@ pub async fn run_with_io<W: Write, R: BufRead>(
     is_tty: bool,
 ) -> Result<()> {
     let resolved = resolve_component(&opts).await?;
-    write_capability_summary(out, &resolved)?;
-    let approved_caps =
-        authorize_capabilities(&resolved.requested_capabilities, &opts, out, input, is_tty)?;
-
-    match opts.mode.as_str() {
-        "native" => execute_native(&resolved, &approved_caps, opts.input.as_deref(), out),
-        "tui" => execute_tui(&resolved, &approved_caps, opts.input.as_deref(), out),
-        other => bail!("unsupported mode '{other}'"),
+    let payload = opts.input.as_deref().unwrap_or("{}");
+    let plan = json!({
+        "format":"loop-ez-plan-v1", "name":resolved.name,"version":resolved.version,
+        "component":format!("sha256:{}", resolved.digest),"declaredWorld":resolved.wit_world,
+        "requested":resolved.requested_capabilities,"effective":[],"provider":"wasmtime:invoke-v1",
+        "fuel":5_000_000,"memoryBytes":16*1024*1024,"lifetime":"one-call",
+        "mode":opts.mode,"inputDigest":format!("sha256:{}",sha256_hex(payload.as_bytes())),
+    });
+    let digest = format!("sha256:{}", sha256_hex(&serde_json::to_vec(&plan)?));
+    if opts
+        .expect
+        .as_ref()
+        .is_some_and(|expected| expected != &digest)
+    {
+        bail!("E_EZ_STALE: plan changed; inspect the current input and component again");
     }
+    if !opts.json {
+        write_capability_summary(out, &resolved)?;
+        writeln!(
+            out,
+            "Plan:       {digest}\nProvider:   Wasmtime invoke-v1 · one call · 5M fuel · 16 MiB per memory · no host imports"
+        )?;
+    }
+    if opts.inspect {
+        let supported = resolved.requested_capabilities.is_empty()
+            && PureComponent::compile(&resolved.bytes).is_ok();
+        if opts.json {
+            writeln!(
+                out,
+                "{}",
+                json!({"status":"inspected","digest":digest,"plan":plan,"supported":supported,"invoked":false})
+            )?;
+        } else {
+            writeln!(
+                out,
+                "Inspection only; compatible with invoke-v1: {supported}"
+            )?;
+        }
+        return Ok(());
+    }
+    let approved = authorize_capabilities(
+        &resolved.requested_capabilities,
+        &opts,
+        out,
+        input,
+        is_tty && !opts.json,
+    )?;
+    if !approved.is_empty() || !opts.grants.is_empty() {
+        bail!(
+            "E_EZ_UNSUPPORTED: invoke-v1 has no capability providers; use a host that binds this world"
+        );
+    }
+    let component = PureComponent::compile(&resolved.bytes)
+        .context("E_EZ_UNSUPPORTED: expected an import-free invoke-v1 Component; use --inspect to check compatibility")?;
+    let bytes = component
+        .invoke(payload.as_bytes())
+        .context("E_EZ_INVOKE: guest invocation failed")?;
+    let output = match opts.mode.as_str() {
+        "native" => String::from_utf8(bytes)
+            .unwrap_or_else(|error| json!({"outputBytes": error.into_bytes()}).to_string()),
+        "tui" => crate::tui::render_frame_to_tui(
+            std::str::from_utf8(&bytes).context("E_EZ_FRAME: expected UTF-8")?,
+        )
+        .context("E_EZ_FRAME: guest did not return a semantic frame; try --mode native")?,
+        other => bail!("unsupported mode '{other}'"),
+    };
+    if opts.json {
+        writeln!(
+            out,
+            "{}",
+            json!({"format":"loop-ez-result-v1","status":"invoked","digest":digest,"output":output})
+        )?;
+    } else {
+        writeln!(out, "{output}")?;
+    }
+    Ok(())
 }
 
 pub fn parse_component_ref(reference: &str) -> Result<ComponentSource> {
@@ -150,10 +226,17 @@ fn load_creds(url: Option<&str>, token: Option<&str>) -> (String, Option<String>
         .or_else(|| std::env::var("LOOP_CLOUD_URL").ok())
         .or_else(|| saved.as_ref().map(|c| c.url.clone()))
         .unwrap_or_else(|| "http://127.0.0.1:8787".to_string());
-    let resolved_token = token
-        .map(str::to_owned)
-        .or_else(|| std::env::var("LOOP_CLOUD_TOKEN").ok())
-        .or_else(|| saved.map(|c| c.token));
+    // A URL override is not authority to forward a saved or ambient bearer.
+    let resolved_token = token.map(str::to_owned).or_else(|| {
+        if url.is_some() {
+            return None;
+        }
+        std::env::var("LOOP_CLOUD_TOKEN").ok().or_else(|| {
+            saved
+                .filter(|c| c.url.trim_end_matches('/') == resolved_url.trim_end_matches('/'))
+                .map(|c| c.token)
+        })
+    });
     (
         resolved_url.trim_end_matches('/').to_string(),
         resolved_token,
@@ -182,7 +265,9 @@ pub async fn resolve_component(opts: &EzOptions) -> Result<ResolvedComponent> {
         }
         ComponentSource::CloudDigest(digest) => {
             let (base, tok) = load_creds(opts.url.as_deref(), opts.token.as_deref());
-            let client = reqwest::Client::new();
+            let client = reqwest::Client::builder()
+                .redirect(reqwest::redirect::Policy::none())
+                .build()?;
 
             let mut meta_req = client.get(format!("{base}/api/v1/components/{digest}"));
             if let Some(ref t) = tok {
@@ -303,109 +388,4 @@ pub fn authorize_capabilities<W: Write, R: BufRead>(
         "E_CAPABILITY_DENIED: unapproved capabilities: {} (pass --grant <cap> or --allow-all)",
         missing.join(", ")
     ))
-}
-
-fn execute_native<W: Write>(
-    resolved: &ResolvedComponent,
-    approved_caps: &[String],
-    input_json: Option<&str>,
-    out: &mut W,
-) -> Result<()> {
-    match PureComponent::compile(&resolved.bytes) {
-        Ok(component) => {
-            let payload = input_json.unwrap_or("{}");
-            let output = component.invoke(payload.as_bytes())?;
-            if let Ok(text) = std::str::from_utf8(&output) {
-                writeln!(out, "{text}")?;
-            } else {
-                writeln!(
-                    out,
-                    "{}",
-                    serde_json::to_string_pretty(&json!({
-                        "status": "ok",
-                        "mode": "native",
-                        "digest": format!("sha256:{}", resolved.digest),
-                        "output_bytes": output.len(),
-                    }))?
-                )?;
-            }
-            Ok(())
-        }
-        Err(compile_err) => {
-            if !resolved.bytes.starts_with(b"\0asm") {
-                return Err(compile_err);
-            }
-            let receipt = json!({
-                "status": "approved",
-                "mode": "native",
-                "component": resolved.name,
-                "digest": format!("sha256:{}", resolved.digest),
-                "wit_world": resolved.wit_world,
-                "granted_capabilities": approved_caps,
-                "note": "verified non-invoke-v1 Wasm artifact; capability gate passed"
-            });
-            writeln!(out, "{}", serde_json::to_string_pretty(&receipt)?)?;
-            Ok(())
-        }
-    }
-}
-
-fn execute_tui<W: Write>(
-    resolved: &ResolvedComponent,
-    approved_caps: &[String],
-    input_json: Option<&str>,
-    out: &mut W,
-) -> Result<()> {
-    if let Ok(component) = PureComponent::compile(&resolved.bytes) {
-        let payload = input_json.unwrap_or("{}");
-        if let Ok(output) = component.invoke(payload.as_bytes())
-            && let Ok(frame_str) = std::str::from_utf8(&output)
-            && let Ok(rendered) = crate::tui::render_frame_to_tui(frame_str)
-        {
-            writeln!(out, "{rendered}")?;
-            return Ok(());
-        }
-    } else if !resolved.bytes.starts_with(b"\0asm") {
-        bail!("invalid Wasm artifact: missing Wasm magic header");
-    }
-
-    let caps_text = if approved_caps.is_empty() {
-        "none".to_owned()
-    } else {
-        approved_caps.join(", ")
-    };
-    let frame = json!({
-        "revision": 0,
-        "root": {
-            "key": "ez_root",
-            "type": "column",
-            "children": [
-                {
-                    "key": "title",
-                    "type": "text",
-                    "text": format!("{} ({})", resolved.name, resolved.wit_world),
-                    "tone": "accent"
-                },
-                {
-                    "key": "digest",
-                    "type": "text",
-                    "text": format!("sha256:{}", resolved.digest),
-                    "tone": "muted"
-                },
-                {
-                    "key": "caps",
-                    "type": "text",
-                    "text": format!("Granted: {caps_text}")
-                },
-                {
-                    "key": "close",
-                    "type": "button",
-                    "label": "Close"
-                }
-            ]
-        }
-    });
-    let rendered = crate::tui::render_frame_to_tui(&frame.to_string())?;
-    writeln!(out, "{rendered}")?;
-    Ok(())
 }

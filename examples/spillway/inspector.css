@@ -1,0 +1,24 @@
+.spillway-interaction {
+  border-top: 1px solid var(--line);
+  padding: 16px 0;
+}
+.spillway-interaction .si-controls,
+.spillway-interaction .si-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.spillway-interaction label {
+  display: grid;
+  gap: 5px;
+  font-size: 12px;
+}
+.spillway-interaction input {
+  width: 4.5rem;
+}
+.spillway-interaction [data-after] {
+  color: var(--amber);
+}
+.spillway-interaction output {
+  overflow-wrap: anywhere;
+}

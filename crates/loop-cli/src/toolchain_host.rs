@@ -73,6 +73,11 @@ pub enum ToolchainCommand {
         proto_bin: Option<PathBuf>,
         #[arg(long)]
         proto_sha256: Option<String>,
+        /// Allow the reviewed Git installation directory for proto release discovery.
+        #[arg(long, requires_all = ["git_sha256", "proto_bin", "proto_sha256"])]
+        git_bin: Option<PathBuf>,
+        #[arg(long, requires = "git_bin")]
+        git_sha256: Option<String>,
         #[arg(long)]
         offline: bool,
         #[arg(long)]
@@ -204,6 +209,7 @@ pub struct ProtoCliToolchainProvider {
     cache_root: PathBuf,
     proto_bin: PathBuf,
     expected_proto_sha256: String,
+    git: Option<(PathBuf, String)>,
 }
 
 impl ProtoCliToolchainProvider {
@@ -212,6 +218,7 @@ impl ProtoCliToolchainProvider {
             cache_root,
             proto_bin,
             expected_proto_sha256,
+            git: None,
         }
     }
 
@@ -238,10 +245,18 @@ impl ProtoCliToolchainProvider {
         self.cache_root.join("toolchains").join("proto-home")
     }
 
-    fn build_proto_cmd(&self) -> Command {
-        let mut cmd = Command::new(&self.proto_bin);
+    fn build_proto_cmd(&self) -> Result<Command, ToolchainError> {
+        self.verify_proto_binary()?;
+        let home = std::path::absolute(self.proto_home())
+            .map_err(|e| ToolchainError::ProviderUnavailable(e.to_string()))?;
+        let mut cmd = Command::new(
+            std::path::absolute(&self.proto_bin)
+                .map_err(|e| ToolchainError::ProviderUnavailable(e.to_string()))?,
+        );
         cmd.env_clear()
-            .env("PROTO_HOME", self.proto_home())
+            .current_dir(&home)
+            .env("PROTO_CONFIG_MODE", "global")
+            .env("PROTO_HOME", &home)
             .env("PROTO_AUTO_INSTALL", "false")
             .env("PROTO_NO_MODIFY_PROFILE", "true");
         for key in ["SystemRoot", "WINDIR", "TEMP", "TMP", "COMSPEC"] {
@@ -249,7 +264,22 @@ impl ProtoCliToolchainProvider {
                 cmd.env(key, val);
             }
         }
-        cmd
+        if let Some((git, expected)) = &self.git {
+            let name = if cfg!(windows) { "git.exe" } else { "git" };
+            if !git.is_absolute()
+                || git.file_name().is_none_or(|part| part != name)
+                || file_sha256(git)? != *expected
+            {
+                return Err(ToolchainError::DigestMismatch(
+                    "expected absolute pinned Git executable for proto".into(),
+                ));
+            }
+            cmd.env("PATH", git.parent().expect("absolute git file"))
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .env("GIT_CONFIG_GLOBAL", home.join("empty-config"))
+                .env("GIT_TERMINAL_PROMPT", "0");
+        }
+        Ok(cmd)
     }
 }
 
@@ -287,7 +317,7 @@ impl ToolchainProvider for ProtoCliToolchainProvider {
 
         // Ask pinned proto to install exact pinned version into isolated PROTO_HOME.
         let install_out = self
-            .build_proto_cmd()
+            .build_proto_cmd()?
             .args(["install", &pin.tool_id, &pin.version])
             .stdin(Stdio::null())
             .output()
@@ -307,7 +337,7 @@ impl ToolchainProvider for ProtoCliToolchainProvider {
 
         // Resolve exact installed binary path via `proto bin <tool> <version>`.
         let bin_out = self
-            .build_proto_cmd()
+            .build_proto_cmd()?
             .args(["bin", &pin.tool_id, &pin.version])
             .stdin(Stdio::null())
             .output()
@@ -682,6 +712,7 @@ fn build_registry(
     fixture_dir: Option<&Path>,
     proto_bin: Option<&Path>,
     proto_sha256: Option<&str>,
+    git: Option<(PathBuf, String)>,
 ) -> Result<ToolchainRegistry> {
     let mut registry = ToolchainRegistry::new();
     if let Some(dir) = fixture_dir {
@@ -691,11 +722,13 @@ fn build_registry(
         )))?;
     }
     if let (Some(bin), Some(sha)) = (proto_bin, proto_sha256) {
-        registry.register(Box::new(ProtoCliToolchainProvider::new(
+        let mut provider = ProtoCliToolchainProvider::new(
             cache_dir.to_path_buf(),
             bin.to_path_buf(),
             sha.to_string(),
-        )))?;
+        );
+        provider.git = git;
+        registry.register(Box::new(provider))?;
     }
     Ok(registry)
 }
@@ -719,6 +752,7 @@ pub fn execute(options: Options) -> Result<()> {
                 fixture_dir.as_deref(),
                 proto_bin.as_deref(),
                 proto_sha256.as_deref(),
+                None,
             )?;
 
             let mut entries = BTreeMap::new();
@@ -786,6 +820,8 @@ pub fn execute(options: Options) -> Result<()> {
             fixture_dir,
             proto_bin,
             proto_sha256,
+            git_bin,
+            git_sha256,
             offline,
             json,
         } => {
@@ -796,6 +832,7 @@ pub fn execute(options: Options) -> Result<()> {
                 fixture_dir.as_deref(),
                 proto_bin.as_deref(),
                 proto_sha256.as_deref(),
+                git_bin.zip(git_sha256),
             )?;
             let ctx = HostExecutionContext::new(registry);
             let mode = if offline {

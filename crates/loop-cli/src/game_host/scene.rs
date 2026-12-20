@@ -2,9 +2,54 @@
 use super::{GameComponentRuntime, Result, Value, ensure, json};
 use sha2::{Digest, Sha256};
 
-wasmtime::component::bindgen!({ world: "authored-game", path: "assets/game.wit" });
-use exports::loopkit::game::viewport::Xyz;
-pub(crate) use exports::loopkit::game::viewport::{Frame, Mesh};
+wasmtime::component::bindgen!({
+   path: "assets/game.wit",
+   // Generate one set of shared viewport types without requiring any one
+   // guest to implement all the mutually exclusive presentation paths.
+   inline: "package loopkit:internal;
+        world host-bindings {
+            export loopkit:game/viewport@0.1.0;
+            export loopkit:game/stream-v1@0.1.0;
+            export loopkit:game/field-v1@0.1.0;
+            export loopkit:game/checkpoint-v1@0.1.0;
+            export loopkit:game/replica-v1@0.1.0;
+            export loopkit:game/camera-v1@0.1.0;
+        }",
+   world: "host-bindings",
+});
+pub(super) use exports::loopkit::game::{
+    camera_v1, checkpoint_v1, field_v1, replica_v1, stream_v1, viewport,
+};
+mod field;
+#[cfg(all(test, windows))]
+mod gpu_test;
+mod pose;
+pub(super) use field::FieldFrame;
+pub(super) use viewport::Mesh;
+use viewport::{Frame as View, Xyz};
+mod stream;
+pub(super) use stream::{Geometry, Payload, StreamFrame};
+pub(super) use stream_v1::Placement;
+
+/// Only validated frames may leave the instance. A transient shared snapshot
+/// permits cold GPU rebuild and skipped captures without replaying old deltas.
+pub(crate) struct Frame {
+    view: View,
+    pub(super) basis: Option<pose::Basis>,
+    pub(super) stream: Option<StreamFrame>,
+    pub(super) field: Option<FieldFrame>,
+}
+impl std::ops::Deref for Frame {
+    type Target = View;
+    fn deref(&self) -> &View {
+        &self.view
+    }
+}
+impl std::ops::DerefMut for Frame {
+    fn deref_mut(&mut self) -> &mut View {
+        &mut self.view
+    }
+}
 
 const MAX_VERTICES: usize = 200_000;
 const MAX_INDICES: usize = 600_000;
@@ -72,11 +117,13 @@ pub(super) struct Resident {
     mesh_hash: String,
     mesh_bytes: usize,
     receipt: Value,
+    stream: stream::State,
+    pages: std::sync::Arc<[field_v1::Page]>,
 }
 
 impl Resident {
     // Validate the complete proposal before changing any resident metadata.
-    fn accept(&mut self, frame: &Frame, tick: u64) -> Result<()> {
+    fn validate_view(&self, frame: &View, tick: u64) -> Result<()> {
         ensure!(
             frame.tick == tick && tick >= self.tick,
             "E_SCENE_TICK: stale or mismatched frame"
@@ -84,10 +131,6 @@ impl Resident {
         ensure!(
             self.revision.is_none_or(|r| frame.revision >= r),
             "E_SCENE_REVISION: stale mesh revision"
-        );
-        ensure!(
-            (self.revision != Some(frame.revision)) == frame.mesh.is_some(),
-            "E_SCENE_MESH: supply one mesh per new revision"
         );
         let c = &frame.camera;
         let (x, y, z) = (
@@ -108,16 +151,29 @@ impl Resident {
             unit(frame.sun) && color(frame.sky),
             "E_SCENE_LIGHT: invalid sun direction or sky"
         );
+        Ok(())
+    }
+    fn accept(&mut self, frame: &View, tick: u64) -> Result<()> {
+        self.validate_view(frame, tick)?;
+        ensure!(
+            (self.revision != Some(frame.revision)) == frame.mesh.is_some(),
+            "E_SCENE_MESH: supply one mesh per new revision"
+        );
         if let Some(mesh) = &frame.mesh {
             self.mesh_hash = validate_mesh(mesh)?;
             self.mesh_bytes = packed_bytes(mesh);
         }
+        self.publish(frame);
+        Ok(())
+    }
+    fn publish(&mut self, frame: &View) {
+        let tick = frame.tick;
+        let c = &frame.camera;
         self.tick = tick;
         self.revision = Some(frame.revision);
         self.receipt = json!({"tick": tick, "revision": frame.revision, "meshSha256": self.mesh_hash,
             "meshBytes": self.mesh_bytes,
             "eye": c.eye, "target": c.target, "fovY": c.fov_y, "sun": frame.sun, "sky": frame.sky});
-        Ok(())
     }
 }
 
@@ -139,8 +195,7 @@ impl GameComponentRuntime {
     ) -> Result<()> {
         if let Some(app) = &self.authored {
             self.store.set_fuel(super::CALL_FUEL)?;
-            app.loopkit_game_viewport()
-                .call_set_input(&mut self.store, held, pressed, dx, dy, elapsed_ms)
+            app.call_set_input(&mut self.store, held, pressed, dx, dy, elapsed_ms)
                 .map_err(|e| anyhow::anyhow!("viewport input: {e:#}"))?;
         }
         Ok(())
@@ -159,13 +214,87 @@ impl GameComponentRuntime {
             return Ok(None);
         };
         self.store.set_fuel(super::CALL_FUEL)?;
-        let frame = app
-            .loopkit_game_viewport()
-            .call_render(&mut self.store, self.resident.revision)
-            .map_err(|e| anyhow::anyhow!("viewport render: {e:#}"))?;
+        if let Some(field) = &self.field
+            && !self.field_cpu
+        {
+            let base = if self.resident.stream.force_full {
+                None
+            } else {
+                self.resident.revision
+            };
+            let limits = field_v1::Limits {
+                slots: field::SLOTS,
+                max_cells: 32,
+            };
+            let proposal = field
+                .call_render_field(&mut self.store, self.resident.stream.epoch, base, limits)
+                .map_err(|e| anyhow::anyhow!("field render: {e:#}"))?;
+            extracted();
+            return self.resident.accept_field(proposal, tick, base).map(Some);
+        }
+        if let Some(stream) = &self.stream {
+            let base = if self.resident.stream.force_full {
+                None
+            } else {
+                self.resident.revision
+            };
+            // Only the mesh lift needs the large budget. In the spatial world
+            // the same instance also exports a tightly bounded checkpoint.
+            if self.camera.is_some() {
+                self.store.set_hostcall_fuel(12 * 1024 * 1024);
+            }
+            let result =
+                stream.call_render_resident(&mut self.store, self.resident.stream.epoch, base);
+            if self.camera.is_some() {
+                self.store.set_hostcall_fuel(64 * 1024);
+            }
+            let proposal = result.map_err(|e| anyhow::anyhow!("resident render: {e:#}"))?;
+            let pose = self
+                .camera
+                .as_ref()
+                .map(|camera| camera.call_view_pose(&mut self.store, tick, proposal.view.revision))
+                .transpose()
+                .map_err(|e| anyhow::anyhow!("spatial camera: {e:#}"))?;
+            extracted();
+            let basis = if let Some(pose) = &pose {
+                let basis = pose::Basis::checked(pose, tick, proposal.view.revision)?;
+                pose::check_local(&proposal)?;
+                Some(basis)
+            } else {
+                None
+            };
+            let mut frame = self.resident.accept_stream(proposal, tick, base)?;
+            frame.basis = basis;
+            if let (Some(basis), Some(pose)) = (basis, pose) {
+                self.resident.receipt["camera"] = json!({
+                    "contract":"camera-v1", "anchor":pose.anchor, "eye":pose.eye,
+                    "localEye":&basis.eye[..3], "up":&basis.up[..3], "right":basis.right,
+                    "forward":&basis.forward[..3], "near":pose.near,"far":pose.far,"fovY":pose.fov_y
+                });
+            }
+            return Ok(Some(frame));
+        }
+        // The explicit CPU reference renders the guest's conventional mesh.
+        // Only this call needs the larger lift budget, never a checkpoint.
+        if self.field_cpu {
+            self.store.set_hostcall_fuel(12 * 1024 * 1024);
+        }
+        let result = app.call_render(&mut self.store, self.resident.revision);
+        if self.field_cpu {
+            self.store.set_hostcall_fuel(64 * 1024);
+        }
+        let view = result.map_err(|e| anyhow::anyhow!("viewport render: {e:#}"))?;
         extracted();
-        self.resident.accept(&frame, tick)?;
-        Ok(Some(frame))
+        self.resident.accept(&view, tick)?;
+        if self.field_cpu {
+            self.resident.receipt["contract"] = "field-cpu-v1".into();
+        }
+        Ok(Some(Frame {
+            view,
+            basis: None,
+            stream: None,
+            field: None,
+        }))
     }
 }
 
@@ -174,8 +303,8 @@ mod tests {
     use super::*;
     use exports::loopkit::game::viewport::{Camera, Vertex};
 
-    fn triangle() -> Frame {
-        Frame {
+    pub(super) fn triangle() -> View {
+        View {
             tick: 1,
             revision: 2,
             camera: Camera {

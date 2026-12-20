@@ -56,7 +56,10 @@ for (const name of ['npm-publish', 'publish-host', 'release']) {
     expect(upload.with['if-no-files-found']).toBe('error');
     if (name !== 'publish-host') {
       const download = publish.steps.find((step:any) => step.uses?.startsWith('actions/download-artifact@'));
-      expect(download.with.name).toBe(upload.with.name);
+      if (name === 'release') {
+        expect(download.with).toEqual({'artifact-ids':'${{ needs.release.outputs.artifact }}','merge-multiple':true});
+        expect(publish.steps[0].run).toContain('"$QUALIFIED_ARTIFACT" =~ ^[1-9][0-9]*$');
+      } else expect(download.with.name).toBe(upload.with.name);
       expect(download.with['run-id']).toBeUndefined();
     }
     for (const step of [...producer.steps,...publish.steps]) {
@@ -72,6 +75,19 @@ for (const name of ['npm-publish', 'publish-host', 'release']) {
       expect(checks).toContain('$vcs.git.dirty -or $vcs.git.sha1 -cne $env:GITHUB_SHA');
       expect(checks).toMatch(/Expand-Archive target\/release-assets\/loop-windows-x64\.zip[^]*registry-starters\.ts/);
       const promote = publish.steps.at(-1).run;
+      expect(upload.with.name).toBe('verified-cli-${{ github.run_attempt }}');
+      expect(producer.outputs.archive).toBe('${{ steps.qualified.outputs.archive }}');
+      expect(producer.outputs.notes).toBe('${{ steps.qualified.outputs.notes }}');
+      expect(producer.outputs.artifact).toBe('${{ steps.bundle.outputs.artifact-id }}');
+      expect(checks).toContain('GITHUB_STEP_SUMMARY');
+      expect(checks).toMatch(/package-release\.ps1[^]*Get-FileHash target\/release-assets\/loop-windows-x64\.zip[^]*test-install\.ps1[^]*test-release\.ps1[^]*\$archive -cne \$env:TESTED_ARCHIVE/);
+      expect(producer.steps.find((s:any)=>s.id==='qualified').env.TESTED_ARCHIVE).toBe('${{ steps.package.outputs.archive }}');
+      expect(promote).toContain("printf '%s  loop-windows-x64.zip\\r\\n' \"$QUALIFIED_ARCHIVE\" | cmp - loop-windows-x64.zip.sha256");
+      expect(promote).toContain('"$QUALIFIED_ATTEMPT" == "$GITHUB_RUN_ATTEMPT"');
+      expect(promote).toContain('now=$(date +%s)');
+      expect(promote).toContain('"$now" -lt "$EXPIRES"');
+      expect(promote).toContain('"$QUALIFIED_ARCHIVE" "$QUALIFIED_NOTES" | sha256sum --check -');
+      expect(promote).toContain('commits/main');
       expect(promote).toMatch(/sha256sum --check[^]*release\.json[^]*matching-refs\/tags[^]*gh release create[^]*--target "\$GITHUB_SHA"/);
     } else {
       expect(publish.environment).toBe(name === 'npm-publish' ? 'npm' : 'crates');

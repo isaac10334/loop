@@ -19,6 +19,19 @@ The surface owner calls `dispose()` to finish pending event reads; semantic data
 
 Verify from the repository root with `bun run repo verify ui`; `bun run repo context ui --json` prints ownership, dependencies and entrypoints. `bun run watch` refreshes linked JavaScript and declarations after source edits.
 
+## Personal interactions
+
+Compile a pinned `InteractionProfile` with `compileInteractionProfile` when a
+binding changes. Resolve the presented part and logical press position once.
+Handle text, IME, modal and recovery input first. Equal-priority matches require
+a choice; `inherit` falls through and `disabled` stops lookup.
+
+`beginInteraction` captures the winning rule and base. Feed `sample` the current
+logical coordinate and modifiers, including the release. Cancel on capture loss,
+revocation, blur or teardown. Keep a stale draft for comparison. Only `propose`
+can enter a domain operation, where the host must recheck authority, generation
+and document head before committing. Samples are not frame `change` events.
+
 ## Registries and reusable descriptions
 
 `createElementRegistry()` defines stable element IDs, property schemas/defaults,

@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Build timeline</title>
+    <link rel="stylesheet" href="./timeline.css" />
+  </head>
+  <body>
+    <main id="app">
+      <h1>Build timeline</h1>
+      <p>
+        Eight stages by eight one-second buckets. Height and color show mean duration, not a critical path.
+        Corrections are hypothetical and do not change a capture.
+      </p>
+      <label for="json">Import event JSON or Loop CLI frame JSONL / JSON array</label>
+      <input
+        id="json"
+        type="file"
+        accept="application/json,application/x-ndjson,.json,.jsonl,.ndjson"
+        aria-describedby="import-help"
+      />
+      <p id="import-help">
+        Data only; maximum 20 MB, 100,000 events or 12,500 frames within an eight-second input window. Invalid
+        imports leave current data intact.
+      </p>
+      <canvas aria-label="Duration field; use the page list for accessible values"></canvas>
+      <p id="status" role="status" aria-live="polite"></p>
+      <p>
+        Choose a page with the arrow keys (left/right move one; up/down move eight) or a button.
+        <a href="#cause">Go to selected event</a>.
+      </p>
+      <ol id="pages" aria-label="Timeline pages"></ol>
+      <section id="cause" tabindex="-1">
+        <h2>Selected page and longest event</h2>
+        <p id="detail" aria-live="polite"></p>
+        <label for="duration">Hypothetical selected event duration (ms)</label>
+        <input id="duration" type="number" min="0" max="1000000" step="any" />
+        <button id="correct" type="button">Apply correction</button>
+        <button id="undo" type="button">Undo</button>
+      </section>
+      <section aria-labelledby="profile-heading">
+        <h2 id="profile-heading">Observed frame profile</h2>
+        <p>
+          First frame whose input-to-CPU-present time exceeds 8.333 ms (120 Hz). This is not scheduled-present
+          lateness. Stage timings are independent observations; overlap and missing stages prevent causal
+          attribution.
+        </p>
+        <p id="profile-detail" aria-live="polite">No frame profile loaded.</p>
+        <p>
+          Stage numbers: 1 acquire; 2 encode/submit; 3 PNG copy; 4 present call; 5 simulation step; 6
+          validation; 7 pack/upload; 8 GPU scene. The page field aggregates durations by stage and input time,
+          not a causal chain.
+        </p>
+        <p>
+          To test a suspected bottleneck, change one input and capture another run. An edit here changes the
+          visualization only.
+        </p>
+      </section>
+    </main>
+    <script type="module" src="./history.js"></script>
+  </body>
+</html>

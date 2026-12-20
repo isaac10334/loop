@@ -56,3 +56,107 @@ world authored-game {
     export simulation;
     export viewport;
 }
+
+/// Optional resident path. The old viewport remains the full-render fallback.
+/// An epoch identifies one host instance. None requests a complete snapshot.
+interface stream-v1 {
+    use viewport.{frame, vertex, xyz};
+    record vertex-span { first: u32, values: list<vertex> }
+    record color-span { first: u32, values: list<xyz> }
+    record index-span { first: u32, values: list<u32> }
+    /// Rigid local-to-world basis columns and translation, one indexed draw.
+    record placement {
+        first: u32, count: u32,
+        right: xyz, up: xyz, forward: xyz, origin: xyz,
+    }
+    record placement-span { first: u32, values: list<placement> }
+    /// Counts are absolute. A shrink truncates, growth must cover the full tail.
+    /// Spans within a stream are sorted, nonempty and disjoint. Colors cannot
+    /// overlap a vertex write. All edits refer to the same base or none apply.
+    record delta {
+        vertex-count: u32, index-count: u32, placement-count: u32,
+        vertices: list<vertex-span>, colors: list<color-span>,
+        indices: list<index-span>, placements: list<placement-span>,
+    }
+    variant change {
+        /// A full mesh in view.mesh plus its complete placement table.
+        replace(list<placement>),
+        patch(delta),
+        reuse,
+    }
+    record proposal { epoch: u64, base: option<u64>, view: frame, update: change }
+    render-resident: func(epoch: u64, base: option<u64>) -> proposal;
+}
+
+world resident-game {
+    export simulation;
+    export viewport;
+    export stream-v1;
+}
+
+/// Optional logical state alongside the existing simulation scalars. No file,
+/// device, host handle or guest-selected path crosses this boundary.
+interface checkpoint-v1 {
+    record payload { schema: string, version: u32, bytes: list<u8> }
+    save-logical: func() -> payload;
+    load-logical: func(data: payload) -> result<_, string>;
+}
+
+/// Optional, fixed host-owned compute package. The Component authors data, not
+/// a pipeline or resource handles. Active slots have independent resolutions.
+interface field-v1 {
+    use viewport.{frame, xyz};
+    record limits { slots: u32, max-cells: u32 }
+    record tile {
+        cells: u32,
+        origin: tuple<f32, f32>, extent: f32, base-height: f32,
+        amplitude: f32, moisture: f32, rgb: xyz,
+    }
+    record page { slot: u32, data: tile }
+    /// None retires a page. Rows in a batch are strictly ordered by slot.
+    record edit { slot: u32, value: option<tile> }
+    variant change { replace(list<page>), patch(list<edit>), reuse }
+    /// view.mesh must be absent. Echo the epoch and requested base. None asks
+    /// for a full table; use a newer revision for each different active table.
+    record proposal { epoch: u64, base: option<u64>, view: frame, update: change }
+    render-field: func(epoch: u64, base: option<u64>, capacity: limits) -> proposal;
+}
+
+world field-game {
+    export simulation;
+    export viewport;
+    export field-v1;
+    export checkpoint-v1;
+}
+
+/// The trusted parent supplies full application snapshots. The guest can
+/// request an edit, never self-assign identity, roles or a network endpoint.
+interface replica-v1 {
+    receive: func(revision:u64, payload:list<u8>) -> result<_,string>;
+    take-intent: func() -> option<list<u8>>;
+}
+world linked-field {
+    include field-game;
+    export replica-v1;
+}
+
+/// Optional high-precision camera for local resident geometry. All vertex
+/// coordinates and placement translations are relative to anchor. Positions
+/// are in the same units as the scene. The host supplies viewport aspect.
+interface camera-v1 {
+    type point = tuple<f64, f64, f64>;
+    record pose {
+        tick: u64, revision: u64,
+        anchor: point, eye: point, direction: point, up: point,
+        fov-y: f64, near: f64, far: f64,
+    }
+    /// Supply a nonparallel up hint. The view basis is left handed, with
+    /// positive depth along direction. Echo the requested tick and revision.
+    view-pose: func(tick: u64, revision: u64) -> pose;
+}
+
+world spatial-game {
+    include resident-game;
+    export checkpoint-v1;
+    export camera-v1;
+}

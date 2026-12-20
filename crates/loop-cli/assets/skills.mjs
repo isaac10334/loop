@@ -5,7 +5,7 @@ var catalog_default = {
   entries: [
     {
       id: "loop-host-kits",
-      version: "0.1.0",
+      version: "0.1.1",
       description: "Design or implement Loop typed host configuration, kits/plugins, renderer adapters and portable/trust boundaries.",
       status: "proposed",
       discoveryStatus: "not-yet-verified",
@@ -28,18 +28,150 @@ var catalog_default = {
       },
       digest: {
         algorithm: "sha256",
-        value: "c2dcfa0402ee0e083bcc66af240f96aa1089d8553367e8d26cf8a2726518674d"
+        value: "94b81e64b73312e6148b24ce50340316b924a19afe18ab1b5b206d464e7c49fe"
       },
       inventory: [
         {
           path: "SKILL.md",
-          bytes: 5415,
-          sha256: "a1030a2e375c3f1140bafad69a147aa3fed7a03ad073cf5439f806e061299337"
+          bytes: 5423,
+          sha256: "fbac96fbbc7e06f31dca835824cb794f863392b5803fe22ba9c9d5c9fc1761f0"
         },
         {
           path: "references/renderers.md",
           bytes: 2160,
           sha256: "199ef2c1e0160ccf2df55c6c888c8c33084b3dd444ec4f030c8c9e707d323b5e"
+        }
+      ],
+      destinations: [
+        "codex-v1"
+      ]
+    },
+    {
+      id: "loop-workspace",
+      version: "0.1.0",
+      description: "Discover Loop tasks and review a pinned plan before running a trusted workspace check.",
+      status: "proposed",
+      discoveryStatus: "not-yet-verified",
+      compatibility: {
+        managerSchema: 1,
+        catalogSchema: 1,
+        loopApi: {},
+        adapters: {
+          "codex-v1": 1
+        }
+      },
+      source: {
+        kind: "bundled",
+        relativeRoot: "loop-workspace"
+      },
+      digest: {
+        algorithm: "sha256",
+        value: "b1a175e16f149469de1ec37bd4ebfdb3fea79bdd2a6f83d3b267ed1dec026d27"
+      },
+      inventory: [
+        {
+          path: "SKILL.md",
+          bytes: 1083,
+          sha256: "c9adf05166ec5f211792d191ddda3e94ef7bd7e26ff5b8c044058a34d786f022"
+        }
+      ],
+      destinations: [
+        "codex-v1"
+      ]
+    },
+    {
+      id: "loop-component",
+      version: "0.1.0",
+      description: "Create, build and check a local Loop Component against its declared WIT world.",
+      status: "proposed",
+      discoveryStatus: "not-yet-verified",
+      compatibility: {
+        managerSchema: 1,
+        catalogSchema: 1,
+        loopApi: {},
+        adapters: {
+          "codex-v1": 1
+        }
+      },
+      source: {
+        kind: "bundled",
+        relativeRoot: "loop-component"
+      },
+      digest: {
+        algorithm: "sha256",
+        value: "750e1c6512108d943bd3e9649bd1c8ada089b2f77575290eeacd9a94f464cf74"
+      },
+      inventory: [
+        {
+          path: "SKILL.md",
+          bytes: 950,
+          sha256: "2cbb24147da1853442365164aa20e88311267cad46282d1a2e2520b54c615b39"
+        }
+      ],
+      destinations: [
+        "codex-v1"
+      ]
+    },
+    {
+      id: "loop-troubleshoot",
+      version: "0.1.0",
+      description: "Diagnose Loop task, toolchain, config and Component failures without widening authority.",
+      status: "proposed",
+      discoveryStatus: "not-yet-verified",
+      compatibility: {
+        managerSchema: 1,
+        catalogSchema: 1,
+        loopApi: {},
+        adapters: {
+          "codex-v1": 1
+        }
+      },
+      source: {
+        kind: "bundled",
+        relativeRoot: "loop-troubleshoot"
+      },
+      digest: {
+        algorithm: "sha256",
+        value: "a60c4440237d7a095dccd7d2829063b8f729cc7d3b1219ded00cd39ae421220c"
+      },
+      inventory: [
+        {
+          path: "SKILL.md",
+          bytes: 1148,
+          sha256: "dc9f3be253d535f7423eeecdb79b16e0fe877e5b58911b1a4442a30b13623b71"
+        }
+      ],
+      destinations: [
+        "codex-v1"
+      ]
+    },
+    {
+      id: "loop-release-inspect",
+      version: "0.1.0",
+      description: "Inspect a Loop distribution and compare its pinned bytes with the reviewed candidate without publishing.",
+      status: "proposed",
+      discoveryStatus: "not-yet-verified",
+      compatibility: {
+        managerSchema: 1,
+        catalogSchema: 1,
+        loopApi: {},
+        adapters: {
+          "codex-v1": 1
+        }
+      },
+      source: {
+        kind: "bundled",
+        relativeRoot: "loop-release-inspect"
+      },
+      digest: {
+        algorithm: "sha256",
+        value: "01892479326e0b32f2e4aed83b4cb9845688fcdb0fbc2314bbc3c12526ad0769"
+      },
+      inventory: [
+        {
+          path: "SKILL.md",
+          bytes: 1010,
+          sha256: "ee470a8f410f62dc504ecf8da193885be80ff7588267691062a45bb178a6878f"
         }
       ],
       destinations: [
@@ -107,9 +239,9 @@ Read the matching routes before editing; combine routes when the change spans th
   installed packages or worker/transport boundaries do not establish isolation.
 - For source builds, start with \`loop task list --root <root> --json\`. Preview a
   binding with \`loop task plan <id> --root <root> --json\`. Never infer execution
-  consent from a plan, a task name or a model response. A TOML-only \`dev\` needs
-  \`local:toml-watch@1\`; do not suggest config trust as a fix. Use \`loop run <root>
-  --headless\` for one build and run after reviewing the build inputs.
+  consent from a plan, a task name or a model response. For a reviewed Rust TOML
+  app use \`loop dev <root> --once --offline\` if supported. On 0.2.0 use \`loop run
+  <root> --headless --offline\`. Do not suggest config trust as a watcher fix.
 - For config, distinguish \`--trust-local-config\` (once) from explicit local
   \`--remember-here\` and \`--use-remembered\`. Do not persist trust for the user
   or bypass a changed pin. Inspect with \`loop trust inspect --root <root>\`.
@@ -167,8 +299,52 @@ rendered interaction, denial/stale-event behavior and teardown on the selected
 platform. \`RecordingSurface\` proves semantic behavior, not DOM/native acceptance.
 `;
 
+// skills/loop-workspace/SKILL.md
+var SKILL_default2 = "---\nname: loop-workspace\ndescription: Discover Loop tasks and review a pinned plan before running a trusted workspace check.\n---\n\n# Run a workspace task\n\n1. Check `loop --version` and `loop task list --root . --json`. Pick the exact task ID. Never interpret an ID as a shell command.\n2. Use `loop task plan inspect --root . --json`. Check the canonical root, provider, requested operations, cost and `unavailable`. A plan grants nothing. Run the read-only binding with `loop task run inspect --root . --expect <digest> --json`.\n3. For a Rust TOML app preview, plan `loop task plan dev --json -- --once --offline`. Review the build scripts as same-user code. With authorization, use `loop task run dev --expect <digest> -- --once --offline`. On 0.2.0 use `run` with `--offline --headless` instead. Do not enable config trust to fix missing tools.\n4. On `E_TASK_STALE`, compare the changed files and plan again. Do not retry without the digest. A preview is not a complete record of arbitrary host reads. Report the exact command, digest, first failed check and smallest proposed fix.\n";
+
+// skills/loop-component/SKILL.md
+var SKILL_default3 = "---\nname: loop-component\ndescription: Create, build and check a local Loop Component against its declared WIT world.\n---\n\n# Check a Component\n\nInspect `loop create --help` and `loop build --help` on the selected binary. In a new directory, with permission to create files, run `loop create sample --template component --language rust --yes`. Read the generated manifest, WIT, source and lock before executing build scripts. Keep the package version and imported and exported interface identities intact.\n\nFor a prepared Rust cache, run `loop build sample --offline` then `loop run sample --offline --headless`. Record the actual output. A valid Wasm header, interface listing or approval is not a successful invocation. To debug a custom world inspect `loop run --help` for `--wit-input` and check the project profile before supplying a typed call. Do not substitute the app runner for an unsupported world or add imports to make a denial disappear.\n";
+
+// skills/loop-troubleshoot/SKILL.md
+var SKILL_default4 = `---
+name: loop-troubleshoot
+description: Diagnose Loop task, toolchain, config and Component failures without widening authority.
+---
+
+# Explain a failed check
+
+Record \`loop --version\`, the selected root, arguments, exit status and first diagnostic. Remove secrets before sharing output. Start with \`loop task list --json\` and \`loop task plan <id> --json\`. Do not run a suggested command until its effects are reviewed.
+
+- Missing binding: check the explicit root and literal manifest. Config presence is not consent to evaluate it.
+- Stale plan or grant: show the changed input and re-plan. Inspect \`loop trust inspect --root .\` for remembered config scopes. Never silently renew them.
+- Offline miss: identify the pin and missing cache. Request separate preparation, not an online retry.
+- \`E_DAG_TASK_FAILED\`: identify the task, failing file and observed versus expected result. Propose a minimal source correction. Repeat that check with fresh execution; an old output or receipt is not proof that new tests ran.
+- Digest mismatch: keep the last reviewed executable. Do not run the changed file, disable verification or clear unrelated caches.
+`;
+
+// skills/loop-release-inspect/SKILL.md
+var SKILL_default5 = `---
+name: loop-release-inspect
+description: Inspect a Loop distribution and compare its pinned bytes with the reviewed candidate without publishing.
+---
+
+# Inspect a distribution
+
+Work read-only. Ask for the reviewed source revision, target platform, channel, version, expected SHA-256 values and independent qualification receipts. Compare the archive and extracted executable separately with \`Get-FileHash -Algorithm SHA256 -LiteralPath <path>\`. Do not execute a mismatched binary. For a verified Windows CLI compare \`loop --version\` and its actual help with the claimed commands.
+
+Check that every receipt names the same source and artifact, the relevant trust context and the correct target. Distinguish a local override from a public registry install. Report missing checks, different bytes, partial promotion, expired approvals and rollback pins separately. A passing dry run is not publication authority. Never dispatch a workflow, sign, publish, install globally or change a channel during inspection.
+`;
+
 // crates/loop-cli/host-tools/skills/bundle.ts
-var bundle = { ...catalog_default, files: { "loop-host-kits/SKILL.md": new TextEncoder().encode(SKILL_default), "loop-host-kits/references/renderers.md": new TextEncoder().encode(renderers_default) } };
+var text = new TextEncoder;
+var bundle = { ...catalog_default, files: {
+  "loop-host-kits/SKILL.md": text.encode(SKILL_default),
+  "loop-host-kits/references/renderers.md": text.encode(renderers_default),
+  "loop-workspace/SKILL.md": text.encode(SKILL_default2),
+  "loop-component/SKILL.md": text.encode(SKILL_default3),
+  "loop-troubleshoot/SKILL.md": text.encode(SKILL_default4),
+  "loop-release-inspect/SKILL.md": text.encode(SKILL_default5)
+} };
 
 // crates/loop-cli/host-tools/skills/manager.ts
 import * as fs from "fs";

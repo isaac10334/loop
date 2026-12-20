@@ -117,12 +117,19 @@ based on a manifest, a successful dry run or another channel's publication.
    source. Verify all new npm pins from an external install before shipping
    the CLI. Do not advance `main` between the host and Windows workflows.
 3. Run [Release Windows CLI](.github/workflows/release.yml) with `version` equal
-   to the CLI manifest version (no `v`) and `publish: false`. Review the ZIP,
-   checksum and clean runner tests. `bun tooling/host-kit-verification/registry-starters.ts <extracted-loop.exe>`
+   to the CLI manifest version (no `v`). The default `publish: false` is a dry
+   rehearsal only. When authorized to request promotion, dispatch **once** with
+   `publish: true` on the reviewed `main` SHA. This is not approval. Ensure the
+   `release` environment requires an independent reviewer and prevents self-review
+   before using that path. Review this run's ZIP, checksum, notes and tests. `bun tooling/host-kit-verification/registry-starters.ts <extracted-loop.exe>`
    installs the untouched headless and browser manifests from public npm, then
    evaluates the starters. `scripts/test-release.ps1` builds a desktop bundle
-   against the published host. Only a separate approved `publish: true` run on the same
-   `main` revision creates the GitHub release. It rebuilds and tests its own ZIP.
+   against the published host. The protected job checks the same attempt's archive
+   and notes against the producer's digests, with a 24-hour limit. If the revision
+   moves or the review expires, qualify again. Never retry an uncertain write:
+   inspect the tag, release and downloaded bytes first. Keep other tag writers
+   stopped. The final tag check and creation are not atomic: a competing writer
+   could attach the version to the wrong revision between those operations.
 
 A local `--host-source` override is not registry proof. The binary ships via
 GitHub, not `cargo publish`: [the crate named loop-cli](https://crates.io/crates/loop-cli)
@@ -137,6 +144,24 @@ The development installer does not replace stable `loop.exe` or use `loop upgrad
 Do not use `cargo install loop-cli`: this CLI is not published on crates.io.
 
 ## Inspect a release
+
+For an offline review across channels, `bun tooling/candidate.ts plan.json`
+prints a deterministic plan ID, missing observations and the next review item.
+The plan contains `base` and `revision` (full Git SHAs), `version` (CLI),
+`packageOrder` (all npm asset names in dependency order), and `channels`:
+`npm`, `host` and `windows` each map unique asset names to `sha256:` digests.
+Use `loop-windows-x64.zip` and `release-notes.md` for the Windows assets.
+This inventory describes the named artifacts only; verify the package selection
+against the reviewed dependency closure first.
+
+Append `observations.json` and optionally the extracted bundle directory to
+that command to check a local handoff. Each observation in the JSON array
+names `plan`, `revision`, `name`, `digest`, an HTTPS evidence `url`, `observed`
+and `expires` (Unix milliseconds) and a `result`: `qualified`, `public-verified`,
+`uncertain`, `absent` or `failed`. Supply each artifact's observations in time
+order. The tool trusts the operator's readings, not a signature. It never
+contacts a registry, requests approval or publishes. An ambiguous write needs
+independent public readback; a temporary 404 is not permission to try again.
 
 Run `bun install --frozen-lockfile`, `bun run release:prepare --base <previous-ref>`.
 Omit `--base` for the initial release. This builds, typechecks, tests, checks

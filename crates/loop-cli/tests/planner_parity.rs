@@ -15,6 +15,7 @@ fn embedded_and_component_plans_match() {
     let component = TaskPlannerComponent::compile_verified(&bytes, &pin).unwrap();
     for (name, runtime) in [
         ("loop", "bun"),
+        ("loop", "bun-legacy"),
         ("loop", "node-pnpm"),
         ("loop", "node"),
         (" ", "bun"),

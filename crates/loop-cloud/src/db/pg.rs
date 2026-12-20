@@ -1,5 +1,6 @@
 //! One database session owns the registry lease. A lost connection stays dead:
 //! reconnecting would need a new advisory lock, migration check and CAS binding.
+pub(crate) mod compiler;
 use super::{PublishInput, make_id, now_secs, random_hex, sha256_hex};
 use crate::{remote::RemoteIo, types::*};
 use serde_json::{Value, json};

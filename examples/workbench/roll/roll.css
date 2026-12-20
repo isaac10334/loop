@@ -1,0 +1,79 @@
+.rr {
+  --ink:#1c3038; --muted:#526570; --line:#cbd4d8; --accent:#14685e; --tint:#d6f5ea;
+  container-type:inline-size; color:var(--ink); background:#f4f6f5; padding:12px;
+  font:13px/1.45 system-ui,sans-serif; font-variant-numeric:tabular-nums; color-scheme:light;
+}
+.rr *, .rr *::before, .rr *::after { box-sizing:border-box }
+.rr [hidden] { display:none !important }
+.rr [data-user=B] { --accent:#604897; --tint:#eae1ff }
+.rr :is(h2,h3,h4,p) { color:inherit; margin:0; line-height:1.4 }
+.rr h2 { font-size:17px }
+.rr h3 { font-size:15px }
+.rr h4 { font-size:12px }
+.rr :is(button,select,input) { font:inherit; color:var(--ink); background:white; border:1px solid var(--line); border-radius:5px; line-height:1.35; padding:5px 8px; min-width:0; height:auto; box-shadow:none }
+.rr button { cursor:pointer }
+.rr button:hover { border-color:var(--accent); background:var(--tint) }
+.rr :is(button,select,input,summary,div):focus-visible { outline:3px solid #df7c08; outline-offset:1px; z-index:4 }
+.rr :is([data-apply],[data-play]) { background:var(--accent); color:white; border-color:var(--accent) }
+.rr button:disabled { opacity:.55; cursor:default }
+.rr :is(.rr-head,.rr-tools) { display:flex; align-items:center; flex-wrap:wrap; gap:6px }
+.rr .rr-head { margin-bottom:10px; gap:12px }
+.rr .rr-status { flex:1 1 260px; overflow-wrap:anywhere; text-align:right; color:var(--muted) }
+.rr .rr-layout { display:grid; grid-template-columns:minmax(0,1fr) minmax(245px,26%); gap:12px; align-items:start }
+.rr :is(.rr-panes,aside) { display:grid; gap:10px; min-width:0 }
+.rr :is(section,aside) { margin:0; min-width:0; border:1px solid var(--line); border-radius:8px; padding:10px; background:white }
+.rr .rr-tools strong { background:var(--accent); color:white; padding:4px 9px; border-radius:4px }
+.rr .rr-title { margin-right:auto; font-weight:600 }
+.rr .rr-tools :is(button,select) { padding:4px 7px; font-size:12px }
+.rr [data-dial] { background:var(--tint); color:var(--accent); font-weight:700; cursor:ns-resize; touch-action:none }
+.rr .rr-score { margin:8px 0; display:grid; grid-template-columns:36px minmax(0,1fr); background:#18282e; color:white; border-radius:5px; overflow:hidden }
+.rr .rr-keys { padding-top:22px; font:11px/26px ui-monospace,monospace; text-align:center }
+.rr .rr-keys span { display:block; height:26px; background:#e3eaeb; color:#34444c; border-bottom:1px solid #adbdc4 }
+.rr .rr-keys :is(:nth-child(2),:nth-child(5),:nth-child(7)) { background:#32454d; color:white }
+.rr .rr-scroll { overflow:auto; overscroll-behavior-x:contain; scrollbar-color:#799296 #18282e; scrollbar-width:thin }
+.rr .rr-grid {
+  position:relative; width:calc(var(--unit) * 24); height:230px; touch-action:none; user-select:none;
+  background:linear-gradient(90deg,#536569 1px,transparent 1px) 0 0 / calc(4 * var(--unit)) 100%,
+    linear-gradient(90deg,#30434a 1px,transparent 1px) 0 0 / var(--unit) 100%,
+    linear-gradient(#30434a 1px,transparent 1px) 0 22px / 100% 26px;
+}
+.rr .rr-ruler { display:flex; height:22px; background:#243a42; pointer-events:none }
+.rr .rr-ruler span { width:var(--unit); padding:3px 5px; font:11px ui-monospace,monospace; color:#b6ccd2 }
+.rr .rr-ruler span:nth-child(4n+1) { color:white; font-weight:bold }
+.rr .rr-zone { position:absolute; left:calc(var(--unit) * 8); width:calc(var(--unit) * 4); height:26px; background:#d99a295e; border-inline:2px solid #fdc66c; pointer-events:none }
+.rr :is([data-note],.rr-ghost) {
+  position:absolute; height:22px; border:1px solid #18282e; border-radius:4px; margin:0; padding:0; font:11px/20px ui-monospace,monospace;
+  color:#142e36; background:#83debf; cursor:grab; touch-action:none; overflow:hidden; text-align:center;
+}
+.rr [data-user=B] [data-note] { background:#c3affe }
+.rr [data-note][aria-pressed=true] { box-shadow:inset 0 0 0 2px white; z-index:1 }
+.rr [data-note]::after { content:''; position:absolute; inset:4px 3px; border-inline:1px solid #142e3680; pointer-events:none }
+.rr .rr-ghost { z-index:2; pointer-events:none; background:#ffce77; border:1px dashed #684810 }
+.rr .rr-playhead { position:absolute; top:0; left:0; width:2px; height:100%; z-index:3; pointer-events:none; background:#ff895e }
+.rr :is(.rr-form,.rr-compare) { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px }
+.rr .rr-form label { display:grid; gap:3px; font-size:12px; color:var(--muted) }
+.rr .rr-form :is(select,input) { width:100% }
+.rr :is(.rr-focus,.rr-why,.rr-example,.rr-compare,.rr-help,.rr-log) { font-size:12px; color:var(--muted); overflow-wrap:anywhere }
+.rr .rr-compare div { background:#eff3f2; padding:7px; border-radius:5px }
+.rr .rr-compare output { display:block; color:var(--ink); font-weight:600 }
+.rr .rr-patch { white-space:pre-wrap; overflow-wrap:anywhere; font-size:11px }
+.rr .rr-history { min-width:0 }
+.rr .rr-history select { flex:1 1 100% }
+.rr :is([data-local],[data-observed]) { display:block; font-size:12px; color:var(--muted); overflow-wrap:anywhere }
+.rr .rr-history :is(.rr-tools,[data-observed]) { margin-block:6px }
+.rr summary { cursor:pointer; font-weight:600 }
+.rr aside details { min-width:0; border-top:1px solid var(--line); padding-top:8px; overflow-wrap:anywhere }
+.rr aside details :is(p,output,.rr-tools,label) { margin-block:7px }
+.rr aside details label { display:grid; gap:4px; font-size:12px; color:var(--muted) }
+.rr aside details :is(input,textarea) { min-width:0; width:100%; padding:7px; border:1px solid var(--line); border-radius:5px }
+.rr aside textarea { resize:vertical; font:12px/1.4 ui-monospace,monospace; overflow-wrap:anywhere }
+.rr aside :is([data-fork-status],[data-proposal-status]):not(:empty) { display:block; color:var(--muted); font-size:12px }
+.rr aside [data-conflict] { background:#fff5db; border-left:3px solid #cb8c13; padding:5px 9px 10px; border-radius:4px }
+/* Expanding a trace or comparing two longer proposals must not push the
+   playing surface under a captured pointer. Stack normally on narrow views. */
+@container (min-width:781px) {
+  .rr aside { max-height:min(740px, 86dvh); overflow-y:auto; scrollbar-gutter:stable; align-content:start }
+}
+.rr .rr-help { margin-top:10px }
+.rr .rr-help p { margin-top:6px }
+@container (max-width:780px) { .rr .rr-layout { grid-template-columns:minmax(0,1fr) } .rr .rr-status { text-align:left } }

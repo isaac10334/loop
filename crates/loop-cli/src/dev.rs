@@ -156,9 +156,14 @@ impl Manifest {
             ensure!(
                 matches!(
                     self.bindings.as_str(),
-                    "loopkit:game/game-app@0.1.0" | crate::game_host::AUTHORED
+                    "loopkit:game/game-app@0.1.0"
+                        | crate::game_host::AUTHORED
+                        | crate::game_host::RESIDENT
+                        | crate::game_host::FIELD
+                        | crate::game_host::LINKED_FIELD
+                        | crate::game_host::SPATIAL
                 ),
-                "game template requires bindings = loopkit:game/game-app@0.1.0 or loopkit:game/authored-game@0.1.0"
+                "game template requires bindings = loopkit:game/game-app@0.1.0, loopkit:game/authored-game@0.1.0, loopkit:game/resident-game@0.1.0, loopkit:game/field-game@0.1.0, loopkit:game/linked-field@0.1.0 or loopkit:game/spatial-game@0.1.0"
             );
         } else {
             ensure!(
@@ -448,7 +453,7 @@ fn scaffold(dir: &Path, m: &Manifest) -> Result<()> {
     write(
         dir.join("README.md"),
         format!(
-            "# {}\n\nInspect `loop task list --root .` before running code. Run `loop run .`; build `loop build .`. This TOML starter has no watch provider: use `loop run . --headless` for a single build and run. Rust uses P3 async; TypeScript uses synchronous component ABI. Edit component sources and rerun.\n\nBuilds are trusted-local: Cargo build scripts and JS tools execute native code. Generated hosts use the versioned loop-host crate unless you set --host-source. The built directory bundle needs neither Cargo nor the Loop CLI.\n",
+            "# {}\n\nInspect `loop task list --root .` before running code. Run `loop run .`; build `loop build .`. Use `loop dev .` to watch the starter sources, or `loop dev . --once` for one preview. Rust projects can add `--offline` after preparing dependencies. Rust uses P3 async; TypeScript uses synchronous component ABI. Edit component sources and rerun.\n\nBuilds are trusted-local: Cargo build scripts and JS tools execute native code. Generated hosts use the versioned loop-host crate unless you set --host-source. The built directory bundle needs neither Cargo nor the Loop CLI.\n",
             m.name
         ),
     )?;

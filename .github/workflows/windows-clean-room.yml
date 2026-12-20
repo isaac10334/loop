@@ -14,6 +14,9 @@ on:
       - 'tests/fixtures/authored-game/**'
       - 'skills/**'
       - 'tooling/host-kit-assets.ts'
+      - 'tooling/workbench/**'
+      - 'packages/workspace/**'
+      - 'examples/workbench/**'
   workflow_dispatch:
 
 permissions:
@@ -49,6 +52,13 @@ jobs:
           New-Item -ItemType Directory -Force -Path target/clean-room-receipts | Out-Null
           @{ binary = $cli; version = $ver; sha256 = $hash; runner = 'windows-latest' } | ConvertTo-Json | Set-Content -LiteralPath target/clean-room-receipts/cli.json -Encoding UTF8
           Write-Host "Built $ver ($hash)"
+      - name: Check a partial workspace with the published CLI and independent tools
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          cargo fetch --locked --manifest-path contracts/workspace-dag/repo-dag-planner/Cargo.toml
+          $root = Join-Path $env:RUNNER_TEMP 'workbench-released'
+          $session = ./scripts/prepare-workbench.ps1 -Destination $root -TrustLocalBuild
+          ./scripts/test-workbench.ps1 -Session $session -ReceiptOut target/clean-room-receipts/workbench.json
       - name: Relocated CLI smoke and installer lifecycle
         run: |
           ./scripts/test-cli.ps1 -Binary target/release/loop.exe
