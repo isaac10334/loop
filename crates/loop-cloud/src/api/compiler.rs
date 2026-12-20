@@ -21,6 +21,8 @@ type Result<T> = std::result::Result<T, CloudError>;
 type Host = State<Arc<CloudState>>;
 type Tools = Extension<Arc<Compiler>>;
 
+mod abi;
+
 struct Compiler {
     objects: S3BlobStore,
     workers: BTreeMap<String, String>,
@@ -300,17 +302,16 @@ async fn worker(
         "commit" => {
             let slot = step(Step::Check(digest))?;
             let bytes = tools.objects.attempt(&slot)?.get(digest)?;
-            let valid = tokio::task::spawn_blocking(move || {
-                loop_host::pure_component::PureComponent::compile(&bytes).is_ok()
-            })
-            .await
-            .map_err(|_| CloudError::Internal("component inspection interrupted".into()))?;
-            if !valid {
-                return Err(CloudError::Integrity(
-                    "invalid import-free invoke-v1 Component".into(),
-                ));
-            }
-            step(Step::Commit(digest))?;
+            // No JIT, instantiation or guest execution in the registry. Invalid
+            // interfaces settle once with zero units, not three lease timeouts.
+            let valid = tokio::task::spawn_blocking(move || abi::admissible(&bytes))
+                .await
+                .map_err(|_| CloudError::Internal("component inspection interrupted".into()))?;
+            step(if valid {
+                Step::Commit(digest)
+            } else {
+                Step::Reject(digest)
+            })?;
         }
         _ => return Err(bad_request()),
     }

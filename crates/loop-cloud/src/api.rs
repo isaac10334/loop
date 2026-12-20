@@ -56,10 +56,11 @@ pub fn build_router(state: Arc<CloudState>) -> Router {
 }
 
 pub(crate) fn with_extra(state: Arc<CloudState>, extra: Router<Arc<CloudState>>) -> Router {
+    let compiler = extra.has_routes();
     let router = Router::new()
         .route("/", get(serve_dashboard))
         .route("/dashboard", get(serve_dashboard))
-        .route("/healthz", get(healthz))
+        .route("/healthz", get(healthz).layer(axum::Extension(compiler)))
         .route("/api/v1/orgs", post(create_org).get(get_my_org))
         .route("/api/v1/projects", post(create_project))
         .route("/api/v1/tokens", post(create_token))
@@ -201,10 +202,11 @@ async fn serve_dashboard() -> Html<&'static str> {
 
 async fn healthz(
     State(state): State<Arc<CloudState>>,
+    axum::Extension(compiler): axum::Extension<bool>,
 ) -> Result<Json<serde_json::Value>, CloudError> {
     state.db.check_ready()?;
     state.blobs.check_ready()?;
-    Ok(Json(serde_json::json!({
+    let mut report = serde_json::json!({
         "status": "ok",
         "service": "loop-cloud",
         "version": env!("CARGO_PKG_VERSION"),
@@ -212,7 +214,11 @@ async fn healthz(
             "db": state.db.backend_name(),
             "blobs": state.blobs.backend_name(),
         }
-    })))
+    });
+    if compiler {
+        report["compiler"] = true.into();
+    }
+    Ok(Json(report))
 }
 
 #[derive(Deserialize)]

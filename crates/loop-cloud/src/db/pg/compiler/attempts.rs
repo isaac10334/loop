@@ -2,7 +2,7 @@
 //! one rejection but cannot reserve another object, renew, or settle an outcome.
 use super::*;
 
-async fn expire(tx: &Transaction<'_>) -> Result<()> {
+pub(super) async fn expire(tx: &Transaction<'_>) -> Result<()> {
     let rows=tx.query("SELECT j.id,j.generation,a.worker,
         (t.revoked OR NOT (t.scopes_json ? 'admin' OR t.scopes_json ? 'build')) AS revoked,
         j.created_at + interval '10 minutes' <= clock_timestamp() AS aged
@@ -95,7 +95,10 @@ impl MetadataDb {
             }
             match step {
                 Step::Renew=>{
-                    tx.execute("UPDATE compile_attempts SET heartbeat=clock_timestamp(),expires=least(started+interval '45 seconds',clock_timestamp()+interval '9 seconds') WHERE job=$1 AND generation=$2", &[id,generation]).await?;
+                    let count=tx.execute("UPDATE compile_attempts SET heartbeat=clock_timestamp(),
+                        expires=least(started+interval '45 seconds',clock_timestamp()+interval '9 seconds')
+                        WHERE job=$1 AND generation=$2 AND expires>clock_timestamp()", &[id,generation]).await?;
+                    if count!=1 {return Err(stale());}
                 }
                 Step::Reserve(digest) if status=="running" && pin.is_none()=>{
                     // Reserve exactly one unguessable, never-reused object identity
@@ -109,6 +112,9 @@ impl MetadataDb {
                 Step::Check(digest) if status=="uploaded" && pin==Some(digest)=>{},
                 Step::Commit(digest) if status=="uploaded" && pin==Some(digest)=>{
                     finish(&tx,id,"succeeded",None).await?;
+                }
+                Step::Reject(digest) if status=="uploaded" && pin==Some(digest)=>{
+                    finish(&tx,id,"failed",Some(json!({"code":"invalid-component"}))).await?;
                 }
                 Step::Fail(error) if status=="running" && pin.is_none()=>{
                     finish(&tx,id,"failed",Some(error)).await?;
@@ -124,9 +130,12 @@ impl MetadataDb {
     /// interrupted after transmission may finish even after an initial sweep.
     pub(crate) fn retired_compiles(&self, after: &str) -> Result<Vec<(String, String)>> {
         self.compiler_db()?.run(async |db|{
-            let rows=db.query("SELECT a.slot,a.digest FROM compile_attempts a JOIN compile_jobs j ON j.id=a.job
+            let tx=db.transaction().await?;
+            expire(&tx).await?;
+            let rows=tx.query("SELECT a.slot,a.digest FROM compile_attempts a JOIN compile_jobs j ON j.id=a.job
                 WHERE a.ended IS NOT NULL AND a.digest IS NOT NULL AND a.slot>$1
                 AND NOT (j.status='succeeded' AND a.generation=j.generation) ORDER BY a.slot LIMIT 8", &[&after]).await?;
+            tx.commit().await?;
             rows.iter().map(|row| Ok((row.try_get(0)?,row.try_get(1)?))).collect()
         })
     }

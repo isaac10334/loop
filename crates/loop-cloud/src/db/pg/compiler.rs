@@ -30,6 +30,7 @@ pub(crate) enum Step<'a> {
     Uploaded(&'a str),
     Check(&'a str),
     Commit(&'a str),
+    Reject(&'a str),
     Fail(Value),
 }
 
@@ -71,7 +72,14 @@ async fn event(
 }
 
 async fn finish(tx: &Transaction<'_>, job: &str, status: &str, error: Option<Value>) -> Result<()> {
-    let r=tx.query_opt("UPDATE compile_jobs SET status=$2,error=$3 WHERE id=$1 AND status IN ('queued','running','uploaded') RETURNING generation", &[&job,&status,&error]).await?.ok_or_else(stale)?;
+    let r = tx.query_opt(
+        "UPDATE compile_jobs j SET status=$2,error=$3 WHERE id=$1
+           AND status IN ('queued','running','uploaded')
+           AND ($2 <> 'succeeded' OR (j.created_at + interval '10 minutes' > clock_timestamp()
+             AND EXISTS(SELECT 1 FROM compile_attempts a WHERE a.job=j.id AND a.generation=j.generation
+             AND a.ended IS NULL AND a.expires>clock_timestamp()))) RETURNING generation",
+        &[&job,&status,&error],
+    ).await?.ok_or_else(stale)?;
     let generation: i32 = r.try_get(0)?;
     let worker=tx.query_opt("UPDATE compile_attempts SET ended=clock_timestamp() WHERE job=$1 AND ended IS NULL RETURNING worker", &[&job]).await?;
     if tx.execute("UPDATE compile_budget SET units=$2,settled_at=clock_timestamp() WHERE job=$1 AND units IS NULL", &[&job,&i32::from(status=="succeeded")]).await? != 1 {return Err(stale());}
@@ -162,6 +170,7 @@ impl MetadataDb {
         self.compiler_db()?.run(async |db|{
             let tx=db.transaction().await?;
             authorize(&tx,user,"build").await?;
+            attempts::expire(&tx).await?;
             let project:String=tx.query_opt("SELECT id FROM projects WHERE org_id=$1 AND slug=$2", &[org,&project]).await?.ok_or_else(missing)?.try_get(0)?;
             let id=if let Some(row)=tx.query_opt("SELECT id,project_id,source_sha256,pins FROM compile_jobs WHERE org_id=$1 AND request_key=$2", &[org,&key]).await? {
                 if row.try_get::<_,String>(1)?!=project || row.try_get::<_,String>(2)?!=digest || row.try_get::<_,Value>(3)?!=*pins {
@@ -192,6 +201,7 @@ impl MetadataDb {
         self.compiler_db()?.run(async |db| {
             let tx = db.transaction().await?;
             authorize(&tx, user, "read").await?;
+            attempts::expire(&tx).await?;
             let sql = format!("{SNAPSHOT} AND p.slug=$2 ORDER BY j.created_at DESC,j.id LIMIT 64");
             let rows = tx.query(&sql, &[&user.org_id, &project]).await?;
             tx.commit().await?;
@@ -209,6 +219,7 @@ impl MetadataDb {
         self.compiler_db()?.run(async |db| {
             let tx = db.transaction().await?;
             authorize(&tx, user, if cancel { "build" } else { "read" }).await?;
+            attempts::expire(&tx).await?;
             let mut result = snapshot(&tx, &user.org_id, id, after).await?;
             if cancel && result["status"] != "cancelled" {
                 finish(&tx, id, "cancelled", None).await?;
