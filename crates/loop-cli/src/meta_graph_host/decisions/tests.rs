@@ -1,0 +1,203 @@
+use super::*;
+use std::sync::Barrier;
+
+fn base() -> Value {
+    json!({"authority":"editor","policy":bytes_digest(b"test-policy"),"byte_limit":100,
+        "objects":{"label":{"source":"original","contract":bytes_digest(b"text"),"requires":{}}}})
+}
+fn store() -> (tempfile::TempDir, PathBuf) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("decisions.db");
+    run(&path, Action::Init, &serde_json::to_vec(&base()).unwrap()).unwrap();
+    (dir, path)
+}
+fn show(path: &Path) -> Value {
+    run(path, Action::Show { generation: None }, &[]).unwrap()
+}
+fn review(path: &Path, text: &str, evidence: &[u8]) -> String {
+    let proposal = json!({"format":selection::FORMAT,"snapshot":base(),"operation":{"op":"propose","object":"label","source":text}});
+    let out: Value = serde_json::from_slice(
+        &selection::evaluate(&serde_json::to_vec(&proposal).unwrap()).unwrap(),
+    )
+    .unwrap();
+    let op = json!({"op":"preview","proposals":[out["proposal"]]});
+    let result = run(
+        path,
+        Action::Review {
+            evidence: bytes_digest(evidence),
+        },
+        &serde_json::to_vec(&op).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        result["preview"]["candidate"]["objects"]["label"]["source"],
+        text
+    );
+    result["review"].as_str().unwrap().to_owned()
+}
+fn submit(path: &Path, id: &str, key: &str) -> Result<Value> {
+    run(
+        path,
+        Action::Accept {
+            review: id.into(),
+            request: key.into(),
+        },
+        &[],
+    )
+}
+
+#[test]
+fn historical_review_reproduces_after_accept_and_revoke_but_not_after_tamper() {
+    let (_dir, path) = store();
+    let id = review(&path, "candidate", b"checks");
+    let read = || run(&path, Action::ShowReview { review: id.clone() }, &[]);
+    let initial = read().unwrap();
+    assert_eq!(initial["base"], initial["head"]);
+    assert_eq!(initial["operation"]["proposals"][0]["source"], "candidate");
+    let accepted = submit(&path, &id, "decision").unwrap();
+    run(&path, Action::Revoke { epoch: 1 }, &[]).unwrap();
+    let later = read().unwrap();
+    assert_eq!(later["current_epoch"], 2);
+    assert_eq!(later["epoch"], 1);
+    assert_eq!(later["head"], accepted["generation"]);
+    assert_eq!(later["preview"], initial["preview"]);
+    open(&path, true)
+        .unwrap()
+        .execute("UPDATE reviews SET evidence=?1", [bytes_digest(b"changed")])
+        .unwrap();
+    assert!(read().is_err());
+}
+
+#[test]
+fn reopen_duplicate_key_conflict_and_prior_generation() {
+    let (_dir, path) = store();
+    let initial = show(&path);
+    let a = review(&path, "first", b"verified");
+    assert_eq!(a, review(&path, "first", b"verified"));
+    let changed = review(&path, "first", b"different");
+    assert_ne!(a, changed);
+    let accepted = submit(&path, &a, "request-1").unwrap();
+    assert_eq!(accepted["status"], "accepted");
+    assert_eq!(accepted, submit(&path, &a, "request-1").unwrap());
+    assert!(submit(&path, &changed, "request-1").is_err());
+    let stale = submit(&path, &changed, "request-2").unwrap();
+    assert_eq!(stale["status"], "stale");
+    assert_eq!(show(&path)["head"], accepted["generation"]);
+    let old = run(
+        &path,
+        Action::Show {
+            generation: Some(initial["head"].as_str().unwrap().into()),
+        },
+        &[],
+    )
+    .unwrap();
+    assert_eq!(old["snapshot"], base());
+    assert_eq!(old["head"], accepted["generation"]);
+    assert_eq!(
+        run(
+            &path,
+            Action::Receipt {
+                request: "request-1".into()
+            },
+            &[]
+        )
+        .unwrap(),
+        accepted
+    );
+}
+
+#[test]
+fn receipt_failure_rolls_back_the_generation_and_head_together() {
+    let (_dir, path) = store();
+    let original = show(&path);
+    let id = review(&path, "edit", b"checked");
+    let db = open(&path, true).unwrap();
+    db.execute_batch("CREATE TRIGGER fail BEFORE INSERT ON decisions BEGIN SELECT RAISE(ABORT, 'test interruption'); END;").unwrap();
+    let err = submit(&path, &id, "retry").unwrap_err();
+    assert!(err.to_string().contains("test interruption"));
+    assert_eq!(original, show(&path));
+    assert_eq!(
+        db.query_row("SELECT count(*) FROM generations", [], |r| r
+            .get::<_, i64>(0))
+            .unwrap(),
+        1
+    );
+    assert!(receipt(&db, "retry").unwrap().is_none());
+    db.execute_batch("DROP TRIGGER fail").unwrap();
+    assert_eq!(submit(&path, &id, "retry").unwrap()["status"], "accepted");
+}
+
+#[test]
+fn epoch_fences_only_pending_work_and_isolates_identical_stores() {
+    let (_dir, path) = store();
+    let (_other, second) = store();
+    let id = review(&path, "edit", b"checked");
+    assert_ne!(id, review(&second, "edit", b"checked"));
+    assert!(submit(&second, &id, "unrelated").is_err());
+    run(&path, Action::Revoke { epoch: 1 }, &[]).unwrap();
+    assert!(run(&path, Action::Revoke { epoch: 1 }, &[]).is_err());
+    let denied = submit(&path, &id, "old").unwrap();
+    assert_eq!(denied["status"], "revoked");
+    assert_eq!(show(&path)["snapshot"], base());
+    let fresh = review(&path, "edit", b"checked");
+    assert_ne!(fresh, id);
+    assert_eq!(submit(&path, &fresh, "new").unwrap()["status"], "accepted");
+    assert_eq!(submit(&path, &id, "old").unwrap(), denied);
+}
+
+#[test]
+fn two_connections_do_not_both_win() {
+    let (_dir, path) = store();
+    let a = review(&path, "a", b"a");
+    let b = review(&path, "b", b"b");
+    let gate = Barrier::new(2);
+    let submit_one = |id: &str, key: &str| {
+        gate.wait();
+        submit(&path, id, key).unwrap()
+    };
+    let (x, y) = std::thread::scope(|s| {
+        let first = s.spawn(|| submit_one(&a, "a"));
+        let second = submit_one(&b, "b");
+        (first.join().unwrap(), second)
+    });
+    let (winner, loser) = if x["status"] == "accepted" {
+        (x, y)
+    } else {
+        (y, x)
+    };
+    assert_eq!(winner["status"], "accepted");
+    assert_eq!(loser["status"], "stale");
+    assert_eq!(loser["observed"], winner["generation"]);
+    assert_eq!(show(&path)["head"], winner["generation"]);
+}
+
+#[test]
+fn missing_foreign_and_corrupt_inputs_fail_closed() {
+    let (dir, path) = store();
+    let other = dir.path().join("unrelated.db");
+    let read = || run(&other, Action::Show { generation: None }, &[]);
+    assert!(read().is_err());
+    assert!(!other.exists());
+    assert!(run(&other, Action::Init, br#"{"x":1,"x":2}"#).is_err());
+    assert!(!other.exists());
+    Connection::open(&other)
+        .unwrap()
+        .execute_batch("CREATE TABLE unrelated(x)")
+        .unwrap();
+    assert!(read().is_err());
+    assert!(run(&other, Action::Init, &serde_json::to_vec(&base()).unwrap()).is_err());
+    let id = review(&path, "changed", b"checked");
+    let db = open(&path, true).unwrap();
+    db.execute("UPDATE reviews SET evidence=?1", [bytes_digest(b"wrong")])
+        .unwrap();
+    assert!(submit(&path, &id, "fail").is_err());
+    assert!(receipt(&db, "fail").unwrap().is_none());
+    let mut forged = base();
+    forged["objects"]["label"]["source"] = json!("other");
+    db.execute(
+        "UPDATE generations SET snapshot=?1",
+        [serde_json::to_vec(&forged).unwrap()],
+    )
+    .unwrap();
+    assert!(run(&path, Action::Show { generation: None }, &[]).is_err());
+}

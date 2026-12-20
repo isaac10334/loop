@@ -23,6 +23,55 @@ proof is not a claim that the editor UI already executes as a Rust/WASM Componen
 The existing Rust CLI/application ABI is preserved and has not been promoted into
 a generic package host by this work.
 
+## Accept named objects locally
+
+Use `loop workspace decisions` when one trusted operator needs to reopen a
+reviewed [object selection](../crates/loop-core/README.md#preview-named-object-replacements)
+after a restart. This separate SQLite store contains source and history. Keep it
+in a private directory on local disk, outside the checkout. Anyone who controls
+that file or runs the command with your filesystem access can act as the operator.
+Do not give that access to a proposer or a remote client.
+
+Start with the `snapshot` object alone in `snapshot.json`. Use `workspace selection`
+to prepare proposals and check the candidate. Save only the `operation` object
+(`preview` or `recheck`) in `operation.json`. The store supplies its own current
+snapshot. Verify source, dependency coverage, grants and the affected consumers
+independently; set `EVIDENCE` to the `sha256:` digest of that evidence. The CLI
+binds the reference to the review. It does not verify the evidence for you.
+
+For [competing writes](../crates/loop-core/README.md#resolve-competing-writes),
+preview the returned successor with the remaining selection. Review that preview,
+not the `resolve` operation. `loop workspace decisions --store ./objects.db show-review --review "$REVIEW"`
+replays a saved review against its original snapshot and epoch. Compare `operation`
+(including both original sources), `preview`, `base` and `epoch` with the current
+`head` and `current_epoch`. A recorded review can be stale or revoked. Reading it
+does not accept it, refresh its evidence or renew approval.
+
+```sh
+loop workspace decisions --store ./objects.db init < snapshot.json
+loop workspace decisions --store ./objects.db review --evidence "$EVIDENCE" < operation.json
+```
+
+Check `base`, `epoch`, `evidence`, `preview.affected` and `preview.candidate`.
+Only if you approve that exact result, set `REVIEW` to the returned `review`
+digest and `REQUEST` to a fresh ID (1–96 ASCII letters, digits, `_` or `-`).
+
+```sh
+loop workspace decisions --store ./objects.db accept --review "$REVIEW" --request "$REQUEST"
+loop workspace decisions --store ./objects.db receipt --request "$REQUEST"
+loop workspace decisions --store ./objects.db show
+```
+
+If the reply is lost, look up the receipt or retry with the **same** review and
+request. A missing receipt is not proof of failure. A stale or revoked submission
+exits nonzero and keeps its decision. Start a new review and request; don't edit
+the old record. `show --generation DIGEST` reads a historical snapshot without
+moving the head. `revoke --epoch N` fences outstanding reviews when `N` is still
+current. It does not undo accepted decisions or revoke filesystem access.
+
+Acceptance changes only this store. It does not run the source, update a checkout,
+publish to Cloud or modify existing `workspace log` history.
+
 ## Source and Git change requests
 
 A file workspace declares `loop.package.json` with `version: 1`, an `id`, explicit

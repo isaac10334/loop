@@ -15,5 +15,64 @@ process I/O dependencies and compiles cleanly for `wasm32` targets.
   in-memory transactional storage, and compare-and-swap (CAS) policy.
 - `json`: strict bounded finite JSON decoder that rejects duplicate decoded
   keys and excessive nesting.
+- `selection`: read-only, deterministic previews of whole-object UTF-8 replacements
+  for a closed graph. Rechecks compare transitive reads, contracts and topology
+  and recompute the aggregate byte limit. A preview never authorizes execution.
 - `surface`: bounded semantic UI frame and event validator/state machine
   aligned with `contracts/ui/wit/surfaces.wit`.
+
+## Preview named object replacements
+
+`loop workspace selection` reads one strict JSON document (up to 2 MiB) from stdin.
+It does not open a workspace store. For example, save this as `propose.json` and
+run `loop workspace selection < propose.json` in a POSIX shell:
+
+```json
+{
+  "format": "loop-object-selection-v1",
+  "snapshot": {
+    "authority": "studio",
+    "policy": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+    "byte_limit": 64,
+    "objects": {
+      "title": {
+        "contract": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+        "requires": {},
+        "source": "Starter"
+      }
+    }
+  },
+  "operation": {"op":"propose", "object":"title", "source":"My tool"}
+}
+```
+
+The digests above are stand-ins. Use your trusted host's policy and contract pins.
+Object names are stable within the authority, not inferred from file paths. Each
+`requires` entry maps another object name to its expected contract digest. Keep
+`parent` from returned revisions. Include every dependency; if you cannot bound
+reads to that graph, do not rely on this preview for incremental verification.
+
+Replace `operation` with `{"op":"preview","proposals":[...]}` using the returned
+`proposal` objects from the same snapshot. Compare `affected`, `bytes` and the
+candidate sources. To recompute on a later `snapshot`, use `op: "recheck"` with
+`proposals` and the `original` snapshot. Changes to a read, policy or topology
+require a fresh proposal. Recheck produces a new selection on a changed base,
+not permission to reuse earlier approval. Refusal returns a JSON `finding` and
+nonzero status, never a partial candidate. The caller owns persistence, source
+validation, policy enforcement, and any eventual activation.
+
+### Resolve competing writes
+
+After a `collision`, compare the two proposals named by `first` and `second`.
+Send `{"op":"resolve","conflicts":[A,B],"source":"Reviewed replacement"}`
+as the operation on their original snapshot, substituting both complete proposal
+objects for `A` and `B`. This accepts exactly two distinct, ordinary replacements
+of one object. Order does not matter. The returned proposal retains both originals
+in `resolves`. Its ID binds their IDs, the base, object and chosen source, even
+when you keep one side unchanged.
+
+Preview the successor **instead of** the originals, together with the other
+selected proposals. Budget and dependency checks still apply. Two resolutions
+of the same object still collide. A successor cannot move to a different base
+through `recheck`. If the base changed, inspect the new source and prepare fresh
+proposals. Nested resolutions and automatic text merging are unsupported.
