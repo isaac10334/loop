@@ -136,13 +136,32 @@ Alongside the core micro-kernel and cloud/harness platform, Loop's **Application
 Framework & SDK** is a first-class pillar—designed for low cognitive load,
 high performance, multithreading, deep profiling, fast agent iteration and
 verifiability across **browser DOM, native desktop, TUI, and GPU/game
-renderers**. Application and game/simulation workloads share ~85% of the same
-UI, input, state-machine, reactivity/incremental-dataflow and capability
-substrate, with domain-specific simulation/physics capabilities (including
-explicit determinism contracts/traits) layered cleanly on top. The `loop` CLI
-itself aims to be a Vite+-style runtime/package-manager-agnostic multitool with
-an `npx`-style registry executor (`loop ez`) and portable command-palette/TUI
-capabilities.
+renderers**. Share input, state transitions and incremental updates where
+real applications and simulations demonstrate the same need. Keep simulation
+rules, determinism requirements and persistence with the application. The
+`loop` CLI should expose the same operations through a command palette, a
+terminal UI and scriptable commands across toolchains.
+
+**Interaction profiles** let two people edit the same document with different
+controls. Point at a resize handle, choose **Configure interaction here** and
+try a wider grab area on a practice copy. Ask why resize won over move. Apply
+the change to this object, a logical region, a pane or a family of editors.
+Keep personal overrides separate from shared content. Ordinary profiles are
+versioned data. A custom behavior can propose an edit but cannot grant itself
+permission to apply it. The host always retains a way to reset the controls.
+
+An author should define an operation once. A gesture can preview it; a keyboard,
+accessibility action or agent can request it directly. A drag with hundreds of
+samples should produce one undoable edit or none. If the document changes,
+preserve the proposal for comparison rather than overwriting someone else's
+work. Replay physical input to test what was clickable and accepted operations
+to test what changed. Neither test replaces the other.
+
+Reconcile paint, hit targets, accessible actions and hints from the same
+revision. Explain what recomputed and why. Keep pointer capture and previews
+local, persist accepted edits, and deliver bounded updates to real-time audio
+and rendering. A moving playhead should not rebuild an editor or wait for a
+network write. A simple button should not require a gesture state machine.
 
 A visitor should be able to change the official site itself. Pick the page
 background, inspect the Component that draws it, fork it in the Playground,
@@ -191,14 +210,18 @@ network boundaries:
 - **Local attenuation and checkpoints:** Narrowed capability handles, named
   provider substitution and versioned draft/promotion lifecycles so guests and
   agents can preview work safely without mutating live authority.
-- **Distributed capability-RPC over `polymorph:iroh/endpoint`:** Pairing
-  cryptographic node identity and peer-to-peer/relay QUIC transport with a
-  WIT-first capability-RPC state machine (borrowing Cap'n Proto Level 3 / CapTP
-  mechanics: promise pipelining, four-table import/export GC, embargoes and
-  zero-trust third-party handoffs).
-- **Consequence:** Any machine—a browser client, a desktop app, a developer's
-  home box or a hosted backend—can act as a zero-trust capability host exporting
-  narrow, revocable interfaces to authorized callers anywhere.
+- **Distributed capability calls:** Let a guest ask for a named service without
+  embedding an IP address. The host selects an eligible provider. Iroh locates
+  and authenticates a known endpoint; CapTP carries calls and references. A
+  separate grant limits which operations the caller can perform. Keep the
+  [native Rust iroh proof](crates/loop-captp/README.md) distinct from the
+  proposed `polymorph:iroh/endpoint` Component adapter. Preserve promise
+  pipelining, ordered delivery during handoff and reference cleanup across
+  transports. Test each route before advertising it.
+- **Placement:** A desktop or managed node could offer the same typed service.
+  The operator still needs to know which machine holds its state, who can see
+  the inputs, what happens when it goes offline and how to withdraw access.
+  Keep ordinary HTTPS for public discovery, webhooks and downloads.
 
 **Self-evolving software** means a running application can propose a change to
 one of its own providers without granting itself new powers. A guest submits
@@ -244,7 +267,14 @@ shell access. Isolate native compilers and build scripts separately from the
 Component they produce. Keep deployment credentials outside the build.
 
 Start with one independently operable server, a public read registry, private
-projects, isolated workers and tested off-host recovery. **Loop Fleet** should
+projects, isolated workers and tested off-host recovery. A build should survive
+its browser tab. Show queue age, worker heartbeat, attempts and the verified
+result in the same Loop UI dashboard. Reclaim abandoned jobs without asking
+the user to resubmit. Reject a late commit from the previous worker. Keep
+project details private and use an independent monitor to notice when the
+whole server goes away. Prove these paths before adding paid distribution.
+
+**Loop Fleet** should
 place builds, persistent Component services and multiplayer sessions across
 owned, rented and consenting third-party nodes. A build can queue; a service
 needs health checks and draining; an authoritative match needs measured player
@@ -420,3 +450,6 @@ problem. These guardrails keep the codebase from decaying into spaghetti:
   reference consumers. Connected scoped runtime compilation, recoverable
   provider changes, resident GPU rendering and remote execution across Loop
   Nodes. Distinguished worker capacity, service availability and commerce.
+- **2026-12-20:** Added personal interaction profiles, shared operations and
+  independent input and command replay. Separated endpoint routing from
+  authority and made durable, observable compilation a priority before sales.
