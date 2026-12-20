@@ -104,6 +104,14 @@ impl CloudService {
 pub async fn serve(config: CloudConfig) -> Result<(), CloudError> {
     let svc = CloudService::open(config)?;
     let (addr, listener, router) = svc.bind().await?;
+    // Opt in only on the actual CLI-bound listener, never on a reusable router
+    // which another host might subsequently mount on a public interface.
+    let router = if let Some(settings) = std::env::var_os("LOOP_CLOUD_REHEARSAL_WORKERS") {
+        let extra = api::compiler::routes(&svc.state, addr, settings)?;
+        api::with_extra(Arc::clone(&svc.state), extra)
+    } else {
+        router
+    };
     eprintln!("Loop Cloud v1 listening on http://{addr}");
     eprintln!("  Dashboard: http://{addr}/dashboard");
     eprintln!("  Health:    http://{addr}/healthz");

@@ -1,5 +1,6 @@
 //! HTTP API router for Loop Cloud v1 (registry, auth, builds, preview, webhooks, export/import, dashboard).
 
+pub(crate) mod compiler;
 use crate::blob::{BlobStore, sha256_hex, validate_digest};
 use crate::db::{MetadataDb, PublishInput, builds::Submission};
 use crate::executor::{run_sandbox_preview, validate_wasm_artifact, validate_wit_world};
@@ -51,6 +52,10 @@ impl IntoResponse for CloudError {
 }
 
 pub fn build_router(state: Arc<CloudState>) -> Router {
+    with_extra(state, Router::new())
+}
+
+pub(crate) fn with_extra(state: Arc<CloudState>, extra: Router<Arc<CloudState>>) -> Router {
     let router = Router::new()
         .route("/", get(serve_dashboard))
         .route("/dashboard", get(serve_dashboard))
@@ -73,7 +78,8 @@ pub fn build_router(state: Arc<CloudState>) -> Router {
         .route("/api/v1/webhooks/github", post(github_webhook))
         .route("/api/v1/export", post(export_org))
         .route("/api/v1/import", post(import_org))
-        .layer(CorsLayer::permissive());
+        .layer(CorsLayer::permissive())
+        .merge(extra);
     // Admit before reading bodies or scheduling blocking storage work. Do not
     // queue unlimited requests behind the single PostgreSQL session.
     let router = if state.db.is_managed() {

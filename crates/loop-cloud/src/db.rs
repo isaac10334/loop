@@ -1,6 +1,7 @@
 //! Registry metadata and truth ledger. A managed connection never opens SQLite.
 pub(crate) mod builds;
 mod pg;
+pub(crate) use pg::compiler;
 mod restore;
 
 use crate::blob::sha256_hex;
