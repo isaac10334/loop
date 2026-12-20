@@ -62,6 +62,18 @@
 .rr :is([data-local],[data-observed]) { display:block; font-size:12px; color:var(--muted); overflow-wrap:anywhere }
 .rr .rr-history :is(.rr-tools,[data-observed]) { margin-block:6px }
 .rr summary { cursor:pointer; font-weight:600 }
+.rr aside details { min-width:0; border-top:1px solid var(--line); padding-top:8px; overflow-wrap:anywhere }
+.rr aside details :is(p,output,.rr-tools,label) { margin-block:7px }
+.rr aside details label { display:grid; gap:4px; font-size:12px; color:var(--muted) }
+.rr aside details :is(input,textarea) { min-width:0; width:100%; padding:7px; border:1px solid var(--line); border-radius:5px }
+.rr aside textarea { resize:vertical; font:12px/1.4 ui-monospace,monospace; overflow-wrap:anywhere }
+.rr aside :is([data-fork-status],[data-proposal-status]):not(:empty) { display:block; color:var(--muted); font-size:12px }
+.rr aside [data-conflict] { background:#fff5db; border-left:3px solid #cb8c13; padding:5px 9px 10px; border-radius:4px }
+/* Expanding a trace or comparing two longer proposals must not push the
+   playing surface under a captured pointer. Stack normally on narrow views. */
+@container (min-width:781px) {
+  .rr aside { max-height:min(740px, 86dvh); overflow-y:auto; scrollbar-gutter:stable; align-content:start }
+}
 .rr .rr-help { margin-top:10px }
 .rr .rr-help p { margin-top:6px }
 @container (max-width:780px) { .rr .rr-layout { grid-template-columns:minmax(0,1fr) } .rr .rr-status { text-align:left } }

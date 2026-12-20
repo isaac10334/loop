@@ -34,12 +34,23 @@ export const markup = `
         <label>Zoom around<select name="anchor"><option>Pointer</option><option>Center</option></select></label>
       </div>
       <p class="rr-why"></p>
-      <h4>Practice · drag right 1, up 12 px</h4>
+      <h4>Practice · right one step and up 12 px, or right 5 px</h4>
       <div class="rr-compare"><div>Current<output data-before></output></div><div>Proposed<output data-after></output></div></div>
       <div class="rr-example"></div>
       <div class="rr-tools"><button data-apply>Apply locally</button><button data-inherit>Inherit</button>
         <button data-restore title="Remove only the patch for this part and scope">Restore rule</button><button data-reset>Reset view</button></div>
       <output data-local role="status" hidden></output>
+      <details><summary>Fork a personal preset</summary>
+        <p>Gentle drag · loop.roll.gentle-drag. Set the body threshold to 4 px (v1) or refresh to 7 px (v2). Local data only. More specific rules still win.</p>
+        <div class="rr-tools"><button data-preset>Import v1 &amp; fork</button><button data-upstream>Refresh to v2</button><button data-profile-undo>Undo profile change</button></div>
+        <output data-fork-status role="status"></output>
+        <div data-conflict hidden><p>Upstream and your local editor/body rule changed. Your override remains active.</p><button data-keep>Keep local</button><button data-take>Reset to upstream</button></div>
+        <label>Offline personal controls JSON<textarea data-profile-json rows="5" maxlength="65536" aria-label="Personal controls JSON"></textarea></label>
+        <div class="rr-tools"><button data-export>Export to text</button><button data-import>Import text</button></div>
+      </details>
+      <details><summary>Typed proposal</summary><p>Grammar (case-insensitive): set drag threshold to N pixels, where N is an integer 1–24. It edits the selected inspector rule only; review practice and Apply locally.</p>
+        <label>Proposal <input data-proposal maxlength="80" placeholder="set drag threshold to 7 pixels"></label><button data-propose>Preview proposal</button><output data-proposal-status role="status"></output>
+      </details>
       <details><summary>Profile patch</summary><pre class="rr-patch"></pre></details>
       <details class="rr-history"><summary>Gesture history</summary>
         <div class="rr-tools"><select data-trace aria-label="Captured gesture" disabled></select><button data-replay disabled>Replay in scratch</button></div>

@@ -21,6 +21,14 @@ Open the private URL from the terminal. Review **Inputs & authority**. Choose **
 
 Keep the host open and try **Notes** or **Piano roll**. Accepted commands and pending outbox records share one IndexedDB transaction. The panes share the phrase but have independent preferences. Browser data belongs to that browser profile and origin, not the checkout or a Cloud account. Use a dedicated browser profile and the same fixed port to reopen it. Do not reuse that origin for other projects. Stop the local host with Ctrl+C.
 
+## Try a change without editing the phrase
+
+In **Piano roll**, inspect a note in pane A outside the highlighted lane. Choose **Body** and **All rolls**. Open **Fork a personal preset** and import Gentle drag v1. Compare a five-pixel drag with a threshold of nine. Press Escape to discard the draft. Under **Typed proposal**, enter `set drag threshold to 9 pixels`. This exact grammar fills the same inspector, not a live binding. Compare the practice results and the profile patch before applying.
+
+Choose **Apply locally**, then refresh to v2. Your threshold still wins. Try **Reset to upstream**, undo the profile change, then keep your local rule. Inspect the same note in B. Profile changes and undo belong to the selected pane, not the shared phrase. Try the right edge with a 13 px grab width and replay your gesture in scratch. **Reset view** clears that pane's controls. Profile undo retains the last 20 changes while this editor is mounted. Export to text before leaving. Import accepts the same actor only, at most 256 overrides and 64 KiB of UTF-8, with room reserved for rollback metadata. It carries no project history.
+
+See [field controls and compiled policies](spillway/README.md) to try the interaction rules in another editor or compare a reviewed build without granting it edit access.
+
 ## Run the same plan without a browser
 
 Use one writer at a time. Stop the local server before starting another session against the same view.

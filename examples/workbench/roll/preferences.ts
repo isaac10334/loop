@@ -1,12 +1,23 @@
 /** Only personal controls live here. No document, audition, history or other pane writes. */
 import { pitches } from "./domain.js";
 import { personal, rule, type Actor, type LocalPatch } from "./profile.js";
+import { forkLayers, validateFork, type Fork } from "./fork.js";
+
+const utf8 = new TextEncoder();
+export function bounded(text: string, bytes = 65536) {
+  return text.length <= bytes && utf8.encode(text).byteLength <= bytes;
+}
+// Keep room for the larger of the transfer/storage envelopes, including
+// an upstream conflict and a full-width revision. Bound before mutating.
+export function fits(patches: Map<string, LocalPatch>) {
+  return patches.size <= 256 && bounded(JSON.stringify([...patches.values()]), 65024);
+}
 
 const storageKey = (actor: Actor) => `loop.workbench.roll.v1:${actor}`;
 
 function valid(patch: LocalPatch, actor: Actor) {
   const { scope, key, part, action, grab, threshold, step, fine } = patch;
-  return typeof key === "string" && !!key.trim() &&
+  return typeof key === "string" && key.length <= 128 && !!key.trim() &&
     (scope === "object" || (scope === "pane" && key === actor) || (scope === "editor" && key === "roll") ||
       (scope === "region" && pitches.some(pitch => String(pitch) === key))) &&
     ["body", "left", "right", "dial"].includes(part) &&
@@ -16,9 +27,11 @@ function valid(patch: LocalPatch, actor: Actor) {
 }
 
 export function decodePreferences(actor: Actor, raw: string) {
-  const { revision, anchor, patches: records } = JSON.parse(raw);
+  if (!bounded(raw)) throw Error("Controls exceed 64 KiB");
+  const { revision, anchor, patches: records, fork: data } = JSON.parse(raw);
+  const fork = validateFork(data);
   if (!Number.isSafeInteger(revision) || revision < 1 || revision >= Number.MAX_SAFE_INTEGER ||
-      (anchor !== "Pointer" && anchor !== "Center") || !Array.isArray(records)) throw Error("Invalid controls");
+      (anchor !== "Pointer" && anchor !== "Center") || !Array.isArray(records) || records.length > 256) throw Error("Invalid controls");
   const patches = new Map<string, LocalPatch>();
   for (const patch of records) {
     if (!valid(patch, actor)) throw Error("Invalid patch");
@@ -26,7 +39,9 @@ export function decodePreferences(actor: Actor, raw: string) {
     if (patches.has(id)) throw Error("Duplicate patch");
     patches.set(id, patch);
   }
-  return { patches, anchor: String(anchor), profile: personal(actor, patches.values(), revision), notice: "" };
+  if (!fits(patches)) throw Error("Profile too large for rollback");
+  if (fork?.conflicts.some(id => !patches.has(id))) throw Error("Invalid conflict");
+  return { patches, anchor: String(anchor), fork, profile: personal(actor, forkLayers(fork, patches), revision), notice: "" };
 }
 
 export function loadPreferences(actor: Actor) {
@@ -38,15 +53,15 @@ export function loadPreferences(actor: Actor) {
       catch { notice = "Invalid saved controls. Using defaults; Apply or Reset to replace."; }
     }
   } catch { notice = "Storage unavailable. Controls are temporary."; }
-  return { patches: new Map<string, LocalPatch>(), anchor: "Pointer", profile: personal(actor), notice };
+  return { patches: new Map<string, LocalPatch>(), anchor: "Pointer", fork: undefined as Fork | undefined, profile: personal(actor), notice };
 }
 
 export function savePreferences(view: ReturnType<typeof loadPreferences> & { actor: Actor }) {
-  const { actor, anchor, patches } = view;
+  const { actor, anchor, patches, fork } = view;
   const revision = Number(view.profile.profile.revision) + 1;
-  view.profile = personal(actor, patches.values(), revision);
+  view.profile = personal(actor, forkLayers(fork, patches), revision);
   try {
-    localStorage.setItem(storageKey(actor), JSON.stringify({ revision, anchor, patches: [...patches.values()] }));
+    localStorage.setItem(storageKey(actor), JSON.stringify({ revision, anchor, patches: [...patches.values()], fork }));
     view.notice = "Saved on this device.";
   } catch { view.notice = "Could not save. Controls are temporary."; }
 }

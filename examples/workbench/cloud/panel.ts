@@ -2,6 +2,7 @@ import { createDomSurface } from '@loop-kit/host-browser';
 import { h } from '@loop-kit/ui';
 import type { Build, CloudPanel } from '../../../tooling/cloud-compiler/contract.js';
 import { active, ready, sha256, Timeline } from './timeline.js';
+import { reviewTable } from './table.js';
 import './panel.css';
 
 function timing(job: Build, now: number) {
@@ -40,6 +41,7 @@ export function mountCloud(root: HTMLElement, port: CloudPanel): () => void {
   const editor = box.querySelector('textarea')!, picker = box.querySelector('select')!;
   const bar = createDomSurface({root: find('commands')});
   const model = new Timeline(port, render);
+  const tables=reviewTable(box.querySelector('section')!,port,()=>model.unknown || model.sending ? undefined : model.current,editor);
   let stopped = false, edited = false, retryStarter = false, revision = -1, options = '', controls = '';
   function show(name: string, value: string) {
     const node = find(name);
@@ -47,6 +49,7 @@ export function mountCloud(root: HTMLElement, port: CloudPanel): () => void {
   }
   function render() {
     const {current: job, unknown, sending, pending, opening, cancelling, output} = model;
+    tables.update();
     const labels = model.jobs.map(row => `${row.status} · ${row.id}`);
     if (options !== JSON.stringify(labels)) {
       options = JSON.stringify(labels);
@@ -99,7 +102,7 @@ export function mountCloud(root: HTMLElement, port: CloudPanel): () => void {
       }
       if (event.key === 'cancel') void model.cancel();
       if (event.key === 'open') void model.open();
-      if (event.key === 'revoke') model.revoke();
+      if (event.key === 'revoke') { tables.clear(); model.revoke(); }
     }
   }
   button('jump').onclick = async () => {
@@ -133,10 +136,11 @@ export function mountCloud(root: HTMLElement, port: CloudPanel): () => void {
       return;
     }
     if (stopped || edited) return;
+    tables.clear();
     editor.value = source;
     show('draft', 'echo.wat · edit the starter or submit it as is.');
     render();
   }
   render(); void actions(); void model.refresh(); void loadStarter();
-  return () => { stopped = true; model.dispose(); bar.dispose(); box.remove(); };
+  return () => { stopped = true; tables.dispose(); model.dispose(); bar.dispose(); box.remove(); };
 }

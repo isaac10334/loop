@@ -41,7 +41,7 @@ try {
   await editor.fill(edited);
   await command('Submit snapshot').click();
   await panel.locator('.status').filter({hasText:'uploaded'}).waitFor();
-  const id=await panel.locator('select').inputValue();
+  const id=await panel.locator('select[aria-label="Build history"]').inputValue();
   assert.match(id,/^[a-f0-9]{32}$/);
   await first.page.screenshot({path:join(out,'quarantined.png')});
   await first.page.context().close();
@@ -49,7 +49,7 @@ try {
   const second=await visit();
   const view=second.panel;
   await view.locator('.status').filter({hasText:id}).waitFor();
-  assert.equal(await view.locator('select').inputValue(),id);
+  assert.equal(await view.locator('select[aria-label="Build history"]').inputValue(),id);
   await view.locator('.status').filter({hasText:'succeeded'}).waitFor({timeout:55000});
   await second.command('Refresh').click();
   await view.locator('.events').filter({hasText:'expired'}).waitFor();
