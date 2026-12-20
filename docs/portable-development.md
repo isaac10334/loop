@@ -34,10 +34,18 @@ Do not give that access to a proposer or a remote client.
 
 Start with the `snapshot` object alone in `snapshot.json`. Use `workspace selection`
 to prepare proposals and check the candidate. Save only the `operation` object
-(`preview` or `recheck`) in `operation.json`. The store supplies its own current
+(`preview`, `recheck` or `pick`) in `operation.json`. The store supplies its own current
 snapshot. Verify source, dependency coverage, grants and the affected consumers
 independently; set `EVIDENCE` to the `sha256:` digest of that evidence. The CLI
 binds the reference to the review. It does not verify the evidence for you.
+
+For a [single upstream pick](../crates/loop-core/README.md#pick-one-upstream-change),
+verify the source record before review. The review stores both upstream snapshots,
+including unpicked source. Check that you can retain them. Stop on `unchanged`.
+On acceptance, match the receipt's `pick` to the reviewed one. It records one
+object only. It does not update the upstream, acknowledge a release or confirm
+another store. If several projects must agree before activation, wait for each
+authority to confirm its exact pin independently.
 
 For [competing writes](../crates/loop-core/README.md#resolve-competing-writes),
 preview the returned successor with the remaining selection. Review that preview,

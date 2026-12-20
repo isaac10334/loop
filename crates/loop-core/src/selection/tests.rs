@@ -21,6 +21,68 @@ fn preview(s: &Value, proposals: Value) -> Result<Value> {
     run(s, json!({"op":"preview","proposals":proposals}))
 }
 
+fn pick(local: &Value, object: &str, source: &str) -> Value {
+    let mut upstream = fixture();
+    upstream["objects"][object]["source"] = json!(source);
+    json!({"op":"pick","original":fixture(),"upstream":upstream,"object":object,
+        "destination":snapshot_generation(local.to_string().as_bytes()).unwrap(),"origin":bytes_digest(b"release")})
+}
+
+#[test]
+fn picks_preserve_customization_and_refuse_local_divergence() {
+    let mut local = fixture();
+    local["authority"] = json!("fork");
+    local["objects"]["controls"]["source"] = json!("mine");
+    local["objects"]["controls"]["parent"] = json!(bytes_digest(b"prior customization"));
+    let mut op = pick(&local, "render", "ok");
+    op["upstream"]["objects"]["controls"]["source"] = json!("new");
+    let result = run(&local, op.clone()).unwrap();
+    assert_eq!(result["affected"], json!(["panel", "render", "site"]));
+    let candidate = &result["candidate"];
+    assert_eq!(
+        candidate["objects"]["controls"],
+        local["objects"]["controls"]
+    );
+    assert_eq!(candidate["objects"]["render"]["source"], "ok");
+    assert_eq!(candidate["authority"], "fork");
+    assert!(matches!(
+        run(candidate, op.clone()),
+        Err(Refusal::Stale { .. })
+    ));
+    op["destination"] = result["generation"].clone();
+    let noop = run(candidate, op).unwrap();
+    assert_eq!(noop["status"], "unchanged");
+    assert!(noop.get("candidate").is_none());
+    assert!(matches!(
+        run(&local, pick(&local, "controls", "new")),
+        Err(Refusal::Changed { .. })
+    ));
+    assert!(matches!(
+        run(&local, pick(&local, "render", "abc")),
+        Err(Refusal::Budget { .. })
+    ));
+}
+
+#[test]
+fn picks_check_transitive_payloads_and_authority_before_noop() {
+    let mut local = fixture();
+    local["authority"] = json!("fork");
+    local["objects"]["render"]["source"] = json!("mine");
+    for text in ["", "x"] {
+        let op = pick(&local, "site", text);
+        assert!(matches!(run(&local,op),Err(Refusal::Changed{object,..}) if object=="render"));
+    }
+    let mut op = pick(&local, "controls", "x");
+    op["upstream"]["authority"] = json!("other");
+    assert!(matches!(run(&local, op), Err(Refusal::Changed { .. })));
+    let mut op = pick(&local, "controls", "x");
+    op["origin"] = json!("latest");
+    assert!(matches!(run(&local, op), Err(Refusal::Invalid)));
+    let mut op = pick(&local, "controls", "x");
+    op["activate"] = json!(true);
+    assert!(matches!(run(&local, op), Err(Refusal::Invalid)));
+}
+
 #[test]
 fn comparison_preserves_identity_and_traces_both_graphs() {
     let old = fixture();

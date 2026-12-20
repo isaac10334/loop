@@ -77,6 +77,32 @@ impact to every key in both snapshots. Matching names across authorities do not
 prove a shared identity. Comparison cannot establish ancestry, approve a change
 or detect undeclared dependencies.
 
+### Pick one upstream change
+
+Use the local `snapshot` as the destination. Set `operation` to an object with
+these fields (the entire request still has a 2 MiB limit):
+
+| Field | Value |
+| --- | --- |
+| `op` | `"pick"` |
+| `object` | One stable key whose correspondence you have verified in both projects |
+| `original`, `upstream` | Complete earlier and later snapshots from the same upstream authority, distinct from the local one |
+| `destination` | Exact local generation from `decisions show` |
+| `origin` | `sha256:` digest of your verified source record, including both immutable upstream pins and their object mapping |
+
+The operation checks both upstream graphs, keeps their authority, policy and
+budget fixed, and checks contracts and dependency edges for the object and all
+its requirements across the three snapshots. Each required local payload must
+match the later upstream payload. A divergent edit to the chosen object blocks
+the pick. Resolve it explicitly rather than changing the recorded base.
+
+If the chosen payload already matches, `unchanged` returns no candidate. Otherwise
+the preview changes only that local payload and its parent revision. `pick.from`
+and `pick.to` identify the upstream generations. The selection binds those pins,
+`origin`, the object and the local base. Other upstream changes remain unpicked.
+The caller must authenticate the source record and check ancestry and ordering.
+Loop does not contact Git or infer a shared history from matching text.
+
 ### Resolve competing writes
 
 After a `collision`, compare the two proposals named by `first` and `second`.

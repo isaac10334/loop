@@ -8,6 +8,7 @@ use std::collections::{BTreeMap as Map, BTreeSet as Set};
 
 pub const MAX_INPUT: usize = 2 * 1024 * 1024;
 mod comparison;
+mod pick;
 pub use comparison::compare_snapshots;
 #[cfg(test)]
 mod tests;
@@ -58,6 +59,7 @@ struct Alternative {
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 enum Operation {
+    Pick(Box<pick::Input>),
     Compare {
         original: Snapshot,
     },
@@ -94,7 +96,13 @@ enum Outcome {
     Proposed {
         proposal: Proposal,
     },
+    Unchanged {
+        generation: String,
+        pick: Box<pick::Scope>,
+    },
     Preview {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pick: Option<Box<pick::Scope>>,
         selection: String,
         generation: String,
         changes: Set<String>,
@@ -335,7 +343,19 @@ impl Request {
         let mut snapshot = self.snapshot;
         let reverse = snapshot.reverse_edges()?;
         let base = snapshot.generation()?;
+        let mut pick = None;
         let (proposals, original) = match self.operation {
+            Operation::Pick(input) => {
+                let (scope, replacement) = input.prepare(&snapshot, &base)?;
+                let Some(proposal) = replacement else {
+                    return Ok(Outcome::Unchanged {
+                        generation: base,
+                        pick: scope,
+                    });
+                };
+                pick = Some(scope);
+                (vec![proposal], None)
+            }
             Operation::Compare { original } => {
                 return comparison::compare(&original, &snapshot, &reverse, base);
             }
@@ -447,8 +467,14 @@ impl Request {
             object.source = proposal.source;
         }
         let bytes = snapshot.bytes()?;
+        let selection = digest("selection", (&base, &changes, &affected))?;
+        let selection = match &pick {
+            Some(scope) => digest("picked-selection", (&selection, scope))?,
+            None => selection,
+        };
         Ok(Outcome::Preview {
-            selection: digest("selection", (&base, &changes, &affected))?,
+            pick,
+            selection,
             generation: snapshot.generation()?,
             changes,
             affected,

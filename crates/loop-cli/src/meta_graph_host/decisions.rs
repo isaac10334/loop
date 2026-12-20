@@ -44,7 +44,7 @@ enum Action {
         #[arg(long)]
         to: String,
     },
-    /// Pin a preview or recheck operation from stdin against the current head.
+    /// Pin a preview, recheck or selective upstream pick against the current head.
     Review {
         /// SHA-256 of operator-verified evidence. A reference, not verification by Loop.
         #[arg(long)]
@@ -188,12 +188,16 @@ fn preview(
     );
     let op = decode_strict_json(operation)?;
     ensure!(
-        matches!(op["op"].as_str(), Some("preview" | "recheck")),
-        "review requires a preview or recheck operation"
+        matches!(op["op"].as_str(), Some("preview" | "recheck" | "pick")),
+        "review requires a preview, recheck or pick operation"
     );
     let request = json!({"format":selection::FORMAT,"snapshot":snapshot(db,&state.generation)?,"operation":op});
     let result = selection::evaluate(&serde_json::to_vec(&request)?)?;
     let value: Value = serde_json::from_slice(&result)?;
+    ensure!(
+        value["status"] != "unchanged",
+        "object already matches; no review needed"
+    );
     ensure!(value["status"] == "preview", "expected preview");
     // Hash the canonical core result, not the adapter's JSON map order. The
     // reviewed evidence and instance belong to this decision, not the proposal.
@@ -275,6 +279,9 @@ fn accept(db: &Connection, state: &Head, review: &str, request: &str) -> Result<
         result["generation"] = json!(generation);
         result["selection"] = candidate["selection"].clone();
         result["affected"] = candidate["affected"].clone();
+        if let Some(pick) = candidate.get("pick") {
+            result["pick"] = pick.clone();
+        }
     }
     db.execute(
         "INSERT INTO decisions VALUES(?1,?2,?3)",

@@ -155,6 +155,79 @@ fn reopen_duplicate_key_conflict_and_prior_generation() {
     );
 }
 
+fn pick(path: &Path, origin: &[u8]) -> Value {
+    let mut original = base();
+    original["authority"] = json!("publisher");
+    let mut upstream = original.clone();
+    upstream["objects"]["label"]["source"] = json!("published");
+    json!({
+        "op":"pick", "original":original, "upstream":upstream, "object":"label",
+        "destination":show(path)["generation"], "origin":bytes_digest(origin)
+    })
+}
+
+fn review_pick(path: &Path, op: &Value) -> Result<Value> {
+    run(
+        path,
+        Action::Review {
+            evidence: bytes_digest(b"checks"),
+        },
+        &serde_json::to_vec(op)?,
+    )
+}
+
+#[test]
+fn pick_origin_distinguishes_pending_reviews_not_candidate_generations() {
+    let (_dir, path) = store();
+    let first = review_pick(&path, &pick(&path, b"first")).unwrap();
+    let second = review_pick(&path, &pick(&path, b"second")).unwrap();
+    assert_ne!(
+        first["preview"]["selection"],
+        second["preview"]["selection"]
+    );
+    assert_ne!(first["review"], second["review"]);
+    assert_eq!(
+        first["preview"]["generation"],
+        second["preview"]["generation"]
+    );
+
+    let accepted = submit(&path, first["review"].as_str().unwrap(), "first").unwrap();
+    assert_eq!(accepted["status"], "accepted");
+    let stale = submit(&path, second["review"].as_str().unwrap(), "second").unwrap();
+    assert_eq!(stale["status"], "stale");
+    assert_eq!(stale["observed"], accepted["generation"]);
+}
+
+#[test]
+fn accepted_pick_replays_after_reopen_but_cannot_be_picked_again() {
+    let (_dir, path) = store();
+    let mut op = pick(&path, b"origin");
+    let reviewed = review_pick(&path, &op).unwrap();
+    let preview = &reviewed["preview"];
+    assert_eq!(preview["status"], "preview");
+    assert_eq!(preview["pick"]["object"], "label");
+    assert_eq!(preview["pick"]["origin"], op["origin"]);
+    let id = reviewed["review"].as_str().unwrap();
+    let accepted = submit(&path, id, "decision").unwrap();
+    assert_eq!(accepted["status"], "accepted");
+    assert_eq!(accepted["pick"], preview["pick"]);
+    assert_eq!(accepted["generation"], preview["generation"]);
+    assert_eq!(submit(&path, id, "decision").unwrap(), accepted);
+
+    let saved = run(&path, Action::ShowReview { review: id.into() }, &[]).unwrap();
+    assert_eq!(saved["operation"], op);
+    assert_eq!(&saved["preview"], preview);
+    assert_eq!(saved["base"], op["destination"]);
+    let current = show(&path);
+    assert_eq!(
+        current["snapshot"]["objects"]["label"]["source"],
+        "published"
+    );
+    assert_eq!(current["generation"], accepted["generation"]);
+    op["destination"] = current["generation"].clone();
+    assert!(review_pick(&path, &op).is_err());
+}
+
 #[test]
 fn receipt_failure_rolls_back_the_generation_and_head_together() {
     let (_dir, path) = store();
