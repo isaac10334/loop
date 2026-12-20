@@ -1,0 +1,195 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta name="color-scheme" content="dark" />
+    <title>Spillway — Waterworks lab</title>
+    <link rel="stylesheet" href="./ui.css" />
+    <link rel="stylesheet" href="./material.css" />
+    <link rel="stylesheet" href="./inspector.css" />
+  </head>
+  <body>
+    <main id="app" data-app="spillway">
+      <header class="masthead">
+        <div class="brand">
+          <span class="brand-mark" aria-hidden="true">S<span>∿</span></span>
+          <div><strong>SPILLWAY</strong><small>WATERWORKS LAB / 01</small></div>
+        </div>
+        <div class="header-right">
+          <span class="connection" data-connection>Awaiting world</span
+          ><span class="header-tag">LOCAL INSTRUMENT</span>
+        </div>
+      </header>
+      <div class="layout">
+        <section class="workspace" aria-labelledby="board-title">
+          <div class="section-head">
+            <div>
+              <div class="eyebrow"><span>FIELD STUDY</span> / BASIN 01</div>
+              <h1 id="board-title">A little water,<br /><em>a way through.</em></h1>
+              <p>Shape the earth. Let the water find its level.</p>
+            </div>
+            <div class="index-mark">FIG.<b>01</b></div>
+          </div>
+          <div class="board-frame">
+            <div class="board-top">
+              <span><i></i> <span data-field-title>LIVE FIELD</span></span
+              ><span>8 × 8 / TERRAIN</span>
+            </div>
+            <div class="canvas-wrap">
+              <canvas
+                data-board
+                tabindex="0"
+                aria-label="Basin terrain. Use arrow keys to select a tile; Enter digs or fills with the active tool."
+              ></canvas
+              ><span class="selection-marker" data-selection-marker aria-hidden="true" hidden>⌖</span>
+              <div class="canvas-note" data-render-status>Preparing field renderer…</div>
+              <div class="board-overlay">
+                <span>DRAG TO SELECT<br />RELEASE TO APPLY</span><span>VIEW <b data-angle>45°</b></span>
+              </div>
+            </div>
+            <div class="board-bottom">
+              <span><span data-render-work>FIELD VIEW</span></span
+              ><span>HEIGHT & WATER IN 1/16 UNITS</span>
+            </div>
+          </div>
+          <div class="view-controls">
+            <div>
+              <span class="control-label">LOCAL MATERIAL</span><strong>Surface study</strong
+              ><small data-material-status role="status">Natural · changes only this view.</small>
+            </div>
+            <div class="material">
+              <button type="button" data-mode="natural" aria-pressed="true">Natural</button
+              ><button type="button" data-mode="survey" aria-pressed="false">Survey</button
+              ><button type="button" data-mode="clay" aria-pressed="false">Clay</button>
+            </div>
+          </div>
+          <details class="shortcuts" data-proposal>
+            <summary>Compare surface policy</summary>
+            <p>Choose a checked surface table from Cloud builds. Nothing is sent to the world owner.</p>
+            <input type="file" accept=".json,application/json" aria-label="Surface table" data-table />
+            <p data-diff role="status"></p>
+            <div class="material">
+              <button type="button" data-try disabled>Try on this view</button
+              ><button type="button" data-back disabled>Restore previous</button>
+            </div>
+          </details>
+          <div class="view-controls">
+            <div>
+              <span class="control-label">VIEWPOINT</span><strong>Orbit the basin</strong
+              ><small>Move around the field, not the world.</small>
+            </div>
+            <div class="orbit-buttons">
+              <button type="button" data-orbit="-1" aria-label="Orbit left">↶</button
+              ><button type="button" data-orbit="1" aria-label="Orbit right">↷</button>
+            </div>
+          </div>
+        </section>
+        <aside class="console" aria-label="Waterworks controls">
+          <div class="console-title">
+            <div>
+              <span class="eyebrow">THE WORKBENCH</span>
+              <h2>Field controls</h2>
+            </div>
+            <span class="console-no">01 / 03</span>
+          </div>
+          <div class="status-grid">
+            <div><small>CONNECTION</small><strong data-status>Waiting</strong></div>
+            <div><small>YOUR ROLE</small><strong data-role>—</strong></div>
+            <div><small>REVISION</small><strong data-revision>—</strong></div>
+            <div><small>GENERATION</small><strong data-generation>—</strong></div>
+          </div>
+          <p class="inventory" data-policy>Waiting for rules</p>
+          <section hidden data-recovery aria-live="polite">
+            <strong data-outcome></strong>
+            <p>
+              Keep the recovery code and check this operation with the same seat after reconnecting. Don’t
+              submit a second edit while the outcome is unknown.
+            </p>
+            <button type="button" data-check>Check again</button>
+          </section>
+          <section class="guide" aria-label="First-use goal">
+            <div class="guide-top"><span>FIRST EXPERIMENT</span><span data-goal-step>01 / 02</span></div>
+            <h3 data-goal-title>Open the gate.</h3>
+            <p data-goal-copy>Select gate tile <b>27</b>, dig it down, then run water to start a crossing.</p>
+            <div class="progress"><span data-progress></span></div>
+            <small data-goal-detail>LOWER THE GATE, THEN FLOW</small>
+          </section>
+          <section class="tools" aria-label="Edit tools">
+            <div class="section-label"><span>01 / TOOL</span><span>SELECT ONE</span></div>
+            <div class="tool-grid">
+              <button type="button" data-tool="dig" aria-pressed="true">
+                <b>↘</b><span>Dig<small>Remove earth</small></span
+                ><kbd data-key-label="dig">D</kbd></button
+              ><button type="button" data-tool="fill" aria-pressed="false">
+                <b>↗</b><span>Fill<small>Place spoil</small></span
+                ><kbd data-key-label="fill">F</kbd>
+              </button>
+            </div>
+            <button class="flow" type="button" data-flow>
+              <span>Run water <small>Advance one step</small></span
+              ><span>→ <kbd data-key-label="flow">W</kbd></span>
+            </button>
+          </section>
+          <section class="inspector" aria-labelledby="inspector-title">
+            <div class="section-label"><span>02 / INSPECTOR</span><span>SELECTED TILE</span></div>
+            <div class="tile-heading">
+              <div>
+                <h3 id="inspector-title">Tile <span data-slot>27</span></h3>
+                <small data-coordinates>ROW 4 · COLUMN 4</small>
+              </div>
+              <span class="tile-symbol">⌗</span>
+            </div>
+            <div class="tile-stats">
+              <div><small>GROUND</small><strong data-height>—</strong></div>
+              <div><small>WATER</small><strong data-water>—</strong></div>
+              <div><small>SPOIL</small><strong data-spoil>—</strong></div>
+            </div>
+            <p class="inventory">
+              TOTAL EARTH <b data-earth>—</b> <span>/</span> TOTAL WATER <b data-total-water>—</b>
+            </p>
+            <button type="button" class="apply" data-apply>Dig tile 27 <span>↗</span></button>
+            <p class="hint">Select on the field or use arrow keys. Enter applies the active tool.</p>
+          </section>
+          <details class="study" data-private>
+            <summary>Compare a private edit</summary>
+            <p>
+              Preview one tile without writing to the shared basin. Your choice stays local until you send it.
+            </p>
+            <div class="material">
+              <button type="button" data-stage>Preview tool</button
+              ><button type="button" data-compare disabled>Show saved</button>
+            </div>
+            <p data-private-state role="status"></p>
+            <div class="material">
+              <button type="button" data-rebase disabled>Rebase</button
+              ><button type="button" data-promote disabled>Send edit</button
+              ><button type="button" data-discard disabled>Discard</button>
+            </div>
+          </details>
+          <p data-timing class="inventory" role="status"></p>
+          <div data-controls></div>
+          <details class="shortcuts">
+            <summary><span>03 / YOUR SHORTCUTS</span><span>+</span></summary>
+            <p>Local to this view. Choose a control and press a key.</p>
+            <div class="shortcut-list">
+              <button type="button" data-remap="dig">Dig <kbd data-key-label="dig">D</kbd></button
+              ><button type="button" data-remap="fill">Fill <kbd data-key-label="fill">F</kbd></button
+              ><button type="button" data-remap="flow">Run water <kbd data-key-label="flow">W</kbd></button>
+            </div>
+            <button type="button" data-reset-keys>Reset shortcuts</button>
+            <p data-remap-status aria-live="polite"></p>
+          </details>
+          <div class="message" role="status" aria-live="polite" data-message>
+            Waiting for the host to connect a world.
+          </div>
+        </aside>
+      </div>
+      <footer>
+        <span>SPILLWAY / A SMALL STUDY IN FLOW</span
+        ><a href="/timeline" target="_blank" rel="noopener noreferrer">OPEN BUILD TIMELINE ↗</a>
+      </footer>
+    </main>
+    <script type="module" src="./main.js"></script>
+  </body>
+</html>
