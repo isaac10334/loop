@@ -30,7 +30,7 @@ pub(super) struct Snapshot {
     pub elapsed_ms: u32,
 }
 impl Snapshot {
-    fn validate(&self) -> Result<()> {
+    pub(super) fn validate(&self) -> Result<()> {
         ensure!(
             (self.held | self.pressed) < 4096
                 && self.dx.abs() <= 4096.0
@@ -116,7 +116,7 @@ fn digest(state: &SceneState) -> Result<String> {
 }
 fn checkpoint(config: &NativeRunConfig, scene: SceneState) -> Result<ScopedCheckpoint> {
     Ok(ScopedCheckpoint {
-        version: 1,
+        version: scene.checkpoint_version(),
         scope: config.scope.clone(),
         component_sha256: config.component_sha256.clone(),
         brush_sha256: config.brush_sha256.clone(),
@@ -131,11 +131,13 @@ pub(super) struct Recorder {
     pub(super) count: usize,
     pub(super) capture: bool,
     pub(super) profile: Option<profile::Series>,
+    pub(super) viewport: [u32; 2],
+    pub(super) paced: bool,
     every: usize,
     script: Option<Vec<Snapshot>>,
     initial: Option<SceneState>,
     frames: Vec<Row>,
-    start: Instant,
+    pub(super) start: Instant,
 }
 impl Recorder {
     pub(super) fn new(flags: &CaptureFlags) -> Result<Option<Self>> {
@@ -156,6 +158,12 @@ impl Recorder {
             MAX_FRAMES
         };
         limits(count, every)?;
+        if flags.profile_1080p && capture {
+            ensure!(
+                (0..count).filter(|&i| sampled(i, count, every)).count() <= 16,
+                "E_INTERACTION_LIMIT: increase --sample-every for at most 16 full HD captures"
+            );
+        }
         let script = if let Some(path) = &flags.input_script {
             let data = loop_core::json::decode_strict_json(&read_bounded(path, 512 * 1024)?)?;
             ensure!(
@@ -178,7 +186,16 @@ impl Recorder {
             staging,
             count,
             capture,
-            profile: flags.profile_authored.map(|_| profile::Series::default()),
+            profile: flags.profile_authored.map(|_| profile::Series {
+                paced: flags.pace_120hz,
+                ..Default::default()
+            }),
+            viewport: if flags.profile_1080p {
+                [1920, 1080]
+            } else {
+                [960, 540]
+            },
+            paced: flags.pace_120hz,
             every,
             script,
             initial: None,
@@ -195,6 +212,21 @@ impl Recorder {
     pub(super) fn begin(&mut self, state: &SceneState) {
         self.start = Instant::now();
         self.initial = Some(state.clone());
+    }
+    pub(super) fn scheduled_input(&self) -> Option<Instant> {
+        // Opening a window can defer its first redraw. Start the fixed input
+        // cadence there, rather than bursting through a backlog of inputs that
+        // predate the first redraw. Never reset the baseline on a slow frame.
+        self.paced.then(|| {
+            self.start
+                + Duration::from_nanos(
+                    self.profile
+                        .as_ref()
+                        .and_then(|p| p.work.first())
+                        .map_or(0, |w| w.input_at_ns),
+                )
+                + Duration::from_nanos((self.frames.len() as u64 * 1_000_000_000).div_ceil(120))
+        })
     }
     pub(super) fn check(&self) -> Result<()> {
         ensure!(
@@ -274,7 +306,7 @@ impl Recorder {
             schema_version: 1,
             source: source.into(),
             adapter: adapter.into(),
-            viewport: [960, 540],
+            viewport: self.viewport,
             sample_every: self.every,
             initial,
             frames: self.frames,
@@ -303,10 +335,7 @@ impl Recorder {
         } else {
             None
         };
-        fs::write(
-            self.staging.path().join("final.json"),
-            serde_json::to_vec_pretty(&last)?,
-        )?;
+        fs::write(self.staging.path().join("final.json"), last.encode()?)?;
         ensure!(
             self.start.elapsed() <= DEADLINE,
             "E_INTERACTION_TIMEOUT: finalizing recording exceeded 90s"
@@ -332,8 +361,8 @@ fn validate(t: &Timeline, build: &BuildReceipt, scope: &str, brush: &str) -> Res
     ensure!(
         t.schema_version == 1
             && matches!(t.source.as_str(), "live" | "script")
-            && t.viewport == [960, 540]
-            && initial.version == 1
+            && matches!(t.viewport, [960, 540] | [1920, 1080])
+            && initial.version == initial.scene.checkpoint_version()
             && initial.scope == scope
             && initial.component_sha256 == build.component_sha256
             && initial.brush_sha256 == brush
@@ -370,7 +399,7 @@ fn validate(t: &Timeline, build: &BuildReceipt, scope: &str, brush: &str) -> Res
             "E_INTERACTION_TIMING: inconsistent durations at frame {i}"
         );
         if row.png_sha256.is_some() {
-            ticks.push(row.tick.to_string());
+            ticks.push(format!("{}@{}x{}", row.tick, t.viewport[0], t.viewport[1]));
         }
     }
     Ok(ticks.join(","))
@@ -473,7 +502,9 @@ pub(super) fn replay(
             "E_INTERACTION_STATE: render mutation at frame {i}"
         );
         if let Some(expected) = &row.png_sha256 {
-            let stored = read_member(&root.join(filename(i)), 3 * 1024 * 1024)?;
+            // A 1080p RGBA PNG may exceed the original 540p member limit.
+            let max = if t.viewport == [1920, 1080] { 9 } else { 3 };
+            let stored = read_member(&root.join(filename(i)), max * 1024 * 1024)?;
             ensure!(
                 sha256_bytes(&stored) == *expected && gpu.last_png() == Some(expected.as_str()),
                 "E_INTERACTION_PIXELS: submitted or replayed pixels differ at frame {i}"
@@ -485,7 +516,7 @@ pub(super) fn replay(
         &read_member(&root.join("final.json"), 64 * 1024)?,
     )?)?;
     ensure!(
-        last.version == 1
+        last.version == last.scene.checkpoint_version()
             && last.scope == scope
             && last.brush_sha256 == brush
             && last.component_sha256 == build.component_sha256

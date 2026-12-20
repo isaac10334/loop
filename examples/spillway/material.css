@@ -1,0 +1,103 @@
+.material {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.material button,
+[data-recovery] button {
+  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--paper);
+  font-size: 12px;
+  font-weight: 600;
+  padding: 10px 13px;
+}
+.material button[aria-pressed='true'] {
+  color: var(--ink);
+  background: var(--amber);
+}
+[data-recovery] {
+  overflow-wrap: anywhere;
+  color: var(--amber);
+  padding-top: 12px;
+}
+[data-recovery] p {
+  font-size: 13px;
+  line-height: 1.5;
+  margin: 5px 0;
+}
+footer a {
+  color: var(--amber);
+}
+.study,
+[data-proposal],
+.spillway-interaction {
+  border-block-start: 1px solid var(--line);
+  padding: 18px 0;
+  margin: 10px 0;
+}
+.study summary,
+[data-proposal] summary,
+.spillway-interaction summary {
+  cursor: pointer;
+  font: 600 14px system-ui;
+  color: var(--paper);
+}
+.study p,
+[data-proposal] p,
+.spillway-interaction p {
+  margin: 12px 0;
+  line-height: 1.5;
+  font-size: 13px;
+  color: #bfcecd;
+}
+[data-proposal] input {
+  max-width: 100%;
+}
+[data-proposal] ::file-selector-button,
+.spillway-interaction :is(input, select, button) {
+  border: 1px solid var(--line);
+  border-radius: 2px;
+  padding: 0.45rem 0.5rem;
+  background: #16323d;
+  color: var(--paper);
+  font: 500 13px system-ui;
+}
+[data-proposal] ::file-selector-button,
+.spillway-interaction button {
+  cursor: pointer;
+}
+[data-proposal] ::file-selector-button {
+  margin-right: 12px;
+}
+[data-private-state],
+[data-timing] {
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+[data-preview] .board-top {
+  background: #f4c46d;
+  color: #071e2a;
+}
+[data-preview] [data-render-work] {
+  font-weight: 700;
+}
+.study .material button {
+  padding: 8px;
+}
+.study button:not(:disabled):hover,
+[data-proposal] button:not(:disabled):hover,
+.spillway-interaction button:not(:disabled):hover {
+  border-color: var(--amber);
+}
+[data-timing]:not(:empty) {
+  font-size: 11px;
+  margin-bottom: 16px;
+  letter-spacing: 0;
+}
+@media (max-width: 780px) {
+  .view-controls {
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+}

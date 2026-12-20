@@ -27,6 +27,20 @@ const INITIAL: PhysicalSize<u32> = PhysicalSize::new(960, 540);
 const RESIZED: PhysicalSize<u32> = PhysicalSize::new(800, 480);
 const BENCHMARK_SIZE: PhysicalSize<u32> = PhysicalSize::new(1920, 1080);
 
+fn accepts_capture(authored: bool, hud_consumed: bool, button: MouseButton) -> bool {
+    !hud_consumed && (button == MouseButton::Right || (authored && button == MouseButton::Left))
+}
+
+#[test]
+fn authored_background_captures_but_controls_keep_the_pointer() {
+    for button in [MouseButton::Left, MouseButton::Right] {
+        assert!(accepts_capture(true, false, button));
+        assert!(!accepts_capture(true, true, button));
+    }
+    assert!(!accepts_capture(false, false, MouseButton::Left));
+    assert!(accepts_capture(false, false, MouseButton::Right));
+}
+
 pub(crate) fn run_native_window(
     component: wasmtime::component::Component,
     mut config: NativeRunConfig,
@@ -80,6 +94,10 @@ pub(crate) fn run_native_window(
     ensure!(
         app.config.measure.is_none() || app.measured_report.is_some(),
         "1080p benchmark closed before collecting all measured frames"
+    );
+    ensure!(
+        !app.config.replica_stdio || app.config.screenshot.is_none() || app.screenshot_captured,
+        "E_REPLICA_SCREENSHOT: requested snapshot was not captured"
     );
     let scene = app.final_scene.unwrap_or_default();
     let interaction = if let Some(recorder) = app.recorder {
@@ -140,6 +158,7 @@ struct App {
 }
 
 struct Viewport {
+    link: Option<super::replica::Link>,
     gpu: Presentation,
     input: Input,
     hud: Hud,
@@ -200,8 +219,9 @@ impl Viewport {
 
     fn record(&mut self, recorder: &mut super::interaction::Recorder) -> Result<bool> {
         ensure!(
-            self.gpu.recordable(),
-            "E_INTERACTION_SURFACE: expected 960x540 copyable BGRA sRGB viewport"
+            self.gpu.recordable(recorder.viewport),
+            "E_INTERACTION_SURFACE: expected {:?} copyable BGRA sRGB viewport",
+            recorder.viewport
         );
         if recorder.waiting_for_capture() && !self.input.is_captured() {
             // Do not spend the requested frame budget while the user is still
@@ -209,6 +229,10 @@ impl Viewport {
             return Ok(false);
         }
         let start = Instant::now();
+        if recorder.scheduled_input().is_some_and(|due| start < due) {
+            // Window-system redraws can arrive before our requested slot.
+            return Ok(false);
+        }
         let (input, path) = recorder.next(|| {
             let (held, pressed, dx, dy) = self.input.take_authored();
             let elapsed_ms = if self.input.is_captured() {
@@ -245,7 +269,11 @@ impl Viewport {
             w.validate_ns = extracted.elapsed().as_nanos() as u64;
             w.render_lift_ns = (extracted - t).as_nanos() as u64;
             w.render_fuel = super::CALL_FUEL - self.runtime.store.get_fuel()?;
-            w.wit_mesh_payload_bytes = frame.mesh.as_ref().map_or(0, super::scene::packed_bytes);
+            w.stream = frame.stream.as_ref().map(|s| s.payload);
+            w.wit_mesh_payload_bytes = w.stream.map_or_else(
+                || frame.mesh.as_ref().map_or(0, super::scene::packed_bytes),
+                |p| p.vertex_bytes + p.color_bytes + p.index_bytes,
+            );
             let t = Instant::now();
             w.upload = self.gpu.set_scene(&frame);
             w.pack_upload_ns = t.elapsed().as_nanos() as u64;
@@ -263,8 +291,11 @@ impl Viewport {
             .take()
             .context("E_INTERACTION_TIMING: missing present timestamp")?;
         let presented = timing.1;
+        let input_at_ns = (start - recorder.start).as_nanos() as u64;
         let done = recorder.presented(start, input, &self.scene, &mut self.runtime, timing)?;
         if let (Some(mut w), Some(profile)) = (work, &mut recorder.profile) {
+            w.input_at_ns = input_at_ns;
+            w.cpu_present_at_ns = input_at_ns + (presented - start).as_nanos() as u64;
             w.submit_ns = self.gpu.submit_ns;
             w.guest_linear_peak_bytes = self.runtime.store.data().limits.peak;
             w.working_set_bytes = super::interaction::profile::working_set();
@@ -272,6 +303,7 @@ impl Viewport {
             profile.work.push(w);
             if done {
                 profile.resolve(self.gpu.profile_times(recorder.count)?)?;
+                self.gpu.resolve_fields(profile)?;
             }
         }
         Ok(done)
@@ -279,6 +311,11 @@ impl Viewport {
 
     fn draw(&mut self, screenshot: Option<&std::path::Path>) -> Result<bool> {
         let now = Instant::now();
+        let remote = if let Some(link) = self.link.as_mut() {
+            link.poll(&mut self.runtime)?
+        } else {
+            None
+        };
         let command = match &mut self.commands {
             Some(commands) => commands.next(),
             None if self.runtime.is_authored() => {
@@ -295,7 +332,15 @@ impl Viewport {
                 } else {
                     (0, 0, 0.0, 0.0)
                 };
-                if self.interactive {
+                if let Some(input) = remote {
+                    self.runtime.set_input(
+                        input.held,
+                        input.pressed,
+                        input.dx,
+                        input.dy,
+                        input.elapsed_ms,
+                    )?;
+                } else if self.interactive && self.link.as_ref().is_none_or(|l| l.accepts_input()) {
                     self.runtime.set_input(held, pressed, dx, dy, elapsed_ms)?;
                 }
                 Some(GameCommand::Advance(0))
@@ -315,8 +360,15 @@ impl Viewport {
         if let Some(cmd) = command {
             self.scene = self.runtime.step(cmd)?;
         }
-        self.refresh_scene()?;
-        self.present_loaded(screenshot, now)
+        if let Some(link) = self.link.as_ref() {
+            link.take_intent(&mut self.runtime)?;
+        }
+        let upload = self.refresh_scene()?;
+        let presented = self.present_loaded(screenshot, now)?;
+        if let Some(link) = self.link.as_mut() {
+            link.publish(presented, &self.runtime, upload, now)?;
+        }
+        Ok(presented)
     }
 
     fn refresh_scene(&mut self) -> Result<super::scene_gpu::Upload> {
@@ -403,7 +455,12 @@ impl App {
             .with_resizable(self.recorder.is_none())
             .with_inner_size(INITIAL)
             .with_position(PhysicalPosition::new(30 + slot as i32 * 970, 80));
-        if self.config.measure.is_some() {
+        if self.config.measure.is_some()
+            || self
+                .recorder
+                .as_ref()
+                .is_some_and(|r| r.viewport == [1920, 1080])
+        {
             attributes = attributes.with_fullscreen(Some(Fullscreen::Borderless(None)));
         }
         let window = event.create_window(attributes)?;
@@ -430,7 +487,18 @@ impl App {
             Some(state) => runtime.restore(state)?,
             None => runtime.init(self.config.brush_gain)?,
         };
+        let link = if self.config.replica_stdio {
+            Some(super::replica::Link::start(&mut runtime)?)
+        } else {
+            None
+        };
+        let scene = if link.is_some() {
+            runtime.snapshot()?
+        } else {
+            scene
+        };
         let mut view = Viewport {
+            link,
             gpu,
             input: Input::default(),
             hud: Hud::default(),
@@ -453,10 +521,18 @@ impl App {
                 upload.vertex_bytes + upload.index_bytes
             );
             let presented = view.present_loaded(None, start)?;
+            if let Some(link) = view.link.as_mut() {
+                link.publish(presented, &view.runtime, upload, start)?;
+            }
             if let Some(recorder) = &mut self.recorder
                 && let Some(profile) = &mut recorder.profile
             {
                 profile.initial_upload = upload;
+                profile.refresh_millihertz = view
+                    .gpu
+                    .window
+                    .current_monitor()
+                    .and_then(|monitor| monitor.refresh_rate_millihertz());
                 view.gpu.start_profile(recorder.count);
             }
             ensure!(
@@ -471,8 +547,9 @@ impl App {
         }
         if let Some(recorder) = &mut self.recorder {
             ensure!(
-                view.runtime.is_authored() && view.gpu.recordable(),
-                "E_INTERACTION_SURFACE: expected authored-game and a copyable 960x540 BGRA sRGB surface"
+                view.runtime.is_authored() && view.gpu.recordable(recorder.viewport),
+                "E_INTERACTION_SURFACE: expected authored-game and a copyable {:?} BGRA sRGB surface",
+                recorder.viewport
             );
             ensure!(
                 view.runtime.snapshot()? == view.scene,
@@ -502,6 +579,9 @@ impl App {
                 .join()
                 .with_context(|| format!("stop viewport {slot}"))?;
             eprintln!("[native] viewport={slot} joined frames={}", view.frames);
+            if let Some(link) = view.link {
+                link.finish()?;
+            }
         }
         Ok(())
     }
@@ -706,8 +786,7 @@ impl ApplicationHandler for App {
             } => {
                 if let Some(view) = self.windows[slot].as_mut()
                     && view.interactive
-                    && ((!hud_consumed && button == MouseButton::Right)
-                        || (view.runtime.is_authored() && button == MouseButton::Left))
+                    && accepts_capture(view.runtime.is_authored(), hud_consumed, button)
                 {
                     view.capture();
                 }
@@ -757,6 +836,15 @@ impl ApplicationHandler for App {
                     }
                     return;
                 }
+                if self.windows[slot]
+                    .as_ref()
+                    .and_then(|v| v.link.as_ref())
+                    .is_some_and(|l| l.closed())
+                {
+                    self.stopped_by = "replica-closed".into();
+                    event.exit();
+                    return;
+                }
                 let want_shot = slot == 0
                     && !self.screenshot_captured
                     && self.config.screenshot.is_some()
@@ -769,7 +857,7 @@ impl ApplicationHandler for App {
                             // Capture after the last command, not during it. Let the
                             // HUD settle its layout even on a zero-command restore.
                             Some(commands) => commands.len() == 0 && view.frames >= 6,
-                            None => view.frames >= 6,
+                            None => self.config.replica_stdio || view.frames >= 6,
                         }
                     });
                 let shot_path = want_shot
@@ -816,10 +904,22 @@ impl ApplicationHandler for App {
             } else {
                 "ctrl-c".to_string()
             };
-            for slot in 0..self.windows.len() {
-                let _ = self.close(slot);
-            }
+            // Leave every viewport for the checked post-loop join. Taking a
+            // slot here would hide a failed GPU join or supervisor drain.
             event.exit();
+            return;
+        }
+        // Redraw can be suspended while minimized. A stalled parent or an
+        // unpresentable snapshot must still release the foreground instance.
+        if self.config.replica_stdio
+            && let Err(error) = self
+                .windows
+                .iter()
+                .flatten()
+                .filter_map(|view| view.link.as_ref())
+                .try_for_each(|link| link.check_lease())
+        {
+            self.stop_with_error(event, error);
             return;
         }
         let now = Instant::now();
@@ -834,6 +934,19 @@ impl ApplicationHandler for App {
             && let Err(error) = recorder.check()
         {
             self.stop_with_error(event, error);
+            return;
+        }
+        if let Some(due) = self.recorder.as_ref().and_then(|r| r.scheduled_input()) {
+            if now >= due {
+                for view in self.windows.iter().flatten() {
+                    view.gpu.window.request_redraw();
+                }
+            }
+            event.set_control_flow(ControlFlow::WaitUntil(if now >= due {
+                now + Duration::from_millis(1)
+            } else {
+                due
+            }));
             return;
         }
         if now >= self.next_redraw {

@@ -17,6 +17,9 @@ mod offscreen;
 mod presentation;
 #[cfg(windows)]
 mod readback;
+#[cfg(windows)]
+pub(crate) mod replica;
+mod save;
 mod scene;
 #[cfg(windows)]
 mod scene_gpu;
@@ -27,6 +30,10 @@ mod window_metrics;
 #[cfg(windows)]
 mod workload;
 pub const AUTHORED: &str = "loopkit:game/authored-game@0.1.0";
+pub const SPATIAL: &str = "loopkit:game/spatial-game@0.1.0";
+pub const LINKED_FIELD: &str = "loopkit:game/linked-field@0.1.0";
+pub const FIELD: &str = "loopkit:game/field-game@0.1.0";
+pub const RESIDENT: &str = "loopkit:game/resident-game@0.1.0";
 
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
@@ -80,9 +87,15 @@ pub struct SceneState {
     pub marker_offset_milli: i32,
     pub gain: i32,
     pub show_details: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub logical: Option<save::Logical>,
 }
 
 impl SceneState {
+    fn checkpoint_version(&self) -> u32 {
+        if self.logical.is_some() { 2 } else { 1 }
+    }
+
     pub fn phase_seconds(&self) -> f32 {
         self.phase_milli as f32 / 1000.0
     }
@@ -95,6 +108,7 @@ impl SceneState {
 impl From<exports::loopkit::game::simulation::SceneState> for SceneState {
     fn from(s: exports::loopkit::game::simulation::SceneState) -> Self {
         Self {
+            logical: None,
             tick: s.tick,
             phase_milli: s.phase_milli,
             paused: s.paused,
@@ -180,7 +194,13 @@ impl WasiView for HostState {
 pub struct GameComponentRuntime {
     store: Store<HostState>,
     instance: GameApp,
-    authored: Option<scene::AuthoredGame>,
+    authored: Option<scene::viewport::Guest>,
+    stream: Option<scene::stream_v1::Guest>,
+    field: Option<scene::field_v1::Guest>,
+    replica: Option<scene::replica_v1::Guest>,
+    camera: Option<scene::camera_v1::Guest>,
+    field_cpu: bool,
+    save: Option<scene::checkpoint_v1::Guest>,
     resident: scene::Resident,
 }
 
@@ -223,6 +243,26 @@ impl GameComponentRuntime {
         let has_viewport = component
             .get_export_index(None, "loopkit:game/viewport@0.1.0")
             .is_some();
+        // Bound nested WIT lists during lifting, before validation of the
+        // individual spans. A legal snapshot is at most 9.6 MB plus draws.
+        let has_stream = component
+            .get_export_index(None, "loopkit:game/stream-v1@0.1.0")
+            .is_some();
+        let has_field = component
+            .get_export_index(None, "loopkit:game/field-v1@0.1.0")
+            .is_some();
+        let has_save = component
+            .get_export_index(None, "loopkit:game/checkpoint-v1@0.1.0")
+            .is_some();
+        ensure!(
+            !has_field || (has_viewport && !has_stream && has_save),
+            "E_GAME_BINDINGS: field requires viewport and checkpoint, not stream"
+        );
+        if has_field || has_save {
+            store.set_hostcall_fuel(64 * 1024);
+        } else if has_stream {
+            store.set_hostcall_fuel(12 * 1024 * 1024);
+        }
         // Apply before instantiation, including start functions and legacy guests.
         store.limiter(|state| &mut state.limits);
         store.set_fuel(CALL_FUEL)?;
@@ -232,18 +272,65 @@ impl GameComponentRuntime {
             .map_err(|e| anyhow::anyhow!("instantiate game: {e:#}"))?;
         let instance = GameApp::new(&mut store, &raw)
             .map_err(|e| anyhow::anyhow!("bind game simulation: {e:#}"))?;
+        let pre = raw.instance_pre(&store);
         let authored = if has_viewport {
             Some(
-                scene::AuthoredGame::new(&mut store, &raw)
+                scene::viewport::GuestIndices::new(&pre)
+                    .and_then(|indices| indices.load(&mut store, &raw))
                     .map_err(|e| anyhow::anyhow!("bind authored game: {e:#}"))?,
             )
         } else {
             None
         };
+        let stream = if has_stream {
+            ensure!(
+                has_viewport,
+                "E_GAME_BINDINGS: resident world requires viewport fallback"
+            );
+            Some(
+                scene::stream_v1::GuestIndices::new(&pre)
+                    .and_then(|indices| indices.load(&mut store, &raw))
+                    .map_err(|e| anyhow::anyhow!("bind resident stream: {e:#}"))?,
+            )
+        } else {
+            None
+        };
+        let field = has_field
+            .then(|| {
+                scene::field_v1::GuestIndices::new(&pre).and_then(|i| i.load(&mut store, &raw))
+            })
+            .transpose()
+            .map_err(|e| anyhow::anyhow!("bind field: {e:#}"))?;
+        let camera = component
+            .get_export_index(None, "loopkit:game/camera-v1@0.1.0")
+            .map(|_| {
+                scene::camera_v1::GuestIndices::new(&pre).and_then(|i| i.load(&mut store, &raw))
+            })
+            .transpose()
+            .map_err(|e| anyhow::anyhow!("bind camera: {e:#}"))?;
+        let replica = component
+            .get_export_index(None, "loopkit:game/replica-v1@0.1.0")
+            .map(|_| {
+                scene::replica_v1::GuestIndices::new(&pre).and_then(|i| i.load(&mut store, &raw))
+            })
+            .transpose()
+            .map_err(|e| anyhow::anyhow!("bind replica: {e:#}"))?;
+        let save = has_save
+            .then(|| {
+                scene::checkpoint_v1::GuestIndices::new(&pre).and_then(|i| i.load(&mut store, &raw))
+            })
+            .transpose()
+            .map_err(|e| anyhow::anyhow!("bind checkpoint: {e:#}"))?;
         Ok(Self {
             store,
             instance,
             authored,
+            field,
+            replica,
+            camera,
+            field_cpu: has_field && std::env::var_os("LOOP_FIELD_CPU").is_some_and(|v| v == "1"),
+            save,
+            stream,
             resident: scene::Resident::default(),
         })
     }
@@ -256,7 +343,10 @@ impl GameComponentRuntime {
             .call_init(&mut self.store, gain)
             .map_err(|e| anyhow::anyhow!("call init: {e:#}"))?
             .map_err(|e| anyhow::anyhow!("component init rejected: {e}"))?;
-        Ok(state.into())
+        if self.stream.is_some() || self.field.is_some() {
+            self.resident = scene::Resident::default();
+        }
+        self.complete_scene(state.into())
     }
 
     fn restore_budget(&self) -> u64 {
@@ -272,10 +362,24 @@ impl GameComponentRuntime {
         let restored = self
             .instance
             .loopkit_game_simulation()
-            .call_restore(&mut self.store, state.into())
+            .call_restore(&mut self.store, state.clone().into())
             .map_err(|e| anyhow::anyhow!("call restore: {e:#}"))?
             .map_err(|e| anyhow::anyhow!("component restore rejected: {e}"))?;
-        Ok(restored.into())
+        if self.stream.is_some() || self.field.is_some() {
+            self.resident = scene::Resident::default();
+        }
+        self.load_logical(state.logical.clone())?;
+        let mut out: SceneState = restored.into();
+        if self.save.is_some() {
+            // load-logical is guest code: its result can invalidate the earlier
+            // scalar restore. Re-read both halves without granting extra fuel.
+            out.logical = state.logical.clone();
+            ensure!(
+                out == state && self.snapshot_with_remaining_fuel()? == state,
+                "E_SAVE_ROUNDTRIP: restored state does not match"
+            );
+        }
+        Ok(out)
     }
 
     pub fn step(&mut self, cmd: GameCommand) -> Result<SceneState> {
@@ -286,17 +390,21 @@ impl GameComponentRuntime {
             .call_step(&mut self.store, cmd.into())
             .map_err(|e| anyhow::anyhow!("call step: {e:#}"))?
             .map_err(|e| anyhow::anyhow!("component step rejected: {e}"))?;
-        Ok(next.into())
+        self.complete_scene(next.into())
     }
 
     pub fn snapshot(&mut self) -> Result<SceneState> {
         self.store.set_fuel(CALL_FUEL)?;
+        self.snapshot_with_remaining_fuel()
+    }
+
+    fn snapshot_with_remaining_fuel(&mut self) -> Result<SceneState> {
         let state = self
             .instance
             .loopkit_game_simulation()
             .call_snapshot(&mut self.store)
             .map_err(|e| anyhow::anyhow!("call snapshot: {e:#}"))?;
-        Ok(state.into())
+        self.complete_scene(state.into())
     }
 
     pub fn render_hud_json(&mut self, interactive: bool) -> Result<String> {
@@ -868,7 +976,16 @@ fn prepare_game(
     let component = GameComponentRuntime::compile(&expected_wasm, &component_sha256)?;
     let mut rt = GameComponentRuntime::instantiate(&component)?;
     ensure!(
-        rt.is_authored() == (manifest.bindings == AUTHORED),
+        rt.is_authored()
+            == matches!(
+                manifest.bindings.as_str(),
+                AUTHORED | RESIDENT | FIELD | LINKED_FIELD | SPATIAL
+            )
+            && rt.stream.is_some() == matches!(manifest.bindings.as_str(), RESIDENT | SPATIAL)
+            && rt.field.is_some() == matches!(manifest.bindings.as_str(), FIELD | LINKED_FIELD)
+            && rt.save.is_some() == (rt.field.is_some() || manifest.bindings == SPATIAL)
+            && rt.camera.is_some() == (manifest.bindings == SPATIAL)
+            && rt.replica.is_some() == (manifest.bindings == LINKED_FIELD),
         "E_GAME_BINDINGS: viewport export must match the declared game world"
     );
     let init_state = rt.init(2)?;
@@ -1220,6 +1337,9 @@ pub enum ProfileMode {
 
 #[derive(clap::Args, Debug, Default)]
 pub struct CaptureFlags {
+    /// Connect a trusted local supervisor to a linked-field viewport via bounded JSON lines.
+    #[arg(long, requires="json", conflicts_with_all=["smoke","headless","trace","checkpoint","save_checkpoint","offscreen","measure","record_interaction","config","hold_ms","actions","writable","approve_tools"])]
+    pub replica_stdio: bool,
     /// Capture a native GPU screenshot (PNG) from the live wgpu viewport.
     #[arg(long)]
     pub screenshot: Option<PathBuf>,
@@ -1256,6 +1376,12 @@ pub struct CaptureFlags {
     /// Profile each scripted authored frame in the recording directory, with or without PNGs.
     #[arg(long, value_enum, requires_all = ["record_interaction", "input_script"])]
     pub profile_authored: Option<ProfileMode>,
+    /// Request an exact borderless 1920x1080 surface for a scripted profile.
+    #[arg(long, requires = "profile_authored")]
+    pub profile_1080p: bool,
+    /// Schedule scripted inputs against an absolute 120 Hz wall-clock timeline.
+    #[arg(long, requires = "profile_authored")]
+    pub pace_120hz: bool,
     /// Headlessly restore and compare a recorded interaction, including all sampled pixels.
     #[arg(long, requires = "headless", conflicts_with_all = [
         "offscreen", "config", "smoke", "measure", "trace", "screenshot", "checkpoint",
@@ -1286,6 +1412,7 @@ pub struct GameRunOptions {
 }
 
 pub struct NativeRunConfig {
+    pub replica_stdio: bool,
     pub component_sha256: String,
     pub brush_gain: i32,
     pub brush_sha256: String,
@@ -1303,7 +1430,8 @@ pub struct NativeRunConfig {
 pub fn run_game_project(options: GameRunOptions) -> Result<Value> {
     #[cfg(not(windows))]
     ensure!(
-        options.capture.offscreen.is_none()
+        !options.capture.replica_stdio
+            && options.capture.offscreen.is_none()
             && options.capture.record_interaction.is_none()
             && options.capture.replay_interaction.is_none(),
         "E_CAPTURE_UNAVAILABLE: offscreen replay requires Windows Vulkan hardware"
@@ -1323,7 +1451,7 @@ pub fn run_game_project(options: GameRunOptions) -> Result<Value> {
         )
         .with_context(|| format!("parse checkpoint {}", cp_path.display()))?;
         ensure!(
-            cp.version == 1,
+            cp.version == cp.scene.checkpoint_version(),
             "E_CHECKPOINT_VERSION: unsupported checkpoint version {}",
             cp.version
         );
@@ -1377,15 +1505,24 @@ pub fn run_game_project(options: GameRunOptions) -> Result<Value> {
         guard.check_replay()?;
         let mut runtime = GameComponentRuntime::instantiate(&component)?;
         guard.check_replay()?;
-        let restore_fuel = if let Some(state) = restore {
-            runtime.restore(state)?;
-            runtime.restore_budget() - runtime.store.get_fuel()?
+        let (restore_fuel, restored) = if let Some(state) = restore {
+            let restored = runtime.restore(state)?;
+            (
+                runtime.restore_budget() - runtime.store.get_fuel()?,
+                Some(restored),
+            )
         } else {
             runtime.init(brush.gain)?;
-            0
+            (0, None)
         };
         guard.check_replay()?;
         let mut scene = runtime.snapshot()?;
+        if let Some(expected) = restored.filter(|s| s.logical.is_some()) {
+            ensure!(
+                scene == expected,
+                "E_SAVE_ROUNDTRIP: initial snapshot differs from checkpoint"
+            );
+        }
         #[cfg(windows)]
         let mut capture = if let Some(destination) = options.capture.offscreen {
             ensure!(
@@ -1409,6 +1546,12 @@ pub fn run_game_project(options: GameRunOptions) -> Result<Value> {
         let mut observe =
             |runtime: &mut GameComponentRuntime, state: &SceneState, _step: usize| -> Result<()> {
                 let _frame = runtime.frame(state.tick)?;
+                if _frame.is_some() {
+                    ensure!(
+                        runtime.snapshot()? == *state,
+                        "E_CAPTURE_STATE: render changed simulation state"
+                    );
+                }
                 #[cfg(windows)]
                 if let Some(gpu) = &mut capture {
                     gpu.observe(
@@ -1443,7 +1586,7 @@ pub fn run_game_project(options: GameRunOptions) -> Result<Value> {
 
         if let Some(save_path) = &options.save_checkpoint {
             let cp = ScopedCheckpoint {
-                version: 1,
+                version: scene.checkpoint_version(),
                 scope: options.scope.clone(),
                 component_sha256: build.component_sha256.clone(),
                 brush_sha256: brush_sha256.clone(),
@@ -1534,6 +1677,7 @@ pub fn run_game_project(options: GameRunOptions) -> Result<Value> {
             let mut receipt = native::run_native_window(
                 component,
                 NativeRunConfig {
+                    replica_stdio: options.capture.replica_stdio,
                     component_sha256: build.component_sha256,
                     brush_gain: brush.gain,
                     brush_sha256,
@@ -1588,7 +1732,7 @@ fn save_checkpoint_noclobber(
         .unwrap_or(Path::new("."));
     fs::create_dir_all(parent)?;
     let mut temp = tempfile::NamedTempFile::new_in(parent)?;
-    temp.write_all(&serde_json::to_vec_pretty(checkpoint)?)?;
+    temp.write_all(&checkpoint.encode()?)?;
     temp.flush()?;
     before_commit()?;
     temp.persist_noclobber(path).map_err(|e| {

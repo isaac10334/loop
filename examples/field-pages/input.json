@@ -1,0 +1,10 @@
+[
+  {"held":2,"pressed":2,"dx":0,"dy":0,"elapsedMs":80},
+  {"held":8,"pressed":8,"dx":0,"dy":0,"elapsedMs":80},
+  {"held":64,"pressed":64,"dx":0,"dy":0,"elapsedMs":16},
+  {"held":16,"pressed":16,"dx":0,"dy":0,"elapsedMs":16},
+  {"held":128,"pressed":128,"dx":0,"dy":0,"elapsedMs":16},
+  {"held":0,"pressed":0,"dx":0,"dy":0,"elapsedMs":16},
+  {"held":128,"pressed":128,"dx":0,"dy":0,"elapsedMs":16},
+  {"held":1,"pressed":1,"dx":0,"dy":0,"elapsedMs":16}
+]

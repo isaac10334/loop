@@ -14,6 +14,8 @@ use windows_sys::Win32::System::{
 #[derive(Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(in crate::game_host) struct Work {
+    pub input_at_ns: u64,
+    pub cpu_present_at_ns: u64,
     pub set_input_ns: u64,
     pub step_ns: u64,
     pub step_fuel: u64,
@@ -22,12 +24,16 @@ pub(in crate::game_host) struct Work {
     pub validate_ns: u64,
     pub pack_upload_ns: u64,
     pub wit_mesh_payload_bytes: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stream: Option<crate::game_host::scene::Payload>,
     pub upload: Upload,
     pub submit_ns: u64,
     pub guest_linear_peak_bytes: usize,
     pub working_set_bytes: Option<usize>,
     pub post_present_ns: u64,
     pub gpu_scene_ms: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gpu_compute_ms: Option<f64>,
 }
 
 pub(in crate::game_host) fn working_set() -> Option<usize> {
@@ -43,8 +49,28 @@ pub(in crate::game_host) fn working_set() -> Option<usize> {
 #[derive(Default)]
 pub(in crate::game_host) struct Series {
     pub initial_upload: Upload,
+    pub paced: bool,
+    pub refresh_millihertz: Option<u32>,
     pub work: Vec<Work>,
     pub timestamp_queries: bool,
+    pub field_summary: Option<Value>,
+}
+
+// Timestamps are relative to a recording bounded to 90 seconds. Compare
+// against the rational schedule without rounding individual sample times.
+fn late_by(ns: u64, slots: u64) -> bool {
+    ns * 120 > slots * 1_000_000_000
+}
+
+#[test]
+fn budget_does_not_difference_rounded_microseconds() {
+    let inputs = [500_u64, 8_333_800, 16_667_100];
+    for pair in inputs.windows(2) {
+        assert!(!late_by(pair[1] - pair[0], 1));
+    }
+    assert!(late_by(8_333_334, 1));
+    assert!(!late_by(25_000_000, 3));
+    assert!(late_by(25_000_001, 3));
 }
 
 impl Series {
@@ -104,7 +130,12 @@ impl Series {
             "presentCall":us(|r|r.timing.present_call_us),
             "postPresent":ns(|w|w.post_present_ns),"gpuScene":summary(times)
         });
-        let report = json!({
+        // The 8.33ms budget is CPU-side evidence only. Neither a successful
+        // submit nor a surface present proves the monitor displayed a frame.
+        // Work timestamps share a single clock. Do not difference the rounded
+        // microsecond fields from the legacy interaction format.
+        let over = |ns: u64| late_by(ns, 1);
+        let mut report = json!({
             "schemaVersion":1,"adapter":t.adapter,"viewport":t.viewport,"capture":capture,
             "initial":t.initial,"restored":restored,"initialUpload":self.initial_upload,
             "frames":rows.len(),"finalStateSha256":t.final_state_sha256,"framesSha256":sha256_bytes(&bytes),
@@ -121,6 +152,64 @@ impl Series {
             "uniformBytes":work.iter().map(|w|w.upload.uniform_bytes).sum::<usize>(),
             "milliseconds":metrics
         });
+        let gaps = work
+            .windows(2)
+            .map(|p| p[1].cpu_present_at_ns - p[0].cpu_present_at_ns)
+            .collect::<Vec<_>>();
+        let mut streak = 0;
+        let longest = gaps
+            .iter()
+            .map(|&ns| {
+                streak = if over(ns) { streak + 1 } else { 0 };
+                streak
+            })
+            .max()
+            .unwrap_or(0);
+        report["milliseconds"]["betweenCpuPresents"] =
+            summary(gaps.iter().map(|&ns| ns as f64 / 1e6).collect());
+        let late = self.paced.then(|| {
+            work.iter()
+                .enumerate()
+                .filter(|(i, w)| late_by(w.cpu_present_at_ns - work[0].input_at_ns, *i as u64 + 1))
+                .count()
+        });
+        report["cpuBudget120Hz"] = json!({
+            "paced":self.paced,"presentMode":"fifo","refreshMillihertz":self.refresh_millihertz,
+            "presentIntervalOver":gaps.iter().filter(|&&ns|over(ns)).count(),"longestOverStreak":longest,
+            "startupToFirstInputUs":rows[0].input_at_us,"startupToFirstCpuPresentUs":work[0].cpu_present_at_ns/1000,
+            "lateScheduledPresents":late,
+            "inputToPresentOver":work.iter().filter(|w|over(w.cpu_present_at_ns-w.input_at_ns)).count(),
+            "betweenInputsOver":work.windows(2).filter(|p|over(p[1].input_at_ns-p[0].input_at_ns)).count(),
+            "intervals":rows.len()-1
+        });
+        if let Some(probe) = self.field_summary {
+            let batches = || work.iter().filter_map(|w| w.upload.field);
+            let compute: Vec<_> = work.iter().filter_map(|w| w.gpu_compute_ms).collect();
+            let dispatches = batches().filter(|b| b.changed_pages > 0).count();
+            report["field"] = json!({
+                "witBytes":batches().map(|b|b.wit_bytes).sum::<usize>(),
+                "computePipelinesCreated":batches().map(|b|b.compute_pipelines_created).sum::<u32>(),
+                "descriptorBytes":batches().map(|b|b.descriptor_bytes).sum::<usize>(),
+                "generatedVertices":batches().map(|b|u64::from(b.generated_vertices)).sum::<u64>(),
+                "workgroups":batches().map(|b|b.workgroups).sum::<u32>(),
+                "dispatches":dispatches,"missingComputeSamples":dispatches-compute.len(),
+                "gpuComputeMs":summary(compute),"finalProbe":probe,
+                "peakGpuCapacityBytes":work.iter().map(|w|w.upload.retained_bytes).chain([self.initial_upload.retained_bytes]).max()
+            });
+        }
+        if work[0].stream.is_some() {
+            let payloads = || work.iter().filter_map(|w| w.stream);
+            report["resident"] = json!({
+                "witMeshBytes":work.iter().map(|w|w.wit_mesh_payload_bytes as u64).sum::<u64>(),
+                "witPlacementBytes":payloads().map(|p|p.placement_bytes as u64).sum::<u64>(),
+                "shadowCopyBytes":payloads().map(|p|p.copied_bytes as u64).sum::<u64>(),
+                "peakShadowCapacityBytes":payloads().map(|p|p.retained_bytes).max(),
+                "peakGpuCapacityBytes":work.iter().map(|w|w.upload.retained_bytes).chain([self.initial_upload.retained_bytes]).max(),
+                "gpuPlacementBytes":work.iter().map(|w|w.upload.placement_bytes as u64).sum::<u64>(),
+                "gpuBufferWrites":work.iter().map(|w|w.upload.buffer_writes).sum::<usize>(),
+                "fullRebuilds":work.iter().filter(|w|w.upload.full_rebuild).count()
+            });
+        }
         fs::write(
             root.join("profile.json"),
             serde_json::to_vec_pretty(&report)?,

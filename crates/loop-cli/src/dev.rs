@@ -156,9 +156,14 @@ impl Manifest {
             ensure!(
                 matches!(
                     self.bindings.as_str(),
-                    "loopkit:game/game-app@0.1.0" | crate::game_host::AUTHORED
+                    "loopkit:game/game-app@0.1.0"
+                        | crate::game_host::AUTHORED
+                        | crate::game_host::RESIDENT
+                        | crate::game_host::FIELD
+                        | crate::game_host::LINKED_FIELD
+                        | crate::game_host::SPATIAL
                 ),
-                "game template requires bindings = loopkit:game/game-app@0.1.0 or loopkit:game/authored-game@0.1.0"
+                "game template requires bindings = loopkit:game/game-app@0.1.0, loopkit:game/authored-game@0.1.0, loopkit:game/resident-game@0.1.0, loopkit:game/field-game@0.1.0, loopkit:game/linked-field@0.1.0 or loopkit:game/spatial-game@0.1.0"
             );
         } else {
             ensure!(

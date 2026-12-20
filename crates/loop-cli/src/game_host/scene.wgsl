@@ -51,7 +51,21 @@ struct MeshOut {
     @location(2) color: vec3<f32>,
 }
 @vertex fn mesh_vs(@location(0) position: vec3<f32>, @location(1) normal: vec3<f32>, @location(2) color: vec3<f32>) -> MeshOut {
-    let relative = position - scene.eye.xyz;
+    return project_mesh(position, normal, color);
+}
+@vertex fn stream_vs(@location(0) position: vec3<f32>, @location(1) normal: vec3<f32>, @location(2) color: vec3<f32>, @location(3) right: vec3<f32>, @location(4) up: vec3<f32>, @location(5) forward: vec3<f32>, @location(6) origin: vec3<f32>) -> MeshOut {
+    // Spatial draws carry eye-relative positions through interpolation. Add
+    // tiny vertices *after* removing the shared translation, never before.
+    let offset = select(origin, origin - scene.eye.xyz, scene.params.z != 0.0);
+    let placed = right * position.x + up * position.y + forward * position.z + offset;
+    let world_normal = right * normal.x + up * normal.y + forward * normal.z;
+    return project_mesh(placed, world_normal, color);
+}
+fn eye_relative(position: vec3<f32>) -> vec3<f32> {
+    return select(position - scene.eye.xyz, position, scene.params.z != 0.0);
+}
+fn project_mesh(position: vec3<f32>, normal: vec3<f32>, color: vec3<f32>) -> MeshOut {
+    let relative = eye_relative(position);
     let z = dot(relative, scene.forward.xyz);
     let near = scene.eye.w;
     let far = scene.forward.w;
@@ -63,7 +77,7 @@ struct MeshOut {
     return out;
 }
 @fragment fn mesh_fs(in: MeshOut) -> @location(0) vec4<f32> {
-    let delta = in.world - scene.eye.xyz;
+    let delta = eye_relative(in.world);
     let distance = length(delta);
     let view = -delta / max(distance, 0.00001);
     // Face the interpolated normal toward the observer for two-sided sheets,
