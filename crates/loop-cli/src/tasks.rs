@@ -75,6 +75,8 @@ struct Plan {
     input_digest: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     rehearsal: Option<serde_json::Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    rollout: Option<rollout::Review>,
 }
 pub(crate) fn literal(root: &Path, name: &str) -> Result<Option<Vec<u8>>> {
     let path = root.join(name);
@@ -125,7 +127,7 @@ impl Catalog {
                     !plans.iter().any(|p: &Plan| p.id == id),
                     "E_TASK_COLLISION: {id}"
                 );
-                let read = matches!(provider, INSPECT | rehearsal::PROVIDER);
+                let read = read_provider(provider);
                 plans.push(Plan {
                     schema_version: 1,
                     game: manifest.as_ref().is_some_and(|m| m.item_type == "game"),
@@ -140,7 +142,9 @@ impl Catalog {
                     } else {
                         "host execution; may compile or download"
                     },
-                    requested: if provider == rehearsal::PROVIDER {
+                    requested: if provider == rollout::PROVIDER {
+                        vec!["read:manifest", "read:rollout"]
+                    } else if provider == rehearsal::PROVIDER {
                         vec!["read:manifest", "read:rehearsal"]
                     } else if read {
                         vec!["read:manifest"]
@@ -151,6 +155,7 @@ impl Catalog {
                     unavailable,
                     input_digest: digest.clone(),
                     rehearsal: None,
+                    rollout: None,
                 });
                 Ok(())
             };
@@ -183,7 +188,7 @@ impl Catalog {
                     "E_TASK_ID: invalid task name"
                 );
                 ensure!(
-                    matches!(binding.provider.as_str(), INSPECT | rehearsal::PROVIDER),
+                    read_provider(&binding.provider),
                     "E_TASK_PROVIDER: unknown read provider; no fallback"
                 );
                 add(id, &binding.provider, "loop.tasks.json", None)?;
@@ -244,11 +249,17 @@ pub fn use_kit(root: &Path, operation: &str, kit: &KitSelectors) -> Result<bool>
 
 mod browser;
 mod rehearsal;
+mod rollout;
 pub(crate) mod watch;
 pub use browser::browse;
+
+fn read_provider(provider: &str) -> bool {
+    matches!(provider, INSPECT | rehearsal::PROVIDER | rollout::PROVIDER)
+}
+
 impl Plan {
     fn read_only(&self) -> bool {
-        matches!(self.provider.as_str(), INSPECT | rehearsal::PROVIDER)
+        read_provider(&self.provider)
     }
     // Parse provider flags once using the legacy command grammar, before approval.
     // Never let an argument change providers after the digest has been checked.
@@ -260,6 +271,8 @@ impl Plan {
             );
             if self.provider == rehearsal::PROVIDER {
                 self.rehearsal = Some(rehearsal::read(&self.root)?);
+            } else if self.provider == rollout::PROVIDER {
+                self.rollout = Some(rollout::read(&self.root)?);
             }
             return Ok(None);
         }
@@ -427,6 +440,10 @@ pub fn execute(task: Task) -> Result<()> {
     let command = plan.bind()?;
     let digest = plan.digest()?;
     ensure!(
+        !run || plan.rollout.is_none() || expect.is_some(),
+        "E_ROLLOUT_PIN: review the plan and pass --expect DIGEST"
+    );
+    ensure!(
         expect.is_none_or(|pin| pin == digest),
         "E_TASK_STALE: preview changed; plan again"
     );
@@ -444,6 +461,9 @@ pub fn execute(task: Task) -> Result<()> {
         let result = match &plan.rehearsal {
             Some(summary) => {
                 json!({"executedConfig":false,"head":summary["head"],"status":"consistent"})
+            }
+            None if plan.rollout.is_some() => {
+                json!({"executedConfig":false,"status":"pins-match","deployed":false})
             }
             None => json!({"executedConfig":false,"manifest":catalog.manifest,"dev":dev}),
         };

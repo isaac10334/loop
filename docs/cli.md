@@ -78,6 +78,37 @@ hyphens. Duplicate names, reserved names (`dev`, `build`, `run`, `inspect`),
 unknown providers, unexpected fields and arguments to read tasks are errors.
 The TOML and task files each have a 64 KiB limit.
 
+### Review a Registry rollout without starting it (source build)
+
+Use a stable directory containing the exact reader binaries `prior` and `candidate`
+(1 byte to 128 MiB each) and the corresponding [operator menus](../deploy/README.md#local-curated-reads)
+`prior.json` and `candidate.json` (up to 2 MiB each). Add `loop.tasks.json`:
+
+```json
+{"version":1,"tasks":[{"id":"rollout","provider":"local:registry-rollout@1"}]}
+```
+
+Describe the intended local test in `rollout.json`. Only `local-test` and
+`rehearsal` are accepted. Use a lowercase project slug and a port from 1024 to 65535.
+
+```json
+{"schema":1,"project":"studio","connection":"local-test","environment":"rehearsal","port":8788}
+```
+
+Run `loop-dev task plan rollout --root trial --json` or type `plan rollout` in
+`task browse`. Check `plan.rollout.target`, both binaries and both menus against
+independently retained pins. Review `added` and `removed` by release ID, even if
+two IDs share component bytes. Empty menus, conflicting pins for the same ID and
+unchanged binaries with the same release set fail review.
+
+`loop-dev task run rollout --root trial --json --expect DIGEST` requires the
+plan digest. It rereads the files, granting only `read:manifest` and `read:rollout`.
+`pins-match` means the reviewed inputs still match. The target is a declaration,
+not a connection. Loop does not inspect executable behavior, verify live visibility,
+start services or authorize a switch. Before any separately approved rehearsal,
+[check the running reader](../deploy/README.md#read-only-registry-process). Never
+restore withdrawn releases just because an earlier menu listed them.
+
 ### Check a local rehearsal transcript (source build)
 
 To review a completed SQLite recovery drill, put the two service binaries

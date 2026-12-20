@@ -8,7 +8,7 @@ const LIMIT: u64 = 128 * 1024 * 1024;
 #[cfg(test)]
 mod tests;
 
-fn artifact(root: &Path, name: &str) -> Result<String> {
+pub(super) fn artifact(root: &Path, name: &str) -> Result<String> {
     let path = root.join(name);
     let meta = fs::symlink_metadata(&path)?;
     ensure!(
