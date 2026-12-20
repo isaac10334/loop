@@ -73,6 +73,8 @@ struct Plan {
     grants: Vec<&'static str>,
     unavailable: Option<String>,
     input_digest: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    rehearsal: Option<serde_json::Value>,
 }
 pub(crate) fn literal(root: &Path, name: &str) -> Result<Option<Vec<u8>>> {
     let path = root.join(name);
@@ -123,7 +125,7 @@ impl Catalog {
                     !plans.iter().any(|p: &Plan| p.id == id),
                     "E_TASK_COLLISION: {id}"
                 );
-                let read = provider == INSPECT;
+                let read = matches!(provider, INSPECT | rehearsal::PROVIDER);
                 plans.push(Plan {
                     schema_version: 1,
                     game: manifest.as_ref().is_some_and(|m| m.item_type == "game"),
@@ -138,7 +140,9 @@ impl Catalog {
                     } else {
                         "host execution; may compile or download"
                     },
-                    requested: if read {
+                    requested: if provider == rehearsal::PROVIDER {
+                        vec!["read:manifest", "read:rehearsal"]
+                    } else if read {
                         vec!["read:manifest"]
                     } else {
                         vec!["execute:host"]
@@ -146,6 +150,7 @@ impl Catalog {
                     grants: vec![],
                     unavailable,
                     input_digest: digest.clone(),
+                    rehearsal: None,
                 });
                 Ok(())
             };
@@ -178,10 +183,10 @@ impl Catalog {
                     "E_TASK_ID: invalid task name"
                 );
                 ensure!(
-                    binding.provider == INSPECT,
-                    "E_TASK_PROVIDER: expected {INSPECT}; no fallback"
+                    matches!(binding.provider.as_str(), INSPECT | rehearsal::PROVIDER),
+                    "E_TASK_PROVIDER: unknown read provider; no fallback"
                 );
-                add(id, INSPECT, "loop.tasks.json", None)?;
+                add(id, &binding.provider, "loop.tasks.json", None)?;
             }
         }
         Ok(Self { plans, manifest })
@@ -238,17 +243,24 @@ pub fn use_kit(root: &Path, operation: &str, kit: &KitSelectors) -> Result<bool>
 }
 
 mod browser;
+mod rehearsal;
 pub(crate) mod watch;
 pub use browser::browse;
 impl Plan {
+    fn read_only(&self) -> bool {
+        matches!(self.provider.as_str(), INSPECT | rehearsal::PROVIDER)
+    }
     // Parse provider flags once using the legacy command grammar, before approval.
     // Never let an argument change providers after the digest has been checked.
     fn bind(&mut self) -> Result<Option<Command>> {
-        if self.provider == INSPECT {
+        if self.read_only() {
             ensure!(
                 self.args.is_empty(),
-                "E_TASK_ARGS: manifest inspection takes no arguments"
+                "E_TASK_ARGS: read tasks take no arguments"
             );
+            if self.provider == rehearsal::PROVIDER {
+                self.rehearsal = Some(rehearsal::read(&self.root)?);
+            }
             return Ok(None);
         }
         let path = self.root.to_str().context("non-UTF-8 root")?;
@@ -428,8 +440,14 @@ pub fn execute(task: Task) -> Result<()> {
                 serde_json::to_string_pretty(&proposal)?
             }
         );
-    } else if plan.provider == INSPECT {
-        let report = json!({"schemaVersion":1,"status":"ok","plan":plan,"digest":digest,"grants":["read:manifest"],"result":{"executedConfig":false,"manifest":catalog.manifest,"dev":dev}});
+    } else if plan.read_only() {
+        let result = match &plan.rehearsal {
+            Some(summary) => {
+                json!({"executedConfig":false,"head":summary["head"],"status":"consistent"})
+            }
+            None => json!({"executedConfig":false,"manifest":catalog.manifest,"dev":dev}),
+        };
+        let report = json!({"schemaVersion":1,"status":"ok","plan":plan,"digest":digest,"grants":plan.requested,"result":result});
         println!(
             "{}",
             if json {
