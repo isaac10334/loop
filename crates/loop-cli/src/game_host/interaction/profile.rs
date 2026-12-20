@@ -14,6 +14,8 @@ use windows_sys::Win32::System::{
 #[derive(Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(in crate::game_host) struct Work {
+    pub input_at_ns: u64,
+    pub cpu_present_at_ns: u64,
     pub set_input_ns: u64,
     pub step_ns: u64,
     pub step_fuel: u64,
@@ -49,6 +51,23 @@ pub(in crate::game_host) struct Series {
     pub refresh_millihertz: Option<u32>,
     pub work: Vec<Work>,
     pub timestamp_queries: bool,
+}
+
+// Timestamps are relative to a recording bounded to 90 seconds. Compare
+// against the rational schedule without rounding individual sample times.
+fn late_by(ns: u64, slots: u64) -> bool {
+    ns * 120 > slots * 1_000_000_000
+}
+
+#[test]
+fn budget_does_not_difference_rounded_microseconds() {
+    let inputs = [500_u64, 8_333_800, 16_667_100];
+    for pair in inputs.windows(2) {
+        assert!(!late_by(pair[1] - pair[0], 1));
+    }
+    assert!(late_by(8_333_334, 1));
+    assert!(!late_by(25_000_000, 3));
+    assert!(late_by(25_000_001, 3));
 }
 
 impl Series {
@@ -110,7 +129,9 @@ impl Series {
         });
         // The 8.33ms budget is CPU-side evidence only. Neither a successful
         // submit nor a surface present proves the monitor displayed a frame.
-        let budget_us = 1_000_000.0 / 120.;
+        // Work timestamps share a single clock. Do not difference the rounded
+        // microsecond fields from the legacy interaction format.
+        let over = |ns: u64| late_by(ns, 1);
         let mut report = json!({
             "schemaVersion":1,"adapter":t.adapter,"viewport":t.viewport,"capture":capture,
             "initial":t.initial,"restored":restored,"initialUpload":self.initial_upload,
@@ -128,29 +149,34 @@ impl Series {
             "uniformBytes":work.iter().map(|w|w.upload.uniform_bytes).sum::<usize>(),
             "milliseconds":metrics
         });
-        let present = |r: &Row| r.input_at_us + r.input_to_present_us;
-        let gaps = rows
+        let gaps = work
             .windows(2)
-            .map(|p| present(&p[1]) - present(&p[0]))
+            .map(|p| p[1].cpu_present_at_ns - p[0].cpu_present_at_ns)
             .collect::<Vec<_>>();
         let mut streak = 0;
         let longest = gaps
             .iter()
-            .map(|&us| {
-                streak = if us as f64 > budget_us { streak + 1 } else { 0 };
+            .map(|&ns| {
+                streak = if over(ns) { streak + 1 } else { 0 };
                 streak
             })
             .max()
             .unwrap_or(0);
         report["milliseconds"]["betweenCpuPresents"] =
-            summary(gaps.iter().map(|&us| us as f64 / 1e3).collect());
+            summary(gaps.iter().map(|&ns| ns as f64 / 1e6).collect());
+        let late = self.paced.then(|| {
+            work.iter()
+                .enumerate()
+                .filter(|(i, w)| late_by(w.cpu_present_at_ns - work[0].input_at_ns, *i as u64 + 1))
+                .count()
+        });
         report["cpuBudget120Hz"] = json!({
             "paced":self.paced,"presentMode":"fifo","refreshMillihertz":self.refresh_millihertz,
-            "presentIntervalOver":gaps.iter().filter(|&&us|us as f64>budget_us).count(),"longestOverStreak":longest,
-            "startupToFirstInputUs":rows[0].input_at_us,"startupToFirstCpuPresentUs":present(&rows[0]),
-            "lateScheduledPresents":self.paced.then(||rows.iter().enumerate().filter(|(i,r)|(present(r)-rows[0].input_at_us)*120>(*i as u64+1)*1_000_000).count()),
-            "inputToPresentOver":rows.iter().filter(|r|r.input_to_present_us as f64>budget_us).count(),
-            "betweenInputsOver":rows.windows(2).filter(|p|(p[1].input_at_us-p[0].input_at_us) as f64>budget_us).count(),
+            "presentIntervalOver":gaps.iter().filter(|&&ns|over(ns)).count(),"longestOverStreak":longest,
+            "startupToFirstInputUs":rows[0].input_at_us,"startupToFirstCpuPresentUs":work[0].cpu_present_at_ns/1000,
+            "lateScheduledPresents":late,
+            "inputToPresentOver":work.iter().filter(|w|over(w.cpu_present_at_ns-w.input_at_ns)).count(),
+            "betweenInputsOver":work.windows(2).filter(|p|over(p[1].input_at_ns-p[0].input_at_ns)).count(),
             "intervals":rows.len()-1
         });
         if work[0].stream.is_some() {

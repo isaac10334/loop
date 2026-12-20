@@ -27,6 +27,20 @@ const INITIAL: PhysicalSize<u32> = PhysicalSize::new(960, 540);
 const RESIZED: PhysicalSize<u32> = PhysicalSize::new(800, 480);
 const BENCHMARK_SIZE: PhysicalSize<u32> = PhysicalSize::new(1920, 1080);
 
+fn accepts_capture(authored: bool, hud_consumed: bool, button: MouseButton) -> bool {
+    !hud_consumed && (button == MouseButton::Right || (authored && button == MouseButton::Left))
+}
+
+#[test]
+fn authored_background_captures_but_controls_keep_the_pointer() {
+    for button in [MouseButton::Left, MouseButton::Right] {
+        assert!(accepts_capture(true, false, button));
+        assert!(!accepts_capture(true, true, button));
+    }
+    assert!(!accepts_capture(false, false, MouseButton::Left));
+    assert!(accepts_capture(false, false, MouseButton::Right));
+}
+
 pub(crate) fn run_native_window(
     component: wasmtime::component::Component,
     mut config: NativeRunConfig,
@@ -272,8 +286,11 @@ impl Viewport {
             .take()
             .context("E_INTERACTION_TIMING: missing present timestamp")?;
         let presented = timing.1;
+        let input_at_ns = (start - recorder.start).as_nanos() as u64;
         let done = recorder.presented(start, input, &self.scene, &mut self.runtime, timing)?;
         if let (Some(mut w), Some(profile)) = (work, &mut recorder.profile) {
+            w.input_at_ns = input_at_ns;
+            w.cpu_present_at_ns = input_at_ns + (presented - start).as_nanos() as u64;
             w.submit_ns = self.gpu.submit_ns;
             w.guest_linear_peak_bytes = self.runtime.store.data().limits.peak;
             w.working_set_bytes = super::interaction::profile::working_set();
@@ -726,8 +743,7 @@ impl ApplicationHandler for App {
             } => {
                 if let Some(view) = self.windows[slot].as_mut()
                     && view.interactive
-                    && ((!hud_consumed && button == MouseButton::Right)
-                        || (view.runtime.is_authored() && button == MouseButton::Left))
+                    && accepts_capture(view.runtime.is_authored(), hud_consumed, button)
                 {
                     view.capture();
                 }

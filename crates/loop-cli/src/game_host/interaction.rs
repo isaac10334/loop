@@ -137,7 +137,7 @@ pub(super) struct Recorder {
     script: Option<Vec<Snapshot>>,
     initial: Option<SceneState>,
     frames: Vec<Row>,
-    start: Instant,
+    pub(super) start: Instant,
 }
 impl Recorder {
     pub(super) fn new(flags: &CaptureFlags) -> Result<Option<Self>> {
@@ -219,7 +219,12 @@ impl Recorder {
         // predate the first redraw. Never reset the baseline on a slow frame.
         self.paced.then(|| {
             self.start
-                + Duration::from_micros(self.frames.first().map_or(0, |r| r.input_at_us))
+                + Duration::from_nanos(
+                    self.profile
+                        .as_ref()
+                        .and_then(|p| p.work.first())
+                        .map_or(0, |w| w.input_at_ns),
+                )
                 + Duration::from_nanos((self.frames.len() as u64 * 1_000_000_000).div_ceil(120))
         })
     }

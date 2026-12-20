@@ -169,6 +169,55 @@ mod tests {
     }
 
     #[test]
+    fn section_click_drains_one_command_after_release() -> Result<()> {
+        let mut hud = Hud::default();
+        let ctx = UiContext::default();
+        let mut center = egui::Pos2::ZERO;
+        let draw = |hud: &mut Hud, tick, events| -> Result<egui::Pos2> {
+            hud.update_from_component_json(&sample_tree(tick, true))?;
+            let mut point = egui::Pos2::ZERO;
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    let node = &hud.root["children"][2];
+                    let (response, action) = widget(ui, node).unwrap();
+                    point = response.rect.center();
+                    if let Some(cmd) = action {
+                        hud.pending.push(cmd);
+                    }
+                },
+            );
+            output.textures_delta.clear();
+            Ok(point)
+        };
+        for tick in 0..2 {
+            center = draw(&mut hud, tick, vec![])?;
+        }
+        let press = |pressed| egui::Event::PointerButton {
+            pos: center,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        draw(
+            &mut hud,
+            2,
+            vec![egui::Event::PointerMoved(center), press(true)],
+        )?;
+        assert!(hud.drain()?.is_empty());
+        draw(&mut hud, 3, vec![press(false)])?;
+        assert!(matches!(
+            hud.drain()?.as_slice(),
+            [GameCommand::NudgeMarker(50)]
+        ));
+        assert!(hud.drain()?.is_empty());
+        Ok(())
+    }
+
+    #[test]
     fn readout_frames_keep_control_identity_and_keyboard_focus() -> Result<()> {
         let mut hud = Hud::default();
         let ctx = UiContext::default();
