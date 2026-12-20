@@ -22,6 +22,8 @@ pub(in crate::game_host) struct Work {
     pub validate_ns: u64,
     pub pack_upload_ns: u64,
     pub wit_mesh_payload_bytes: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stream: Option<crate::game_host::scene::Payload>,
     pub upload: Upload,
     pub submit_ns: u64,
     pub guest_linear_peak_bytes: usize,
@@ -104,7 +106,10 @@ impl Series {
             "presentCall":us(|r|r.timing.present_call_us),
             "postPresent":ns(|w|w.post_present_ns),"gpuScene":summary(times)
         });
-        let report = json!({
+        // The 8.33ms budget is CPU-side evidence only. Neither a successful
+        // submit nor a surface present proves the monitor displayed a frame.
+        let budget_us = 1_000_000.0 / 120.;
+        let mut report = json!({
             "schemaVersion":1,"adapter":t.adapter,"viewport":t.viewport,"capture":capture,
             "initial":t.initial,"restored":restored,"initialUpload":self.initial_upload,
             "frames":rows.len(),"finalStateSha256":t.final_state_sha256,"framesSha256":sha256_bytes(&bytes),
@@ -121,6 +126,24 @@ impl Series {
             "uniformBytes":work.iter().map(|w|w.upload.uniform_bytes).sum::<usize>(),
             "milliseconds":metrics
         });
+        report["cpuBudget120Hz"] = json!({
+            "inputToPresentOver":rows.iter().filter(|r|r.input_to_present_us as f64>budget_us).count(),
+            "betweenInputsOver":rows.windows(2).filter(|p|(p[1].input_at_us-p[0].input_at_us) as f64>budget_us).count(),
+            "intervals":rows.len()-1
+        });
+        if work[0].stream.is_some() {
+            let payloads = || work.iter().filter_map(|w| w.stream);
+            report["resident"] = json!({
+                "witMeshBytes":work.iter().map(|w|w.wit_mesh_payload_bytes as u64).sum::<u64>(),
+                "witPlacementBytes":payloads().map(|p|p.placement_bytes as u64).sum::<u64>(),
+                "shadowCopyBytes":payloads().map(|p|p.copied_bytes as u64).sum::<u64>(),
+                "peakShadowCapacityBytes":payloads().map(|p|p.retained_bytes).max(),
+                "peakGpuCapacityBytes":work.iter().map(|w|w.upload.retained_bytes).chain([self.initial_upload.retained_bytes]).max(),
+                "gpuPlacementBytes":work.iter().map(|w|w.upload.placement_bytes as u64).sum::<u64>(),
+                "gpuBufferWrites":work.iter().map(|w|w.upload.buffer_writes).sum::<usize>(),
+                "fullRebuilds":work.iter().filter(|w|w.upload.full_rebuild).count()
+            });
+        }
         fs::write(
             root.join("profile.json"),
             serde_json::to_vec_pretty(&report)?,

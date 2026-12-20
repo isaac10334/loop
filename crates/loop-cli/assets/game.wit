@@ -56,3 +56,40 @@ world authored-game {
     export simulation;
     export viewport;
 }
+
+/// Optional resident path. The old viewport remains the full-render fallback.
+/// An epoch identifies one host instance. None requests a complete snapshot.
+interface stream-v1 {
+    use viewport.{frame, vertex, xyz};
+    record vertex-span { first: u32, values: list<vertex> }
+    record color-span { first: u32, values: list<xyz> }
+    record index-span { first: u32, values: list<u32> }
+    /// Rigid local-to-world basis columns and translation, one indexed draw.
+    record placement {
+        first: u32, count: u32,
+        right: xyz, up: xyz, forward: xyz, origin: xyz,
+    }
+    record placement-span { first: u32, values: list<placement> }
+    /// Counts are absolute. A shrink truncates, growth must cover the full tail.
+    /// Spans within a stream are sorted, nonempty and disjoint. Colors cannot
+    /// overlap a vertex write. All edits refer to the same base or none apply.
+    record delta {
+        vertex-count: u32, index-count: u32, placement-count: u32,
+        vertices: list<vertex-span>, colors: list<color-span>,
+        indices: list<index-span>, placements: list<placement-span>,
+    }
+    variant change {
+        /// A full mesh in view.mesh plus its complete placement table.
+        replace(list<placement>),
+        patch(delta),
+        reuse,
+    }
+    record proposal { epoch: u64, base: option<u64>, view: frame, update: change }
+    render-resident: func(epoch: u64, base: option<u64>) -> proposal;
+}
+
+world resident-game {
+    export simulation;
+    export viewport;
+    export stream-v1;
+}

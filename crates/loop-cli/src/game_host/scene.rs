@@ -2,9 +2,31 @@
 use super::{GameComponentRuntime, Result, Value, ensure, json};
 use sha2::{Digest, Sha256};
 
-wasmtime::component::bindgen!({ world: "authored-game", path: "assets/game.wit" });
-use exports::loopkit::game::viewport::Xyz;
-pub(crate) use exports::loopkit::game::viewport::{Frame, Mesh};
+wasmtime::component::bindgen!({ world: "resident-game", path: "assets/game.wit" });
+pub(super) use exports::loopkit::game::{stream_v1, viewport};
+pub(super) use viewport::Mesh;
+use viewport::{Frame as View, Xyz};
+mod stream;
+pub(super) use stream::{Geometry, Payload, StreamFrame};
+pub(super) use stream_v1::Placement;
+
+/// Only validated frames may leave the instance. A transient shared snapshot
+/// permits cold GPU rebuild and skipped captures without replaying old deltas.
+pub(crate) struct Frame {
+    view: View,
+    pub(super) stream: Option<StreamFrame>,
+}
+impl std::ops::Deref for Frame {
+    type Target = View;
+    fn deref(&self) -> &View {
+        &self.view
+    }
+}
+impl std::ops::DerefMut for Frame {
+    fn deref_mut(&mut self) -> &mut View {
+        &mut self.view
+    }
+}
 
 const MAX_VERTICES: usize = 200_000;
 const MAX_INDICES: usize = 600_000;
@@ -72,11 +94,12 @@ pub(super) struct Resident {
     mesh_hash: String,
     mesh_bytes: usize,
     receipt: Value,
+    stream: stream::State,
 }
 
 impl Resident {
     // Validate the complete proposal before changing any resident metadata.
-    fn accept(&mut self, frame: &Frame, tick: u64) -> Result<()> {
+    fn validate_view(&self, frame: &View, tick: u64) -> Result<()> {
         ensure!(
             frame.tick == tick && tick >= self.tick,
             "E_SCENE_TICK: stale or mismatched frame"
@@ -84,10 +107,6 @@ impl Resident {
         ensure!(
             self.revision.is_none_or(|r| frame.revision >= r),
             "E_SCENE_REVISION: stale mesh revision"
-        );
-        ensure!(
-            (self.revision != Some(frame.revision)) == frame.mesh.is_some(),
-            "E_SCENE_MESH: supply one mesh per new revision"
         );
         let c = &frame.camera;
         let (x, y, z) = (
@@ -108,16 +127,29 @@ impl Resident {
             unit(frame.sun) && color(frame.sky),
             "E_SCENE_LIGHT: invalid sun direction or sky"
         );
+        Ok(())
+    }
+    fn accept(&mut self, frame: &View, tick: u64) -> Result<()> {
+        self.validate_view(frame, tick)?;
+        ensure!(
+            (self.revision != Some(frame.revision)) == frame.mesh.is_some(),
+            "E_SCENE_MESH: supply one mesh per new revision"
+        );
         if let Some(mesh) = &frame.mesh {
             self.mesh_hash = validate_mesh(mesh)?;
             self.mesh_bytes = packed_bytes(mesh);
         }
+        self.publish(frame);
+        Ok(())
+    }
+    fn publish(&mut self, frame: &View) {
+        let tick = frame.tick;
+        let c = &frame.camera;
         self.tick = tick;
         self.revision = Some(frame.revision);
         self.receipt = json!({"tick": tick, "revision": frame.revision, "meshSha256": self.mesh_hash,
             "meshBytes": self.mesh_bytes,
             "eye": c.eye, "target": c.target, "fovY": c.fov_y, "sun": frame.sun, "sky": frame.sky});
-        Ok(())
     }
 }
 
@@ -139,8 +171,7 @@ impl GameComponentRuntime {
     ) -> Result<()> {
         if let Some(app) = &self.authored {
             self.store.set_fuel(super::CALL_FUEL)?;
-            app.loopkit_game_viewport()
-                .call_set_input(&mut self.store, held, pressed, dx, dy, elapsed_ms)
+            app.call_set_input(&mut self.store, held, pressed, dx, dy, elapsed_ms)
                 .map_err(|e| anyhow::anyhow!("viewport input: {e:#}"))?;
         }
         Ok(())
@@ -159,13 +190,24 @@ impl GameComponentRuntime {
             return Ok(None);
         };
         self.store.set_fuel(super::CALL_FUEL)?;
-        let frame = app
-            .loopkit_game_viewport()
+        if let Some(stream) = &self.stream {
+            let base = if self.resident.stream.force_full {
+                None
+            } else {
+                self.resident.revision
+            };
+            let proposal = stream
+                .call_render_resident(&mut self.store, self.resident.stream.epoch, base)
+                .map_err(|e| anyhow::anyhow!("resident render: {e:#}"))?;
+            extracted();
+            return self.resident.accept_stream(proposal, tick, base).map(Some);
+        }
+        let view = app
             .call_render(&mut self.store, self.resident.revision)
             .map_err(|e| anyhow::anyhow!("viewport render: {e:#}"))?;
         extracted();
-        self.resident.accept(&frame, tick)?;
-        Ok(Some(frame))
+        self.resident.accept(&view, tick)?;
+        Ok(Some(Frame { view, stream: None }))
     }
 }
 
@@ -174,8 +216,8 @@ mod tests {
     use super::*;
     use exports::loopkit::game::viewport::{Camera, Vertex};
 
-    fn triangle() -> Frame {
-        Frame {
+    pub(super) fn triangle() -> View {
+        View {
             tick: 1,
             revision: 2,
             camera: Camera {

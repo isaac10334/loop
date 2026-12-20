@@ -245,7 +245,11 @@ impl Viewport {
             w.validate_ns = extracted.elapsed().as_nanos() as u64;
             w.render_lift_ns = (extracted - t).as_nanos() as u64;
             w.render_fuel = super::CALL_FUEL - self.runtime.store.get_fuel()?;
-            w.wit_mesh_payload_bytes = frame.mesh.as_ref().map_or(0, super::scene::packed_bytes);
+            w.stream = frame.stream.as_ref().map(|s| s.payload);
+            w.wit_mesh_payload_bytes = w.stream.map_or_else(
+                || frame.mesh.as_ref().map_or(0, super::scene::packed_bytes),
+                |p| p.vertex_bytes + p.color_bytes + p.index_bytes,
+            );
             let t = Instant::now();
             w.upload = self.gpu.set_scene(&frame);
             w.pack_upload_ns = t.elapsed().as_nanos() as u64;

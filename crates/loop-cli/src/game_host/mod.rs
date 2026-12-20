@@ -27,6 +27,7 @@ mod window_metrics;
 #[cfg(windows)]
 mod workload;
 pub const AUTHORED: &str = "loopkit:game/authored-game@0.1.0";
+pub const RESIDENT: &str = "loopkit:game/resident-game@0.1.0";
 
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
@@ -180,7 +181,8 @@ impl WasiView for HostState {
 pub struct GameComponentRuntime {
     store: Store<HostState>,
     instance: GameApp,
-    authored: Option<scene::AuthoredGame>,
+    authored: Option<scene::viewport::Guest>,
+    stream: Option<scene::stream_v1::Guest>,
     resident: scene::Resident,
 }
 
@@ -223,6 +225,14 @@ impl GameComponentRuntime {
         let has_viewport = component
             .get_export_index(None, "loopkit:game/viewport@0.1.0")
             .is_some();
+        // Bound nested WIT lists during lifting, before validation of the
+        // individual spans. A legal snapshot is at most 9.6 MB plus draws.
+        let has_stream = component
+            .get_export_index(None, "loopkit:game/stream-v1@0.1.0")
+            .is_some();
+        if has_stream {
+            store.set_hostcall_fuel(12 * 1024 * 1024);
+        }
         // Apply before instantiation, including start functions and legacy guests.
         store.limiter(|state| &mut state.limits);
         store.set_fuel(CALL_FUEL)?;
@@ -232,10 +242,25 @@ impl GameComponentRuntime {
             .map_err(|e| anyhow::anyhow!("instantiate game: {e:#}"))?;
         let instance = GameApp::new(&mut store, &raw)
             .map_err(|e| anyhow::anyhow!("bind game simulation: {e:#}"))?;
+        let pre = raw.instance_pre(&store);
         let authored = if has_viewport {
             Some(
-                scene::AuthoredGame::new(&mut store, &raw)
+                scene::viewport::GuestIndices::new(&pre)
+                    .and_then(|indices| indices.load(&mut store, &raw))
                     .map_err(|e| anyhow::anyhow!("bind authored game: {e:#}"))?,
+            )
+        } else {
+            None
+        };
+        let stream = if has_stream {
+            ensure!(
+                has_viewport,
+                "E_GAME_BINDINGS: resident world requires viewport fallback"
+            );
+            Some(
+                scene::stream_v1::GuestIndices::new(&pre)
+                    .and_then(|indices| indices.load(&mut store, &raw))
+                    .map_err(|e| anyhow::anyhow!("bind resident stream: {e:#}"))?,
             )
         } else {
             None
@@ -244,6 +269,7 @@ impl GameComponentRuntime {
             store,
             instance,
             authored,
+            stream,
             resident: scene::Resident::default(),
         })
     }
@@ -256,6 +282,9 @@ impl GameComponentRuntime {
             .call_init(&mut self.store, gain)
             .map_err(|e| anyhow::anyhow!("call init: {e:#}"))?
             .map_err(|e| anyhow::anyhow!("component init rejected: {e}"))?;
+        if self.stream.is_some() {
+            self.resident = scene::Resident::default();
+        }
         Ok(state.into())
     }
 
@@ -275,6 +304,9 @@ impl GameComponentRuntime {
             .call_restore(&mut self.store, state.into())
             .map_err(|e| anyhow::anyhow!("call restore: {e:#}"))?
             .map_err(|e| anyhow::anyhow!("component restore rejected: {e}"))?;
+        if self.stream.is_some() {
+            self.resident = scene::Resident::default();
+        }
         Ok(restored.into())
     }
 
@@ -797,7 +829,7 @@ fn prepare_game(
     let mut cache_hit = false;
     // Authored games may depend on additional modules and path crates. Let Cargo
     // check their dependency graph instead of trusting the starter's fixed input list.
-    if manifest.bindings != AUTHORED
+    if !matches!(manifest.bindings.as_str(), AUTHORED | RESIDENT)
         && receipt_file.is_file()
         && expected_wasm.is_file()
         && let Ok(prev) = serde_json::from_slice::<BuildReceipt>(&fs::read(&receipt_file)?)
@@ -886,7 +918,8 @@ fn prepare_game(
     let component = GameComponentRuntime::compile(&expected_wasm, &component_sha256)?;
     let mut rt = GameComponentRuntime::instantiate(&component)?;
     ensure!(
-        rt.is_authored() == (manifest.bindings == AUTHORED),
+        rt.is_authored() == matches!(manifest.bindings.as_str(), AUTHORED | RESIDENT)
+            && rt.stream.is_some() == (manifest.bindings == RESIDENT),
         "E_GAME_BINDINGS: viewport export must match the declared game world"
     );
     let init_state = rt.init(2)?;
@@ -1427,6 +1460,12 @@ pub fn run_game_project(options: GameRunOptions) -> Result<Value> {
         let mut observe =
             |runtime: &mut GameComponentRuntime, state: &SceneState, _step: usize| -> Result<()> {
                 let _frame = runtime.frame(state.tick)?;
+                if _frame.is_some() {
+                    ensure!(
+                        runtime.snapshot()? == *state,
+                        "E_CAPTURE_STATE: render changed simulation state"
+                    );
+                }
                 #[cfg(windows)]
                 if let Some(gpu) = &mut capture {
                     gpu.observe(

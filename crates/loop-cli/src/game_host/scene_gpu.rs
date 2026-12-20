@@ -1,6 +1,9 @@
 //! Per-viewport authored triangle resources. No guest data or GPU handles escape.
 use wgpu::{self as gpu, util::DeviceExt};
 
+#[path = "scene_gpu_stream.rs"]
+mod stream;
+
 use super::{scene, workload::DEPTH};
 
 /// Buffer payloads handed to wgpu, not resident sizes or physical bus traffic.
@@ -11,9 +14,18 @@ pub(super) struct Upload {
     pub index_bytes: usize,
     pub uniform_bytes: usize,
     pub geometry_buffers_created: usize,
+    pub placement_bytes: usize,
+    pub placement_buffers_created: usize,
+    pub buffer_writes: usize,
+    pub retained_bytes: usize,
+    pub draw_count: usize,
+    pub full_rebuild: bool,
 }
 
 pub(crate) struct SceneGpu {
+    stream: stream::StreamGpu,
+    stream_active: bool,
+    legacy_bytes: usize,
     mesh_pipeline: gpu::RenderPipeline,
     sky_pipeline: gpu::RenderPipeline,
     bindings: gpu::BindGroup,
@@ -115,7 +127,11 @@ impl SceneGpu {
                 cache: None,
             })
         };
+        let stream = stream::StreamGpu::new(device, &shader, &layout, format);
         Self {
+            stream,
+            stream_active: false,
+            legacy_bytes: 0,
             mesh_pipeline: pipeline(false),
             sky_pipeline: pipeline(true),
             bindings,
@@ -137,45 +153,68 @@ impl SceneGpu {
         aspect: f32,
     ) -> Upload {
         let mut upload = Upload::default();
-        if self.revision != Some(frame.revision) {
+        if let Some(stream) = &frame.stream {
+            self.stream
+                .set(device, queue, stream, frame.revision, &mut upload);
+            self.stream_active = true;
             self.vertices = None;
             self.indices = None;
             self.index_count = 0;
-            if let Some(mesh) = &frame.mesh {
-                // Explicit packing keeps the portable Vertex free of GPU ABI requirements.
-                let packed: Vec<[f32; 9]> = mesh
-                    .vertices
-                    .iter()
-                    .map(|v| {
-                        [
-                            v.position.0,
-                            v.position.1,
-                            v.position.2,
-                            v.normal.0,
-                            v.normal.1,
-                            v.normal.2,
-                            v.color.0,
-                            v.color.1,
-                            v.color.2,
-                        ]
-                    })
-                    .collect();
-                self.vertices = Some(device.create_buffer_init(&gpu::util::BufferInitDescriptor {
-                    label: Some("resident authored vertices"),
-                    contents: bytemuck::cast_slice(&packed),
-                    usage: gpu::BufferUsages::VERTEX,
-                }));
-                self.indices = Some(device.create_buffer_init(&gpu::util::BufferInitDescriptor {
-                    label: Some("resident authored indices"),
-                    contents: bytemuck::cast_slice(&mesh.indices),
-                    usage: gpu::BufferUsages::INDEX,
-                }));
-                upload.vertex_bytes = size_of_val(packed.as_slice());
-                upload.index_bytes = size_of_val(mesh.indices.as_slice());
-                upload.geometry_buffers_created = 2;
-                self.index_count = mesh.indices.len() as u32;
+            self.legacy_bytes = 0;
+            self.revision = None;
+        } else {
+            if self.stream_active {
+                self.stream.clear();
+                self.stream_active = false;
+                self.revision = None;
             }
-            self.revision = Some(frame.revision);
+            if self.revision != Some(frame.revision) {
+                upload.full_rebuild = true;
+                self.legacy_bytes = 0;
+                self.vertices = None;
+                self.indices = None;
+                self.index_count = 0;
+                if let Some(mesh) = &frame.mesh {
+                    // Explicit packing keeps the portable Vertex free of GPU ABI requirements.
+                    let packed: Vec<[f32; 9]> = mesh
+                        .vertices
+                        .iter()
+                        .map(|v| {
+                            [
+                                v.position.0,
+                                v.position.1,
+                                v.position.2,
+                                v.normal.0,
+                                v.normal.1,
+                                v.normal.2,
+                                v.color.0,
+                                v.color.1,
+                                v.color.2,
+                            ]
+                        })
+                        .collect();
+                    self.vertices =
+                        Some(device.create_buffer_init(&gpu::util::BufferInitDescriptor {
+                            label: Some("resident authored vertices"),
+                            contents: bytemuck::cast_slice(&packed),
+                            usage: gpu::BufferUsages::VERTEX,
+                        }));
+                    self.indices =
+                        Some(device.create_buffer_init(&gpu::util::BufferInitDescriptor {
+                            label: Some("resident authored indices"),
+                            contents: bytemuck::cast_slice(&mesh.indices),
+                            usage: gpu::BufferUsages::INDEX,
+                        }));
+                    upload.vertex_bytes = size_of_val(packed.as_slice());
+                    upload.index_bytes = size_of_val(mesh.indices.as_slice());
+                    upload.geometry_buffers_created = 2;
+                    self.legacy_bytes = upload.vertex_bytes + upload.index_bytes;
+                    self.index_count = mesh.indices.len() as u32;
+                }
+                self.revision = Some(frame.revision);
+            }
+            upload.retained_bytes = self.legacy_bytes;
+            upload.draw_count = usize::from(self.vertices.is_some() && self.indices.is_some());
         }
         let eye = array(frame.camera.eye);
         let delta = sub(array(frame.camera.target), eye);
@@ -204,6 +243,7 @@ impl SceneGpu {
         ];
         queue.write_buffer(&self.uniform, 0, bytemuck::cast_slice(&self.data));
         upload.uniform_bytes = size_of_val(&self.data);
+        upload.buffer_writes += 1;
         upload
     }
 
@@ -248,7 +288,9 @@ impl SceneGpu {
         pass.set_bind_group(0, &self.bindings, &[]);
         pass.set_pipeline(&self.sky_pipeline);
         pass.draw(0..3, 0..1);
-        if let (Some(vertices), Some(indices)) = (&self.vertices, &self.indices) {
+        if self.stream_active {
+            self.stream.encode(&mut pass);
+        } else if let (Some(vertices), Some(indices)) = (&self.vertices, &self.indices) {
             pass.set_pipeline(&self.mesh_pipeline);
             pass.set_vertex_buffer(0, vertices.slice(..));
             pass.set_index_buffer(indices.slice(..), gpu::IndexFormat::Uint32);

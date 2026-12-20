@@ -247,6 +247,17 @@ impl Presentation {
         Ok(Some(samples.report(&self.device, &self.queue)?))
     }
 
+    // Authored updates stage queue writes before surface acquisition. A skipped
+    // redraw must retire those writes too, even with no render pass to submit.
+    // Without the wait an occluded window has no presentation backpressure.
+    fn skip_draw(&self) -> Result<Frame> {
+        if self.authored.is_some() {
+            self.queue.submit([]);
+            self.join()?;
+        }
+        Ok(Frame::Skipped)
+    }
+
     pub(crate) fn draw(
         &mut self,
         scene: &SceneState,
@@ -258,17 +269,17 @@ impl Presentation {
             bail!("GPU unavailable; restart this viewport: {lost}");
         }
         let Some(depth) = self.depth.as_ref() else {
-            return Ok(Frame::Skipped);
+            return self.skip_draw();
         };
         use gpu::CurrentSurfaceTexture as Acquired;
         let acquire_start = Instant::now();
         let (frame, reconfigure) = match self.surface.get_current_texture() {
             Acquired::Success(frame) => (frame, false),
             Acquired::Suboptimal(frame) => (frame, true),
-            Acquired::Timeout | Acquired::Occluded => return Ok(Frame::Skipped),
+            Acquired::Timeout | Acquired::Occluded => return self.skip_draw(),
             Acquired::Outdated => {
                 self.configure();
-                return Ok(Frame::Skipped);
+                return self.skip_draw();
             }
             Acquired::Lost => bail!("presentation surface lost; restart this viewport"),
             Acquired::Validation => bail!("GPU presentation validation failed"),

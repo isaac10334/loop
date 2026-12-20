@@ -51,6 +51,14 @@ struct MeshOut {
     @location(2) color: vec3<f32>,
 }
 @vertex fn mesh_vs(@location(0) position: vec3<f32>, @location(1) normal: vec3<f32>, @location(2) color: vec3<f32>) -> MeshOut {
+    return project_mesh(position, normal, color);
+}
+@vertex fn stream_vs(@location(0) position: vec3<f32>, @location(1) normal: vec3<f32>, @location(2) color: vec3<f32>, @location(3) right: vec3<f32>, @location(4) up: vec3<f32>, @location(5) forward: vec3<f32>, @location(6) origin: vec3<f32>) -> MeshOut {
+    let world = right * position.x + up * position.y + forward * position.z + origin;
+    let world_normal = right * normal.x + up * normal.y + forward * normal.z;
+    return project_mesh(world, world_normal, color);
+}
+fn project_mesh(position: vec3<f32>, normal: vec3<f32>, color: vec3<f32>) -> MeshOut {
     let relative = position - scene.eye.xyz;
     let z = dot(relative, scene.forward.xyz);
     let near = scene.eye.w;
