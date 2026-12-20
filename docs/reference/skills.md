@@ -12,7 +12,11 @@ existing status. Use the repository skill through AGENTS without installing it.
 
 ## Run the manager
 
-The current source-built CLI embeds the manager and catalog. It requires Bun
+The source-built CLI embeds `loop-workspace` for reviewing task plans,
+`loop-component` for a first WIT build, `loop-troubleshoot` for diagnosing a
+failed check, `loop-release-inspect` for comparing candidate bytes, and
+`loop-host-kits` for trusted configuration. Use the ID from the selected
+binary's catalog; older binaries may have fewer entries. The manager runs offline. It requires Bun
 1.3.14 on PATH and streams its embedded code to Bun stdin without creating a
 worker file. List needs no destination:
 
