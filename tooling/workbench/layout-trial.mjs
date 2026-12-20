@@ -42,8 +42,27 @@ try {
   assert.match(log.at(-1),/170px → 180px/);
   await cmd(b,'plus').click();await live(b,'380px');
   await page.screenshot({path:join(out,'staged.png')});
+  // Complete an older edit's real digest only after reopening the staged release.
+  const reviewed=await a.locator('.source').textContent();
+  await page.evaluate(()=>{
+    const subtle=crypto.subtle, original=subtle.digest;
+    subtle.digest=async function(...args) {
+      subtle.digest=original;
+      const result=await original.apply(this,args);
+      await new Promise(resolve=>{window.resumeSource=resolve;});
+      return result;
+    };
+  });
   await a.locator('.gain').selectOption('1');
   assert.ok(await cmd(a,'activate').isDisabled());
+  await page.waitForFunction(()=>typeof window.resumeSource==='function');
+  await cmd(a,'refresh').click();
+  await a.locator('.preview').filter({hasText:'×2'}).waitFor();
+  await page.evaluate(()=>{window.resumeSource();});
+  assert.equal(await a.locator('.source').textContent(),reviewed);
+  assert.equal(await a.locator('.gain').inputValue(),'2');
+  assert.ok(await cmd(a,'activate').isEnabled());
+  log.push('Older source completion ignored after Reopen');
   // Before commit: dropping every browser worker cannot change a saved extent.
   await page.reload();await begin();await live(a,'rust ×1 · 160px');await live(b,'380px');
   await a.locator('.preview').filter({hasText:'Draft'}).waitFor();

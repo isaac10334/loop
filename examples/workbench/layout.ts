@@ -122,6 +122,8 @@ function slot(root:HTMLElement,panel:Panel,rpc:Rpc) {
       const pin=await digest(artifact.source);
       lease.throwIfAborted();
       if (epoch!==sourceEpoch || pin!=='sha256:'+artifact.sourceSha256) throw Error('E_SOURCE_PIN');
+      // A reopened release supersedes outstanding editor reads, including in-flight digest checks.
+      ++sourceEpoch;
       language.value=artifact.language; gain.value=String(artifact.gain);
       node('source').textContent=artifact.source; sourceDigest=pin;
       review={head:base,release,preview};
