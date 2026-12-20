@@ -163,7 +163,7 @@ impl Resident {
         self.publish(&view);
         self.receipt["contract"] = "field-v1".into();
         self.receipt["pages"] = pages.len().into();
-        self.receipt["generatedVertices"] = pages
+        self.receipt["activeVertices"] = pages
             .iter()
             .map(|p| (p.data.cells + 1).pow(2) + 8 * (p.data.cells + 1))
             .sum::<u32>()

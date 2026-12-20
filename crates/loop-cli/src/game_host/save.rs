@@ -68,6 +68,18 @@ impl GameComponentRuntime {
                 bytes,
             };
             state.check()?;
+            // save-logical runs *after* the scalar snapshot. Check again using
+            // the same budget; never pair stale scalars with a fresh payload.
+            let after: SceneState = self
+                .instance
+                .loopkit_game_simulation()
+                .call_snapshot(&mut self.store)
+                .map_err(|e| anyhow::anyhow!("snapshot after logical save: {e:#}"))?
+                .into();
+            ensure!(
+                after == scene,
+                "E_SAVE_ROUNDTRIP: logical save changed simulation state"
+            );
             scene.logical = Some(state);
         }
         Ok(scene)

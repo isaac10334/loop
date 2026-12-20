@@ -172,13 +172,13 @@ impl Viewport {
         if self.runtime.is_authored() {
             self.gpu
                 .window
-                .set_title("Loop â€” Click or Enter to capture Â· Esc to release");
+                .set_title("Loop — Click or Enter to capture · Esc to release");
             return;
         }
         self.gpu.window.set_title(if self.scene.paused {
-            "Loop Native Game Host (wgpu) â€” Paused"
+            "Loop Native Game Host (wgpu) — Paused"
         } else {
-            "Loop Native Game Host (wgpu) â€” Right-click capture, Escape release, Tab HUD"
+            "Loop Native Game Host (wgpu) — Right-click capture, Escape release, Tab HUD"
         });
     }
 
@@ -519,9 +519,7 @@ impl App {
             recorder.begin(&view.scene);
         }
         if scripted {
-            view.gpu
-                .window
-                .set_title("Loop â€” Recording scripted input");
+            view.gpu.window.set_title("Loop — Recording scripted input");
         } else {
             view.update_title();
         }

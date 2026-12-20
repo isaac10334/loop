@@ -1490,15 +1490,24 @@ pub fn run_game_project(options: GameRunOptions) -> Result<Value> {
         guard.check_replay()?;
         let mut runtime = GameComponentRuntime::instantiate(&component)?;
         guard.check_replay()?;
-        let restore_fuel = if let Some(state) = restore {
-            runtime.restore(state)?;
-            runtime.restore_budget() - runtime.store.get_fuel()?
+        let (restore_fuel, restored) = if let Some(state) = restore {
+            let restored = runtime.restore(state)?;
+            (
+                runtime.restore_budget() - runtime.store.get_fuel()?,
+                Some(restored),
+            )
         } else {
             runtime.init(brush.gain)?;
-            0
+            (0, None)
         };
         guard.check_replay()?;
         let mut scene = runtime.snapshot()?;
+        if let Some(expected) = restored.filter(|s| s.logical.is_some()) {
+            ensure!(
+                scene == expected,
+                "E_SAVE_ROUNDTRIP: initial snapshot differs from checkpoint"
+            );
+        }
         #[cfg(windows)]
         let mut capture = if let Some(destination) = options.capture.offscreen {
             ensure!(

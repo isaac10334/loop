@@ -948,6 +948,7 @@ fn logical_save_checks_both_halves_after_restore() {
     );
     assert_eq!(authored(&restored)["contract"], "field-v1");
     assert_eq!(authored(&restored)["pages"], 64);
+    assert_eq!(authored(&restored)["activeVertices"], 64 * 1353);
     assert_eq!(authored(&restored), authored(&original_receipt));
     assert_eq!(restored["scene"], original_receipt["scene"]);
     assert_eq!(
@@ -957,53 +958,59 @@ fn logical_save_checks_both_halves_after_restore() {
             .len(),
         18
     );
-    // Rebuild and save under the changed Component identity. Only its load
-    // path mutates a scalar; rechecking the opaque bytes alone won't catch it.
+    // Rebuild and save under each changed Component identity. The second
+    // guest mutates a scalar only when asked to serialize its loaded bytes.
     let file = root.join("component/src/checkpoint.rs");
     let original = fs::read_to_string(&file).unwrap();
-    let mutated = original.replace(
+    let on_load = original.replace(
         "state.edits = edits;",
         "state.edits = edits; state.scene.gain = 3;",
     );
-    assert_ne!(mutated, original);
-    fs::write(file, mutated).unwrap();
-    run(
-        &[
-            "--approve-tools",
-            "--headless",
-            "--trace",
-            "assets/empty.json",
-            "--save-checkpoint",
-            "mutated.json",
-        ],
-        false,
-    );
-    let rejected = command(&root)
-        .env("CARGO_PROFILE_DEV_OPT_LEVEL", "3")
-        .env_remove("LOOP_FIELD_CPU")
-        .args([
-            "run",
-            ".",
-            "--offline",
-            "--scope",
-            "field",
-            "--headless",
-            "--trace",
-            "assets/empty.json",
-            "--checkpoint",
-            "mutated.json",
-            "--save-checkpoint",
-            "must-not-exist.json",
-            "--json",
-        ])
-        .output()
-        .unwrap();
-    assert!(!rejected.status.success() && rejected.stdout.is_empty());
-    assert!(
-        String::from_utf8_lossy(&rejected.stderr).contains("E_SAVE_ROUNDTRIP"),
-        "{rejected:?}"
-    );
-    assert!(!root.join("must-not-exist.json").exists());
+    let on_save = original
+        .replace("impl checkpoint::Guest for Game {", "thread_local! { static ARMED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }\nimpl checkpoint::Guest for Game {")
+        .replace("state.edits = edits;", "state.edits = edits; ARMED.set(true);")
+        .replacen("let state = state.borrow();", "if ARMED.replace(false) { state.borrow_mut().scene.gain = 3; } let state = state.borrow();", 1);
+    for mutated in [on_load, on_save] {
+        assert_ne!(mutated, original);
+        fs::write(&file, mutated).unwrap();
+        run(
+            &[
+                "--approve-tools",
+                "--headless",
+                "--trace",
+                "assets/empty.json",
+                "--save-checkpoint",
+                "mutated.json",
+            ],
+            false,
+        );
+        let rejected = command(&root)
+            .env("CARGO_PROFILE_DEV_OPT_LEVEL", "3")
+            .env_remove("LOOP_FIELD_CPU")
+            .args([
+                "run",
+                ".",
+                "--offline",
+                "--scope",
+                "field",
+                "--headless",
+                "--trace",
+                "assets/empty.json",
+                "--checkpoint",
+                "mutated.json",
+                "--save-checkpoint",
+                "must-not-exist.json",
+                "--json",
+            ])
+            .output()
+            .unwrap();
+        assert!(!rejected.status.success() && rejected.stdout.is_empty());
+        assert!(
+            String::from_utf8_lossy(&rejected.stderr).contains("E_SAVE_ROUNDTRIP"),
+            "{rejected:?}"
+        );
+        assert!(!root.join("must-not-exist.json").exists());
+    }
 }
 
 #[cfg(windows)]
