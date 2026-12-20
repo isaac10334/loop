@@ -1,0 +1,14 @@
+version = 1
+name = "booklet"
+type = "component"
+source = "component"
+language = "rust"
+host = "embedded"
+bindings = "loop:print/estimate@1.0.0"
+grants = "none"
+
+[runtime]
+wit = "component/wit/contract.wit"
+world = "estimate"
+max_fuel = 100000
+wasi = "deny"
