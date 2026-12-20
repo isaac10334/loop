@@ -1,6 +1,6 @@
 import type { Head, Receipt, Operation } from './ledger.js';
 import type { Role } from './grants.js';
-import { restore } from './basin.js';
+import { restore, MAX_EDITS } from './basin.js';
 
 export type Ticket = { origin: string; world: string; generation: number; invitation: string; rules?: 1 | 2 };
 export function verifyTicket(input: Ticket) {
@@ -54,7 +54,7 @@ export async function connect(ticket: Ticket, signal: AbortSignal, request: type
       head.rules !== rules ||
       !Number.isSafeInteger(head.revision) ||
       head.revision < 0 ||
-      head.revision > 4096
+      head.revision > MAX_EDITS
     )
       throw new Error('E_FENCED');
     const state = restore(head.state);
@@ -77,7 +77,7 @@ export async function connect(ticket: Ticket, signal: AbortSignal, request: type
       r.generation > generation ||
       !Number.isSafeInteger(r.revision) ||
       r.revision < 1 ||
-      r.revision > 4096 ||
+      r.revision > MAX_EDITS ||
       !Number.isSafeInteger(r.tickUs) ||
       r.tickUs < 0 ||
       ![r.stateDigest, r.requestDigest].every((v) => typeof v === 'string' && /^[0-9a-f]{64}$/.test(v))

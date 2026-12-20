@@ -2,7 +2,7 @@ import { Database } from 'bun:sqlite';
 import { closeSync, existsSync, openSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import { compare, hash, reference, validate, type Boundary, type Flow, type Rules } from './rules.js';
-import { initial, restore, stepUnder, type Action, type State } from './basin.js';
+import { initial, restore, stepUnder, MAX_EDITS, type Action, type State } from './basin.js';
 
 export type Head = {
   world: string;
@@ -154,7 +154,7 @@ export class Ledger {
         !hex(row.world) ||
         !integer(row.generation, 1) ||
         !integer(row.revision) ||
-        row.revision > 4096
+        row.revision > MAX_EDITS
       )
         return fail('E_CORRUPT');
       return row;
@@ -295,7 +295,7 @@ export class Ledger {
       !hex(m.world) ||
       !integer(m.generation, 1) ||
       !integer(m.revision) ||
-      m.revision > 4096 ||
+      m.revision > MAX_EDITS ||
       typeof m.state !== 'string' ||
       typeof m.digest !== 'string'
     )
@@ -434,7 +434,7 @@ export class Ledger {
       }
       if (op.rules !== this.flow.rules) fail('E_RULES');
       if (op.base !== m.revision) fail('E_STALE');
-      if (m.revision >= 4096) fail('E_CAPACITY');
+      if (m.revision >= MAX_EDITS) fail('E_CAPACITY');
       const start = performance.now();
       let state: State;
       try {

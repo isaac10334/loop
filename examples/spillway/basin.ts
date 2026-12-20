@@ -1,5 +1,7 @@
 // Standalone deterministic, integer simulation. Heights and water are 1/16 world unit.
 import type { FieldPage } from './field-logic.js';
+// The terminal revision is readable, but is never a valid base for a new edit.
+export const MAX_EDITS = 4096;
 export type State = { version: 1; height: number[]; water: number[]; spoil: number };
 export type Action = { kind: 'dig' | 'fill'; slot: number } | { kind: 'flow' };
 

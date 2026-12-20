@@ -1,4 +1,4 @@
-import { type State, type Action, pages, totals } from './basin.js';
+import { type State, type Action, MAX_EDITS, pages, totals } from './basin.js';
 import { preview, current as matches, rebase, type Proposal } from './preview.js';
 import { surfacePolicy } from './surface.js';
 import type { MaterialMode } from './material-cache.js';
@@ -270,7 +270,14 @@ export async function mount(
         `Tile ${slot} · ${draft.action.kind} at v${draft.base.revision} · ${draft.base.state.height[slot]} → ${draft.after.height[slot]}. ${fresh ? 'Shared ground unchanged.' : 'World changed. Rebase or discard.'}`,
       );
     } else text('[data-private-state]', '');
-    text('[data-connection]', connected ? 'World connected' : 'World disconnected');
+    text(
+      '[data-connection]',
+      !connected
+        ? 'World disconnected'
+        : world?.revision === MAX_EDITS
+          ? 'Log full · read only'
+          : 'World connected',
+    );
     text('[data-status]', connected ? 'Online' : 'Offline');
     text('[data-role]', world ? world.role : '—');
     text('[data-revision]', world?.revision ?? '—');

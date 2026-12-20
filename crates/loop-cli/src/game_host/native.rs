@@ -904,9 +904,8 @@ impl ApplicationHandler for App {
             } else {
                 "ctrl-c".to_string()
             };
-            for slot in 0..self.windows.len() {
-                let _ = self.close(slot);
-            }
+            // Leave every viewport for the checked post-loop join. Taking a
+            // slot here would hide a failed GPU join or supervisor drain.
             event.exit();
             return;
         }

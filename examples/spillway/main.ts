@@ -2,6 +2,7 @@ import { connect, type Ticket } from './client.js';
 import type { Head, Operation } from './ledger.js';
 import { identify, parseCode, recoveryCode, pendingEdit, refused, submit } from './recovery.js';
 import { mount } from './ui.js';
+import { MAX_EDITS } from './basin.js';
 
 // Strip the one-use invitation before any asynchronous work. Only a pending
 // operation id, request digest and base survive a reload, never a token or the operation body.
@@ -67,7 +68,7 @@ async function boot() {
     view.update({
       ...head,
       role: session.role === 'watch' ? 'observer' : 'editor',
-      blocked: !!pending.read(),
+      blocked: !!pending.read() || current >= MAX_EDITS,
     });
   }
   const view = await mount(kernel, world, async (action, base) => {

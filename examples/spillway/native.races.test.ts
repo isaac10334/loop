@@ -104,6 +104,34 @@ function start(child: Child, service: any, controller: AbortController, hooks: a
   });
 }
 
+test('a full match refuses an edit before dispatch, never offering an invalid recovery code', async () => {
+  const h = head(4096),
+    child = new Child(),
+    ready = deferred();
+  let attempts = 0;
+  const result = start(
+    child,
+    {
+      role: 'bank',
+      initial: h,
+      read: async () => h,
+      apply: async () => {
+        attempts++;
+        throw Error('lost response');
+      },
+      lookup: async () => null,
+    },
+    new AbortController(),
+    { presented: () => ready.resolve() },
+  );
+  await Promise.resolve();
+  child.present(h);
+  await within(ready.promise);
+  child.emitMessage({ event: 'intent', base: 4096, payload: [3, 0] });
+  await expect(within(result)).rejects.toThrow('E_CAPACITY');
+  expect(attempts).toBe(0);
+});
+
 test('read held across intent cannot publish newer target before resolving queued edit', async () => {
   const readEntered = deferred(),
     releaseRead = deferred<Head>(),

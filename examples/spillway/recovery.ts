@@ -1,4 +1,5 @@
 import type { Operation, Receipt } from './ledger.js';
+import { MAX_EDITS } from './basin.js';
 
 // Durable identity is the entire canonical request, not just a caller-chosen id.
 // Keep only its coordinates and digest, never authority or an edit to resend.
@@ -20,7 +21,7 @@ function check(p: Pending): Pending {
     !/^[0-9a-f]{32}$/.test(p.id) ||
     !Number.isSafeInteger(p.base) ||
     p.base < 0 ||
-    p.base >= 4096 ||
+    p.base >= MAX_EDITS ||
     typeof p.requestDigest !== 'string' ||
     !/^[0-9a-f]{64}$/.test(p.requestDigest)
   )

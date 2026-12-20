@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { createInterface } from 'node:readline';
 import { spawn } from 'node:child_process';
 import { fieldDigest, frame, intent } from './bridge.js';
+import { MAX_EDITS } from './basin.js';
 import { connect, type Ticket } from './client.js';
 import { submit, identify, recoveryCode, refused } from './recovery.js';
 import type { Head, Operation, Receipt } from './ledger.js';
@@ -96,6 +97,9 @@ export async function follow(
       const msg = JSON.parse(text);
       if (msg.event === 'intent') {
         if (service.role === 'watch' || pending || msg.base !== displayed || target) continue;
+        // No next revision exists. Never dispatch an edit whose outcome
+        // could not be represented by a valid recovery marker.
+        if (displayed >= MAX_EDITS) throw new Error('E_CAPACITY');
         pending = {
           id: crypto.randomUUID().replaceAll('-', ''),
           base: displayed,
