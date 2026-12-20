@@ -885,6 +885,110 @@ fn conflicting_interaction_modes_never_reach_project_dispatch() {
 
 #[cfg(windows)]
 #[test]
+#[ignore = "real Windows Vulkan resident edits and forced-full pixel oracle"]
+fn resident_ranges_match_full_frames() {
+    let work = fixture();
+    let root = work.path().join("authored-game");
+    let manifest = root.join("loop.toml");
+    fs::write(
+        &manifest,
+        fs::read_to_string(&manifest)
+            .unwrap()
+            .replace("game/authored-game@", "game/resident-game@"),
+    )
+    .unwrap();
+    let guest = include_str!("../../../tests/fixtures/resident-game/lib.rs");
+    fs::write(root.join("component/src/lib.rs"), guest).unwrap();
+    fs::write(
+        root.join("input.json"),
+        include_str!("../../../tests/fixtures/resident-game/input.json"),
+    )
+    .unwrap();
+    replay(
+        &root,
+        "assets/empty.json",
+        &["--save-checkpoint", "start.json"],
+    );
+    let record = |dest: &str, force: bool| {
+        let output = command(&root)
+            .env("LOOP_RESIDENT_FULL", if force { "1" } else { "0" })
+            .args([
+                "run",
+                ".",
+                "--offline",
+                "--scope",
+                "authored",
+                "--checkpoint",
+                "start.json",
+                "--record-interaction",
+                dest,
+                "--record-frames",
+                "7",
+                "--input-script",
+                "input.json",
+                "--profile-authored",
+                "capture",
+                "--json",
+            ])
+            .output()
+            .unwrap();
+        let receipt: Value = serde_json::from_slice(&ok(output).stdout).unwrap();
+        assert_eq!(receipt["interaction"]["surfaceCopied"], true);
+        let lines = fs::read_to_string(root.join(dest).join("frames.jsonl")).unwrap();
+        let rows: Vec<Value> = lines
+            .lines()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect();
+        assert_eq!(rows.len(), 7);
+        (receipt, rows)
+    };
+    let (saved, inc) = record("ranges", false);
+    let (_, full) = record("full", true);
+    for (i, (a, b)) in inc.iter().zip(&full).enumerate() {
+        for key in ["tick", "stateSha256", "input", "authoredScene", "pngSha256"] {
+            assert_eq!(a[key], b[key], "frame {i}: {key}");
+        }
+        assert!(a["pngSha256"].is_string());
+        let w = &a["work"];
+        let g = &w["upload"];
+        assert_eq!(w["witMeshPayloadBytes"], [0, 108, 0, 0, 72, 0, 120][i]);
+        assert_eq!(g["vertexBytes"], [0, 108, 0, 0, 72, 0, 108][i]);
+        assert_eq!(g["indexBytes"], if i == 6 { 12 } else { 0 });
+        assert_eq!(g["placementBytes"], if matches!(i, 3 | 6) { 48 } else { 0 });
+        assert_eq!(g["geometryBuffersCreated"], 0);
+        assert_eq!(g["placementBuffersCreated"], 0);
+        assert_eq!(g["drawCount"], if i == 5 { 1 } else { 2 });
+        assert_eq!(g["fullRebuild"], false);
+        assert_eq!(b["work"]["upload"]["fullRebuild"], true);
+    }
+    for pair in inc.windows(2) {
+        assert_ne!(pair[0]["pngSha256"], pair[1]["pngSha256"]);
+    }
+    assert_eq!(inc[4]["pngSha256"], inc[6]["pngSha256"]);
+    let pin = saved["interaction"]["manifestSha256"].as_str().unwrap();
+    let proof = ok(command(&root)
+        .env("LOOP_RESIDENT_FULL", "1")
+        .args([
+            "run",
+            ".",
+            "--offline",
+            "--scope",
+            "authored",
+            "--headless",
+            "--replay-interaction",
+            "ranges",
+            "--interaction-sha256",
+            pin,
+            "--json",
+        ])
+        .output()
+        .unwrap());
+    let replay: Value = serde_json::from_slice(&proof.stdout).unwrap();
+    assert_eq!(replay["samplesVerified"], 7);
+}
+
+#[cfg(windows)]
+#[test]
 #[ignore = "real Windows Vulkan authored timing, input, transfers and capture overhead"]
 fn authored_native_smoke_profile() {
     use sha2::{Digest, Sha256};

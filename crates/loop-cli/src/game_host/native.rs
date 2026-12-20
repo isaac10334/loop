@@ -200,8 +200,9 @@ impl Viewport {
 
     fn record(&mut self, recorder: &mut super::interaction::Recorder) -> Result<bool> {
         ensure!(
-            self.gpu.recordable(),
-            "E_INTERACTION_SURFACE: expected 960x540 copyable BGRA sRGB viewport"
+            self.gpu.recordable(recorder.viewport),
+            "E_INTERACTION_SURFACE: expected {:?} copyable BGRA sRGB viewport",
+            recorder.viewport
         );
         if recorder.waiting_for_capture() && !self.input.is_captured() {
             // Do not spend the requested frame budget while the user is still
@@ -209,6 +210,10 @@ impl Viewport {
             return Ok(false);
         }
         let start = Instant::now();
+        if recorder.scheduled_input().is_some_and(|due| start < due) {
+            // Window-system redraws can arrive before our requested slot.
+            return Ok(false);
+        }
         let (input, path) = recorder.next(|| {
             let (held, pressed, dx, dy) = self.input.take_authored();
             let elapsed_ms = if self.input.is_captured() {
@@ -407,7 +412,12 @@ impl App {
             .with_resizable(self.recorder.is_none())
             .with_inner_size(INITIAL)
             .with_position(PhysicalPosition::new(30 + slot as i32 * 970, 80));
-        if self.config.measure.is_some() {
+        if self.config.measure.is_some()
+            || self
+                .recorder
+                .as_ref()
+                .is_some_and(|r| r.viewport == [1920, 1080])
+        {
             attributes = attributes.with_fullscreen(Some(Fullscreen::Borderless(None)));
         }
         let window = event.create_window(attributes)?;
@@ -461,6 +471,11 @@ impl App {
                 && let Some(profile) = &mut recorder.profile
             {
                 profile.initial_upload = upload;
+                profile.refresh_millihertz = view
+                    .gpu
+                    .window
+                    .current_monitor()
+                    .and_then(|monitor| monitor.refresh_rate_millihertz());
                 view.gpu.start_profile(recorder.count);
             }
             ensure!(
@@ -475,8 +490,9 @@ impl App {
         }
         if let Some(recorder) = &mut self.recorder {
             ensure!(
-                view.runtime.is_authored() && view.gpu.recordable(),
-                "E_INTERACTION_SURFACE: expected authored-game and a copyable 960x540 BGRA sRGB surface"
+                view.runtime.is_authored() && view.gpu.recordable(recorder.viewport),
+                "E_INTERACTION_SURFACE: expected authored-game and a copyable {:?} BGRA sRGB surface",
+                recorder.viewport
             );
             ensure!(
                 view.runtime.snapshot()? == view.scene,
@@ -838,6 +854,19 @@ impl ApplicationHandler for App {
             && let Err(error) = recorder.check()
         {
             self.stop_with_error(event, error);
+            return;
+        }
+        if let Some(due) = self.recorder.as_ref().and_then(|r| r.scheduled_input()) {
+            if now >= due {
+                for view in self.windows.iter().flatten() {
+                    view.gpu.window.request_redraw();
+                }
+            }
+            event.set_control_flow(ControlFlow::WaitUntil(if now >= due {
+                now + Duration::from_millis(1)
+            } else {
+                due
+            }));
             return;
         }
         if now >= self.next_redraw {

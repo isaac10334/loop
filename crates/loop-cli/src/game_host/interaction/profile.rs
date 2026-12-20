@@ -45,6 +45,8 @@ pub(in crate::game_host) fn working_set() -> Option<usize> {
 #[derive(Default)]
 pub(in crate::game_host) struct Series {
     pub initial_upload: Upload,
+    pub paced: bool,
+    pub refresh_millihertz: Option<u32>,
     pub work: Vec<Work>,
     pub timestamp_queries: bool,
 }
@@ -126,7 +128,27 @@ impl Series {
             "uniformBytes":work.iter().map(|w|w.upload.uniform_bytes).sum::<usize>(),
             "milliseconds":metrics
         });
+        let present = |r: &Row| r.input_at_us + r.input_to_present_us;
+        let gaps = rows
+            .windows(2)
+            .map(|p| present(&p[1]) - present(&p[0]))
+            .collect::<Vec<_>>();
+        let mut streak = 0;
+        let longest = gaps
+            .iter()
+            .map(|&us| {
+                streak = if us as f64 > budget_us { streak + 1 } else { 0 };
+                streak
+            })
+            .max()
+            .unwrap_or(0);
+        report["milliseconds"]["betweenCpuPresents"] =
+            summary(gaps.iter().map(|&us| us as f64 / 1e3).collect());
         report["cpuBudget120Hz"] = json!({
+            "paced":self.paced,"presentMode":"fifo","refreshMillihertz":self.refresh_millihertz,
+            "presentIntervalOver":gaps.iter().filter(|&&us|us as f64>budget_us).count(),"longestOverStreak":longest,
+            "startupToFirstInputUs":rows[0].input_at_us,"startupToFirstCpuPresentUs":present(&rows[0]),
+            "lateScheduledPresents":self.paced.then(||rows.iter().enumerate().filter(|(i,r)|(present(r)-rows[0].input_at_us)*120>(*i as u64+1)*1_000_000).count()),
             "inputToPresentOver":rows.iter().filter(|r|r.input_to_present_us as f64>budget_us).count(),
             "betweenInputsOver":rows.windows(2).filter(|p|(p[1].input_at_us-p[0].input_at_us) as f64>budget_us).count(),
             "intervals":rows.len()-1

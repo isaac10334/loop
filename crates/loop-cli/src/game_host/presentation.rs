@@ -219,11 +219,11 @@ impl Presentation {
         ));
     }
 
-    pub(super) fn recordable(&self) -> bool {
+    pub(super) fn recordable(&self, requested: [u32; 2]) -> bool {
         self.can_copy_surface()
             && self.config.format == gpu::TextureFormat::Bgra8UnormSrgb
-            && [self.config.width, self.config.height] == [960, 540]
-            && self.window.inner_size() == PhysicalSize::new(960, 540)
+            && [self.config.width, self.config.height] == requested
+            && self.window.inner_size() == PhysicalSize::new(requested[0], requested[1])
     }
 
     pub(crate) fn can_copy_surface(&self) -> bool {

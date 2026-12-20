@@ -1307,6 +1307,12 @@ pub struct CaptureFlags {
     /// Profile each scripted authored frame in the recording directory, with or without PNGs.
     #[arg(long, value_enum, requires_all = ["record_interaction", "input_script"])]
     pub profile_authored: Option<ProfileMode>,
+    /// Request an exact borderless 1920x1080 surface for a scripted profile.
+    #[arg(long, requires = "profile_authored")]
+    pub profile_1080p: bool,
+    /// Schedule scripted inputs against an absolute 120 Hz wall-clock timeline.
+    #[arg(long, requires = "profile_authored")]
+    pub pace_120hz: bool,
     /// Headlessly restore and compare a recorded interaction, including all sampled pixels.
     #[arg(long, requires = "headless", conflicts_with_all = [
         "offscreen", "config", "smoke", "measure", "trace", "screenshot", "checkpoint",
