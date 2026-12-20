@@ -2,7 +2,7 @@ import type { Build, CloudPanel } from '../../../tooling/cloud-compiler/contract
 
 type Guest = Awaited<ReturnType<CloudPanel['open']>>;
 export const active = (b: Build) => ['queued', 'running', 'uploaded'].includes(b.status);
-export const ready = (b?: Build) => b?.status === 'succeeded' && /^[a-f0-9]{64}$/.test(b.digest ?? '');
+export const ready = (b?: Build) => b?.status === 'succeeded' && !('profile' in b.pins) && /^[a-f0-9]{64}$/.test(b.digest ?? '');
 export async function sha256(source: string) {
   const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(source));
   return Array.from(new Uint8Array(bytes), byte => byte.toString(16).padStart(2, '0')).join('');

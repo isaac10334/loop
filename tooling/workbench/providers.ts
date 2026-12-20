@@ -15,7 +15,7 @@ export interface Snapshot {
 interface Draft { base:number; release:string; preview:number; elapsed:number; rollback:boolean }
 export type Control = {panel:Panel} & (
   | {action:'inspect'} | {action:'source'; language:'rust'|'typescript'; gain:1|2}
-  | {action:'compile'; head:number; language:'rust'|'typescript'; gain:1|2; sourceDigest:string}
+  | {action:'compile'; head:number; language:'rust'|'typescript'; gain:1|2; sourceDigest:string; paired?:{id:string;digest:string}}
   | {action:'download'; release:string}
   | {action:'rollback'|'cancel'|'revoke'|'restore'; head:number}
   | {action:'activate'; head:number; release:string; preview:number}
@@ -28,7 +28,8 @@ function bounds(panel:Panel,value:number) {
   return value;
 }
 
-export function openProviders(config:Pick<Configuration,'scratch'|'runner'|'expected'>) {
+type PairedOutput=(source:string,receipt:{id:string;digest:string})=>Promise<GuestArtifact>;
+export function openProviders(config:Pick<Configuration,'scratch'|'runner'|'expected'>,pairedOutput?:PairedOutput) {
   const root=join(config.scratch,'providers');
   const db=new Database(join(config.scratch,'layout.sqlite'),{create:true,strict:true});
   db.exec(`PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;
@@ -77,7 +78,10 @@ export function openProviders(config:Pick<Configuration,'scratch'|'runner'|'expe
     const started=performance.now();
     const source=await guestSource(c.language,c.gain);
     if (hash(source)!==c.sourceDigest) throw Error('E_SOURCE_PIN');
-    const artifact=await buildGuest({root,language:c.language,gain:c.gain,signal});
+    if (c.paired!==undefined && (!c.paired || !pairedOutput)) throw Error('E_PAIR_DISABLED');
+    const artifact=c.paired ? await pairedOutput!(source,c.paired) :
+      await buildGuest({root,language:c.language,gain:c.gain,signal,expectedSource:source});
+    signal.throwIfAborted();
     if (artifact.source!==source || artifact.imports.length || hash(await readFile(config.runner))!==config.expected.runner) throw Error('E_BUILD_PIN');
     const base=requireHead(c.panel,c.head);
     const native=await runWasmtime({root,cli:config.runner,signal},artifact,request(base.px,10));
@@ -132,7 +136,7 @@ export function openProviders(config:Pick<Configuration,'scratch'|'runner'|'expe
       const source=await guestSource(c.language,c.gain);
       return {source,sourceDigest:hash(source)};
     }
-    if (c.action==='inspect') return {state:state(panel),draft:draft(panel),building:builds.has(panel),error:errors.get(panel),
+    if (c.action==='inspect') return {state:state(panel),paired:!!pairedOutput,draft:draft(panel),building:builds.has(panel),error:errors.get(panel),
       events:db.query('SELECT head,kind FROM journal WHERE panel=? ORDER BY head DESC LIMIT 16').all(panel)};
     if (c.action==='download') {
       const current=state(panel);

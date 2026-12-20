@@ -13,7 +13,7 @@ export async function serve(config: Configuration, port = 0, access?: CompilerAc
   if (!build.success) throw new AggregateError(build.logs);
   const worker = await Bun.build({entrypoints:[resolve(import.meta.dir,'../workbench-guests/worker.ts')],target:'browser'});
   if (!worker.success) throw new AggregateError(worker.logs);
-  const providers = openProviders(config);
+  const providers = openProviders(config,access?.paired===true ? cloud?.layout : undefined);
   const token = randomBytes(32).toString('hex');
   const headers = { 'cache-control':'no-store', 'content-security-policy':"default-src 'none'; connect-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; worker-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'", 'referrer-policy':'no-referrer', 'x-content-type-options':'nosniff' };
   const server = Bun.serve({ hostname:'127.0.0.1', port, maxRequestBodySize:1024*1024, idleTimeout:60,

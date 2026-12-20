@@ -1,16 +1,17 @@
 /** Trusted loopback bridge for one operator-selected project. No URL or
  * credentials in the page, child process environment, session file or receipts. */
 import { join } from 'node:path';
-import { prepareTranslation } from '../workbench-guests/build.js';
+import { prepareTranslation, type GuestArtifact } from '../workbench-guests/build.js';
+import { identifyLayout } from '../cloud-compiler/layout-build.js';
 import type { Build, CloudCommand } from '../cloud-compiler/contract.js';
 
-export interface CompilerAccess { origin:string; token:string; project:string }
+export interface CompilerAccess { origin:string; token:string; project:string; paired?:boolean }
 const digest=(bytes:string|Uint8Array)=>Bun.SHA256.hash(bytes,'hex');
 const invalid=()=>Error('Compiler returned an inconsistent receipt');
 const route='/api/v1/compilations';
 const validId=(id:string)=>typeof id==='string' && /^[0-9a-f]{32}$/.test(id);
 
-export function connectCompiler({ origin, token, project }:CompilerAccess) {
+export function connectCompiler({ origin, token, project, paired }:CompilerAccess) {
   if (typeof origin!=='string' || !/^http:\/\/127\.0\.0\.1:[1-9]\d{0,4}$/.test(origin) || new URL(origin).origin!==origin ||
       typeof token!=='string' || !/^[A-Za-z0-9_.-]{24,512}$/.test(token) || typeof project!=='string' || !/^[a-z0-9-]{1,64}$/.test(project)) {
     throw Error('Expected a trusted loopback compiler and scoped project token');
@@ -35,7 +36,22 @@ export function connectCompiler({ origin, token, project }:CompilerAccess) {
     if (!validId(id) || !Number.isSafeInteger(after) || after<0) throw invalid();
     return check(await (await request(`/${id}?after=${after}`)).json(),id);
   }
-  return async function command(input:CloudCommand) {
+  async function fetchArtifact(job:Build,pin:string,limit:number){
+    if(job.status!=='succeeded'||!pin||job.digest!==pin) throw invalid();
+    const bytes=await (await request(`/${job.id}/output`)).bytes();
+    if(bytes.length>limit || digest(bytes)!==pin) throw invalid();
+    const artifact=await prepareTranslation(bytes);
+    if(artifact.sha256!==pin || artifact.plan.imports.length) throw invalid();
+    return artifact;
+  }
+  async function layout(source:string,receipt:{id:string;digest:string}):Promise<GuestArtifact> {
+    const pin=identifyLayout(source);
+    if(paired!==true || !pin || pin.sha256!==receipt.digest) throw invalid();
+    const job=await read(receipt.id);
+    if(!('profile' in job.pins) || job.pins.profile!=='layout-v1' || job.source_sha256!==pin.sourceSha256) throw invalid();
+    return {...pin,source,imports:[],...await fetchArtifact(job,pin.sha256,192*1024)};
+  }
+  async function command(input:CloudCommand) {
     switch(input.action) {
       case 'starter':return (await Bun.file(join(import.meta.dir,'../../crates/loop-cloud/tests/echo.wat')).text()).replaceAll('\r\n','\n');
       case 'list':{
@@ -43,10 +59,13 @@ export function connectCompiler({ origin, token, project }:CompilerAccess) {
         return rows.map(row=>check(row));
       }
       case 'read':return read(input.id,input.after);
+      case 'layout':
       case 'submit':{
         const {source,key}=input;
+        const profile=input.action==='layout'?'layout-v1':'wat';
+        if(profile==='layout-v1' && (paired!==true || !identifyLayout(source))) throw invalid();
         if(typeof source!=='string'||Buffer.byteLength(source)>65536||/[\0\ud800-\udfff]/u.test(source)||typeof key!=='string') throw Error('Expected up to 64 KiB of UTF-8 WAT');
-        const row=check(await (await request('',{project,source,key})).json());
+        const row=check(await (await request('',{project,source,key,profile})).json());
         if(row.source_sha256!==digest(source)) throw invalid();
         return row;
       }
@@ -55,14 +74,11 @@ export function connectCompiler({ origin, token, project }:CompilerAccess) {
         return check(await (await request(`/${input.id}/cancel`,{})).json(),input.id);
       case 'open':{
         const job=await read(input.id);
-        if(job.status!=='succeeded'||!job.digest||job.digest!==input.digest) throw invalid();
-        const bytes=await (await request(`/${input.id}/output`)).bytes();
-        if(bytes.length>131072 || digest(bytes)!==job.digest) throw invalid();
-        const artifact=await prepareTranslation(bytes);
-        if(artifact.sha256!==job.digest || artifact.plan.imports.length) throw invalid();
-        return artifact;
+        if('profile' in job.pins) throw invalid();
+        return fetchArtifact(job,input.digest,128*1024);
       }
       default:throw Error('Unknown compiler operation');
     }
-  };
+  }
+  return Object.assign(command,{layout});
 }

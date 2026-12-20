@@ -79,9 +79,12 @@ export function mountCloud(root: HTMLElement, port: CloudPanel): () => void {
     show('diagnostic', error ? `${error.code}${error.line ? ` · line ${error.line}, column ${error.column ?? 1}` : ''}` : '');
     button('jump').hidden = !error?.line;
     show('issue', [model.issue, model.cleanup].filter(Boolean).join(' '));
-    show('output', output ? `Open: ${output}` : 'Open runs the selected component with AB [65, 66].');
+    show('output', output ? `Open: ${output}` : job && 'profile' in job.pins ?
+      'In Checks → Layout providers, select the matching language and gain, then Find matching build.' :
+      'Open runs the selected component with AB [65, 66].');
     show('receipt', job ? `${job.project}\nSource SHA-256: ${job.source_sha256}\nArtifact SHA-256: ${job.digest ?? '—'}\n` +
-      `Wasmtime ${job.pins.wasmtime} · parser ${job.pins.parser} · driver ${job.pins.driver}` : 'No build selected');
+      ('profile' in job.pins ? 'Paired desktop · reviewed layout templates only' :
+        `Wasmtime ${job.pins.wasmtime} · parser ${job.pins.parser} · driver ${job.pins.driver}`) : 'No build selected');
     show('events', job?.events.map(e => `#${e.seq}  ${new Date(e.at_ms).toLocaleTimeString()}  ${e.kind} · attempt ${e.generation} ${e.worker ?? ''}`).join('\n') || 'No events');
   }
 

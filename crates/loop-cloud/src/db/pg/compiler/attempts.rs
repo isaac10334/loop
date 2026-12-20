@@ -78,7 +78,8 @@ impl MetadataDb {
             let row=tx.query_opt("SELECT a.slot,a.digest,j.status,
                 (j.generation=a.generation AND a.ended IS NULL AND a.expires>clock_timestamp()
                  AND j.created_at + interval '10 minutes' > clock_timestamp()
-                 AND NOT t.revoked AND (t.scopes_json ? 'admin' OR t.scopes_json ? 'build')) AS live
+                 AND NOT t.revoked AND (t.scopes_json ? 'admin' OR t.scopes_json ? 'build')) AS live,
+                j.pins, j.source_sha256
                 FROM compile_attempts a JOIN compile_jobs j ON j.id=a.job
                 JOIN api_tokens t ON t.id=j.token_id AND t.org_id=j.org_id
                 WHERE a.job=$1 AND a.generation=$2 AND a.worker=$3 AND a.proof_hash=$4 FOR UPDATE",
@@ -101,6 +102,13 @@ impl MetadataDb {
                     if count!=1 {return Err(stale());}
                 }
                 Step::Reserve(digest) if status=="running" && pin.is_none()=>{
+                    let profile:Value=row.try_get(4)?;
+                    if profile["profile"]=="layout-v1" {
+                        let source:&str=row.try_get(5)?;
+                        if !profile["recipes"].as_array().is_some_and(|rows|rows.iter().any(|p|p["sourceSha256"]==source && p["sha256"]==digest)) {
+                            return Err(CloudError::Integrity("unreviewed layout output".into()));
+                        }
+                    }
                     // Reserve exactly one unguessable, never-reused object identity
                     // before PUT. Even a crash during upload leaves a GC record.
                     tx.execute("UPDATE compile_attempts SET digest=$3 WHERE job=$1 AND generation=$2", &[id,generation,&digest]).await?;

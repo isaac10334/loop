@@ -27,6 +27,15 @@ struct Compiler {
     objects: S3BlobStore,
     workers: BTreeMap<String, String>,
     pins: Value,
+    layout_worker: Option<String>,
+}
+
+// The optional paired desktop can only rebuild these exact four reviewed
+// templates. The catalog's SHA binds source, object, compiler and codec pins.
+const CATALOG: &str = include_str!("../../assets/layout-recipes.json");
+fn layout_pins() -> Value {
+    let recipes: Value = serde_json::from_str(CATALOG).expect("checked-in recipe catalog");
+    json!({"profile":"layout-v1","recipes":recipes})
 }
 
 fn invalid_config() -> CloudError {
@@ -90,8 +99,18 @@ pub(crate) fn routes(
         raw.to_str().ok_or_else(invalid_config)?,
         state.config.admin_token.as_deref(),
     )?;
+    let layout_worker = std::env::var_os("LOOP_CLOUD_LAYOUT_WORKER")
+        .map(|v| v.into_string().map_err(|_| invalid_config()))
+        .transpose()?;
+    if layout_worker
+        .as_ref()
+        .is_some_and(|w| !workers.contains_key(w) || workers.len() != 2)
+    {
+        return Err(invalid_config());
+    }
     let compiler = Compiler {
         workers,
+        layout_worker,
         objects: S3BlobStore::new(endpoint, bucket, prefix, local_cache_dir)?,
         pins: json!({
         "wasmtime":"f0c4bc5dacd3b94e792ac2aaaa5d57720ec493dfbaef2d0bf57b37e1c029e832",
@@ -125,7 +144,24 @@ async fn submit(
     Json(input): Json<Submission>,
 ) -> Result<Json<Value>> {
     let user = require_auth(&host, &headers)?;
-    Ok(Json(host.db.submit_compile(&user, input, &tools.pins)?))
+    let pins = match input.profile.as_deref() {
+        None | Some("wat") => &tools.pins,
+        Some("layout-v1") if tools.layout_worker.is_some() => {
+            let pins = layout_pins();
+            let source = sha256_hex(input.source.as_bytes());
+            if !pins["recipes"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|p| p["sourceSha256"] == source)
+            {
+                return Err(CloudError::Forbidden("unreviewed layout source".into()));
+            }
+            return Ok(Json(host.db.submit_compile(&user, input, &pins)?));
+        }
+        _ => return Err(CloudError::Forbidden("unsupported compiler profile".into())),
+    };
+    Ok(Json(host.db.submit_compile(&user, input, pins)?))
 }
 
 #[derive(Deserialize)]
@@ -263,11 +299,13 @@ async fn worker(
         return Err(unauthorized());
     }
     let db = &host.db;
+    let paired = tools.layout_worker.as_ref() == Some(&worker);
     if action == "claim" {
-        if pins.as_ref() != Some(&tools.pins) {
+        let profile = if paired { &layout_pins() } else { &tools.pins };
+        if pins.as_ref() != Some(profile) {
             return Err(CloudError::Forbidden("compiler profile mismatch".into()));
         }
-        return Ok(match db.claim_compile(&worker, &tools.pins)? {
+        return Ok(match db.claim_compile(&worker, profile)? {
             None => StatusCode::NO_CONTENT.into_response(),
             Some(lease) => Json(lease).into_response(),
         });
@@ -291,7 +329,8 @@ async fn worker(
             let bytes = STANDARD
                 .decode(bytes_base64.ok_or_else(bad_request)?)
                 .map_err(|_| bad_request())?;
-            if bytes.len() > 128 * 1024 || sha256_hex(&bytes) != digest {
+            let limit = if paired { abi::MAX_BYTES } else { 128 * 1024 };
+            if bytes.len() > limit || sha256_hex(&bytes) != digest {
                 return Err(bad_request());
             }
             let slot = step(Step::Reserve(digest))?;

@@ -3,7 +3,7 @@
 use wasmparser::component_types::{ComponentDefinedType, ComponentEntityType, ComponentValType};
 use wasmparser::{Encoding, Parser, Payload, PrimitiveValType, Validator, types::Types};
 
-const MAX_BYTES: usize = 128 * 1024;
+pub(super) const MAX_BYTES: usize = 192 * 1024;
 
 fn byte_list(types: &Types, ty: ComponentValType) -> bool {
     let ComponentValType::Type(id) = ty else {
@@ -160,7 +160,7 @@ mod tests {
         }
     }
     #[test]
-    fn bounds_full_source_at_128_kib() {
+    fn bounds_largest_paired_component_at_192_kib() {
         let mut bytes = binary(ECHO);
         // Custom section with empty name and padding, reaching the exact limit.
         let body_len = MAX_BYTES - bytes.len() - 4; // id + three-byte LEB

@@ -35,6 +35,11 @@ function slot(root:HTMLElement,panel:Panel,rpc:Rpc) {
     <pre class="source"></pre>
     <button data-cmd="compile">Compile draft</button><button data-cmd="cancel">Discard</button>
     <button data-cmd="rollback">Stage previous</button>
+    <div class="pair" hidden><p>Send only the displayed template to the paired desktop via the private queue. No workspace files or grants.</p>
+      <button data-cmd="submit-paired">Send for build</button>
+      <button data-cmd="check-paired">Find matching build</button>
+      <button data-cmd="stage-paired" disabled>Stage verified output</button>
+      <p class="delivery" role="status"></p></div>
     <p class="preview"></p><button data-cmd="activate" disabled>Approve switch</button></details>
     <details><summary>Release, permissions &amp; journal</summary><pre class="pins"></pre></details>
     <p class="error" role="alert"></p>`;
@@ -52,8 +57,14 @@ function slot(root:HTMLElement,panel:Panel,rpc:Rpc) {
   let revoking=false;
   button('grant').disabled=true;
   const settings=()=>({language:language.value,gain:Number(gain.value)});
+  let paired:{id:string;digest:string;sourceDigest:string;head:number}|undefined;
+  function clearPair(){
+    paired=undefined;button('stage-paired').disabled=true;
+    node('delivery').textContent='';
+  }
   async function loadSource() {
     const epoch=++sourceEpoch;
+    clearPair();
     if (review || staged) {
       review=undefined;button('activate').disabled=true;
       node('preview').textContent='Edited since preview · compile again or reopen the staged source';
@@ -100,6 +111,9 @@ function slot(root:HTMLElement,panel:Panel,rpc:Rpc) {
     const info=await send('inspect');
     if (stopped || lease.aborted) return;
     state=info.state;
+    node('pair').hidden=!info.paired;
+    if(state.revoked || paired?.head!==state.head) clearPair();
+    button('submit-paired').disabled=button('check-paired').disabled=state.revoked;
     if (live && (state.revoked || state.release!==live.id || live.generation!==state.generation || live.worker.inspect().closed)) {
       live.worker.dispose();live=undefined;
     }
@@ -147,6 +161,28 @@ function slot(root:HTMLElement,panel:Panel,rpc:Rpc) {
     }
   }
   function on(cmd:string,run:()=>Promise<void>) {button(cmd).onclick=()=>void perform(run);}
+  async function pairedBuild(submit:boolean) {
+    const epoch=sourceEpoch,head=state.head,pin=sourceDigest;
+    if(state.revoked || !pin) throw Error('Wait for the reviewed source');
+    clearPair();
+    node('delivery').textContent=submit?'Sending displayed source…':'Looking up matching builds…';
+    const jobs:import('../../tooling/cloud-compiler/contract.js').Build[]=submit?
+      [await rpc('cloud',{action:'layout',source:node('source').textContent,key:crypto.randomUUID()})]:await rpc('cloud',{action:'list'});
+    if(stopped || revoking || epoch!==sourceEpoch || state.head!==head) return;
+    const job=jobs.find(j=>'profile' in j.pins && j.pins.profile==='layout-v1' && `sha256:${j.source_sha256}`===pin);
+    node('delivery').textContent=job?`${job.status} · ${job.id} · ${job.digest??'Check Cloud builds for progress'}`:'No matching build';
+    if(job?.status==='succeeded' && job.digest){
+      paired={id:job.id,digest:job.digest,head,sourceDigest:pin};button('stage-paired').disabled=false;
+    }
+  }
+  on('submit-paired',()=>pairedBuild(true));
+  on('check-paired',()=>pairedBuild(false));
+  on('stage-paired',async()=>{
+    if(!paired || paired.head!==state.head || paired.sourceDigest!==sourceDigest) throw Error('Find the current build first');
+    const {id,digest}=paired;
+    clearPair();
+    await send('compile',{head:state.head,...settings(),sourceDigest,paired:{id,digest}});await refresh();
+  });
   on('compile',async()=>{
     if (!sourceDigest) throw Error('Wait for the reviewed source');
     await send('compile',{head:state.head,...settings(),sourceDigest});await refresh();

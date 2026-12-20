@@ -15,6 +15,8 @@ pub(crate) struct Submission {
     pub project: String,
     pub key: String,
     pub source: String,
+    #[serde(default)]
+    pub profile: Option<String>,
 }
 
 pub(crate) struct Ticket {
@@ -153,6 +155,7 @@ impl MetadataDb {
             project,
             key,
             source,
+            ..
         } = input;
         if !(1..=65536).contains(&source.len())
             || source.contains('\0')

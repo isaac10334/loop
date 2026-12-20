@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import type { compileWat, workerPins } from './compiler';
 import type { AttemptRef, CompilerPins, Lease } from './contract';
 
@@ -9,7 +10,7 @@ export interface WorkerOptions {
 }
 
 export interface Boundary {
-  pins: typeof workerPins;
+  pins: (...args: Parameters<typeof workerPins>)=>Promise<CompilerPins>;
   compile: typeof compileWat;
   request: (url: string, init: BunFetchRequestInit) => Promise<Response>;
   wait: (ms: number, signal: AbortSignal) => Promise<void>;
@@ -36,7 +37,7 @@ async function readLease(response: Response, pins: CompilerPins): Promise<Lease>
       !Number.isInteger(renew_ms) || renew_ms < 1500 || renew_ms > 3000 ||
       typeof source !== 'string' || Buffer.byteLength(source) > 65536 || /[\ud800-\udfff]/u.test(source) ||
       Bun.SHA256.hash(source, 'hex') !== source_sha256 ||
-      lease.pins.wasmtime !== pins.wasmtime || lease.pins.driver !== pins.driver || lease.pins.parser !== pins.parser) throw Error();
+      !isDeepStrictEqual(lease.pins,pins)) throw Error();
   return lease;
 }
 
@@ -107,7 +108,7 @@ export async function dispatch({ env = process.env, signal = new AbortController
         // The fixture also reports an unreaped child as dependency. Never reuse that slot.
         if (code === 'dependency') throw new Shutdown('compiler dependency');
         if (code !== 'timeout' && code !== 'cancelled') await transition('fail', { error: { code, line, column } });
-      } else if (!active.aborted && result.bytes.length <= 128 * 1024) {
+      } else if (!active.aborted && result.bytes.length <= ('profile' in pins ? 192 : 128) * 1024) {
         const digest = Bun.SHA256.hash(result.bytes, 'hex');
         await transition('upload', { bytes_base64: Buffer.from(result.bytes).toString('base64'), digest });
         if (!active.aborted && afterUpload) {

@@ -18,7 +18,7 @@ const target = 'wasm32-unknown-unknown';
 const abi = join(import.meta.dir, 'abi', 'Cargo.toml');
 
 interface LocalOptions { root: string; signal?: AbortSignal }
-interface BuildOptions extends LocalOptions { language: GuestLanguage; gain: Gain; asc?: string }
+interface BuildOptions extends LocalOptions { language: GuestLanguage; gain: Gain; asc?: string; expectedSource?:string }
 
 async function stage({ root, signal }: LocalOptions, prefix: string) {
   signal?.throwIfAborted();
@@ -51,7 +51,8 @@ export async function guestSource(language: GuestLanguage, gain: Gain) {
   const source = await readFile(join(import.meta.dir, rust ? 'interpret.rs' : 'interpret.ts'), 'utf8');
   const marker = rust ? 'const GAIN: f64 = 1.0;' : 'const GAIN: number = 1;';
   if (source.split(marker).length !== 2) throw Error('E_GUEST_TEMPLATE');
-  return source.replace(marker, marker.replace('1', String(gain)));
+  // Keep the reviewed source pin stable across LF and Windows checkouts.
+  return source.replaceAll('\r\n','\n').replace(marker, marker.replace('1', String(gain)));
 }
 
 /** Serialize the exact translator plan and adapters, never page-evaluated code. */
@@ -74,6 +75,7 @@ export async function prepareTranslation(bytes: Uint8Array) {
 export async function buildGuest(options: BuildOptions): Promise<GuestArtifact> {
   const { root, language, gain, signal } = options;
   const source = await guestSource(language, gain);
+  if (options.expectedSource !== undefined && options.expectedSource !== source) throw Error('E_GUEST_SOURCE_PIN');
   const cwd = await stage(options, 'build-');
   const run = (tool: string, ...args: string[]) => execute(cwd, signal, tool, args);
   const rust = language === 'rust';
