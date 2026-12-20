@@ -7,6 +7,7 @@ import { parseRecipe as readRecipe, recipeQuery } from '../press/job.js';
 import { cleared, gallery, listing, local, type Listing } from './gallery.js';
 import { RegistryError, releaseKey, type Release } from './registry.js';
 import { button, panel, row, text } from './surface.js';
+import { featuredPanel } from './featured-panel.js';
 
 export interface WorkbenchHandle { dispose(): Promise<void> }
 
@@ -32,6 +33,7 @@ export async function mountWorkbench(container: HTMLElement): Promise<WorkbenchH
 function mountMarketplace(container: HTMLElement, signal: AbortSignal) {
   const doc = container.ownerDocument;
   const win = doc.defaultView!;
+  const curated = featuredPanel(doc, signal);
   const root = container.dataset.root ?? '../';
   const source = panel(doc, signal, chooseSource);
   const operator = panel(doc, signal, onCommand);
@@ -119,6 +121,7 @@ function mountMarketplace(container: HTMLElement, signal: AbortSignal) {
       closeDesks();
       savedBrowse = { page, filters };
     }
+    curated.reset('Marketplace source changed. Disconnected; freshness unknown.');
     live = registry;
     disconnect();
     if (!live) {
@@ -158,6 +161,7 @@ function mountMarketplace(container: HTMLElement, signal: AbortSignal) {
     const from = live ? undefined : selected?.key;
     const wasEditing = editing;
     if (live) {
+      curated.reset('Marketplace source changed. Disconnected; freshness unknown.');
       live = false;
       disconnect();
       ({ page, filters } = savedBrowse);
@@ -410,7 +414,7 @@ function mountMarketplace(container: HTMLElement, signal: AbortSignal) {
     }
   }
   render();
-  container.replaceChildren(source.root, controls.root, operator.root, stage, author);
+  container.replaceChildren(source.root, curated.root, controls.root, operator.root, stage, author);
 }
 
 if (typeof document !== 'undefined') {

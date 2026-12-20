@@ -41,6 +41,29 @@ The process holds a PostgreSQL session lock and migrates the schema transactiona
 
 `GET /healthz` must return HTTP 200 with `storage.db=postgres` and `storage.blobs=s3-cas`. It checks SQL connectivity and signed object listing, not write rights or every digest. A publication uploads and reads back the object before committing its release and truth event together. Failure can leave an unreferenced object. After an ambiguous timeout, check the catalog before retrying: a second publication means a new release. Do not remove shared objects by release ID.
 
+### Local compiler rehearsal
+
+Use disposable storage only. This is a single registry writer on Windows, not a deployment profile. Keep the CLI, PostgreSQL and S3 on `127.0.0.1`. Give the operator exclusive use of the database and prefix, including permission to delete abandoned attempt objects. Never point the rehearsal at shared stores. The normal managed `/builds` and webhook restrictions still apply.
+
+To test restart and recovery, inject the storage settings above (use explicit ports, `http://127.0.0.1:PORT` for S3 and no database query except optional `?sslmode=disable`). Use trusted absolute paths. [Tool pins](../tooling/cloud-compiler/pins.ts) identify Wasmtime 33.0.0 Windows x64, the parser from jco 1.15.2 and the driver assembled with wasm-tools 1.263.0.
+
+```powershell
+wasm-tools parse tooling/cloud-compiler/driver.wat -o $driver
+python deploy/test-compiler-workers.py --disposable --cli $cli --bun $bun --wasmtime $wasmtime --parser $parser --driver $driver
+```
+
+This starts two WAT workers, kills one after upload, waits for a second generation, checks stale completion and collection, then reopens the registry. It leaves the stores intact. Dispose of the entire test pair afterward. Tested with PostgreSQL and SeaweedFS, not MinIO or a hosted bucket.
+
+For an interactive session, separately inject `LOOP_CLOUD_REHEARSAL_WORKERS` into `loop cloud serve`: a JSON object mapping one or two distinct worker names to independent random 64-character lowercase hex secrets. Give each `bun --no-env-file tooling/cloud-compiler/worker.ts` only its own `LOOP_COMPILER_WORKER`, `LOOP_COMPILER_TOKEN`, `LOOP_COMPILER_URL` (loopback origin) and absolute `LOOP_WAT_WASMTIME`, `LOOP_WAT_PARSER`, `LOOP_WAT_DRIVER`. Do not inherit storage or tenant credentials. Supply `{origin,token,project}` as JSON on stdin to `bun --no-env-file tooling/workbench/serve.ts SESSION 0 --compiler-stdin`. Use a short-lived read/build token. Keep its printed session URL private.
+
+A trusted desktop can replace the second WAT worker. Set `LOOP_CLOUD_LAYOUT_WORKER` to that worker's name on the server and `paired:true` in the workbench input. Run `paired.ts` instead of `worker.ts` with an exclusive prewarmed `LOOP_LAYOUT_ROOT` and pinned `WORKBENCH_ASC`. Only the four [reviewed source and output pairs](../crates/loop-cloud/assets/layout-recipes.json) are admitted. These are native builds of trusted fixtures, **not** a sandbox for arbitrary Rust or TypeScript. After interrupted native work, confirm all compiler descendants have stopped before reusing the root. Approval, rollback and revocation remain local to the selected layout slot.
+
+Database time governs a nine-second renewable lease, a 45-second attempt and a ten-minute job. At most three attempts and four reserved or spent output units per organization; these laboratory limits are not billing. A committed output keeps its private attempt object. Use the operator collector, not manual prefix deletion. To turn off the routes, stop the workers and restart without the opt-in settings. This does not erase data.
+
+### Local curated reads
+
+Independently set `LOOP_CLOUD_FEATURED_FILE` to an absolute operator-owned JSON file on the same loopback storage profile. Start with `{"schema":1,"entries":[]}`. Select at most 16 public releases. Each entry contains `release_id`, `digest`, UTF-8 `source` (up to 64 KiB), `source_sha256`, `target`, `license` and a 40-digit lowercase hex `revision`. The last four fields must also match the release's `provenance`. Use source cleared for public distribution. Source and artifact hashes are lowercase SHA-256. The operator file is limited to 2 MiB; components to 192 KiB. Replace the file atomically to withdraw a selection. The [anonymous clients](../crates/loop-cloud/README.md#read-a-curated-release-without-a-token) use fresh reads only. Omit the setting to disable the route.
+
 ### Portable registry recovery
 
 1. Stop new writes. For each tenant, export with its `export` grant. Protect the bundle: it includes private metadata, event history **and bytes**, not tokens, jobs or audit records. A checksum alone does not establish origin. Verify the source and keep a separate manifest of known release IDs and digests.

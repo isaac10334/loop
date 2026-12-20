@@ -24,6 +24,18 @@ Live entries start with no grants. Review each request before previewing. Refres
 
 For the isolated browser check, build the CLI and site (`bun run docs:build`). Set `LOOP_TEST_BINARY` to the absolute CLI path, `PLAYWRIGHT_MODULE` to a Playwright ESM module URL and `CHROME_PATH` to Chrome. With `wasm-tools` on PATH, run `node site/workbench/browser-check.mjs` from the repository root. It starts its own loopback services, publishes a synthetic echo Component, restarts the registry and checks the original and its fork. Only malformed-response and oversized-catalog controls intercept network replies. Pages contain up to 30 releases. Review actions are unavailable for more than 64 grants, duplicate or whitespace-containing grant IDs, blank or control-containing labels, labels over 256 characters, or a complete review that cannot fit in a 64 KiB frame. Leaving the page disconnects the client. A preview output hash alone does not attest to the release or its grants.
 
+## Read a curated release without a token
+
+Open **Curated anonymous releases** in the Marketplace and enter the operator's origin. Or run `loop cloud featured --url http://127.0.0.1:8787`. To save one entry, repeat with `--release-id ID --out NEW_DIRECTORY`. Use a trusted parent directory. `receipt.json` is written last, after `source.txt` and `component.wasm`. If a write fails, use a fresh directory. No login, execution or installation into your workspace occurs.
+
+The two clients compare the selected release metadata and verify both hashes. This checks consistency with that origin, not authorship or reproducibility. An operator can withdraw a selection without removing a public release or recalling downloaded bytes. Refresh to check availability. A failed refresh is not an offline catalog. There is no default public endpoint.
+
+## Recover a compilation
+
+On an [opted-in local registry](../../deploy/README.md#local-compiler-rehearsal), use the workbench's Cloud panel to edit the example, submit and inspect the timeline. Return to the same project after closing the tab. Select the existing job rather than submitting a new one. **Open** verifies the digest, starts an import-free browser Worker and calls it with `AB`. Revoke stops the preview, not the durable job. Use Cancel to stop an unfinished job. The embedded dashboard can inspect and cancel jobs but never runs the result.
+
+`POST /api/v1/compilations` takes `{project,key,source}`. A retry must keep the original key and input. Both `read` and `build` are needed for the complete flow. `GET /api/v1/compilations?project=default` lists jobs. Append `/{id}?after=N` to the collection path for events after sequence N, `/{id}/output` for committed bytes or `/{id}/cancel` for cancellation (POST). Output is not a registry release. The original credential must remain authorized for completion. Polling and collection reconcile expired jobs; no independent timer or failover service is implied.
+
 ## Retry an artifact job
 
 On SQLite, `POST /api/v1/builds` accepts a tenant's `org_slug`, `project_slug`, `idempotency_key`, `source_name`, `wit_world` and optional `wasm_base64`. Use a `build` grant, plus `write` to publish supplied bytes. A metadata-only job stays queued without a worker. Cancel it with `POST /api/v1/builds/{id}/cancel`; use a new key to supply bytes. The local worker checks the Wasm header, size, digest and stored bytes, **not** the declared interface or build provenance.

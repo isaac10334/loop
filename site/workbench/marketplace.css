@@ -1,4 +1,16 @@
 /* Marketplace + local authoring only. All artwork comes from the site build. */
+.loop-market .market-featured {margin:0 0 18px;padding:4px 16px;background:var(--m-soft);border-radius:5px}
+.loop-market .market-featured[open] {padding-bottom:16px}
+.loop-market .market-featured p {font-size:14px;margin:6px 0 12px}
+.loop-market .market-featured label {display:grid;gap:6px;font-size:14px;font-weight:600;max-width:36rem}
+.loop-market .market-featured input {width:100%}
+.loop-market .market-featured-actions,.loop-market [data-featured=list] {display:flex;gap:8px;flex-wrap:wrap;margin:10px 0}
+.loop-market [data-featured=list] button {text-align:left}
+.loop-market [data-featured=detail] dl {display:grid;grid-template-columns:minmax(7rem,auto) minmax(0,1fr);gap:3px 12px;font:13px/1.5 var(--m-mono)}
+.loop-market [data-featured=detail] dd {margin:0;overflow-wrap:anywhere}
+.loop-market [data-featured=detail] pre {max-height:20rem;overflow:auto;margin-bottom:12px}
+@media (max-width:480px) { .loop-market [data-featured=detail] dl {grid-template-columns:1fr;gap:0} .loop-market [data-featured=detail] dd {margin-bottom:8px} }
+
 .loop-market {
   --m-ink:#103c3b; --m-red:#a83317; --m-spot:#db4625; --m-sub:#49615d;
   --m-sheet:#fffdf7; --m-paper:#f6f4ed; --m-soft:#e9e8df; --m-rule:#bdc5bc;

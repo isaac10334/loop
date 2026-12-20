@@ -67,13 +67,49 @@ fn workers(raw: &str, admin: Option<&str>) -> Result<BTreeMap<String, String>> {
     Ok(entries)
 }
 
+// Check both the configured origin and PostgreSQL's interpretation before
+// opening storage. No query parameters may select a different destination.
+pub(crate) fn local_storage(config: &crate::types::CloudConfig) -> Result<()> {
+    if !config
+        .bind_addr
+        .parse::<SocketAddr>()
+        .is_ok_and(|a| a.ip().is_loopback())
+    {
+        return Err(invalid_config());
+    }
+    let (DbBackendConfig::Postgres { url }, BlobBackendConfig::S3Compatible { endpoint, .. }) =
+        (&config.db_backend, &config.blob_backend)
+    else {
+        return Err(invalid_config());
+    };
+    let sql = url::Url::parse(url).map_err(|_| invalid_config())?;
+    let s3 = url::Url::parse(endpoint).map_err(|_| invalid_config())?;
+    let pg = url
+        .parse::<tokio_postgres::Config>()
+        .map_err(|_| invalid_config())?;
+    if !matches!(pg.get_hosts(), [tokio_postgres::config::Host::Tcp(h)] if h=="127.0.0.1")
+        || !pg.get_hostaddrs().is_empty()
+        || pg.get_ports().len() > 1
+        || !matches!(sql.query(), None | Some("sslmode=disable"))
+        || sql.fragment().is_some()
+        || s3.query().is_some()
+        || s3.fragment().is_some()
+        || [&sql, &s3]
+            .iter()
+            .any(|u| u.host_str() != Some("127.0.0.1"))
+    {
+        return Err(invalid_config());
+    }
+    Ok(())
+}
+
 pub(crate) fn routes(
     state: &CloudState,
     addr: SocketAddr,
     raw: OsString,
 ) -> Result<Router<Arc<CloudState>>> {
     let (
-        DbBackendConfig::Postgres { url },
+        DbBackendConfig::Postgres { .. },
         BlobBackendConfig::S3Compatible {
             endpoint,
             bucket,
@@ -84,15 +120,7 @@ pub(crate) fn routes(
     else {
         return Err(invalid_config());
     };
-    if !addr.ip().is_loopback()
-        || [url, endpoint].iter().any(|s| {
-            url::Url::parse(s)
-                .ok()
-                .and_then(|u| u.host_str().map(str::to_owned))
-                .as_deref()
-                != Some("127.0.0.1")
-        })
-    {
+    if !addr.ip().is_loopback() {
         return Err(invalid_config());
     }
     let workers = workers(

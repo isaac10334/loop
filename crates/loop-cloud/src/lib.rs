@@ -102,13 +102,30 @@ impl CloudService {
 
 /// Serve Loop Cloud on the configured bind address.
 pub async fn serve(config: CloudConfig) -> Result<(), CloudError> {
+    let compiler = std::env::var_os("LOOP_CLOUD_REHEARSAL_WORKERS");
+    let featured = std::env::var_os("LOOP_CLOUD_FEATURED_FILE");
+    if compiler.is_some() || featured.is_some() {
+        api::compiler::local_storage(&config)?;
+    }
     let svc = CloudService::open(config)?;
     let (addr, listener, router) = svc.bind().await?;
     // Opt in only on the actual CLI-bound listener, never on a reusable router
     // which another host might subsequently mount on a public interface.
-    let router = if let Some(settings) = std::env::var_os("LOOP_CLOUD_REHEARSAL_WORKERS") {
-        let extra = api::compiler::routes(&svc.state, addr, settings)?;
-        api::with_extra(Arc::clone(&svc.state), extra)
+    let router = if compiler.is_some() || featured.is_some() {
+        if !addr.ip().is_loopback() {
+            return Err(CloudError::BadRequest(
+                "local rehearsals require loopback".into(),
+            ));
+        }
+        let extra = compiler
+            .map(|settings| api::compiler::routes(&svc.state, addr, settings))
+            .transpose()?
+            .unwrap_or_default();
+        let menu = featured
+            .map(|path| api::featured::routes(path.into()))
+            .transpose()?
+            .unwrap_or_default();
+        api::with_extra(Arc::clone(&svc.state), extra, menu)
     } else {
         router
     };
