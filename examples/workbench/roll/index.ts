@@ -6,7 +6,8 @@ import {
   type RollCommand, type RollDocument, type RollNote,
 } from "./domain.js";
 import { at, baseValue, hit, type Part, type Trace } from "./profile.js";
-import { describe, get, makePane, markup, place, render, row, ruler, type Pane } from "./view.js";
+import { describe, get, makePane, markup, place, render, renderWindow, row, ruler, type Pane } from "./view.js";
+import { indexNotes } from "./notes.js";
 import { inspector } from "./inspector.js";
 import { sound } from "./sound.js";
 import "./roll.css";
@@ -27,16 +28,18 @@ export function mountRoll(root: HTMLElement, options: { document?: LocalDocument
   for (const pane of panes) get(shell, ".rr-panes").append(pane.el);
   root.append(shell);
   const other = (pane: Pane) => panes[pane === panes[0] ? 1 : 0];
-  const find = (id: string) => doc.state.notes.find(note => note.id === id);
+  let notes = indexNotes(doc.state.notes);
+  const find = (id: string) => notes.find(id);
   const selected = (pane: Pane) => find(pane.selected);
-  const refresh = (pane: Pane) => render(pane, doc.state.notes);
+  const project = (pane: Pane) => renderWindow(pane, notes, drag?.pane === pane ? drag.node : undefined);
+  const refresh = (pane: Pane) => { render(pane, notes); project(pane); };
   const inspect = inspector(shell, panes[0], selected, refresh, signal);
   const status = get(shell, ".rr-status");
   const log = get(shell, ".rr-log");
   const confirm = get(shell, "[data-copy]");
   const hear = get<HTMLInputElement>(shell, "[data-hear]");
   const play = get(shell, "[data-play]");
-  const audio = sound(() => doc.state, step => {
+  const audio = sound(step => notes.starting(step), step => {
     play.textContent = step === null ? "Play" : "Stop";
     for (const pane of panes) {
       pane.playhead.hidden = step === null;
@@ -64,7 +67,13 @@ export function mountRoll(root: HTMLElement, options: { document?: LocalDocument
   }
   update();
   inspect.show(panes[0], "body", selected(panes[0])?.start ?? 1);
+  const resize = new ResizeObserver(() => panes.forEach(project));
+  for (const pane of panes) {
+    resize.observe(pane.scroll);
+    pane.scroll.addEventListener("scroll", () => project(pane), { signal });
+  }
   const unsubscribe = doc.subscribe(fact => {
+    notes = indexNotes(doc.state.notes);
     if (drag && !find(drag.note.id)) cancel("removed");
     update();
     inspect.reload();
@@ -111,9 +120,18 @@ export function mountRoll(root: HTMLElement, options: { document?: LocalDocument
     pane.scale = clamp(Math.round(pane.scale * ratio), 24, 100);
     pane.grid.style.setProperty("--unit", `${pane.scale}px`);
     pane.scroll.scrollLeft = units * pane.scale - offset;
+    project(pane);
     if (drag?.pane === pane) sample(drag.event, "move");
   }
+  // A removed capture target can lose capture outside the shell, with no further samples.
+  const targetWatch = new MutationObserver(() => {
+    if (drag && !sameTarget(drag)) cancel("replaced");
+  });
+  function sameTarget({ node, note, pane }: Drag) {
+    return node.isConnected && pane.el.contains(node) && (node === pane.dial || node.dataset.note === note.id);
+  }
   function cleanup() {
+    targetWatch.disconnect();
     cancelAnimationFrame(frame);
     const active = drag;
     drag = undefined;
@@ -149,6 +167,8 @@ export function mountRoll(root: HTMLElement, options: { document?: LocalDocument
       logical: position, value: baseValue(note, intent),
     });
     node.setPointerCapture(e.pointerId);
+    targetWatch.observe(node.parentElement!, { childList: true });
+    targetWatch.observe(node, { attributeFilter: ["data-note"] });
     const trace: Trace = { note: { ...note }, actor: pane.actor, scale: pane.scale, profile: pane.profile,
       capture: gesture.capture, samples: [] };
     drag = { pane, node, gesture, note, offer: pane.transfer.value, event: e, generation, trace };
@@ -160,7 +180,7 @@ export function mountRoll(root: HTMLElement, options: { document?: LocalDocument
     if (!active || e.pointerId !== active.event.pointerId) return;
     active.event = e;
     const { gesture, note, pane, node } = active;
-    if (!node.isConnected) return cancel("removed");
+    if (!sameTarget(active)) return cancel("replaced");
     const dest = other(pane);
     const bounds = dest.scroll.getBoundingClientRect();
     const over = node !== pane.dial && e.clientX >= bounds.left && e.clientX < bounds.right &&
@@ -189,13 +209,17 @@ export function mountRoll(root: HTMLElement, options: { document?: LocalDocument
     if (over) draft.pitch = pitchAt(dest, e.clientY);
     const head = Number(result.capture.base.head);
     if (result.phase === "preview") {
-      other(view).ghost.hidden = true;
-      place(view.ghost, draft);
-      view.ghost.hidden = false;
+      // Finish layout reads before painting. Preserve every sample, but not redundant snapped paints.
+      const rect = over ? bounds : view.scroll.getBoundingClientRect();
+      const message = `${over ? `${active.offer} → ${dest.actor}` : intent} · ${describe(draft)} · base ${head}`;
+      if (view.ghost.hidden || status.textContent !== message) {
+        other(view).ghost.hidden = true;
+        place(view.ghost, draft);
+        view.ghost.hidden = false;
+        status.textContent = message;
+      }
       if (hear.checked) audio.preview(draft);
-      status.textContent = `${over ? `${active.offer} → ${dest.actor}` : intent} · ${describe(draft)} · base ${head}`;
       cancelAnimationFrame(frame);
-      const rect = view.scroll.getBoundingClientRect();
       const delta = e.clientX < rect.left + 18 ? -6 : e.clientX > rect.right - 18 ? 6 : 0;
       if (node !== pane.dial && delta) frame = requestAnimationFrame(() => {
         const old = view.scroll.scrollLeft;
@@ -313,6 +337,7 @@ export function mountRoll(root: HTMLElement, options: { document?: LocalDocument
   return { dispose() {
     if (signal.aborted) return;
     controls.abort();
+    resize.disconnect();
     unsubscribe();
     cancel("revoked");
     audio.dispose();

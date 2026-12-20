@@ -1,7 +1,7 @@
 /** Local, opt-in Web Audio. One audition voice, separate bounded transport voices. */
-import { end, type RollDocument, type RollNote } from "./domain.js";
+import { end, type RollNote } from "./domain.js";
 
-export function sound(read: () => RollDocument, tick: (step: number | null) => void) {
+export function sound(starting: (step: number) => readonly RollNote[], tick: (step: number | null) => void) {
   let context: AudioContext | undefined;
   let timer: number | undefined;
   const playing = new Set<OscillatorNode>();
@@ -58,9 +58,8 @@ export function sound(read: () => RollDocument, tick: (step: number | null) => v
       let step = 1;
       const advance = () => {
         tick(step);
-        for (const note of read().notes) {
+        for (const note of starting(step)) {
           if (playing.size >= 12) break;
-          if (note.start !== step) continue;
           const source = create(ctx, note);
           playing.add(source.oscillator);
           const until = ctx.currentTime + note.length * 0.25;

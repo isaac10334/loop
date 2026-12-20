@@ -1,31 +1,18 @@
 // Run with Node, a disposable output directory, installed Chrome and PLAYWRIGHT_MODULE.
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { launch, rollPage } from './chrome.mjs';
 const out = process.argv[2];
-assert(out, 'Pass a disposable evidence directory');
-const entry = fileURLToPath(new URL('./browser-fixture.ts', import.meta.url));
-execFileSync('bun', ['build', entry, '--target=browser', '--format=iife', '--outdir', out], { stdio: 'inherit' });
-const { chromium } = await import(process.env.PLAYWRIGHT_MODULE ? pathToFileURL(process.env.PLAYWRIGHT_MODULE).href : 'playwright');
-const browser = await chromium.launch({ channel: 'chrome', headless: true, chromiumSandbox: true });
+const browser = await launch(out);
 const receipts = [];
 try {
   for (const deviceScaleFactor of [1, 1.5, 2]) {
-    const page = await browser.newPage({ viewport: { width: 1216, height: 880 }, deviceScaleFactor, offline: true });
+    const { page, errors, origin } = await rollPage(browser, deviceScaleFactor);
     page.setDefaultTimeout(4000);
-    const errors = [];
-    page.on('pageerror', error => errors.push(error.message));
-    // Give localStorage a real origin without contacting a server.
-    const origin = 'https://roll.test/';
-    await page.route('**/*', route => route.request().url() === origin
-      ? route.fulfill({ contentType: 'text/html', body: '<!doctype html><meta charset=utf-8><title>Shared roll</title><main></main>' })
-      : route.abort());
     const open = async () => {
       await page.goto(origin);
-      await page.addStyleTag({ content: readFileSync(join(out, 'browser-fixture.css'), 'utf8') });
-      await page.addScriptTag({ content: readFileSync(join(out, 'browser-fixture.js'), 'utf8') });
+      await page.evaluate(() => import('/roll/browser-fixture.js'));
     };
     const remount = () => page.evaluate(() => rollTest.remount());
     await open();
@@ -240,6 +227,19 @@ try {
     await drag(b + n2, 44, -12);
     assert.match(await status(), /B · disabled/);
     assert.equal(await prefs('B'), savedB);
+    assert.deepEqual(await state(), fresh);
+    // Move focus to B while A scrolls past the captured note. Unrelated notes leave the window.
+    await down(await point(a + n1));
+    await page.mouse.move(x + 44, y);
+    await page.locator(b + n1).focus();
+    await scroll.evaluate(el => { el.scrollLeft = el.scrollWidth; });
+    await page.waitForFunction(() => !document.querySelector('[data-user=A] [data-note=n3]'));
+    assert.ok(await page.locator(a + n1).evaluate(el => el.hasPointerCapture(1)));
+    assert.equal(await page.locator(a + '[data-note=n7]').count(), 1);
+    await page.keyboard.press('Escape');
+    await page.mouse.up();
+    await scroll.evaluate(el => { el.scrollLeft = 0; });
+    await page.waitForFunction(() => document.querySelector('[data-user=A] [data-note=n3]'));
     assert.deepEqual(await state(), fresh);
     await page.evaluate(() => rollTest.view.dispose());
     assert.deepEqual(errors, []);

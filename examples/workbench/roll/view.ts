@@ -1,6 +1,7 @@
 /** Static, trusted controls. Document data is assigned using textContent and element properties. */
 import { labels, pitches, end, type RollNote } from "./domain.js";
 import type { Actor } from "./profile.js";
+import type { NoteIndex } from "./notes.js";
 import { loadPreferences } from "./preferences.js";
 
 export function get<T extends HTMLElement = HTMLElement>(root: HTMLElement, selector: string) {
@@ -90,7 +91,7 @@ export function makePane(actor: Actor) {
     actor, el, transfer, ...loadPreferences(actor), scale: 44, selected: "n2",
     grid: get(el, ".rr-grid"), scroll: get(el, ".rr-scroll"), ghost: get(el, ".rr-ghost"),
     dial: get<HTMLButtonElement>(el, "[data-dial]"), playhead: get(el, ".rr-playhead"),
-    notes: new Map<string, HTMLButtonElement>(),
+    notes: new Map<string, { button: HTMLButtonElement; note: RollNote }>(),
   };
 }
 export type Pane = ReturnType<typeof makePane>;
@@ -108,10 +109,10 @@ export function place(element: HTMLElement, note: RollNote) {
   element.textContent = note.length >= 1 ? String(note.velocity) : "";
 }
 
-export function render(pane: Pane, notes: readonly RollNote[]) {
+export function render(pane: Pane, notes: NoteIndex) {
   const { grid, dial } = pane;
   grid.style.setProperty("--unit", `${pane.scale}px`);
-  const selected = notes.find(n => n.id === pane.selected) ?? notes[0];
+  const selected = notes.find(pane.selected) ?? notes.first;
   if (selected) pane.selected = selected.id;
   const zone = get(grid, ".rr-zone");
   const region = pane.profile.profile.bindings.find(b => b.scope.kind === "region" && b.behavior !== "inherit");
@@ -121,19 +122,33 @@ export function render(pane: Pane, notes: readonly RollNote[]) {
   dial.disabled = !selected;
   dial.setAttribute("aria-valuenow", String(selected?.velocity ?? 1));
   dial.textContent = `◉ ${selected?.velocity ?? "–"}`;
-  const live = new Set(notes.map(note => note.id));
-  for (const [id, button] of pane.notes) if (!live.has(id)) { button.remove(); pane.notes.delete(id); }
-  for (const note of notes) {
-    let button = pane.notes.get(note.id);
-    if (!button) {
-      button = document.createElement("button");
+}
+
+/** Scrolling must not detach a captured or keyboard-focused note, even across panes. */
+export function renderWindow(pane: Pane, notes: NoteIndex, captured?: HTMLElement) {
+  const { scroll, grid, scale } = pane;
+  const left = 1 + scroll.scrollLeft / scale;
+  const live = notes.visible(left, left + scroll.clientWidth / scale);
+  for (const [id, { button }] of pane.notes) {
+    if (live.has(id)) continue;
+    const note = notes.find(id);
+    if (note && (button === captured || button === document.activeElement)) live.set(id, note);
+    else { button.remove(); pane.notes.delete(id); }
+  }
+  for (const note of live.values()) {
+    const old = pane.notes.get(note.id);
+    const button = old?.button ?? document.createElement("button");
+    if (!old) {
       button.dataset.note = note.id;
-      pane.notes.set(note.id, button);
       grid.append(button);
     }
-    place(button, note);
-    button.setAttribute("aria-label", describe(note));
-    button.setAttribute("aria-pressed", String(note === selected));
-    button.title = `${describe(note)} · Inspect with F2`;
+    if (note !== old?.note) {
+      pane.notes.set(note.id, { button, note });
+      place(button, note);
+      button.setAttribute("aria-label", describe(note));
+      button.title = `${describe(note)} · Inspect with F2`;
+    }
+    const pressed = String(note.id === pane.selected);
+    if (button.getAttribute("aria-pressed") !== pressed) button.setAttribute("aria-pressed", pressed);
   }
 }

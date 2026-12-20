@@ -4,6 +4,28 @@ import { applyRoll, editNote, initialRoll, interpret } from "./domain.js";
 import { beginInteraction } from "@loop-kit/ui";
 import { at, change, defaults, hit, patchFor, personal, practice, replay, type Trace } from "./profile.js";
 import { decodePreferences } from "./preferences.js";
+import { indexNotes } from "./notes.js";
+
+test("indexed viewport and transport agree with the full phrase after seeded accepted edits", () => {
+  let state = initialRoll();
+  let seed = 1729;
+  const pick = (limit: number) => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) % limit;
+  for (let i = 0; i < 120; i++) {
+    const note = state.notes[pick(state.notes.length)];
+    const start = 1 + pick(96) / 4;
+    const length = (1 + pick((25 - start) * 4)) / 4;
+    const command = i % 4 === 0 ? { type: "add" as const, note: { ...note, id: `new${i}`, start, length } }
+      : i % 7 === 0 ? { type: "remove" as const, note } : editNote(note, { start, length });
+    if (command) state = applyRoll(state, command).state;
+    const index = indexNotes(state.notes);
+    const left = 1 + pick(96) / 4, right = left + (1 + pick(16)) / 4;
+    const expected = state.notes.filter(n => n.start < right && n.start + n.length > left);
+    expect([...index.visible(left, right).keys()].sort()).toEqual(expected.map(n => n.id).sort());
+    expect(index.visible(left, left).size).toBe(0);
+    expect(index.starting(start)).toEqual(state.notes.filter(n => n.start === start));
+    expect(index.find(note.id)).toBe(state.notes.find(n => n.id === note.id));
+  }
+});
 
 test("compensate a resize without losing velocity; never rewind a new edit on the same field", async () => {
   const doc = createDocument(initialRoll(), applyRoll);
