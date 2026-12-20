@@ -39,6 +39,14 @@ snapshot. Verify source, dependency coverage, grants and the affected consumers
 independently; set `EVIDENCE` to the `sha256:` digest of that evidence. The CLI
 binds the reference to the review. It does not verify the evidence for you.
 
+For [competing writes](../crates/loop-core/README.md#resolve-competing-writes),
+preview the returned successor with the remaining selection. Review that preview,
+not the `resolve` operation. `loop workspace decisions --store ./objects.db show-review --review "$REVIEW"`
+replays a saved review against its original snapshot and epoch. Compare `operation`
+(including both original sources), `preview`, `base` and `epoch` with the current
+`head` and `current_epoch`. A recorded review can be stale or revoked. Reading it
+does not accept it, refresh its evidence or renew approval.
+
 ```sh
 loop workspace decisions --store ./objects.db init < snapshot.json
 loop workspace decisions --store ./objects.db review --evidence "$EVIDENCE" < operation.json

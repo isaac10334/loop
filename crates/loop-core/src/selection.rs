@@ -39,6 +39,18 @@ struct Proposal {
     base: String,
     object: String,
     source: String,
+    // Keep plain v1 proposals byte-compatible. Only one level of conflict is supported.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    resolves: Vec<Alternative>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Alternative {
+    id: String,
+    base: String,
+    object: String,
+    source: String,
 }
 
 #[derive(Deserialize)]
@@ -46,6 +58,10 @@ struct Proposal {
 enum Operation {
     Propose {
         object: String,
+        source: String,
+    },
+    Resolve {
+        conflicts: Vec<Alternative>,
         source: String,
     },
     Preview {
@@ -98,6 +114,8 @@ pub enum Refusal {
     },
     #[error("review {object} again: {field} changed")]
     Changed { object: String, field: &'static str },
+    #[error("resolve exactly two distinct replacements of the same object on the current base")]
+    NotConflict,
     #[error("proposal digest mismatch")]
     Tampered,
     #[error("proposal {change} requires base {expected}, observed {observed}; review again")]
@@ -248,9 +266,45 @@ impl Snapshot {
     }
 }
 
+fn replacement(base: &str, object: &str, source: &str) -> Result<String> {
+    digest("replace", (base, object, source))
+}
+
 impl Proposal {
     fn identity(&self) -> Result<String> {
-        digest("replace", (&self.base, &self.object, &self.source))
+        if self.resolves.is_empty() {
+            return replacement(&self.base, &self.object, &self.source);
+        }
+        let [a, b] = self.resolves.as_slice() else {
+            return Err(Refusal::NotConflict);
+        };
+        if a.id >= b.id {
+            return Err(Refusal::NotConflict);
+        }
+        for p in [a, b] {
+            if replacement(&p.base, &p.object, &p.source)? != p.id {
+                return Err(Refusal::Tampered);
+            }
+            if p.object != self.object {
+                return Err(Refusal::NotConflict);
+            }
+            if p.base != self.base {
+                return Err(Refusal::Stale {
+                    change: p.id.clone(),
+                    expected: p.base.clone(),
+                    observed: self.base.clone(),
+                });
+            }
+        }
+        digest(
+            "resolve",
+            (&self.base, &self.object, &self.source, &a.id, &b.id),
+        )
+    }
+
+    fn proposed(mut self) -> Result<Outcome> {
+        self.id = self.identity()?;
+        Ok(Outcome::Proposed { proposal: self })
     }
 }
 
@@ -278,14 +332,33 @@ impl Request {
         let (proposals, original) = match self.operation {
             Operation::Propose { object, source } => {
                 snapshot.lookup(&object)?;
-                let mut proposal = Proposal {
+                return Proposal {
                     id: String::new(),
                     base,
                     object,
                     source,
-                };
-                proposal.id = proposal.identity()?;
-                return Ok(Outcome::Proposed { proposal });
+                    resolves: vec![],
+                }
+                .proposed();
+            }
+            Operation::Resolve {
+                mut conflicts,
+                source,
+            } => {
+                if conflicts.len() != 2 {
+                    return Err(Refusal::NotConflict);
+                }
+                conflicts.sort_by(|a, b| a.id.cmp(&b.id));
+                let object = conflicts[0].object.clone();
+                snapshot.lookup(&object)?;
+                return Proposal {
+                    id: String::new(),
+                    base,
+                    object,
+                    source,
+                    resolves: conflicts,
+                }
+                .proposed();
             }
             Operation::Preview { proposals } => (proposals, None),
             Operation::Recheck {
@@ -312,6 +385,13 @@ impl Request {
         }
         let mut writers = Map::new();
         for (id, proposal) in &unique {
+            if !proposal.resolves.is_empty() && proposal.base != base {
+                return Err(Refusal::Stale {
+                    change: id.clone(),
+                    expected: proposal.base.clone(),
+                    observed: base,
+                });
+            }
             if proposal.base != proposed_on {
                 return Err(Refusal::Stale {
                     change: id.clone(),

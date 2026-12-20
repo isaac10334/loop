@@ -163,6 +163,76 @@ fn graph_policy_and_authority_are_not_display_metadata() {
 }
 
 #[test]
+fn successor_binds_both_writes_and_rechecks_the_entire_selection() {
+    let s = fixture();
+    let a = propose(&s, "render", "one");
+    let b = propose(&s, "render", "two");
+    let controls = propose(&s, "controls", "xyz");
+    let resolve = |x: &Value, y: &Value, source: &str| {
+        run(
+            &s,
+            json!({"op":"resolve","conflicts":[x,y],"source":source}),
+        )
+        .map(|mut out| out["proposal"].take())
+    };
+    let r = resolve(&a, &b, "one").unwrap();
+    assert_eq!(r, resolve(&b, &a, "one").unwrap());
+    assert_ne!(a["id"], r["id"]);
+    assert!(matches!(resolve(&a, &a, "x"), Err(Refusal::NotConflict)));
+    assert!(matches!(
+        resolve(&a, &controls, "x"),
+        Err(Refusal::NotConflict)
+    ));
+    assert!(matches!(resolve(&r, &b, "x"), Err(Refusal::Invalid)));
+    let other = resolve(&a, &b, "both").unwrap();
+    for conflict in [&a, &b, &other] {
+        assert!(matches!(
+            preview(&s, json!([r, conflict])),
+            Err(Refusal::Collision { .. })
+        ));
+    }
+    let combined = preview(&s, json!([r, controls])).unwrap();
+    assert_eq!(combined["bytes"], 6);
+    assert_eq!(
+        combined["affected"],
+        json!(["controls", "panel", "render", "site"])
+    );
+    assert!(matches!(
+        preview(&s, json!([other, controls])),
+        Err(Refusal::Budget { .. })
+    ));
+    let site = propose(&s, "site", "z");
+    assert!(matches!(
+        preview(&s, json!([r, site])),
+        Err(Refusal::Hazard { .. })
+    ));
+    let next = preview(&s, json!([controls])).unwrap();
+    assert!(matches!(
+        run(
+            &next["candidate"],
+            json!({"op":"recheck","original":s,"proposals":[r]})
+        ),
+        Err(Refusal::Stale { .. })
+    ));
+    assert!(matches!(
+        run(
+            &next["candidate"],
+            json!({"op":"resolve","conflicts":[a,b],"source":"x"})
+        ),
+        Err(Refusal::Stale { .. })
+    ));
+    let mut fake = r.clone();
+    fake["resolves"][0]["source"] = json!("edited");
+    assert!(matches!(preview(&s, json!([fake])), Err(Refusal::Tampered)));
+    let mut stripped = r;
+    stripped.as_object_mut().unwrap().remove("resolves");
+    assert!(matches!(
+        preview(&s, json!([stripped])),
+        Err(Refusal::Tampered)
+    ));
+}
+
+#[test]
 fn malformed_and_forged_records_do_not_participate() {
     let s = fixture();
     let a = propose(&s, "render", "a");

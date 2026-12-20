@@ -47,6 +47,28 @@ fn submit(path: &Path, id: &str, key: &str) -> Result<Value> {
 }
 
 #[test]
+fn historical_review_reproduces_after_accept_and_revoke_but_not_after_tamper() {
+    let (_dir, path) = store();
+    let id = review(&path, "candidate", b"checks");
+    let read = || run(&path, Action::ShowReview { review: id.clone() }, &[]);
+    let initial = read().unwrap();
+    assert_eq!(initial["base"], initial["head"]);
+    assert_eq!(initial["operation"]["proposals"][0]["source"], "candidate");
+    let accepted = submit(&path, &id, "decision").unwrap();
+    run(&path, Action::Revoke { epoch: 1 }, &[]).unwrap();
+    let later = read().unwrap();
+    assert_eq!(later["current_epoch"], 2);
+    assert_eq!(later["epoch"], 1);
+    assert_eq!(later["head"], accepted["generation"]);
+    assert_eq!(later["preview"], initial["preview"]);
+    open(&path, true)
+        .unwrap()
+        .execute("UPDATE reviews SET evidence=?1", [bytes_digest(b"changed")])
+        .unwrap();
+    assert!(read().is_err());
+}
+
+#[test]
 fn reopen_duplicate_key_conflict_and_prior_generation() {
     let (_dir, path) = store();
     let initial = show(&path);

@@ -43,6 +43,11 @@ enum Action {
         #[arg(long)]
         evidence: String,
     },
+    /// Reproduce a saved review on its original base, even after a later decision.
+    ShowReview {
+        #[arg(long)]
+        review: String,
+    },
     /// Explicitly accept one reviewed candidate. Retry with exactly the same request ID.
     Accept {
         #[arg(long)]
@@ -210,6 +215,15 @@ fn receipt(db: &Connection, request: &str) -> Result<Option<Value>> {
     Ok(record.map(|s| serde_json::from_str(&s)).transpose()?)
 }
 
+fn saved_review(db: &Connection, review: &str) -> Result<(String, i64, String, Vec<u8>)> {
+    db.query_row(
+        "SELECT base,epoch,evidence,operation FROM reviews WHERE id=?1",
+        [review],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+    )
+    .context("unknown review")
+}
+
 fn accept(db: &Connection, state: &Head, review: &str, request: &str) -> Result<Value> {
     if let Some(prior) = receipt(db, request)? {
         ensure!(
@@ -218,13 +232,7 @@ fn accept(db: &Connection, state: &Head, review: &str, request: &str) -> Result<
         );
         return Ok(prior);
     }
-    let (base, epoch, evidence, operation): (String, i64, String, Vec<u8>) = db
-        .query_row(
-            "SELECT base,epoch,evidence,operation FROM reviews WHERE id=?1",
-            [review],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
-        )
-        .context("unknown review")?;
+    let (base, epoch, evidence, operation) = saved_review(db, review)?;
     let mut result = json!({"request":request,"review":review,"base":base,"observed":state.generation,"epoch":state.epoch,"evidence":evidence});
     if epoch != state.epoch {
         result["status"] = json!("revoked");
@@ -268,7 +276,10 @@ fn run(path: &Path, action: Action, input_bytes: &[u8]) -> Result<Value> {
     if matches!(action, Action::Init) {
         return initialize(path, input_bytes);
     }
-    let write = !matches!(action, Action::Show { .. } | Action::Receipt { .. });
+    let write = !matches!(
+        action,
+        Action::Show { .. } | Action::Receipt { .. } | Action::ShowReview { .. }
+    );
     let mut db = open(path, write)?;
     let tx = db.transaction_with_behavior(if write {
         TransactionBehavior::Immediate
@@ -289,6 +300,19 @@ fn run(path: &Path, action: Action, input_bytes: &[u8]) -> Result<Value> {
                 params![review, state.generation, state.epoch, evidence, input_bytes],
             )?;
             json!({"status":"review","review":review,"base":state.generation,"epoch":state.epoch,"evidence":evidence,"preview":candidate})
+        }
+        Action::ShowReview { review } => {
+            let (base, epoch, evidence, operation) = saved_review(&tx, &review)?;
+            let original = Head {
+                instance: state.instance,
+                generation: base,
+                epoch,
+            };
+            let (id, candidate) = preview(&tx, &original, &operation, &evidence)?;
+            ensure!(id == review, "review no longer reproducible");
+            json!({"status":"recorded","review":review,"base":original.generation,
+                "epoch":epoch,"evidence":evidence,"operation":decode_strict_json(&operation)?,
+                "preview":candidate,"head":state.generation,"current_epoch":state.epoch})
         }
         Action::Accept { review, request } => accept(&tx, &state, &review, &request)?,
         Action::Revoke { epoch } => {

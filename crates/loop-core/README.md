@@ -60,3 +60,19 @@ require a fresh proposal. Recheck produces a new selection on a changed base,
 not permission to reuse earlier approval. Refusal returns a JSON `finding` and
 nonzero status, never a partial candidate. The caller owns persistence, source
 validation, policy enforcement, and any eventual activation.
+
+### Resolve competing writes
+
+After a `collision`, compare the two proposals named by `first` and `second`.
+Send `{"op":"resolve","conflicts":[A,B],"source":"Reviewed replacement"}`
+as the operation on their original snapshot, substituting both complete proposal
+objects for `A` and `B`. This accepts exactly two distinct, ordinary replacements
+of one object. Order does not matter. The returned proposal retains both originals
+in `resolves`. Its ID binds their IDs, the base, object and chosen source, even
+when you keep one side unchanged.
+
+Preview the successor **instead of** the originals, together with the other
+selected proposals. Budget and dependency checks still apply. Two resolutions
+of the same object still collide. A successor cannot move to a different base
+through `recheck`. If the base changed, inspect the new source and prepare fresh
+proposals. Nested resolutions and automatic text merging are unsupported.
