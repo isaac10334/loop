@@ -11,8 +11,8 @@ mismatch, missing offline cache entry, or floating version pin.
 #>
 [CmdletBinding()]
 param(
-    [string]$PinFile = 'scripts/cli-pin.json',
-    [string]$CacheDir = '.loop/cache',
+    [string]$PinFile = (Join-Path $PSScriptRoot 'cli-pin.json'),
+    [string]$CacheDir = (Join-Path $env:LOCALAPPDATA 'Loop/cache'),
     [string]$FixtureDir = '',
     [switch]$Offline
 )
@@ -28,7 +28,7 @@ function Get-FileSha256Tag {
 
 function Assert-ExactVersion {
     param([string]$Version)
-    if ([string]::IsNullOrWhiteSpace($Version) -or $Version -match '^(latest|stable|nightly|canary|beta|next|auto)$' -or $Version -match '[*^~><=/\\\s]') {
+    if ($Version -cnotmatch '\A[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?\z') {
         throw "E_BOOTSTRAP_INVALID_PIN: version must be an exact pin, got '$Version'."
     }
 }
@@ -50,8 +50,15 @@ if ($pin.format -ne 'loop-cli-pin-v1') {
 }
 Assert-ExactVersion -Version $pin.version
 Assert-Sha256Digest -Label 'binarySha256' -Digest $pin.binarySha256
-if ($pin.archiveSha256) {
-    Assert-Sha256Digest -Label 'archiveSha256' -Digest $pin.archiveSha256
+Assert-Sha256Digest -Label 'archiveSha256' -Digest $pin.archiveSha256
+if ($pin.platform -cne 'windows-x86_64' -or [Runtime.InteropServices.RuntimeInformation]::OSArchitecture -ne 'X64' -or $env:OS -ne 'Windows_NT') {
+    throw 'E_BOOTSTRAP_PLATFORM: this pin requires Windows x64.'
+}
+if ($pin.binaryFile -cne 'loop.exe' -or $pin.archiveFile -cnotmatch '\Aloop-[a-z0-9_-]+\.zip\z') {
+    throw 'E_BOOTSTRAP_INVALID_PIN: expected a Loop archive name and loop.exe.'
+}
+if ($pin.sourceUrl -and $pin.sourceUrl -cne "https://github.com/isaac10334/loop/releases/download/v$($pin.version)/$($pin.archiveFile)") {
+    throw 'E_BOOTSTRAP_INVALID_PIN: expected a versioned Loop GitHub release URL.'
 }
 
 $binHex = $pin.binarySha256.Substring(7)
@@ -127,7 +134,19 @@ try {
     }
 
     New-Item -ItemType Directory -Path $entryDir -Force | Out-Null
-    Copy-Item -LiteralPath $acquiredBinary -Destination $cachedBinary -Force
+    # Publish complete bytes only. A concurrent installer may win the race;
+    # verify its result below rather than replacing an existing executable.
+    $pending = Join-Path $entryDir ([Guid]::NewGuid().ToString('N') + '.partial')
+    try {
+        Copy-Item -LiteralPath $acquiredBinary -Destination $pending
+        if ((Get-FileSha256Tag $pending) -ne $pin.binarySha256) {
+            throw 'E_BOOTSTRAP_DIGEST_MISMATCH: binary changed during transfer.'
+        }
+        try { [IO.File]::Move((Resolve-Path -LiteralPath $pending).Path, $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($cachedBinary)) }
+        catch [IO.IOException] { if (!(Test-Path -LiteralPath $cachedBinary -PathType Leaf)) { throw } }
+    } finally {
+        if (Test-Path -LiteralPath $pending -PathType Leaf) { Remove-Item -LiteralPath $pending }
+    }
 
     # Final verification of cached file before returning path.
     $finalSha = Get-FileSha256Tag -Path $cachedBinary

@@ -18,7 +18,7 @@ Portable workspace kernels (`crates/loop-core`, `wasm32`-clean) plan, validate, 
    - `HermeticFixtureToolchainProvider` (`provider_id = "local-fixture"`): hermetic local-fixture adapter for offline/CI verification proving multiple plugins behind one `ToolchainProvider` contract.
    - `HostExecutionContext`: re-checks `ExecutionGrant` revocation and cached binary SHA-256 immediately before spawning, clears ambient environment (`env_clear()`), and spawns binaries directly without a shell.
 3. **Pinned CLI Bootstrap (`scripts/bootstrap-loop.ps1`, `scripts/cli-pin.json`):**
-   - Pure PowerShell (requires no Bun, Cargo, or pre-installed `loop`), caches verified binaries under `.loop/cache/cli/<version>/<sha256>/loop.exe`, supports `-Offline` warm-cache execution, and fails closed on tampered digests.
+   - On Windows x64, `$loop = & ./scripts/bootstrap-loop.ps1` checks the published ZIP and executable against separate pins. Run `& $loop dag run --help` without Bun, Cargo or an installed `loop`. The default cache is `%LOCALAPPDATA%/Loop/cache/cli/<version>/<sha256>/loop.exe`; `-CacheDir` selects a private alternative. `-Offline` checks cached bytes and never downloads. Review the script and pin together before running either from a checkout.
    - Direct Bun/Cargo commands (`scripts/build-cli.ps1`, `cargo test --locked`, `bun run verify`) remain intact as the baseline and recovery route.
 
 ## Failure Semantics (Fail-Closed)

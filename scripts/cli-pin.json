@@ -1,12 +1,11 @@
 {
   "format": "loop-cli-pin-v1",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "platform": "windows-x86_64",
-  "revision": "local-fixture",
-  "note": "No published release currently ships the workspace-toolchain commands. Bootstrap verifies against a separately built local-revision fixture (scripts/test-pinned-bootstrap.ps1) with recorded SHA-256 rather than faking a published pin.",
-  "archiveFile": "loop-windows-x86_64.zip",
+  "revision": "9712687312c0b4d786d55f0f9d55bd3b13c831be",
+  "archiveFile": "loop-windows-x64.zip",
   "binaryFile": "loop.exe",
-  "archiveSha256": null,
-  "binarySha256": null,
-  "sourceUrl": null
+  "archiveSha256": "sha256:47bdc9bdbc3e69cb8424a073770a65cf87e383f6e3f5eec4ce319fa5a873584f",
+  "binarySha256": "sha256:de38b8cee1018a8024be89ca764851928b112f50b26a0658bd4e62083e39f40f",
+  "sourceUrl": "https://github.com/isaac10334/loop/releases/download/v0.2.0/loop-windows-x64.zip"
 }
