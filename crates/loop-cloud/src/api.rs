@@ -77,6 +77,7 @@ pub(crate) fn with_extra(
         .route("/api/v1/components/{digest}", get(get_component))
         .route("/api/v1/components/{digest}/fork", post(fork_component))
         .route("/api/v1/blobs/{digest}", get(get_blob))
+        .route("/api/v1/kits/{digest}", post(store_kit))
         .route("/api/v1/builds", post(create_build).get(list_builds))
         .route("/api/v1/builds/{job_id}", get(get_build))
         .route("/api/v1/builds/{job_id}/cancel", post(cancel_build))
@@ -200,6 +201,32 @@ fn check_admin_token(state: &CloudState, headers: &HeaderMap) -> bool {
             && constant_time_eq(provided.as_bytes(), expected.as_bytes());
     }
     false
+}
+
+// Only the private operator can deposit a kit. This creates neither a tenant
+// record nor an anonymous read grant. Curation is a separate file replacement.
+async fn store_kit(
+    State(state): State<Arc<CloudState>>,
+    Path(digest): Path<String>,
+    headers: HeaderMap,
+    bytes: Bytes,
+) -> Result<(StatusCode, Json<crate::kits::KitEntry>), CloudError> {
+    if !check_admin_token(&state, &headers) {
+        return Err(CloudError::Forbidden("operator access required".into()));
+    }
+    let kit = crate::kits::KitEntry::inspect(&bytes)?;
+    if kit.package_sha256 != digest {
+        return Err(CloudError::Integrity("kit digest mismatch".into()));
+    }
+    if state.blobs.put(&bytes)? != digest || state.blobs.get(&digest)? != bytes {
+        return Err(CloudError::Integrity(
+            "kit storage verification failed".into(),
+        ));
+    }
+    state
+        .db
+        .record_audit(None, "operator", "kit.store", &digest, "accepted");
+    Ok((StatusCode::CREATED, Json(kit)))
 }
 
 async fn serve_dashboard() -> Html<&'static str> {

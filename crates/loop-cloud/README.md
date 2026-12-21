@@ -30,6 +30,16 @@ Open **Curated anonymous releases** in the Marketplace and enter the operator's 
 
 The two clients compare the selected release metadata and verify both hashes. This checks consistency with that origin, not authorship or reproducibility. An operator can withdraw a selection without removing a public release or recalling downloaded bytes. Refresh to check availability. A failed refresh is not an offline catalog. There is no default public endpoint.
 
+## Distribute a reviewed kit on loopback
+
+Use a private test directory with a new catalog containing `{"schema":1,"entries":[],"kits":[]}`. Set `LOOP_CLOUD_FEATURED_FILE` to its absolute path and `LOOP_CLOUD_ADMIN_TOKEN` to a temporary operator secret. Start `loop cloud serve --bind 127.0.0.1:8787 --data-dir NEW_DIRECTORY` with local storage. Never expose this management listener to the internet.
+
+1. [Pack the kit](../../docs/public/cli.md#distribute-a-component-without-an-installer). An operator sends the raw package (at most 2 MiB over HTTP) to `POST /api/v1/kits/{packageSha256}` with `X-Loop-Admin-Token`. The server verifies the contents, stores and reads back the exact bytes, then returns an entry. Upload alone does not publish it.
+2. Review the entry, all files, rights and origin before replacing the catalog atomically with the entry in `kits` (at most 16). This is an operator publication, not a tenant release. The catalog and package objects need separate backup; organization export excludes them.
+3. Run `loop cloud kits --url http://127.0.0.1:8787` to list selected entries. Add `--package-sha256 HEX --out NEW_FILE` to download. The CLI compares the entry with the verified package. Use an independently trusted manifest pin for unpacking. No credentials, package scripts or automatic activation are involved in these reads.
+
+`GET /api/v1/featured-kits` lists operator metadata, not a storage health check. `GET /api/v1/featured-kits/{packageSha256}` rechecks the object and selection. Remove the entry to withdraw future reads; this does not erase the object or recall copies. No publisher signature is implied.
+
 ## Recover a compilation
 
 On an [opted-in local registry](../../deploy/README.md#local-compiler-rehearsal), use the workbench's Cloud panel to edit the example, submit and inspect the timeline. Return to the same project after closing the tab. Select the existing job rather than submitting a new one. **Open** verifies the digest, starts an import-free browser Worker and calls it with `AB`. Revoke stops the preview, not the durable job. Use Cancel to stop an unfinished job. The embedded dashboard can inspect and cancel jobs but never runs the result.
