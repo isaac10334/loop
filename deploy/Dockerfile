@@ -1,24 +1,24 @@
 # syntax=docker/dockerfile:1.7
 
-# Multi-stage build for Loop Cloud (`loop cloud serve`).
-# Uses rust:1.98-bookworm to match workspace rust-version = "1.98" and rust-toolchain.toml.
-FROM rust:1.98-bookworm AS builder
-
+# Share sources, not binaries: BuildKit skips the unselected service build.
+FROM rust:1.98-bookworm AS source
 WORKDIR /src
-
-# Copy workspace manifests first to leverage Docker layer caching for dependencies.
 COPY Cargo.toml Cargo.lock rust-toolchain.toml ./
-COPY crates/loop-captp/Cargo.toml crates/loop-captp/Cargo.toml
-COPY crates/loop-cli/Cargo.toml crates/loop-cli/Cargo.toml
-COPY crates/loop-core/Cargo.toml crates/loop-core/Cargo.toml
-COPY crates/loop-host/Cargo.toml crates/loop-host/Cargo.toml
-
-# Copy workspace sources and build the `loop` binary (`crates/loop-cli` with `loop-cloud` embedded).
 COPY crates/ crates/
 
-RUN cargo build --release --locked -p loop-cli --bin loop
+FROM source AS reader-builder
+RUN cargo build --release --locked -p loop-cloud --bin loop-registry-read
 
-# Minimal runtime image.
+# Opt in with --target registry-reader. The trusted proxy shares its loopback.
+FROM gcr.io/distroless/cc-debian12:nonroot AS registry-reader
+COPY --from=reader-builder /src/target/release/loop-registry-read /usr/local/bin/loop-registry-read
+USER 65532:65532
+ENTRYPOINT ["/usr/local/bin/loop-registry-read"]
+
+FROM source AS builder
+RUN cargo build --release --locked -p loop-cloud --bin loop-cloud-serve
+
+# Keep private management last (default). Never route public requests here.
 FROM debian:bookworm-slim AS runtime
 
 RUN apt-get update \
@@ -31,7 +31,7 @@ RUN groupadd --system loop \
     && mkdir -p /var/lib/loop-cloud/blobs \
     && chown -R loop:loop /var/lib/loop-cloud
 
-COPY --from=builder /src/target/release/loop /usr/local/bin/loop
+COPY --from=builder /src/target/release/loop-cloud-serve /usr/local/bin/loop-cloud-serve
 
 ENV LOOP_CLOUD_BIND=0.0.0.0:8787 \
     LOOP_CLOUD_DATA_DIR=/var/lib/loop-cloud \
@@ -47,4 +47,4 @@ EXPOSE 8787
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
     CMD ["curl", "-fsS", "http://127.0.0.1:8787/healthz"]
 
-ENTRYPOINT ["/usr/local/bin/loop", "cloud", "serve"]
+ENTRYPOINT ["/usr/local/bin/loop-cloud-serve"]

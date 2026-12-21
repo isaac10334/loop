@@ -1,0 +1,4 @@
+package loop:swatches@1.0.0;
+world palette {
+  export swatch: func(index: u32) -> u32;
+}

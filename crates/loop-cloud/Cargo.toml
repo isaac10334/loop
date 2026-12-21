@@ -28,6 +28,8 @@ wasmparser = { version = "0.254.0", default-features = false, features = ["std",
 url = "2"
 hex = "0.4"
 hmac = "0.12"
+hyper = { version = "1", features = ["http1", "server"] }
+hyper-util = { version = "0.1", features = ["service", "tokio"] }
 loop-core = { path = "../loop-core", version = "=0.1.1" }
 loop-host = { path = "../loop-host", version = "=0.2.0" }
 rusqlite = { version = "0.32", features = ["bundled"] }

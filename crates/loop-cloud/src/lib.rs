@@ -5,7 +5,9 @@ pub mod api;
 pub mod blob;
 pub mod db;
 pub mod executor;
+mod registry;
 mod remote;
+pub use registry::serve_registry;
 pub mod types;
 
 use crate::api::{CloudState, build_router};
@@ -25,7 +27,11 @@ pub struct CloudService {
 impl CloudService {
     /// Open or initialize storage without claiming work. Only an authorized
     /// resubmission can recover an expired local artifact job.
-    pub fn open(mut config: CloudConfig) -> Result<Self, CloudError> {
+    pub fn open(config: CloudConfig) -> Result<Self, CloudError> {
+        Self::open_for(config, db::RegistryAccess::Initialize)
+    }
+
+    fn open_for(mut config: CloudConfig, access: db::RegistryAccess) -> Result<Self, CloudError> {
         // Anonymous bootstrap is a loopback-only convenience, never a pilot default.
         let loopback = config
             .bind_addr
@@ -41,7 +47,9 @@ impl CloudService {
         config.allow_open_signup &= loopback && config.admin_token.is_none();
         let (db, blobs): (MetadataDb, Arc<dyn BlobStore>) =
             match (&config.db_backend, &config.blob_backend) {
-                (DbBackendConfig::Sqlite { path }, BlobBackendConfig::LocalCas { dir }) => {
+                (DbBackendConfig::Sqlite { path }, BlobBackendConfig::LocalCas { dir })
+                    if access == db::RegistryAccess::Initialize =>
+                {
                     if path.as_os_str().is_empty() || dir.as_os_str().is_empty() {
                         return Err(CloudError::BadRequest(
                             "local paths must not be empty".into(),
@@ -63,13 +71,13 @@ impl CloudService {
                     },
                 ) => {
                     config.allow_open_signup = false;
-                    if config.admin_token.is_none() {
+                    if access == db::RegistryAccess::Initialize && config.admin_token.is_none() {
                         return Err(CloudError::BadRequest(
                             "managed registry requires an operator token".into(),
                         ));
                     }
                     let blobs = S3BlobStore::new(endpoint, bucket, prefix, local_cache_dir)?;
-                    let db = MetadataDb::open_postgres(url, &blobs.namespace())?;
+                    let db = MetadataDb::open_postgres(url, &blobs.namespace(), access)?;
                     (db, Arc::new(blobs))
                 }
                 _ => {

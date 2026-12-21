@@ -1,0 +1,7 @@
+[
+  {"call":{"export":"sheets","args":{"pages":0}},"expect":0},
+  {"call":{"export":"sheets","args":{"pages":1}},"expect":1},
+  {"call":{"export":"sheets","args":{"pages":4}},"expect":1},
+  {"call":{"export":"sheets","args":{"pages":5}},"expect":2},
+  {"call":{"export":"sheets","args":{"pages":4294967295}},"expect":1073741824}
+]

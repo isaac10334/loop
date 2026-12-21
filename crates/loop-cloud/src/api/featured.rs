@@ -194,6 +194,11 @@ async fn get_one(
 }
 
 pub(crate) fn routes(file: PathBuf) -> Result<Router<Arc<CloudState>>> {
+    // Only the existing, explicitly loopback-guarded rehearsal opts into wildcard CORS.
+    Ok(read_routes(file)?.layer(CorsLayer::permissive()))
+}
+
+pub(crate) fn read_routes(file: PathBuf) -> Result<Router<Arc<CloudState>>> {
     if !file.is_absolute() || !file.is_file() {
         return Err(CloudError::BadRequest(
             "expected absolute featured catalog file".into(),
@@ -203,7 +208,6 @@ pub(crate) fn routes(file: PathBuf) -> Result<Router<Arc<CloudState>>> {
         .route("/api/v1/featured", get(list))
         .route("/api/v1/featured/{id}", get(get_one))
         .layer(Extension(Selection(file)))
-        .layer(CorsLayer::permissive())
         .layer(axum::middleware::map_response(
             |mut response: Response| async move {
                 response

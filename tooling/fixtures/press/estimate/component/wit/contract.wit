@@ -1,0 +1,4 @@
+package loop:print@1.0.0;
+world estimate {
+  export sheets: func(pages: u32) -> u32;
+}

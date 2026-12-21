@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { featured, featuredOrigin } from './featured.js';
+import { compareFeatured, featured, featuredOrigin, openSnapshot, snapshotFile } from './featured.js';
 
 const source = '\uFEFFpackage demo:test;';
 const wasm = new Uint8Array([0, 97, 115, 109, 13, 0, 1, 0]);
@@ -36,6 +36,25 @@ describe('anonymous featured catalog', () => {
       expect(options.method).toBe('GET'); expect(options.credentials).toBe('omit');
       expect(options.redirect).toBe('error'); expect(options.cache).toBe('no-store'); expect(options.headers).toBeUndefined();
     }
+  });
+  test('offline copies round-trip exact bytes and reject altered contents and origins', async () => {
+    const {entry} = await fixture();
+    const fetched = '2026-12-20T00:00:00.000Z';
+    const detail = {entry, source, wasm};
+    const file = snapshotFile(detail, 'https://example.org', fetched);
+    expect(await openSnapshot(file)).toEqual({origin:'https://example.org', fetched, detail});
+    const saved = JSON.parse(await file.text());
+    for (const bad of [{...saved, origin:'https://secret@example.org'}, {...saved, fetched:'today'},
+      {...saved, detail:{...saved.detail, source:'modified'}}, {...saved, detail:{...saved.detail, wasm_base64:'AAAA'}}]) {
+      await expect(openSnapshot(new Blob([JSON.stringify(bad)]))).rejects.toThrow();
+    }
+    await expect(openSnapshot(new Blob([new Uint8Array(1024*1024+1)]))).rejects.toThrow();
+  });
+  test('matching target and world are declarations, not behavioral compatibility', async () => {
+    const {entry} = await fixture();
+    expect(compareFeatured(entry,entry)).toContain('Declared match only');
+    expect(compareFeatured(entry,{...entry,wit_world:'other'})).toContain('Different world');
+    expect(compareFeatured(entry,{...entry,target:'other'})).toContain('Different target');
   });
   test('matching hashes do not turn a core module into a Component', async () => {
     const item = await fixture();
