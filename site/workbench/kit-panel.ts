@@ -15,7 +15,7 @@ export function checkAlphaKit(origin: string, kit: Kit) {
 }
 
 /** Read-only browser. No stored origin, operator credential or package activation. */
-export function kitPanel(doc: Document, lifetime: AbortSignal) {
+export function kitPanel(doc: Document, lifetime: AbortSignal, view: 'marketplace' | 'cloud' = 'marketplace') {
   function node<K extends keyof HTMLElementTagNameMap>(tag: K, text = '', key?: string) {
     const element = doc.createElement(tag);
     element.textContent = text;
@@ -40,12 +40,16 @@ export function kitPanel(doc: Document, lifetime: AbortSignal) {
   const status = node('p', '', 'status'); status.setAttribute('role', 'status');
   const list = node('div', '', 'list');
   const detail = node('div', '', 'detail');
-  const alpha = button('Browse Loop Cloud alpha', 'alpha');
+  const alpha = button(view === 'cloud' ? 'Load available versions' : 'Browse Loop Cloud alpha', 'alpha');
   alpha.addEventListener('click', () => {
     input.value = alphaOrigin;
     connect.click();
   }, {signal:lifetime});
-  root.append(node('summary', 'Provider kits · Loop Cloud alpha'),
+  if (view === 'cloud') {
+    root.append(node('summary', 'Registry · Windows x64'),
+      node('p', 'Select a version of kit-workshop to check its files without running any kit code.'),
+      alpha, status, list, detail);
+  } else root.append(node('summary', 'Provider kits · Loop Cloud alpha'),
     node('p', 'Compare two Windows palette kits. Version 1.1.0 changes the Rust and web palettes while keeping the same Wasm provider.'),
     alpha, node('p', `Connect to ${alphaOrigin} or enter another registry below. No sign-in, installation or execution.`),
     label, pinLabel, actions, status, list, detail);
@@ -53,7 +57,7 @@ export function kitPanel(doc: Document, lifetime: AbortSignal) {
   let selection: AbortController | undefined;
   function reset() {
     session?.abort(); selection?.abort(); session = selection = undefined;
-    list.replaceChildren(); detail.replaceChildren(); status.textContent = 'Disconnected.';
+    list.replaceChildren(); detail.replaceChildren(); status.textContent = view === 'cloud' ? '' : 'Disconnected.';
   }
   pin.addEventListener('input', () => {
     if (!selection) return;
@@ -75,7 +79,8 @@ export function kitPanel(doc: Document, lifetime: AbortSignal) {
       if (!current()) return;
       status.textContent = catalog.kits.length ? `Available from ${catalog.origin} at ${new Date().toLocaleTimeString()}. Refresh to check for withdrawals.` : 'No kits selected by this operator.';
       for (const kit of catalog.kits) {
-        const open = button(`${kit.name} · ${kit.version} — ${kit.target} · ${kit.contract}`, 'open');
+        const title = `${kit.name} · ${kit.version}`;
+        const open = button(view === 'cloud' ? title : `${title} — ${kit.target} · ${kit.contract}`, 'open');
         open.addEventListener('click', () => void select(kit), {signal}); list.append(open);
       }
       async function select(kit: Kit) {

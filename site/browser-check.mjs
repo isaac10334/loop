@@ -90,16 +90,10 @@ async function landing(page) {
     await section.screenshot({ path: `${root}/cli-${mode}.png` });
   }
   await intro.locator('a[href="#browser-app"]').click();
-  const live = page.frameLocator('#browser-app iframe');
-  await live.locator('html[data-theme=dark]').waitFor();
-  await live.getByRole('textbox').fill('5');
-  await live.getByRole('button', { name: 'Increment counter' }).click();
-  await live.locator('#app').filter({ hasText:'Count: 5' }).waitFor();
-  await live.getByRole('button', { name:'Stop application' }).click();
-  await live.getByRole('button', { name:'Start a fresh application' }).click();
-  assert((await live.locator('#app').textContent()).includes('Count: 0'), 'live home counter accepts five and restarts with a fresh service');
-  await page.getByRole('button', { name:/Show tick 2/i }).click();
-  assert((await page.locator('[data-film-still]:visible').innerText()).includes('#FCD154'), 'recorded native E frame reveals the yellow center');
+  const relay = page.locator('#browser-app');
+  for (const key of ['grant','revoke','replay']) await relay.locator(`[data-loop-key=${key}]`).click();
+  await relay.locator('[data-loop-key=status]').filter({ hasText:/12 deliveries denied.*6 readings/ }).waitFor();
+  assert(await fits(page), 'revocation blocks replay to South without shifting the page sideways');
   await page.locator('a[href$="#run-a-headless-service"]').click();
   await page.waitForURL(origin + '/docs/quickstart.html#run-a-headless-service');
   assert(await page.locator('article #run-a-headless-service').isVisible(), 'service link resolves to a visible heading');
@@ -114,7 +108,10 @@ async function landing(page) {
 }
 
 async function releaseStory(page) {
-  await page.locator(`main a[href="${story.slice(1)}"]`).first().click();
+  await page.locator('main a.release').click();
+  await page.waitForURL(origin + '/blog/loop-kit-0-3-0/');
+  assert(await page.locator('article').getByText(/public alpha is read-only/).isVisible(), 'release link opens the current alpha story');
+  await page.locator('article a[href="../loop-kit-0-2-0/"]').first().click();
   await page.waitForURL(origin + story);
   const article = page.locator('article');
   assert(await article.getByRole('heading', { level: 1, name: 'Loop Kit 0.2.0' }).isVisible(), 'launch story opens from landing');
@@ -309,7 +306,7 @@ async function onboarding() {
     const top=(await heading.boundingBox()).y;
     assert(top>70 && top<140 && await page.locator(`.toc a[aria-current=location][href="#${anchor}"]`).count() === 1, `deep link and current reading rail agree: ${anchor}`);
     if (anchor==='portable-zip') {
-      const zip='https://github.com/isaac10334/loop/releases/download/v0.2.0/loop-windows-x64.zip';
+      const zip='https://github.com/isaac10334/loop/releases/download/v0.3.0/loop-windows-x64.zip';
       for (const suffix of ['', '.sha256']) assert(await page.locator(`article a[href="${zip}${suffix}"]`).first().isVisible(), `real portable release link ${suffix || 'ZIP'}`);
     }
   }
@@ -352,6 +349,8 @@ async function staticReading() {
   await film.locator('summary').click();
   const frames = await film.locator('[data-film-proof]:visible a').evaluateAll(links => links.map(a => a.href));
   assert(frames.length === 3 && new Set(frames).size === 3 && frames.every(href => href.startsWith(origin + '/film/')), 'no-script film exposes all captured frames and state');
+  await page.goto(origin + '/cloud/');
+  assert(await page.locator('[data-cloud-catalog] a').isVisible() && await fits(page), 'Cloud exposes the JSON catalog without scripts');
   await page.close();
 }
 
@@ -361,6 +360,8 @@ try {
   receipt.contentSha256 = build.contentSha256;
   await landing(page);
   await releaseStory(page);
+  await page.goto(origin + '/cloud/');
+  assert(await page.locator('[data-kits=alpha]').isVisible() && !await page.locator('[data-kits=origin]').count(), 'Cloud offers the curated Registry without operator setup');
   await studioExample(page);
   await gears(page);
   await counter(page);

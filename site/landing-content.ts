@@ -1,7 +1,6 @@
 /** Static page bodies stay readable before any client runs. */
 import { readFileSync } from 'node:fs';
 import { pressMarkup, pressPreview } from './press/markup';
-import { filmMarkup } from './film/markup';
 import { escapeHtml } from './render';
 import { labMarkup } from './labs/markup';
 import { renderPromptWizard } from './prompt-wizard';
@@ -14,7 +13,7 @@ export function home(base: URL) {
     .replace('<!-- INSTALL -->',escapeHtml(distribution.windows.installCommand).replace('/loop/', '/<wbr>loop/<wbr>'))
     .replace('INSTALLER_URL',distribution.windows.installer)
     .replace('<!-- PRESS -->',pressPreview())
-    .replace('<!-- REPLAY -->',filmMarkup('./'))
+    .replace('<!-- RELAY -->',() => labMarkup('relay','./'))
     .replace('<!-- AGENT_PROMPT_WIZARD -->',renderPromptWizard(base.href).replace('id="agent-setup"',''));
 }
 export const experiments = {

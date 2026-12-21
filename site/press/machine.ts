@@ -36,7 +36,12 @@ export async function machine(root: HTMLElement, prefix: string, signal: AbortSi
   tray.append(dots,lines,wheel);
   model.replaceChildren(shadow,columns,bed,plane,tray,optics,lever,palm);
   lever.style.transformOrigin = point(pivot);
-  wheel.style.transformOrigin = point(latch);
+  // The brass shaft stays fixed. Turn only the index on the projected face.
+  const dial = document.createElement('div');
+  dial.className = 'latch-face';
+  dial.style.left = pct(latch[0]!); dial.style.top = pct(latch[1]!);
+  const mark = document.createElement('div');
+  dial.append(mark); wheel.append(dial);
   // The plane is as wide as the camera frame. Its height is .8×width, frame height .9×width.
   plane.style.left = pct(origin[0]!); plane.style.top = pct(origin[1]!);
   plane.style.transform = `matrix(${width[0]},${width[1]! * .9},${feed[0]! / .8},${feed[1]! * .9 / .8},0,0)`;
@@ -53,8 +58,7 @@ export async function machine(root: HTMLElement, prefix: string, signal: AbortSi
   function position(raise: number, slide: number, unlocked: number) {
     columns.style.transform = optics.style.transform = shift(lift,raise);
     tray.style.transform = shift(rail,slide);
-    wheel.style.transform = `rotate(${unlocked*82}deg)`;
-    tray.style.filter = `drop-shadow(0 ${4+8*slide}px ${4+slide*4}px #23191165)`;
+    mark.style.transform = `rotate(${unlocked*82}deg)`;
   }
   function locate(name: string, xy: number[], offset = 0) {
     const y = open ? .048 : 0;
@@ -64,6 +68,10 @@ export async function machine(root: HTMLElement, prefix: string, signal: AbortSi
   function project() {
     locate('grip',grip); locate('latch',latch,open ? .52 : 0);
     model.style.transform = open ? 'translateY(4.8%)' : '';
+  }
+  // Pointer and playback share a coordinate so letting go never jumps a rail.
+  function slide(n: number) {
+    position(open ? 1 : .14*ease(n*3), open ? .52+.48*n : n, open ? 1 : ease(n*5));
   }
   project(); position(0,0,0); paper(0);
   // Cancel idle work outright on teardown. One finite motion at a time; never a render loop at rest.
@@ -112,7 +120,7 @@ export async function machine(root: HTMLElement, prefix: string, signal: AbortSi
         if (!reduced.matches) stroke(n);
       } else {
         previewSlide = n;
-        if (!reduced.matches) position(open ? 1 : n*.14,open ? .52+n*.48 : n,ease(n*5));
+        if (!reduced.matches) slide(n);
       }
     },{signal});
     button.addEventListener('pointerup',e => {
@@ -147,26 +155,31 @@ export async function machine(root: HTMLElement, prefix: string, signal: AbortSi
     },
     async swap(change: () => Promise<void>) {
       active = true; stage.classList.add('substituting');
-      const home = open ? .52 : 0;
       const start = previewSlide; previewSlide = 0;
-      function slide(t: number) {
-        const n = ease((t-.16)/.65);
-        position(open ? 1 : .14*ease(t*3),home+(1-home)*n,open ? 1 : ease(t/.21));
-        tray.style.opacity = String(1-ease((t-.81)/.19));
-      }
-      await animate(416*(1-.68*start),n => slide(.68*start+(1-.68*start)*n));
+      await animate(320*(1-start),n => slide(start+(1-start)*ease(n)));
+      const previous = dots.hidden ? lines : dots;
       try {
         if (!signal.aborted) await change();
       } finally {
-        await animate(371,n => slide(1-n));
+        const next = dots.hidden ? lines : dots;
+        if (previous !== next && !signal.aborted) {
+          previous.hidden = false;
+          await animate(150,n => {
+            // Keep the lower plate opaque so the bed never shows through.
+            lines.style.opacity = String(next === lines ? ease(n) : 1-ease(n));
+          });
+          previous.hidden = true;
+          lines.style.opacity = '';
+        }
+        await animate(310,n => slide(1-ease(n)));
         stage.classList.remove('substituting'); active = false;
       }
     },
     async strike() {
       active = true; stage.classList.add('printing');
       const start = previewStroke; previewStroke = 0;
-      if (settled) paper(0);
-      await animate(690,n => {
+      if (settled) await animate(180,n => paper(1-ease(n)));
+      await animate(760,n => {
         stroke(n < .46 ? start+(1-start)*pull(n) : pull(n));
         paper(feedSheet(n));
         if (open) position(1-pull(n),.52*(1-pull(n)),1-pull(n));

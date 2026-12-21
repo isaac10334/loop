@@ -11,7 +11,7 @@ export const pressAssets = [
   'press/art/halftone.webp', 'press/art/engraving.webp', 'press/art/halftone-small.webp', 'press/art/engraving-small.webp',
   ...['bed','optics','dots','lines','throw','palm','latch','rams','shadow','poster'].map(name => `press/machine/${name}.webp`),
 ];
-export const bundles = { 'story.js': 'blog/start.ts', 'press.js': 'press/start.ts', 'playground.js': 'playground.ts' };
+export const bundles = { 'cloud.js': 'cloud.ts', 'story.js': 'blog/start.ts', 'press.js': 'press/start.ts', 'playground.js': 'playground.ts' };
 
 // Browser history updates can request the icon for every register stop.
 // Keep the tiny trusted site mark available when connectivity drops.
@@ -45,7 +45,22 @@ export function destinations(base: URL) {
     'index.html': frame('./','Build apps, games and services','Loop Kit is a toolkit for Rust and TypeScript. Build with WebAssembly Components, control access to resources and swap implementations behind typed interfaces.',
       canonical('') + `<meta property="og:image" content="${e(new URL('press/machine/poster.webp',base).href)}">` +
       ['bed','optics','dots','lines'].map(pass=>`<link rel="preload" as="image" fetchpriority="low" href="press/machine/${pass}.webp">`).join(''),
-      home(base),['press','secondary','film'],['press']),
+      home(base),['press','secondary','labs'],['press']),
+    'cloud/index.html': frame('../','Loop Cloud','Browse and verify kits from the public Loop Cloud Registry.',canonical('cloud/'),
+      `<main id="main" class="launch product-page" tabindex="-1">
+        <section class="product-intro operations">
+          <div class="intro-copy"><h1>Loop Cloud</h1>
+            <p>Find a service for your app and check exactly which files you’re getting. The Registry alpha is open for downloads without an account.</p>
+            <p>Our first kit packages three ways to supply a color palette to the same app. Compare the Rust, JavaScript and WebAssembly providers across two releases.</p>
+            <a href="../blog/loop-kit-0-3-0/">How we check an update →</a>
+          </div>
+          <div class="loop-market" data-cloud-catalog><p>Enable JavaScript to check downloads here, or <a href="https://registry.ijharvey456.workers.dev/api/v1/featured-kits">read the catalog as JSON</a>.</p></div>
+        </section>
+        <section class="field-note operations">
+          <div><h2>Before you run a kit</h2><p>We check each manifest against a hash shipped with this site. A match confirms the files, not the author’s identity. Inspect native code and dependencies before you build locally.</p><a href="../docs/reference/cli.html">CLI reference</a></div>
+          <div><h2>Hosting your own Registry</h2><p>The public alpha doesn’t accept uploads or run builds. You can publish to your own Registry and connect it to <a href="../marketplace/">Marketplace</a>.</p><a href="../docs/guides/marketplace.html">Set up a local Registry →</a></div>
+        </section>
+      </main>`,['marketplace'],['cloud']),
     'marketplace/index.html': frame('../','Marketplace','Browse runnable examples or inspect your own registry.',canonical('marketplace/'),
       `<main id="main" tabindex="-1">${marketplaceMarkup()}</main>`,['marketplace'],['workbench']),
     'playground/index.html': frame('../','Playground','Try a Loop Kit example in your browser.',canonical('playground/'),
@@ -57,9 +72,10 @@ export function destinations(base: URL) {
     files[page.path] = frame(story ? '../../' : '../',page.title,page.description,page.head,page.body,story ? ['press','film'] : [],story ? ['story'] : []);
   }
   const search = [
+    { title:'Loop Cloud', group:'Explore', href:'../cloud/', text:'loop cloud registry alpha verify provider kits download' },
     { title:'Marketplace', group:'Explore', href:'../marketplace/', text:'marketplace search browse connect self-hosted registry components fork release' },
     ...Object.entries(experiments).map(([key,title])=>({ title, group:'Playground', href:`../playground/?example=${key}`, text:`playground ${title} ${key}`.toLowerCase() })),
     ...blog.pages.map(({title,href,text})=>({title, group:'Blog', href:`../${href}`, text:text.toLowerCase()})),
   ];
-  return { files, search, routes:['','marketplace/','playground/',...blog.pages.map(page=>page.href)] };
+  return { files, search, routes:['','cloud/','marketplace/','playground/',...blog.pages.map(page=>page.href)] };
 }

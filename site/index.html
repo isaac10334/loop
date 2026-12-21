@@ -1,9 +1,9 @@
 <main id="main" class="launch product-page" tabindex="-1">
   <section class="product-intro" aria-labelledby="product-title">
     <div class="intro-copy">
-      <a class="release" href="blog/loop-kit-0-2-0/">Loop Kit <!-- RELEASE --> · Preview <span>What’s new ↗</span></a>
-      <h1 id="product-title">Build apps, games<br> <span>and services.</span></h1>
-      <p>Loop Kit lets you run Rust as WebAssembly Components or build apps in TypeScript. You can replace a service without rewriting the app and choose what each part can access.</p>
+      <a class="release" href="blog/loop-kit-0-3-0/">What’s new in Loop Kit <!-- RELEASE --> ↗</a>
+      <h1 id="product-title">Build apps with parts<br>you can replace</h1>
+      <p>Loop Kit lets you swap a service while your app runs. Write Rust WebAssembly Components or build in TypeScript. Your app decides which files, data and tools each part can use.</p>
       <section id="install" aria-label="Install Loop Kit on Windows">
         <div class="install-routes"><span id="source-title">Windows x64 CLI</span><a href="docs/installation.html#published-packages-versus-cli-channel">TypeScript SDK · No CLI</a></div>
         <div class="code-block">
@@ -13,59 +13,29 @@
         <p>This downloads and runs a script immediately. It adds the latest CLI to your user PATH and sets up Rust. In a new terminal, run <a href="docs/installation.html#choose-tools-for-your-project"><code>loop doctor</code></a>.</p>
         <div class="install-options"><a href="docs/installation.html#save-and-review-the-installer">Save, review &amp; pin</a><a href="docs/installation.html#portable-zip">Portable ZIP</a></div>
       </section>
-      <div class="first-links"><a class="start" href="docs/quickstart.html">Get started <span>→</span></a><a href="#browser-app">Try in browser ↓</a></div>
+      <div class="first-links"><a class="start" href="docs/quickstart.html">Get started <span>→</span></a><a href="#browser-app">Try the tide relay ↓</a></div>
     </div>
     <!-- PRESS -->
   </section>
 
-  <section class="field-note" id="browser-app">
-    <div><p class="folio">TypeScript · Live browser app</p>
-      <h2>Give an app one service.</h2>
-      <p>This counter asks its host for a service instead of storing the count in the page. Change the step to 5 and increment. Stop the app and start it again. The count returns to zero because the host creates a fresh service.</p>
-      <pre class="source-sample" tabindex="0"><code><span>const</span> lease = <span>await</span> scope
-  .bind(counter, counterService)
-  .acquire();
-
-lease.value.increment(amount);</code></pre>
-      <div class="sample-links"><a href="docs/quickstart.html#2-build-a-browser-counter-typescript-host-kit">Build the counter →</a><a href="https://github.com/isaac10334/loop/blob/v0.2.0/examples/host-kits/custom-provider/app.ts">View app.ts ↗</a></div>
-    </div>
-    <div class="app-window" id="playground">
-      <template data-counter><iframe title="Live Loop Kit browser counter" src="docs/_demo/index.html" loading="lazy"></iframe></template>
-      <noscript>Enable JavaScript to run the counter, or follow the source link.</noscript>
-      <a href="playground/?example=counter">Open in Playground ↗</a>
-    </div>
-  </section>
-
-  <section class="field-note" id="native-game">
-    <div><p class="folio">Rust · Windows recording</p>
-      <h2>Replay the frame that changed.</h2>
-      <p>A WebAssembly Component declares the functions it needs and the ones it provides. That boundary lets a game take input from a keyboard during play and a recorded trace during a test.</p>
-      <p>Here a Rust component implements <code>authored-game</code> to supply the camera, lights and mesh. The Windows host renders them with Vulkan. Select <strong>E</strong> to see what was hiding behind the triangle.</p>
-      <div class="sample-links"><a href="docs/quickstart.html">Build the starter game →</a><a href="https://github.com/isaac10334/loop/blob/v0.2.0/crates/loop-cli/WINDOWS.md#supply-your-own-game-scene">Supply your own scene ↗</a></div>
-    </div>
-    <!-- REPLAY -->
-  </section>
-
   <section class="field-note operations">
-    <div><p class="folio">Capabilities</p>
-      <h2>Change who gets the next event.</h2>
-      <p>A capability is permission to use a particular operation. In the tide relay, two stations receive the same readings. Revoke one subscription and only the other station keeps getting updates.</p>
-      <p>These browser examples use trusted TypeScript. A permission check in the app doesn’t sandbox JavaScript.</p>
-      <div class="sample-links"><a href="playground/?example=relay">Run the relay →</a><a id="capability-studio" href="playground/?example=studio">Try compute in Studio →</a></div>
+    <div>
+      <h2>Loop Cloud</h2>
+      <p>Browse the first kits in our public Registry. Compare versions and check the files before you bring a dependency into your project. The alpha is read-only and needs no account.</p>
+      <div class="sample-links"><a href="cloud/">Explore Loop Cloud →</a><a id="cloud-workbench" href="marketplace/">Marketplace</a></div>
     </div>
-    <div class="operation-list">
-      <div><h3>Run a background service</h3>
-        <p>Generate a Bun service and inspect its configuration before trusting the code.</p>
-        <div class="code-block"><div class="code-toolbar"><span>Loop CLI</span><button type="button" class="copy-code">Copy</button></div><pre><code>loop create ticker --kit headless --yes
+    <div>
+      <h2>Run a local service</h2>
+      <p>Start with a Bun service. Inspect the project before trusting its configuration.</p>
+      <div class="code-block"><div class="code-toolbar"><span>Loop CLI</span><button type="button" class="copy-code">Copy</button></div><pre><code>loop create ticker --kit headless --yes
 loop inspect ticker --json</code></pre></div>
-        <a href="docs/quickstart.html#run-a-headless-service">Install dependencies, run and stop →</a></div>
-      <div><h3>Share a Component</h3>
-        <p>Browse built-in examples without an account. Connect your own registry to verify a release by its SHA-256, review its requested access and fork it into your project.</p>
-        <div class="sample-links"><a id="cloud-workbench" href="marketplace/">Browse Marketplace →</a><a href="docs/guides/marketplace.html">Set up a local registry →</a></div></div>
+      <a href="docs/quickstart.html#run-a-headless-service">Install dependencies, run and stop →</a>
     </div>
   </section>
+  <div id="browser-app"><!-- RELAY --></div>
+  <noscript><a id="playground" href="playground/?example=counter">Browser counter in Playground</a></noscript>
   <nav class="more-tools" aria-label="More developer resources">
-    <a href="docs/guides/native.html">Build a desktop app</a><a href="docs/guides/composition.html">Compose an app</a><a href="playground/?example=transform">Validate a JSON draft</a><a id="landing-capabilities" href="docs/reference/support.html">Check host support</a>
+    <a href="docs/guides/native.html">Build a desktop app</a><a href="docs/guides/composition.html">Compose an app</a><a id="capability-studio" href="playground/?example=studio">Switch compute providers</a><a href="docs/quickstart.html#2-build-a-browser-counter-typescript-host-kit">Build a browser app</a><a id="landing-capabilities" href="docs/reference/support.html">Check host support</a>
   </nav>
   <details id="agent-setup"><summary>Set up a coding agent</summary><!-- AGENT_PROMPT_WIZARD --></details>
 </main>

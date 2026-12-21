@@ -45,7 +45,7 @@ function escapeCode(source: string) {
   return source.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
 }
 
-export function labMarkup(example: Example): string {
+export function labMarkup(example: Example, root = '../'): string {
   const { title, lead, sample, expected, boundary } = copy[example];
   return `<section class="loop-lab" data-lab="${example}">
     <div class="lab-intro"><h2>${title}</h2><p>${lead}</p></div>
@@ -53,7 +53,7 @@ export function labMarkup(example: Example): string {
       <div class="lab-art"></div>
       <div class="lab-controls"><p>${sample}</p><p>${expected}</p><p>Enable JavaScript to try it here, or run the source below.</p></div>
     </div>
-    <div class="lab-links"><a href="../marketplace/?example=${example}">View in Marketplace</a>
+    <div class="lab-links"><a href="${root}marketplace/?example=${example}">View in Marketplace</a>
       <a hidden data-lab-save download="rosette.svg">Save SVG</a></div>
     <details class="lab-source"><summary>TypeScript source &amp; local run</summary>
       <p>${boundary}</p>

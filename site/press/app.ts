@@ -257,7 +257,7 @@ async function mountPress(root: HTMLElement, signal: AbortSignal) {
   } else await refresh();
   if (signal.aborted) return;
   render(); bench.connect();
-  message.textContent = preview ? 'Live TypeScript demo · Swap the renderer, keep the artwork.' :
+  message.textContent = preview ? 'Swap the image processor without restarting the app.' :
     replay.length ? 'Reprinted from recipes in this tab.' : 'Pull the lever, then swap the screen.';
 }
 

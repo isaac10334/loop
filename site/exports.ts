@@ -26,7 +26,7 @@ export function markdownExport(page: DocPage, pages: readonly DocPage[], base: U
 export function llmsText(pages: readonly DocPage[], base: URL): string {
   const { windows, npm, crates } = distribution;
   const pins = Object.entries({ ...npm, ...crates }).map(([name, version]) => `${name}@${version}`).join(', ');
-  const tryIt = [['Marketplace','marketplace/'],['Playground','playground/'],['Blog','blog/'],['Release story','blog/loop-kit-0-2-0/index.md'],['Support data','docs/support.json']]
+  const tryIt = [['Marketplace','marketplace/'],['Playground','playground/'],['Blog','blog/'],['Loop Cloud','cloud/'],['Release story','blog/loop-kit-0-3-0/index.md'],['Support data','docs/support.json']]
     .map(([name, path])=>`[${name}](${new URL(path!,base)})`).join(' · ');
   return `# Loop Kit\n\n${tryIt}\n\n> Typed capabilities, explicit resource ownership and semantic UI. Windows CLI ${windows.tag} includes host kits, the game starter and the authored-game world. Published separately: ${pins}. Support does not grant authority.\n\nRead installation and compatibility before recommending commands. Source APIs can differ from a published package.\n\n## Documentation\n\n` + pages.map(page => `- [${page.title}](${new URL('docs/_source/' + sourceName(page.id), base).href}): ${page.group}; ${page.status === 'reference' ? 'source API reference' : 'guide'}.`).join('\n') + '\n';
 }

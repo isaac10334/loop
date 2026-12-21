@@ -7,7 +7,7 @@ const logo = '<svg viewBox="-5 -3 50 30" aria-hidden="true" fill="none"><path d=
 const pageIcon = (id: string): IconName => ({ index:'book',installation:'terminal',quickstart:'code',concepts:'layers',examples:'component',roadmap:'roadmap','reference/support':'layers','reference/compatibility':'code','reference/cli':'terminal','guides/native':'desktop','guides/providers':'component','guides/composition':'layers','reference/host-browser':'browser','reference/host-native':'desktop','reference/component-polyengine':'component' } as Record<string,IconName>)[id] ?? 'book';
 export function topbar(home: string, docs: string, isDocs = true): string {
   const root = home.replace(/index\.html$/, '');
-  const links = `<a href="${root}marketplace/">Marketplace</a><a href="${root}playground/">Playground</a><a href="${docs}"${isDocs ? ' aria-current="page"' : ''}>Docs</a><a href="${root}blog/">Blog</a><a href="https://github.com/isaac10334/loop" rel="noreferrer">GitHub ${icon('external')}</a>`;
+  const links = `<a href="${root}cloud/">Cloud</a><a href="${root}marketplace/">Marketplace</a><a href="${root}playground/">Playground</a><a href="${docs}"${isDocs ? ' aria-current="page"' : ''}>Docs</a><a href="${root}blog/">Blog</a><a href="https://github.com/isaac10334/loop" rel="noreferrer">GitHub ${icon('external')}</a>`;
   return `<a class="skip-link" href="#main">Skip to content</a><header class="topbar">
     <a class="brand" href="${home}" aria-label="Loop home">${logo}loop</a>
     <nav aria-label="Main">${links}
