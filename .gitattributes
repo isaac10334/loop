@@ -7,7 +7,8 @@
 /LICENSE-* text eol=lf
 /crates/*/LICENSE-* text eol=lf
 /crates/loop-host/src/**/*.html text eol=lf
-/crates/loop-cli/src/game_host/*.wgsl text eol=lf
+/crates/loop-replay/src/game_host/*.wgsl text eol=lf
+/examples/**/shaders/*.wgsl text eol=lf
 /contracts/host-kit-protocol-golden.json text eol=lf
 /crates/loop-cli/templates/** text=auto eol=lf
 /crates/loop-cli/host-tools/**/*.ts text eol=lf

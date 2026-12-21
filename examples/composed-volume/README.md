@@ -81,5 +81,15 @@ verify camera-only command counts and swap the material without changing guest b
 They compare exact captures within a backend, not across different graphics drivers.
 They do not measure presentation pacing.
 
+Add `--diagnostics` to generate and approve four test-only profiles under the
+results directory. Review [their WGSL edits](diagnostics.py) first. One profile
+uses three corner pixels to report clipped texel work and emitted tiles. The
+others force coarse sampling, disable tile rejection, or swap the lit red and
+blue channels. `diagnostics.json` compares counts with the expected dirty boxes,
+not elapsed GPU time. These checks also restore divergent same-length replies,
+reject a truncated log and compare an edit across a camera origin change with
+an unculled restart. Selection uses explicit `--restore-state` paths, not a
+replication or conflict-resolution service.
+
 To refresh both vendored WIT files, run `python build.py --copy-wit-from DIR` with
 `composed-volume/wit/volume.wit` and `runtime/wit/runtime.wit` under `DIR`.

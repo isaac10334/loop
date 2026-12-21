@@ -97,6 +97,35 @@ fn bounded_dirty_work_covers_distance_and_filter_halo() {
 }
 
 #[test]
+fn clipped_halo_covers_every_legal_brush_axis() {
+    // Enumerate actual texel centers, independently of the scheduler's floor
+    // divisions. Use double the brush units to represent fine half-steps.
+    for (size, step) in [([96, 64, 64], 2), ([128, 96, 96], 1)] {
+        for axis in 0..3 {
+            for center in -LIMIT[axis]..=LIMIT[axis] {
+                let mut stroke = [0, 0, 0, RADIUS];
+                stroke[axis] = center;
+                let r = dirty(&[stroke], size, step).unwrap();
+                let n = size[axis];
+                assert!(r.hi[axis] <= n);
+                for i in 0..n {
+                    let p = (2 * i as i32 + 1 - n as i32) * step;
+                    let distance = (p - 2 * i32::from(center)).abs();
+                    let band = 2 * (i32::from(RADIUS) + 8);
+                    if distance <= band {
+                        assert!(r.lo[axis] <= i.saturating_sub(1));
+                        assert!(r.hi[axis] >= (i + 2).min(n));
+                    }
+                    if (r.lo[axis]..r.hi[axis]).contains(&i) {
+                        assert!(distance <= band + 3 * step);
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn restart_validates_and_replays_log_once() {
     let mut s = Session::default();
     s.plan(&event(&["Space", "ArrowRight"])).unwrap();

@@ -34,6 +34,9 @@ pub struct Options {
     /// Exclude these initial windowed frames from timing distributions.
     #[arg(long, requires = "approve_plan", conflicts_with = "headless")]
     warmup_frames: Option<u64>,
+    /// Synchronously read back every Nth windowed frame, including warmup.
+    #[arg(long,requires_all=["approve_plan","gpu_for"],conflicts_with="headless",value_parser=clap::value_parser!(u64).range(1..))]
+    capture_every: Option<u64>,
     /// Request a native resize and inject a key and pointer in a finite windowed run.
     #[arg(long, requires_all=["approve_plan","frames"], conflicts_with="headless")]
     exercise_surface: bool,
@@ -141,6 +144,7 @@ pub fn run(path: &Path, options: Options, headless: bool, expected: Option<&str>
                             max_frames: options.frames.map(u64::from),
                             target_hz: options.target_hz.unwrap_or(120),
                             warmup_frames: options.warmup_frames.unwrap_or(0),
+                            capture_every: options.capture_every,
                             scripted: options.exercise_surface,
                             cancelled: Some(Box::new(crate::dev::cancellation_requested)),
                             checkpoint,

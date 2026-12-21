@@ -1,0 +1,56 @@
+# loop-gpu — reviewed, resident GPU programs
+
+Use `Session::new(&program, budget)` and `submit(&commands)` without a graph,
+Component or window. `from_device` accepts a compatible host-owned device/queue.
+A session owns its allocations, group layouts, pipelines and offscreen output;
+the embedding host owns permission and device recovery. Never reuse resource
+indices across sessions. This is an experimental source API, not a shader sandbox.
+
+## Program v1
+
+The stock runner accepts UTF-8 JSON. This complete example draws a solid color
+when the guest submits `draw` with pipeline 0, three vertices and one instance:
+
+```json
+{
+  "version":1, "width":32, "height":24,
+  "buffers":[],
+  "shaders":["@vertex fn vs(@builtin(vertex_index) i:u32)->@builtin(position) vec4f { let p=array(vec2f(-1,-1),vec2f(3,-1),vec2f(-1,3)); return vec4f(p[i],0,1); } @fragment fn fs()->@location(0) vec4f { return vec4f(1,0,0,1); }"],
+  "pipelines":[{"kind":"render","shader":0,"vertex":"vs","fragment":"fs","bindings":[]}]
+}
+```
+
+All indices are zero based. A compute pipeline instead uses `"kind":"compute"`,
+`"entry":"main"`, `shader` and `bindings`. Pass counts are workgroups, not threads.
+Write all shaders and entry points in the application. Match WGSL layout, access,
+minimum sizes and alignment. Group 0 takes whole resources. Example binding:
+`{"type":"storage","binding":0,"buffer":0}` for compute read/write, then
+`{"type":"read-only-storage","binding":0,"buffer":0}` in the render pipeline.
+Declare the backing buffer as `{"size":4096,"usage":["storage","copy-dst"]}`
+for uploads. Other usage strings: `uniform`, `copy-src`, `indirect`. Uploads and
+buffer copies use aligned byte offsets/sizes. Zero initialization is not evidence
+that the application produced valid indirect arguments. Reject aliases rather
+than reading and writing the same texture in a pass.
+
+Optional `textures` are `{"size":[32,24,8],"usage":["storage","sampled"]}`
+with full RGBA8Unorm default views (depth 1 for 2D); `samplers` contains `nearest`
+or `linear`. Binding types `texture`, `storage-texture`, `sampler` take a `texture`
+or `sampler` index as appropriate. Render to linear RGBA8; `"depth":true` enables
+shared Depth32Float with less-than testing. `output()` exposes the result to a
+trusted presenter. `read_rgba8()` synchronizes and removes row padding. Keep it
+off the normal presentation path. `request_summary` accepts one outstanding
+bounded copy; `poll_summary` returns `None` while it is pending.
+
+Default native limits: 256 MiB logical resident resources, 4,096 commands,
+4 MiB uploads, 256 MiB copies, 2²⁴ direct groups and 2²⁶ direct vertices per
+batch, three in-flight submissions. Guest ABI transfer limits can be tighter.
+Shader cost and GPU-generated arguments are **not** metered. `Budget` lets a
+trusted native host disallow indirect commands. Review programs, especially
+shader loops and indirect producers. No untrusted shader or driver isolation.
+
+`shader::Field` links typed, partially bound WGSL functions using Naga. Use
+`shader::Live` to track revisions, stage an edit and rebuild affected pipelines.
+The session retains the last valid pipelines on a rejected edit. For independent
+fully linked modules use `Session::replace_shader`. Change ordinary parameters by
+writing a buffer, not by recompiling. These are trusted host operations. The guest
+cannot replace the approved program. Rebuild the session after device loss.

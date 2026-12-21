@@ -373,6 +373,27 @@ impl Instance {
         self.sequence = next;
         Ok(response)
     }
+    /// Host-only bounded buffer readback. Never grants a guest a mapping or device.
+    /// At most one pending summary per instance. Poll it on this same instance.
+    pub fn request_summary(&mut self, buffer: u32, offset: u64, size: u64) -> Result<()> {
+        ensure!(!self.cancellation().retired(), "E_FRAME_REVOKED");
+        self.session
+            .as_mut()
+            .context("E_GPU_GRANT")?
+            .request_summary(buffer, offset, size)
+    }
+    /// Revocation discards even an already queued summary. Never route a pending
+    /// result into the instance that replaces its owner.
+    pub fn poll_summary(&mut self) -> Result<Option<Vec<u8>>> {
+        ensure!(!self.cancellation().retired(), "E_FRAME_REVOKED");
+        let value = self
+            .session
+            .as_mut()
+            .context("E_GPU_GRANT")?
+            .poll_summary()?;
+        ensure!(!self.cancellation().retired(), "E_FRAME_REVOKED");
+        Ok(value)
+    }
     /// Explicit diagnostic readback, not part of the ordinary frame path.
     pub fn capture(&mut self) -> Result<Vec<u8>> {
         ensure!(

@@ -89,9 +89,9 @@ def pin(file):
     return f'file = "{file.name}"\nsha256 = "{hashlib.sha256(file.read_bytes()).hexdigest()}"\n'
 
 
-def package(out, width, height, guest, stem, material):
+def package(out, guest, stem, layout):
     gpu = out / f"{stem}.json"
-    gpu.write_bytes((json.dumps(program(width, height, material), indent=2) + "\n").encode())
+    gpu.write_bytes((json.dumps(layout, indent=2) + "\n").encode())
     manifest = 'version = 1\nroot = "app"\n\n[program]\n' + pin(gpu)
     manifest += '\n[[component]]\nid = "app"\n' + pin(guest) + '[component.bindings]\n'
     manifest += ''.join(f'"{key}" = "$host"\n' for key in sorted(IMPORTS))
@@ -121,7 +121,7 @@ def main():
         build(guest)
     verify(guest)
     for stem, material in [("volume", "sandstone"), ("azurite", "azurite")]:
-        package(args.out, args.width, args.height, guest, stem, material)
+        package(args.out, guest, stem, program(args.width, args.height, material))
 
 
 if __name__ == "__main__":

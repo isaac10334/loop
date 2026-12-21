@@ -16,7 +16,7 @@ use serde::Serialize;
 use std::time::{Duration, Instant};
 use surface::View;
 pub use timing::Distribution;
-use timing::Timing;
+use timing::{Cadence, Frame, Timing};
 use winit::{
     application::ApplicationHandler,
     dpi::PhysicalSize,
@@ -35,6 +35,9 @@ pub struct Options {
     pub max_frames: Option<u64>,
     pub target_hz: u32,
     pub warmup_frames: u64,
+    /// Diagnostic only: synchronously read the resident output before every Nth
+    /// present, including warmup. The ordinary path performs no capture.
+    pub capture_every: Option<u64>,
     /// Requires at least three finite frames. After the first, request an OS
     /// resize and inject ArrowRight + center pointer for one frame. This does
     /// not simulate OS events or contribute to OS input latency samples.
@@ -54,6 +57,7 @@ impl Default for Options {
             max_frames: None,
             target_hz: 120,
             warmup_frames: 0,
+            capture_every: None,
             scripted: false,
             checkpoint: None,
             cancelled: None,
@@ -68,6 +72,11 @@ impl Options {
             "invalid initial size"
         );
         ensure!((1..=1000).contains(&self.target_hz), "invalid target Hz");
+        ensure!(
+            self.capture_every
+                .is_none_or(|n| n > 0 && self.max_frames.is_none_or(|limit| n <= limit)),
+            "capture interval must be positive and within the frame budget"
+        );
         ensure!(
             self.max_frames.is_none_or(|n| n > self.warmup_frames),
             "require a frame after warmup"
@@ -110,6 +119,19 @@ pub struct Report {
     pub input_events: u64,
     pub scripted_inputs: u64,
     pub interval_us: Distribution,
+    /// Absolute deviation of each measured interval from the target period.
+    pub jitter_us: Distribution,
+    /// How late redraw began relative to the scheduled start (not just timer latency).
+    pub start_late_us: Distribution,
+    /// Present returns after their slot's absolute end. Unlike interval overruns,
+    /// this tests whether the work fit the schedule, not just inter-frame jitter.
+    pub scheduled_misses: u64,
+    /// Whole elapsed slots bypassed instead of issuing catch-up draws after stalls.
+    pub skipped_slots: u64,
+    pub captures: u64,
+    pub capture_us: Distribution,
+    /// SHA-256 of the last captured packed RGBA8 output, hashed after the loop.
+    pub last_capture_sha256: Option<String>,
     /// Number of present-to-present intervals strictly greater than 1/target_hz.
     pub missed_deadlines: u64,
     /// Longest consecutive run of missed deadlines across all measured frames.
@@ -152,14 +174,14 @@ pub fn run(
         linked,
         approved: approved_sha256,
         grants: Some(grants),
-        period: Duration::from_secs_f64(1.0 / f64::from(options.target_hz)),
+        clock: Cadence::new(start, options.target_hz),
         report: Report {
             target_hz: options.target_hz,
             ..Report::default()
         },
         options,
         start,
-        due: start,
+        capture: None,
         epoch: None,
         view: None,
         outcome: None,
@@ -169,6 +191,7 @@ pub fn run(
     event_loop.run_app(&mut app)?;
     app.report.exit = app.outcome.context("unexpected event loop exit")??;
     app.report.input_events = app.controls.events;
+    app.report.last_capture_sha256 = app.capture.as_deref().map(crate::profile::digest);
     app.timing.finish(&mut app.report);
     Ok(app.report)
 }
@@ -179,9 +202,9 @@ struct App<'a> {
     grants: Option<Grants>,
     options: Options,
     start: Instant,
-    due: Instant,
+    clock: Cadence,
     epoch: Option<Instant>,
-    period: Duration,
+    capture: Option<Vec<u8>>,
     view: Option<View>,
     outcome: Option<Result<&'static str>>,
     controls: Controls,
@@ -212,22 +235,23 @@ impl App<'_> {
             .adapter()
             .to_owned();
         self.view = Some(view);
-        self.due = Instant::now();
-        self.report.startup_us = (self.due - self.start).as_micros() as u64;
-        self.start = self.due;
+        let ready = Instant::now();
+        self.report.startup_us = (ready - self.start).as_micros() as u64;
+        self.start = ready;
+        self.clock = Cadence::new(ready, self.options.target_hz);
         Ok(())
     }
 
     fn redraw(&mut self) -> Result<Option<&'static str>> {
         let view = self.view.as_mut().context("missing presentation view")?;
         let start = Instant::now();
-        if start < self.due {
+        if start < self.clock.due() {
             return Ok(None);
         }
         let size = view.window.inner_size();
         let Some(frame) = view.acquire(size)? else {
             self.report.skipped += 1;
-            self.due = start + self.period;
+            self.report.skipped_slots += self.clock.advance(Instant::now());
             return Ok(None);
         };
         let acquired = Instant::now();
@@ -254,17 +278,33 @@ impl App<'_> {
             Err(_) if cancelled.get() => return Ok(Some("cancelled")),
             Err(error) => return Err(error),
         };
+        let capture = if self
+            .options
+            .capture_every
+            .is_some_and(|n| (self.report.presented + 1).is_multiple_of(n))
+        {
+            let before = Instant::now();
+            self.capture = Some(view.instance.capture()?);
+            self.report.captures += 1;
+            Some(before.elapsed())
+        } else {
+            None
+        };
         view.present(frame)?;
         let now = Instant::now();
         let warmup = self.report.presented < self.options.warmup_frames;
         self.timing.record(
-            now,
-            self.period,
-            acquired - start,
-            now - acquired,
-            event,
+            &self.clock,
+            Frame {
+                start,
+                acquired,
+                presented: now,
+                event,
+                capture,
+            },
             warmup,
         );
+        self.report.skipped_slots += self.clock.advance(now);
         self.report.warmup_frames += u64::from(warmup);
         if self.report.presented > 0 && self.report.surface_size != [size.width, size.height] {
             self.report.resizes += 1;
@@ -288,9 +328,6 @@ impl App<'_> {
             );
             return Ok(Some("frame-limit"));
         }
-        // Keep the requested cadence without accumulating timer drift or
-        // issuing a burst of catch-up frames after a long pause.
-        self.due = (self.due + self.period).max(now);
         Ok(None)
     }
 }
@@ -343,11 +380,11 @@ impl ApplicationHandler for App<'_> {
         let idle = now + Duration::from_millis(100);
         let wake = if view.window.is_minimized() == Some(true) {
             idle
-        } else if now >= self.due {
+        } else if now >= self.clock.due() {
             view.window.request_redraw();
             idle
         } else {
-            self.due.min(idle)
+            self.clock.due().min(idle)
         };
         event_loop.set_control_flow(ControlFlow::WaitUntil(wake));
     }
@@ -384,6 +421,12 @@ mod tests {
         options.max_frames = Some(2);
         assert!(options.validate().is_err());
         options.max_frames = Some(3);
+        assert!(options.validate().is_ok());
+        for n in [0, 4] {
+            options.capture_every = Some(n);
+            assert!(options.validate().is_err());
+        }
+        options.capture_every = Some(3);
         assert!(options.validate().is_ok());
         options.warmup_frames = 3;
         assert!(options.validate().is_err());

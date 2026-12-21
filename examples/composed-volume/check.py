@@ -34,15 +34,15 @@ def changes(a, b):
     return sum(x != y for x, y in zip(memoryview(a).cast("I"), memoryview(b).cast("I"), strict=True))
 
 
-def check(exe, out, results):
+def check(exe, out, results, diagnostics=False):
     results.mkdir(parents=True, exist_ok=False)
     layout = json.loads((out / "volume.json").read_bytes())
     width, height = layout["width"], layout["height"]
     size = width * height
     reports = {}
 
-    def run(label, frames=2, keys=(), restore=None, variant="volume"):
-        plan = out / f"{variant}.loop.toml"
+    def run(label, frames=2, keys=(), restore=None, variant="volume", profiles=out, reject=False):
+        plan = profiles / f"{variant}.loop.toml"
         digest = sha(plan.read_bytes())
         pixels = results / f"{label}.rgba"
         state = results / f"{label}.vxl"
@@ -52,6 +52,11 @@ def check(exe, out, results):
             args.extend(["--key-at", f"{tick}:{key}"])
         if restore:
             args.extend(["--restore-state", results / f"{restore}.vxl"])
+        if reject:
+            failed = subprocess.run(args, capture_output=True)
+            require(failed.returncode and b"invalid volume checkpoint" in failed.stderr
+                    and not pixels.exists() and not state.exists(), "malformed checkpoint accepted")
+            return
         report = json.loads(subprocess.check_output(args))
         reports[label] = report
         rgba = pixels.read_bytes()
@@ -103,6 +108,9 @@ def check(exe, out, results):
     require(reports["base"]["componentSha256"] == reports["azurite"]["componentSha256"], "guest changed")
     require(changes(base, blue) > size//10, "material swap had no significant effect")
     require(run("again") == base, "repeat on the same adapter did not match")
+    if diagnostics:
+        from diagnostics import verify
+        verify(out, results, run, reports, require)
     (results / "reports.json").write_text(json.dumps(reports, indent=2) + "\n", encoding="utf-8")
     print(reports["base"]["gpu"]["adapter"], f"{width}x{height}")
     print("changed pixels:", {name: changes(base, other) for name, other in [
@@ -114,5 +122,7 @@ if __name__ == "__main__":
     parser.add_argument("--loop", required=True, help="path to the stock executable")
     parser.add_argument("--out", required=True, type=Path, help="trusted graph directory")
     parser.add_argument("--results", required=True, type=Path, help="new output directory")
+    parser.add_argument("--diagnostics", action="store_true",
+                        help="also generate and approve test-only shader profiles for the default scene")
     args = parser.parse_args()
-    check(args.loop, args.out.resolve(), args.results.resolve())
+    check(args.loop, args.out.resolve(), args.results.resolve(), args.diagnostics)
