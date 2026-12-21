@@ -11,6 +11,7 @@
 mod files;
 mod manifest;
 mod selection;
+pub mod transport;
 
 pub use selection::{Selection, resolve_candidate};
 

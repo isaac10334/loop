@@ -58,6 +58,17 @@ and 512 files. Kinds are `component`, `cargo`, `npm`, `native-executable` and
 claims are **not** verified provenance. Check them and the recipient's expected
 manifest hash independently; an embedded digest cannot establish trust.
 
+To send all named files together, run `loop assembly pack kit.json ink.loopkit`.
+This creates a new file and reports both SHA-256 values. Give the recipient the
+manifest hash through a trusted channel. The transport reserves `kit.json` at
+the root, preserves the exact manifest bytes, and limits both the encoded file
+and the combined provider files to 16 MiB each.
+
+As the recipient, run `loop assembly unpack ink.loopkit INBOX --manifest-sha256 HEX`
+with an existing private inbox outside any project or active store. The result's
+`manifestPath` points into a fresh directory. Use it in place of `kit.json` below.
+Extraction does not stage, activate or run the package.
+
 ```powershell
 $copy = loop assembly preview-stage kit.json --store $slot | ConvertFrom-Json
 $copy.manifest  # compare the files and manifestSha256 with your trusted pins

@@ -11,7 +11,7 @@ use cap_std::fs::{Dir, OpenOptions};
 
 use super::{Manifest, digest};
 
-const MANIFEST_LIMIT: u64 = 1 << 20;
+pub(super) const MANIFEST_LIMIT: u64 = 1 << 20;
 
 /// Check host-supplied paths as well as the fixed store layout. The private
 /// registry and its ancestors must not be writable by untrusted packages.
@@ -97,11 +97,15 @@ fn read(dir: &Dir, relative: &Path, max: u64) -> Result<Vec<u8>> {
 }
 
 pub(super) fn document(path: &Path) -> Result<Vec<u8>> {
+    bounded(path, MANIFEST_LIMIT)
+}
+
+pub(super) fn bounded(path: &Path, limit: u64) -> Result<Vec<u8>> {
     let dir = root(path.parent().context("E_KIT_PATH")?)?;
     read(
         &dir,
         Path::new(path.file_name().context("E_KIT_PATH")?),
-        MANIFEST_LIMIT,
+        limit,
     )
 }
 
@@ -128,7 +132,7 @@ pub(super) fn lock(store: &Path) -> Result<File> {
     Ok(lock)
 }
 
-fn write(path: &Path, bytes: &[u8]) -> Result<()> {
+pub(super) fn write(path: &Path, bytes: &[u8]) -> Result<()> {
     let mut file = File::create_new(path)?;
     file.write_all(bytes)?;
     file.sync_all()?;
@@ -137,19 +141,30 @@ fn write(path: &Path, bytes: &[u8]) -> Result<()> {
 
 /// Only copy captured, verified bytes. Never copy source permissions or links.
 pub(super) fn verify(kit: &Manifest, source: &Path, stage: Option<&Path>) -> Result<()> {
+    capture(kit, source, 256 << 20, |path, _, bytes| {
+        if let Some(stage) = stage {
+            let dest = stage.join(path);
+            fs::create_dir_all(dest.parent().context("E_KIT_PATH")?)?;
+            write(&dest, bytes)?;
+        }
+        Ok(())
+    })
+}
+
+pub(super) fn capture(
+    kit: &Manifest,
+    source: &Path,
+    mut left: u64,
+    mut accept: impl FnMut(&Path, &str, &[u8]) -> Result<()>,
+) -> Result<()> {
     let dir = root(source)?;
-    let mut left = 256 << 20;
     for (name, hash) in kit.providers.iter().flat_map(|p| &p.files) {
         let path = Path::new(name);
         let bytes =
             read(&dir, path, left.min(64 << 20)).with_context(|| format!("E_KIT_FILE: {name}"))?;
         ensure!(digest(&bytes) == *hash, "E_KIT_PIN: {name}");
         left -= bytes.len() as u64;
-        if let Some(stage) = stage {
-            let dest = stage.join(path);
-            fs::create_dir_all(dest.parent().context("E_KIT_PATH")?)?;
-            write(&dest, &bytes)?;
-        }
+        accept(path, hash, &bytes)?;
     }
     Ok(())
 }

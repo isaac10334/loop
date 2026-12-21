@@ -80,6 +80,43 @@ fn denied<T: std::fmt::Debug>(result: Result<T>, reason: &str) {
 }
 
 #[test]
+fn portable_kit_is_exact_bounded_and_inert() -> Result<()> {
+    use loop_host::assembly::transport::{MAX_PACKAGE_BYTES, inspect, pack, pack_to, unpack};
+    let temp = tempdir()?;
+    let root = temp.path();
+    let source = package(root, "1.0.0")?;
+    let output = root.join("kit.loopkit");
+    let receipt = pack_to(&source, &output)?;
+    let bytes = fs::read(&output)?;
+    assert_eq!(receipt.package_sha256, hash(&bytes));
+    let pin = hash(&fs::read(&source)?);
+    assert_eq!(inspect(&bytes)?.0.manifest_sha256, pin);
+    denied(pack_to(&source, &output), "E_KIT_EXISTS");
+    assert_eq!(fs::read(&output)?, bytes);
+    let parent = root.join("inbox");
+    fs::create_dir(&parent)?;
+    denied(unpack(&bytes, &hash(b"other"), &parent), "E_KIT_PIN");
+    denied(inspect(&vec![0; MAX_PACKAGE_BYTES + 1]), "E_KIT_SIZE");
+    assert!(inspect(&bytes[..bytes.len() - 1]).is_err());
+    let text = std::str::from_utf8(&bytes)?;
+    let extra = text.replacen(
+        "\"blobs\":{",
+        &format!("\"blobs\":{{\"{}\":\"\",", "0".repeat(64)),
+        1,
+    );
+    denied(unpack(extra.as_bytes(), &pin, &parent), "E_KIT_EXTRA_BLOB");
+    let changed = text.replace("cGlucw==", "eHh4eA==");
+    denied(unpack(changed.as_bytes(), &pin, &parent), "E_KIT_PIN");
+    assert_eq!(fs::read_dir(&parent)?.count(), 0);
+    let extracted = unpack(&bytes, &pin, &parent)?;
+    assert_eq!(fs::read(&source)?, fs::read(&extracted)?);
+    assert!(!extracted.parent().unwrap().join("ignored").exists());
+    assert_eq!(pack(&extracted)?.1, bytes);
+    assert_ne!(unpack(&bytes, &pin, &parent)?, extracted);
+    Ok(())
+}
+
+#[test]
 fn preview_install_offline_rollback_and_revoke_are_distinct() -> Result<()> {
     let temp = tempdir()?;
     let store = temp.path().join("store");
