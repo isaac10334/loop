@@ -5,13 +5,41 @@ pub fn plan(ctx: WorkspaceContext) -> Result<TaskGraph, String> {
     if ctx.workspace_name.trim().is_empty() {
         return Err("workspace-name must not be empty".into());
     }
+    let graph = |tasks| TaskGraph {
+        format: "loop-task-dag-v1".into(),
+        graph_id: format!("{}-dogfood", ctx.workspace_name),
+        tasks,
+    };
     let (tool, args) = match ctx.js_runtime.as_str() {
+        "bun-workbench" => {
+            let test = "site/workbench/object-report.test.ts";
+            return Ok(graph(vec![TaskNode {
+                id: "workbench-report-tests".into(),
+                description: "Test workbench object reports and panel".into(),
+                tool_id: "bun".into(),
+                args: vec!["test".into(), test.into()],
+                working_dir: ".".into(),
+                deps: vec![],
+                inputs: [
+                    "package.json",
+                    "tsconfig.json",
+                    "site/workbench/object-panel.ts",
+                    "site/workbench/object-report.ts",
+                    test,
+                ]
+                .into_iter()
+                .map(String::from)
+                .collect(),
+                outputs: vec!["out/workbench-report-tests.json".into()],
+                network_allowed: false,
+            }]));
+        }
         "bun" | "bun-legacy" => ("bun", vec!["test", "packages/workspace"]),
         "node-pnpm" => ("pnpm", vec!["--filter", "@loop-kit/workspace", "test"]),
         "node" => ("node", vec!["scripts/check-workspace-snapshot.mjs"]),
         other => {
             return Err(format!(
-                "unsupported js-runtime '{other}' (expected 'bun', 'node' or 'node-pnpm')"
+                "unsupported js-runtime '{other}' (expected 'bun', 'bun-workbench', 'node' or 'node-pnpm')"
             ));
         }
     };
@@ -80,9 +108,36 @@ pub fn plan(ctx: WorkspaceContext) -> Result<TaskGraph, String> {
             .map(String::from),
         );
     }
-    Ok(TaskGraph {
-        format: "loop-task-dag-v1".into(),
-        graph_id: format!("{}-dogfood", ctx.workspace_name),
-        tasks: vec![rust, js],
+    Ok(graph(vec![rust, js]))
+}
+
+#[test]
+fn workbench_runs_only_report_tests() {
+    let graph = plan(WorkspaceContext {
+        workspace_name: "loop".into(),
+        root_digest: String::new(),
+        platform: "windows-x86_64".into(),
+        js_runtime: "bun-workbench".into(),
     })
+    .unwrap();
+    let [task] = graph.tasks.as_slice() else {
+        panic!("expected one workbench task");
+    };
+    assert_eq!(task.id, "workbench-report-tests");
+    assert_eq!(task.tool_id, "bun");
+    assert_eq!(task.args, ["test", "site/workbench/object-report.test.ts"]);
+    assert_eq!(task.working_dir, ".");
+    assert!(task.deps.is_empty());
+    assert!(!task.network_allowed);
+    assert_eq!(task.outputs, ["out/workbench-report-tests.json"]);
+    assert_eq!(
+        task.inputs,
+        [
+            "package.json",
+            "tsconfig.json",
+            "site/workbench/object-panel.ts",
+            "site/workbench/object-report.ts",
+            "site/workbench/object-report.test.ts",
+        ]
+    );
 }

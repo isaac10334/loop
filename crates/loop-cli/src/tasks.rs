@@ -275,7 +275,7 @@ impl Plan {
     fn bind(&mut self) -> Result<Option<Command>> {
         if self.read_only() {
             ensure!(
-                self.args.is_empty(),
+                self.args.is_empty() || self.provider == DAG_VERIFY,
                 "E_TASK_ARGS: read tasks take no arguments"
             );
             if self.provider == rehearsal::PROVIDER {
@@ -283,12 +283,21 @@ impl Plan {
             } else if self.provider == rollout::PROVIDER {
                 self.rollout = Some(rollout::read(&self.root)?);
             } else if self.provider == DAG_VERIFY {
+                #[derive(clap::Parser)]
+                #[command(disable_help_flag = true)]
+                struct Scope {
+                    #[arg(long)]
+                    changed: Vec<String>,
+                }
+                let scope = Scope::try_parse_from(std::iter::once(&self.id).chain(&self.args))
+                    .context("E_TASK_ARGS: expected --changed PATH")?;
                 self.dag = Some(crate::dag_host::verify_records(
                     &literal(&self.root, "plan.json")?.context("E_DAG_PLAN: missing plan.json")?,
                     &literal(&self.root, "receipt.json")?
                         .context("E_DAG_RECEIPT: missing receipt.json")?,
                     &self.root,
                     true,
+                    &scope.changed,
                 )?);
             }
             return Ok(None);

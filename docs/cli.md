@@ -75,7 +75,7 @@ Run `loop-dev task run explain --root hello --json`. The current extension
 accepts only pinned read providers, not arbitrary commands. IDs start with a
 lowercase ASCII letter and contain at most 64 lowercase letters, digits or
 hyphens. Duplicate names, reserved names (`dev`, `build`, `run`, `inspect`),
-unknown providers, unexpected fields and arguments to read tasks are errors.
+unknown providers, unexpected fields and unsupported arguments are errors.
 The TOML and task files each have a 64 KiB limit.
 
 ### Check whether a DAG receipt still covers the declared inputs (source build)
@@ -105,6 +105,27 @@ For a named read-only check in `task browse`, save `plan.json` and `receipt.json
 `loop.tasks.json`. `task plan verify --json` runs the same current-input check
 and returns `plan.dag`. `task run verify --expect DIGEST --json` rechecks it
 against that **task plan** digest without invoking the planner or tools.
+
+### Require checks for specific changed files
+
+Add `--changed PATH` for each file to all three commands above. Supply up to
+128 distinct, portable workspace-relative paths with forward slashes. For
+example, use the repository planner with `--js-runtime bun-workbench` on both
+plan and run to test the Workbench report inspector. Pass
+`--changed site/workbench/object-report.ts` to plan, run and verify.
+
+Plan and verify return `declaredBy`, mapping each supplied file to the tasks
+whose snapshots include it. The check uses exact names, not path prefixes.
+An uncovered file stops the run before tool use with `E_DAG_UNCOVERED`.
+For a missing file, deletion or rename, widen the review rather than dropping
+the old path. To require the same scope in a named task, append
+`-- --changed PATH` to both `task plan verify` and `task run verify`.
+
+The file list is a caller assertion, not Git discovery. It is part of the named
+task preview, not the DAG receipt. Reapply it when verifying. Loop runs the
+whole selected graph. A declaration does not prove a test reads the file or
+covers its behavior. The inspector suite does not check layout, the CLI or
+browser integration. Keep those checks separate.
 
 ### Review a Registry rollout without starting it (source build)
 

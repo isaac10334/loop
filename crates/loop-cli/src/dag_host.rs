@@ -48,6 +48,9 @@ pub struct PlanOptions {
     /// Include a digest of the planner, graph, runtime, platform and declared input trees.
     #[arg(long)]
     pub inputs: bool,
+    /// Require this workspace-relative file in the input snapshot. Repeat for each change.
+    #[arg(long, requires = "inputs")]
+    pub changed: Vec<String>,
     /// Optional output path to save the deterministic plan JSON.
     #[arg(long)]
     pub out: Option<PathBuf>,
@@ -89,6 +92,9 @@ pub struct DagRunOptions {
     /// Require the inputsDigest from `loop plan --inputs` before leasing tools.
     #[arg(long)]
     pub expect_inputs: Option<String>,
+    /// Require each changed file in the reviewed input snapshot before leasing tools.
+    #[arg(long, requires = "expect_inputs")]
+    pub changed: Vec<String>,
     #[arg(long)]
     pub plan_out: Option<PathBuf>,
     #[arg(long)]
@@ -110,6 +116,9 @@ pub enum DagCommand {
         /// Also require a receipt bound with --expect-inputs and unchanged declared inputs.
         #[arg(long)]
         current_inputs: bool,
+        /// Require each changed file in the verified snapshot. Repeat for each change.
+        #[arg(long, requires = "current_inputs")]
+        changed: Vec<String>,
         #[arg(long, default_value = ".")]
         workspace: PathBuf,
         #[arg(long)]
@@ -195,21 +204,65 @@ fn inputs_digest(
     ))?))
 }
 
-fn check_current_inputs(receipt: &DagReceipt, plan: &TaskPlan, workspace: &Path) -> Result<()> {
+type Coverage = BTreeMap<String, Vec<String>>;
+
+// Match observed files, not directory prefixes. A deleted path or an empty
+// directory cannot silently pass as a covered source file.
+fn coverage(inputs: &Inputs<'_>, changed: &[String]) -> Result<Coverage> {
+    ensure!(
+        changed.len() <= 128,
+        "E_DAG_SCOPE: expected at most 128 files"
+    );
+    let mut result = Coverage::new();
+    for path in changed {
+        ensure!(
+            loop_core::workspace::validate_source_path(path).is_ok(),
+            "E_DAG_SCOPE: expected a portable relative file path"
+        );
+        let direct = inputs
+            .iter()
+            .filter(|(_, files)| files.get(path).is_some_and(|hash| hash != "directory"))
+            .map(|(id, _)| (*id).clone())
+            .collect();
+        ensure!(
+            result.insert(path.clone(), direct).is_none(),
+            "E_DAG_SCOPE: duplicate file {path}"
+        );
+    }
+    let missing: Vec<_> = result
+        .iter()
+        .filter(|(_, ids)| ids.is_empty())
+        .map(|(path, _)| path.as_str())
+        .collect();
+    ensure!(
+        missing.is_empty(),
+        "E_DAG_UNCOVERED: not in declared input files: {}; widen the checks",
+        missing.join(", ")
+    );
+    Ok(result)
+}
+
+fn check_current_inputs(
+    receipt: &DagReceipt,
+    plan: &TaskPlan,
+    workspace: &Path,
+    changed: &[String],
+) -> Result<Coverage> {
     // Validate all paths via the canonical plan before reading any of them.
     verify_dag_outputs(receipt, plan, workspace)?;
+    let inputs = snapshot_inputs(workspace, plan)?;
     let digest = inputs_digest(
         plan,
         &receipt.planner_sha256,
         &receipt.js_runtime,
         &compute_workspace_root_digest(workspace)?,
-        &snapshot_inputs(workspace, plan)?,
+        &inputs,
     )?;
     ensure!(
         digest == receipt.workspace_digest,
         "E_DAG_STALE_INPUT: declared inputs changed or receipt lacks --expect-inputs"
     );
-    Ok(())
+    coverage(&inputs, changed)
 }
 
 /// Shared by the explicit DAG verifier and the read-only task browser.
@@ -218,15 +271,18 @@ pub(crate) fn verify_records(
     receipt: &[u8],
     workspace: &Path,
     current_inputs: bool,
+    changed: &[String],
 ) -> Result<serde_json::Value> {
     let plan: TaskPlan = serde_json::from_slice(plan).context("E_DAG_PLAN: invalid plan")?;
     let receipt: DagReceipt =
         serde_json::from_slice(receipt).context("E_DAG_RECEIPT: invalid receipt")?;
-    if current_inputs {
-        check_current_inputs(&receipt, &plan, workspace)?;
+    let covered = if current_inputs {
+        check_current_inputs(&receipt, &plan, workspace, changed)?
     } else {
+        ensure!(changed.is_empty(), "E_DAG_SCOPE: require --current-inputs");
         verify_dag_outputs(&receipt, &plan, workspace)?;
-    }
+        Coverage::new()
+    };
     let mut out = serde_json::json!({
         "verified": true,
         "graphDigest": receipt.graph_digest,
@@ -235,6 +291,9 @@ pub(crate) fn verify_records(
     });
     if current_inputs {
         out["inputsDigest"] = receipt.workspace_digest.into();
+    }
+    if !covered.is_empty() {
+        out["declaredBy"] = serde_json::to_value(covered)?;
     }
     Ok(out)
 }
@@ -249,7 +308,7 @@ pub fn execute_dag_plan(
     workspace_digest: &str,
     js_runtime: &str,
     workspace: &Path,
-    expect_inputs: Option<&str>,
+    review: Option<(&str, &[String])>,
     manifest: &ToolchainManifest,
     approvals: &ApprovalPolicy,
     grant: &ExecutionGrant,
@@ -266,7 +325,9 @@ pub fn execute_dag_plan(
     } else {
         snapshot_inputs(workspace, plan)?
     };
-    if let Some(expected) = expect_inputs {
+    let expect_inputs = review.map(|(digest, _)| digest);
+    if let Some((expected, changed)) = review {
+        coverage(&initial, changed)?;
         ensure!(
             inputs_digest(plan, planner_sha256, js_runtime, workspace_digest, &initial)?
                 == expected
@@ -539,18 +600,21 @@ pub fn execute_plan(options: PlanOptions) -> Result<()> {
     };
     let (planner_sha256, plan) =
         load_and_plan(&options.planner, options.planner_sha256.as_deref(), &ctx)?;
-    let reviewed = options
-        .inputs
-        .then(|| {
+    let reviewed = if options.inputs {
+        let inputs = snapshot_inputs(&workspace, &plan)?;
+        Some((
             inputs_digest(
                 &plan,
                 &planner_sha256,
                 &options.js_runtime,
                 &root_digest,
-                &snapshot_inputs(&workspace, &plan)?,
-            )
-        })
-        .transpose()?;
+                &inputs,
+            )?,
+            coverage(&inputs, &options.changed)?,
+        ))
+    } else {
+        None
+    };
     if let Some(out_path) = &options.out {
         if let Some(parent) = out_path.parent() {
             fs::create_dir_all(parent)?;
@@ -563,8 +627,11 @@ pub fn execute_plan(options: PlanOptions) -> Result<()> {
         "jsRuntime": options.js_runtime,
         "plan": plan,
     });
-    if let Some(digest) = reviewed {
+    if let Some((digest, covered)) = reviewed {
         out["inputsDigest"] = digest.into();
+        if !covered.is_empty() {
+            out["declaredBy"] = serde_json::to_value(covered)?;
+        }
     }
     if options.json {
         println!("{}", serde_json::to_string(&out)?);
@@ -591,6 +658,7 @@ pub fn execute_dag(options: DagOptions) -> Result<()> {
                 js_runtime,
                 offline,
                 expect_inputs,
+                changed,
                 plan_out,
                 receipt_out,
                 json,
@@ -649,7 +717,9 @@ pub fn execute_dag(options: DagOptions) -> Result<()> {
                 &root_digest,
                 &js_runtime,
                 &workspace,
-                expect_inputs.as_deref(),
+                expect_inputs
+                    .as_deref()
+                    .map(|pin| (pin, changed.as_slice())),
                 &loaded_manifest,
                 &approvals,
                 &grant,
@@ -680,6 +750,7 @@ pub fn execute_dag(options: DagOptions) -> Result<()> {
             receipt,
             workspace,
             current_inputs,
+            changed,
             json,
         } => {
             let out = verify_records(
@@ -687,6 +758,7 @@ pub fn execute_dag(options: DagOptions) -> Result<()> {
                 &fs::read(receipt)?,
                 &workspace,
                 current_inputs,
+                &changed,
             )?;
             if json {
                 println!("{}", serde_json::to_string(&out)?);
@@ -703,6 +775,37 @@ mod tests {
     use super::*;
     use loop_core::toolchain::{TOOLCHAIN_MANIFEST_FORMAT, ToolPin};
     use tempfile::TempDir;
+
+    #[test]
+    fn scope_requires_observed_files_and_preserves_all_direct_owners() {
+        let dir = TempDir::new().unwrap();
+        let root = dir.path();
+        fs::create_dir(root.join("src")).unwrap();
+        fs::write(root.join("src/ui.ts"), "").unwrap();
+        let (a, b) = (String::from("a"), String::from("b"));
+        let snapshot = Inputs::from([
+            (&a, hash_task_inputs(root, &["src".into()]).unwrap()),
+            (&b, hash_task_inputs(root, &["src/ui.ts".into()]).unwrap()),
+        ]);
+        assert_eq!(
+            coverage(&snapshot, &["src/ui.ts".into()]).unwrap()["src/ui.ts"],
+            ["a", "b"]
+        );
+        assert!(coverage(&snapshot, &[]).unwrap().is_empty());
+        for file in ["src", "src/absent.ts", "src2/ui.ts", "src/UI.ts"] {
+            let err = coverage(&snapshot, &["src/ui.ts".into(), file.into()]).unwrap_err();
+            assert!(err.to_string().contains("E_DAG_UNCOVERED"));
+        }
+        for file in ["src/ui.ts", "src/../ui.ts", "", "/src/ui.ts", "src\\ui.ts"] {
+            assert!(
+                coverage(&snapshot, &["src/ui.ts".into(), file.into()])
+                    .unwrap_err()
+                    .to_string()
+                    .contains("E_DAG_SCOPE")
+            );
+        }
+        assert!(coverage(&snapshot, &vec!["src/ui.ts".into(); 129]).is_err());
+    }
 
     fn write_fixture_tool(dir: &Path, tool_id: &str, body: &str) -> (String, String) {
         fs::create_dir_all(dir).unwrap();
@@ -891,7 +994,7 @@ mod tests {
         // 4. Offline uses cached tools but must rerun both checks.
         fs::remove_dir_all(&fixture_dir).unwrap();
         let offline_grant = ExecutionGrant::for_approved_policy("g-off", ExecutionMode::Offline);
-        assert!(check_current_inputs(&rcpt1, &plan_bun, &workspace).is_err());
+        assert!(check_current_inputs(&rcpt1, &plan_bun, &workspace, &[]).is_err());
         let reviewed = inputs_digest(
             &plan_bun,
             &planner_sha,
@@ -906,7 +1009,7 @@ mod tests {
             &root_digest,
             "bun",
             &workspace,
-            Some(&reviewed),
+            Some((&reviewed, &[])),
             &manifest,
             &approvals,
             &offline_grant,
@@ -916,18 +1019,18 @@ mod tests {
         .unwrap();
         assert!(!rcpt2.tasks[0].cache_hit);
         assert!(!rcpt2.tasks[1].cache_hit);
-        check_current_inputs(&rcpt2, &plan_bun, &workspace).unwrap();
+        check_current_inputs(&rcpt2, &plan_bun, &workspace, &[]).unwrap();
         let added = workspace.join("packages/workspace/added.test.ts");
         fs::write(&added, "throw new Error('new test')").unwrap();
         verify_dag_outputs(&rcpt2, &plan_bun, &workspace).unwrap();
-        assert!(check_current_inputs(&rcpt2, &plan_bun, &workspace).is_err());
+        assert!(check_current_inputs(&rcpt2, &plan_bun, &workspace, &[]).is_err());
         let refusal = execute_dag_plan(
             &plan_bun,
             &planner_sha,
             &root_digest,
             "bun",
             &workspace,
-            Some(&reviewed),
+            Some((&reviewed, &[])),
             &manifest,
             &approvals,
             &offline_grant,
@@ -937,7 +1040,7 @@ mod tests {
         .unwrap_err();
         assert!(refusal.to_string().contains("E_DAG_STALE_INPUT"));
         fs::remove_file(added).unwrap();
-        check_current_inputs(&rcpt2, &plan_bun, &workspace).unwrap();
+        check_current_inputs(&rcpt2, &plan_bun, &workspace, &[]).unwrap();
 
         // 5. Mutating a declared input invalidates cache key & forces re-execution!
         fs::write(
