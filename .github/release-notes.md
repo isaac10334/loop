@@ -1,39 +1,35 @@
-Loop 0.2.0 Windows x64 preview
+Loop 0.3.0 Windows x64 preview
 
-- Rust Components can provide a camera, lighting and a bounded indexed mesh through
-  `loopkit:game/authored-game@0.1.0`. Generate a fresh game starter, select that
-  binding in `loop.toml` and the `authored-game` world in `wit_bindgen`, then
-  implement both simulation and viewport. Existing `game-app` projects keep their
-  sample renderer; no WIT package rename is required.
-- Games use the embedded host. Omit `--host` and `--host-source`. Invalid manifests
-  now fail inspection. Review the resolved Cargo and rustc hashes before building;
-  archive any prior shim approvals outside the project and approve the new pins.
-- Guest calls now have fuel and memory limits. See the [Windows guide](https://github.com/isaac10334/loop/blob/v0.2.0/crates/loop-cli/WINDOWS.md)
-  for exact budgets and offline prerequisites. Preserve original project locks and
-  checkpoints before upgrading. Rollback to v0.1.1 requires the old `game-app` world.
+- Run a linked WebAssembly Component application with explicit GPU and lookup
+  grants. Use `loop profile preview` to inspect the exact launch, then
+  `loop profile approve` to save it locally. `loop run --named NAME` reuses
+  that approval offline. Inspect or revoke it with `loop profile inspect NAME`
+  or `loop profile revoke NAME`.
+- Try shader changes or a staged root Component in the same Vulkan window
+  with `loop profile develop`. Development needs separate consent. A staged
+  Component must use the same bindings and a compatible state format. This
+  does not reapprove the changed application for ordinary runs.
+- Review a kit with `loop assembly` and fetch curated packages from an operator's
+  Registry with `loop cloud kits --url ORIGIN`. Downloading does not activate
+  anything. Verify the expected pins independently before running native code.
+- Use `loop plan --inputs` and `loop dag verify --current-inputs` to compare
+  declared workspace inputs with a run. An offline check reuses approved tools,
+  not prior results. It does not sandbox native commands.
+- Rust embedders can use `loop-host` 0.3.0 with `loop-core` 0.2.0. The optional
+  `loop-gpu` feature exposes `loop_host::runtime::graphics` without requiring
+  a window. Existing game WIT identities are unchanged.
 
-- Capture authored replays offscreen, record interactions in a native window and
-  profile frame timing. Capture, readback and PNG encoding add work. Compare
-  uncaptured runs separately. A recorded trace is not a video or an input device.
-- Call grant-free custom WIT worlds with typed JSON and compare independent
-  examples with `loop oracle --project … --cases …`. Trust the local project and
-  candidate. Wasmtime fuel is not a process memory or wall-clock limit.
-- The local registry distinguishes release IDs from byte digests. Back up the
-  database and blob directory together before first startup. To roll back,
-  restore both backups with the old binary. Reissue credentials after importing
-  into a fresh registry. Do not downgrade a migrated database in place.
-- Create a Rust game with `loop create demo --template game --language rust --yes`.
-  Review `loop inspect demo --json`, then `loop build demo --approve-tools`.
-  Use `loop run demo --headless` for replay or `loop run demo` for a Vulkan window.
-  This starter uses a fixed simulation contract and built-in renderer, not arbitrary scenes.
-- Discover tasks with `loop task list --root demo`. Direct `build` and `run` remain available.
-- Create, run, and package Rust component applications.
-- Install from https://isaac10334.github.io/loop/.
-- Upgrade with `loop upgrade`; remove with `loop uninstall` or Windows Settings.
-- Generated native hosts use the published `loop-host` crate.
+## Upgrade from 0.2.0
 
-Building applications requires MSVC Build Tools and the Windows SDK.
-Desktop windows require WebView2. APIs may change. TypeScript remains experimental.
+Keep a copy of your project, locks, checkpoints and any local registry database
+and blobs before upgrading. Check project CLI requirements and review tool and
+profile pins again after changing binaries. Existing desktop projects retain
+their host version. New desktop starters select `loop-host` 0.3.0. To roll back,
+use the previous ZIP and matching project and data backups. Do not downgrade a
+migrated database in place or expect 0.2.0 to read new profile approvals.
 
-The ZIP contains a portable CLI. Use the PowerShell installer for managed
-upgrade and uninstall. The adjacent SHA-256 file verifies the ZIP.
+The portable ZIP has an adjacent SHA-256 checksum. Use the [PowerShell installer](https://isaac10334.github.io/loop/)
+for managed upgrade and uninstall. Rust builds require MSVC Build Tools, the
+Windows SDK and Rust 1.98.0 with `wasm32-wasip2`. Desktop webviews need WebView2.
+Native GPU execution requires Vulkan. See the [CLI guide](https://github.com/isaac10334/loop/blob/v0.3.0/docs/public/cli.md)
+for command examples and limits.

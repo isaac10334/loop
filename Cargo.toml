@@ -3,8 +3,8 @@ members = ["crates/loop-replay", "crates/loop-core", "crates/loop-host", "crates
 resolver = "3"
 
 [workspace.package]
-# Coordinated embedded CLI and generated host release only.
-version = "0.2.0"
+# The CLI and generated host share a version. Private replay follows them.
+version = "0.3.0"
 edition = "2024"
 repository = "https://github.com/isaac10334/loop"
 license = "MIT OR Apache-2.0"
