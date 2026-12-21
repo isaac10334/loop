@@ -1,6 +1,6 @@
 {
   "name": "@loop-kit/host",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "type": "module",
   "description": "In-process capability provider host",
   "keywords": [

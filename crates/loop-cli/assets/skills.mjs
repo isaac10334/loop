@@ -14,7 +14,7 @@ var catalog_default = {
         catalogSchema: 1,
         loopApi: {
           "@loop-kit/host": "0.1.x",
-          "@loop-kit/ui": "0.1.x",
+          "@loop-kit/ui": "0.2.x",
           "@loop-kit/scripting": "0.1.x",
           "@loop-kit/workspace": "0.1.x"
         },

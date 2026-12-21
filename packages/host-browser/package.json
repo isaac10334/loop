@@ -1,6 +1,6 @@
 {
   "name": "@loop-kit/host-browser",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "type": "module",
   "description": "Browser host adapter for Loop Kit (semantic DOM, WebGPU sessions, viewport input)",
   "keywords": [
