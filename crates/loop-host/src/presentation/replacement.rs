@@ -51,11 +51,84 @@ struct Update {
     pin: String,
     linked: Result<Linked>,
 }
-struct Build {
-    id: String,
-    start: Instant,
-    pin: String,
-    worker: JoinHandle<Result<Instance>>,
+enum Request {
+    Watch(String),
+    Compile(Box<Linked>),
+}
+enum Reply {
+    Changed(Box<Update>),
+    Built(Result<Box<Instance>>),
+}
+
+// Only one request is outstanding. The frame owner checks scope and grants
+// between Watch and Compile, and rearms Watch only after presentation.
+struct Worker {
+    requests: Option<mpsc::SyncSender<Request>>,
+    replies: Receiver<Reply>,
+    job: Option<JoinHandle<()>>,
+}
+impl Worker {
+    fn start(
+        path: PathBuf,
+        compile: impl Fn(&Linked) -> Result<Instance> + Send + 'static,
+    ) -> Result<Self> {
+        let (requests, inbox) = mpsc::sync_channel(1);
+        let (outbox, replies) = mpsc::sync_channel(1);
+        let job = thread::Builder::new()
+            .name("loop-stage-component".into())
+            .spawn(move || {
+                while let Ok(request) = inbox.recv() {
+                    let reply = match request {
+                        Request::Compile(linked) => Reply::Built(compile(&linked).map(Box::new)),
+                        Request::Watch(observed) => loop {
+                            let start = Instant::now();
+                            let pin = manifest_pin(&path);
+                            if pin != observed {
+                                break Reply::Changed(Box::new(Update {
+                                    start,
+                                    pin,
+                                    linked: Linked::load(&path),
+                                }));
+                            }
+                            if !matches!(
+                                inbox.recv_timeout(Duration::from_millis(50)),
+                                Err(mpsc::RecvTimeoutError::Timeout)
+                            ) {
+                                return;
+                            }
+                        },
+                    };
+                    if outbox.try_send(reply).is_err() {
+                        return;
+                    }
+                }
+            })?;
+        Ok(Self {
+            requests: Some(requests),
+            replies,
+            job: Some(job),
+        })
+    }
+    fn send(&self, request: Request) -> Result<()> {
+        self.requests
+            .as_ref()
+            .context("component worker closed")?
+            .try_send(request)
+            .map_err(|_| anyhow::anyhow!("component worker unavailable"))
+    }
+}
+impl Drop for Worker {
+    fn drop(&mut self) {
+        drop(self.requests.take());
+        if let Some(job) = self.job.take() {
+            let _ = job.join();
+        }
+    }
+}
+fn manifest_pin(path: &std::path::Path) -> String {
+    read(path, 256 << 10)
+        .map(|bytes| digest(&bytes))
+        .unwrap_or_default()
 }
 
 pub(super) struct Session {
@@ -66,8 +139,8 @@ pub(super) struct Session {
     previous: Option<Revision>,
     observed: String,
     next_check: Instant,
-    poll: Option<(Receiver<Update>, mpsc::Sender<()>, JoinHandle<()>)>,
-    build: Option<Build>,
+    worker: Option<Worker>,
+    build: Option<(Instant, String)>,
     event: Option<(Instant, &'static str)>,
     response: String,
 }
@@ -86,7 +159,7 @@ impl Session {
             previous: None,
             observed: linked.sha256().into(),
             next_check: Instant::now(),
-            poll: None,
+            worker: None,
             build: None,
             event: Some((Instant::now(), "ready")),
             response: String::new(),
@@ -102,11 +175,9 @@ impl Session {
         (self.policy.authorized)()
     }
     fn pin(&self) -> String {
-        read(&self.policy.manifest, 256 << 10)
-            .map(|bytes| digest(&bytes))
-            .unwrap_or_default()
+        manifest_pin(&self.policy.manifest)
     }
-    fn stage(&mut self, view: &View, update: Update) -> Result<()> {
+    fn stage(&mut self, update: Update) -> Result<()> {
         let Update { start, pin, linked } = update;
         self.observed = pin.clone();
         self.event = Some((start, "rejected"));
@@ -126,54 +197,41 @@ impl Session {
             self.event = Some((start, "rollback"));
             return Ok(());
         }
-        let grants = self.grants.clone();
-        let device = view.device.clone();
-        let queue = view.queue.clone();
-        let approved = pin.clone();
-        let worker = thread::Builder::new()
-            .name("loop-stage-component".into())
-            .spawn(move || Instance::launch_on(&linked, &approved, grants, device, queue))?;
-        self.build = Some(Build {
-            id,
-            start,
-            pin,
-            worker,
-        });
+        self.worker
+            .as_ref()
+            .context("missing component worker")?
+            .send(Request::Compile(Box::new(linked)))?;
+        self.build = Some((start, id));
         self.event = None;
         Ok(())
     }
-    fn candidate(&mut self, view: &View) -> Result<Option<Revision>> {
-        if let Some((rx, _, _)) = &self.poll {
-            match rx.try_recv() {
-                Ok(update) => {
-                    self.join_poll();
-                    self.stage(view, update)?;
-                }
-                Err(TryRecvError::Empty) => {}
-                Err(TryRecvError::Disconnected) => anyhow::bail!("component reader stopped"),
-            }
-        }
-        if self.event.is_some_and(|(_, event)| event == "rollback") {
-            return Ok(self.previous.take());
-        }
-        if !self.build.as_ref().is_some_and(|b| b.worker.is_finished()) {
-            return Ok(None);
-        }
-        let Build {
-            id,
-            start,
-            pin,
-            worker,
-        } = self.build.take().unwrap();
-        self.event = Some((start, "rejected"));
-        let Ok(Ok(instance)) = worker.join() else {
+    fn candidate(&mut self) -> Result<Option<Revision>> {
+        let Some(worker) = &self.worker else {
             return Ok(None);
         };
-        if self.pin() != pin {
-            self.event = Some((start, "superseded"));
-            return Ok(None);
+        match worker.replies.try_recv() {
+            Err(TryRecvError::Empty) => Ok(None),
+            Err(TryRecvError::Disconnected) => anyhow::bail!("component worker stopped"),
+            Ok(Reply::Changed(update)) => {
+                self.stage(*update)?;
+                if self.event.is_some_and(|(_, event)| event == "rollback") {
+                    return Ok(self.previous.take());
+                }
+                Ok(None)
+            }
+            Ok(Reply::Built(result)) => {
+                let (start, id) = self.build.take().context("unexpected component build")?;
+                if self.pin() != self.observed {
+                    self.event = Some((start, "superseded"));
+                    return Ok(None);
+                }
+                self.event = Some((start, "rejected"));
+                Ok(result.ok().map(|instance| Revision {
+                    id,
+                    instance: *instance,
+                }))
+            }
         }
-        Ok(Some(Revision { id, instance }))
     }
     pub fn frame(
         &mut self,
@@ -183,7 +241,7 @@ impl Session {
         cancelled: impl Fn() -> bool,
     ) -> Result<Vec<u8>> {
         let mut answer = None;
-        if let Some(mut candidate) = self.candidate(view)? {
+        if let Some(mut candidate) = self.candidate()? {
             let (start, kind) = self.event.context("missing edit")?;
             let rollback = kind == "rollback";
             let valid =
@@ -226,7 +284,7 @@ impl Session {
         }
         Ok(response)
     }
-    pub fn presented(&mut self, _view: &View, frame: u64, now: Instant) -> Result<()> {
+    pub fn presented(&mut self, view: &View, frame: u64, now: Instant) -> Result<()> {
         let Some((start, event)) = self.event.take() else {
             return Ok(());
         };
@@ -238,56 +296,54 @@ impl Session {
             observed_to_present_us: now.duration_since(start).as_micros() as u64,
             response_sha256: self.response.clone(),
         });
-        let path = self.policy.manifest.clone();
-        let observed = self.observed.clone();
-        let (tx, rx) = mpsc::sync_channel(1);
-        let (stop, signal) = mpsc::channel();
-        let worker = thread::Builder::new()
-            .name("loop-read-component".into())
-            .spawn(move || {
-                loop {
-                    let start = Instant::now();
-                    let pin = read(&path, 256 << 10)
-                        .map(|bytes| digest(&bytes))
-                        .unwrap_or_default();
-                    if pin != observed {
-                        let _ = tx.send(Update {
-                            start,
-                            pin,
-                            linked: Linked::load(&path),
-                        });
-                        return;
-                    }
-                    if !matches!(
-                        signal.recv_timeout(Duration::from_millis(50)),
-                        Err(mpsc::RecvTimeoutError::Timeout)
-                    ) {
-                        return;
-                    }
-                }
-            })?;
-        self.poll = Some((rx, stop, worker));
-        Ok(())
-    }
-    fn join_poll(&mut self) {
-        if let Some((_, stop, job)) = self.poll.take() {
-            drop(stop);
-            let _ = job.join();
+        if self.worker.is_none() {
+            let grants = self.grants.clone();
+            let device = view.device.clone();
+            let queue = view.queue.clone();
+            self.worker = Some(Worker::start(
+                self.policy.manifest.clone(),
+                move |linked| {
+                    Instance::launch_on(
+                        linked,
+                        linked.sha256(),
+                        grants.clone(),
+                        device.clone(),
+                        queue.clone(),
+                    )
+                },
+            )?);
         }
-    }
-}
-impl Drop for Session {
-    fn drop(&mut self) {
-        self.join_poll();
-        if let Some(build) = self.build.take() {
-            let _ = build.worker.join();
-        }
+        self.worker
+            .as_ref()
+            .unwrap()
+            .send(Request::Watch(self.observed.clone()))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn reader_rearms_after_rejection_and_joins_while_idle() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("stage.toml");
+        let worker = Worker::start(path.clone(), |_| panic!("unexpected compile"))?;
+        let mut observed = String::new();
+        for bytes in [b"bad1", b"bad2"] {
+            std::fs::write(&path, bytes)?;
+            worker.send(Request::Watch(observed))?;
+            let Reply::Changed(update) = worker.replies.recv_timeout(Duration::from_secs(5))?
+            else {
+                panic!("expected update")
+            };
+            assert!(update.linked.is_err());
+            assert_eq!(update.pin, digest(bytes));
+            observed = update.pin;
+        }
+        worker.send(Request::Watch(observed))?;
+        drop(worker);
+        Ok(())
+    }
     #[test]
     fn development_exempts_only_the_root_digest() -> Result<()> {
         let mut profile: Profile = serde_json::from_value(serde_json::json!({
