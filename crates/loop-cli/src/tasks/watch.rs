@@ -48,7 +48,7 @@ pub(super) fn fingerprint(root: &Path, seed: &str) -> Result<String> {
         profile.validate()?;
         inputs.push(profile.wit.to_string_lossy().replace('\\', "/"));
     }
-    let files = dag_host::hash_task_inputs(root, &inputs)?;
+    let files = loop_host::dag_host::hash_task_inputs(root, &inputs)?;
     Ok(format!(
         "{:x}",
         Sha256::digest(serde_json::to_vec(&(seed, files))?)

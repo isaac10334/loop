@@ -1,3 +1,4 @@
+mod assembly;
 mod cli_requirement;
 #[cfg(test)]
 mod cli_tests;
@@ -23,6 +24,7 @@ mod toolchain_host;
 mod trust;
 mod tui;
 mod typed_world;
+mod workspace;
 use anyhow::{Context, Result, bail};
 use clap::{Args, Parser, Subcommand};
 use loop_host::{Action, Notes, Rights};
@@ -74,6 +76,8 @@ struct CreateOptions {
 }
 #[derive(Subcommand)]
 enum Command {
+    /// Review, install or roll back pinned local provider packages.
+    Assembly(assembly::Assembly),
     /// Verify and statically link a pinned Component profile without executing it.
     Compose {
         profile: PathBuf,
@@ -231,7 +235,7 @@ enum Command {
     Plan(dag_host::PlanOptions),
     /// Run or verify a code-defined Wasm Component Task DAG with capability-leased toolchains.
     Dag(dag_host::DagOptions),
-    /// Ingest, partially materialize, reconcile, and inspect the append-only Workspace Meta-Graph.
+    /// Run an embedded or resident development session, or manage workspace views.
     Workspace(meta_graph_host::Options),
     /// Managed & self-hostable Loop Cloud server and registry CLI.
     Cloud {
@@ -376,6 +380,7 @@ fn execute() -> Result<()> {
 }
 fn dispatch(command: Command) -> Result<()> {
     match command {
+        Command::Assembly(command) => command.run(),
         Command::Compose { profile, output } => composed::inspect(&profile, output.as_deref()),
         Command::Task { command } => tasks::execute(command),
         Command::Trust { command } => trust::manage(command),

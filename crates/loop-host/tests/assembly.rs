@@ -1,0 +1,234 @@
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    sync::Barrier,
+    thread,
+};
+
+use anyhow::Result;
+use loop_host::assembly::{install, preview, preview_rollback, resolve, revoke, rollback};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use tempfile::tempdir;
+
+fn hash(value: &[u8]) -> String {
+    format!("{:x}", Sha256::digest(value))
+}
+
+fn description(version: &str) -> Value {
+    json!({"schema":1, "name":"sample", "version":version, "target":"portable",
+    "contract":"sample:kit/entry@1.0.0", "sourceSha256":hash(version.as_bytes()),
+    "lockSha256":hash(b"pins"), "toolchain":"rustc 1.98.0",
+    "providers":[
+        {"id":"math", "kind":"cargo", "files":{"Cargo.lock":hash(b"pins"),"src/lib.rs":hash(version.as_bytes())}},
+        {"id":"view", "kind":"npm", "files":{"web/package.json":hash(b"{}")}}
+    ]})
+}
+
+fn package(root: &Path, version: &str) -> Result<PathBuf> {
+    let dir = root.join(version);
+    fs::create_dir_all(dir.join("src"))?;
+    fs::create_dir_all(dir.join("web"))?;
+    fs::write(dir.join("src/lib.rs"), version)?;
+    fs::write(dir.join("Cargo.lock"), "pins")?;
+    fs::write(dir.join("web/package.json"), "{}")?;
+    fs::write(dir.join("ignored"), "never installed")?;
+    let path = dir.join("kit.json");
+    fs::write(&path, serde_json::to_vec(&description(version))?)?;
+    Ok(path)
+}
+
+fn denied<T: std::fmt::Debug>(result: Result<T>, reason: &str) {
+    let error = result.unwrap_err();
+    assert!(format!("{error:#}").contains(reason), "{error:#}");
+}
+
+#[test]
+fn preview_install_offline_rollback_and_revoke_are_distinct() -> Result<()> {
+    let temp = tempdir()?;
+    let store = temp.path().join("store");
+    let source = tempdir()?;
+    let first = package(source.path(), "1.0.0")?;
+    let second = package(source.path(), "2.0.0")?;
+    let plan = preview(&store, &first)?;
+    assert!(!store.exists());
+    assert_eq!(plan.generation, 0);
+    assert_eq!(plan.changes.added, ["math", "view"]);
+    assert_eq!(plan.manifest_sha256, hash(&fs::read(&first)?));
+    denied(
+        install(&store, &first, &plan.manifest_sha256),
+        "E_KIT_APPROVAL",
+    );
+    denied(install(&store, &second, &plan.approval), "E_KIT_APPROVAL");
+    assert!(!store.exists());
+    let one = install(&store, &first, &plan.approval)?;
+    assert_eq!(one.generation, 1);
+    assert!(!one.directory.join("ignored").exists());
+    let next = preview(&store, &second)?;
+    assert_eq!(next.active_sha256.as_ref(), Some(&one.manifest_sha256));
+    assert_eq!(next.changes.modified, ["math"]);
+    let two = install(&store, &second, &next.approval)?;
+    assert_ne!(one.directory, two.directory);
+    assert_eq!(
+        fs::read_to_string(one.directory.join("src/lib.rs"))?,
+        "1.0.0"
+    );
+    let reinstall = preview(&store, &first)?;
+    let back = preview_rollback(&store)?;
+    assert_ne!(back.approval, reinstall.approval);
+    denied(rollback(&store, &reinstall.approval), "E_KIT_APPROVAL");
+    source.close()?;
+    assert_eq!(resolve(&store)?.directory, two.directory);
+    let restored = rollback(&store, &back.approval)?;
+    assert_eq!(restored.directory, one.directory);
+    assert_eq!(restored.generation, 3);
+    denied(rollback(&store, &back.approval), "E_KIT_APPROVAL");
+    denied(revoke(&store, 1), "E_KIT_GENERATION");
+    revoke(&store, 3)?;
+    denied(resolve(&store), "E_KIT_INACTIVE");
+    denied(preview_rollback(&store), "E_KIT_NO_ROLLBACK");
+    let repeat = package(temp.path(), "1.0.0")?;
+    denied(install(&store, &repeat, &plan.approval), "E_KIT_APPROVAL");
+    let current = preview(&store, &repeat)?;
+    assert_eq!(current.generation, 4);
+    assert_eq!(
+        install(&store, &repeat, &current.approval)?.directory,
+        one.directory
+    );
+    Ok(())
+}
+
+#[test]
+fn partial_copy_and_tampered_snapshots_never_activate() -> Result<()> {
+    let temp = tempdir()?;
+    let store = temp.path().join("store");
+    let first = package(temp.path(), "1.0.0")?;
+    let second = package(temp.path(), "2.0.0")?;
+    let one = install(&store, &first, &preview(&store, &first)?.approval)?;
+    let update = preview(&store, &second)?;
+    // Change the last source after review, when staging would already have copied two files.
+    let last = second.with_file_name("web").join("package.json");
+    fs::write(&last, b"edited")?;
+    denied(install(&store, &second, &update.approval), "E_KIT_PIN");
+    assert_eq!(resolve(&store)?.directory, one.directory);
+    assert_eq!(fs::read_dir(store.join("objects"))?.count(), 1);
+    fs::write(last, b"{}")?;
+    let two = install(&store, &second, &update.approval)?;
+    let back = preview_rollback(&store)?;
+    fs::write(one.directory.join("Cargo.lock"), b"tampered")?;
+    denied(rollback(&store, &back.approval), "E_KIT_PIN");
+    assert_eq!(resolve(&store)?.generation, 2);
+    fs::write(two.directory.join("web/extra.js"), b"extra")?;
+    denied(resolve(&store), "E_KIT_TREE");
+    revoke(&store, 2)?;
+    let approve = preview(&store, &first)?.approval;
+    denied(install(&store, &first, &approve), "E_KIT_PIN");
+    denied(resolve(&store), "E_KIT_INACTIVE");
+    Ok(())
+}
+
+#[test]
+fn concurrent_approvals_have_one_winner() -> Result<()> {
+    let temp = tempdir()?;
+    let store = temp.path().join("store");
+    let a = package(temp.path(), "1.0.0")?;
+    let b = package(temp.path(), "2.0.0")?;
+    let ready = Barrier::new(2);
+    let attempt = |path: &Path| {
+        let plan = preview(&store, path).unwrap();
+        ready.wait();
+        install(&store, path, &plan.approval)
+    };
+    let (a, b) = thread::scope(|s| {
+        let a = s.spawn(|| attempt(&a));
+        let b = attempt(&b);
+        (a.join().unwrap(), b)
+    });
+    let winner = match (a, b) {
+        (Ok(w), Err(e)) | (Err(e), Ok(w)) => {
+            assert!(e.to_string().contains("E_KIT_APPROVAL"), "{e:#}");
+            w
+        }
+        results => panic!("expected one winner: {results:?}"),
+    };
+    assert_eq!(resolve(&store)?.directory, winner.directory);
+    assert_eq!(winner.generation, 1);
+    Ok(())
+}
+
+#[cfg(any(unix, windows))]
+#[test]
+fn refuses_indirect_sources_and_registry_roots() -> Result<()> {
+    let temp = tempdir()?;
+    let path = package(temp.path(), "1.0.0")?;
+    let store = temp.path().join("store");
+    let alias = path.with_file_name("redirect");
+    let target = path.with_file_name("src");
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&target, &alias)?;
+    #[cfg(windows)]
+    if let Err(e) = std::os::windows::fs::symlink_dir(&target, &alias) {
+        if e.raw_os_error() == Some(1314) {
+            eprintln!("Windows symlink privilege unavailable; hardlink checks run separately");
+            return Ok(());
+        }
+        return Err(e.into());
+    }
+    denied(preview(&alias, &path), "E_KIT_LINK");
+    let mut kit = description("1.0.0");
+    kit["providers"][0]["files"] = json!({"redirect/lib.rs": hash(b"1.0.0")});
+    fs::write(&path, kit.to_string())?;
+    denied(preview(&store, &path), "E_KIT_LINK");
+    Ok(())
+}
+
+#[test]
+fn rejects_path_aliases_links_and_executable_manifest_fields() -> Result<()> {
+    let temp = tempdir()?;
+    let store = temp.path().join("store");
+    let path = package(temp.path(), "1.0.0")?;
+    let write = |kit: Value| fs::write(&path, kit.to_string());
+    for invalid in [
+        "../victim",
+        "C:/outside",
+        "/escape",
+        "a//b",
+        "x:stream",
+        "aux.txt",
+        "dir./a",
+        "src\\file",
+    ] {
+        let mut kit = description("1.0.0");
+        kit["providers"][1]["files"][invalid] = json!(hash(b""));
+        write(kit)?;
+        denied(preview(&store, &path), "E_KIT_PATH");
+    }
+    for alias in ["src/lib.rs", "SRC/other.rs", "Cargo.lock/new"] {
+        let mut kit = description("1.0.0");
+        kit["providers"][1]["files"][alias] = json!(hash(b""));
+        write(kit)?;
+        denied(preview(&store, &path), "E_KIT_ALIAS");
+    }
+    for (field, invalid, reason) in [
+        ("toolchain", "", "E_KIT_PROVENANCE"),
+        ("lockSha256", "unpinned", "E_KIT_PROVENANCE"),
+        ("version", "latest", "E_KIT_VERSION"),
+        ("contract", "sample:kit/entry", "E_KIT_CONTRACT"),
+    ] {
+        let mut kit = description("1.0.0");
+        kit[field] = json!(invalid);
+        write(kit)?;
+        denied(preview(&store, &path), reason);
+    }
+    let mut kit = description("1.0.0");
+    kit["command"] = json!("run something");
+    write(kit)?;
+    denied(preview(&store, &path), "unknown field");
+    fs::write(&path, br#"{"name":"one","n\u0061me":"two"}"#)?;
+    denied(preview(&store, &path), "duplicate JSON key");
+    write(description("1.0.0"))?;
+    fs::hard_link(path.with_file_name("Cargo.lock"), temp.path().join("alias"))?;
+    denied(preview(&store, &path), "E_KIT_LINK");
+    assert!(!store.exists());
+    Ok(())
+}

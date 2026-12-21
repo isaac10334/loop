@@ -5,7 +5,6 @@
 //! event log (`events.jsonl`) + content-addressed blob store (`blobs/`) is the
 //! primary Source of Truth.
 
-use crate::toolchain_host::file_sha256;
 use anyhow::{Context, Result, ensure};
 use clap::{Args, Subcommand};
 use loop_core::meta_graph::{
@@ -14,6 +13,7 @@ use loop_core::meta_graph::{
     create_truth_event, plan_derived_view, reconcile_derived_view, verify_truth_chain,
 };
 use loop_core::toolchain::bytes_digest;
+use loop_host::toolchain_host::file_sha256;
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::Write;
@@ -31,6 +31,8 @@ pub struct Options {
 
 #[derive(Subcommand)]
 pub enum WorkspaceCommand {
+    #[command(flatten)]
+    Development(crate::workspace::Development),
     /// Ingest a repository checkout into an append-only Truth Store (Git as ingress-only).
     Ingest {
         #[arg(long, default_value = ".")]
@@ -514,6 +516,7 @@ pub fn reconcile_view(
 /// Execute `loop workspace ...`.
 pub fn execute(options: Options) -> Result<()> {
     match options.command {
+        WorkspaceCommand::Development(command) => command.run(),
         WorkspaceCommand::Ingest {
             repo,
             store,
@@ -591,17 +594,17 @@ pub fn execute(options: Options) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::dag_host::{
-        compute_workspace_root_digest, current_platform, execute_dag_plan, load_and_plan,
-        verify_dag_outputs,
-    };
-    use crate::toolchain_host::{HermeticFixtureToolchainProvider, HostExecutionContext};
     use loop_core::meta_graph::FileChangeKind;
     use loop_core::task_dag::{CancellationToken, WorkspaceContext};
     use loop_core::toolchain::{
         ApprovalPolicy, ExecutionGrant, ExecutionMode, TOOLCHAIN_MANIFEST_FORMAT, ToolPin,
         ToolchainManifest, ToolchainRegistry,
     };
+    use loop_host::dag_host::{
+        compute_workspace_root_digest, current_platform, execute_dag_plan, load_and_plan,
+        verify_dag_outputs,
+    };
+    use loop_host::toolchain_host::{HermeticFixtureToolchainProvider, HostExecutionContext};
     use tempfile::TempDir;
 
     fn write_fixture_tool(dir: &Path, tool_id: &str, body: &str) -> (String, String) {

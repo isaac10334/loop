@@ -1,0 +1,9 @@
+{
+  "name": "workshop-host",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "workshop-palette": "file:./workshop-palette-1.0.0.tgz"
+  }
+}
