@@ -218,3 +218,4 @@ export async function bootstrapBrowser(options: BrowserBootstrapOptions): Promis
     throw primary;
   }
 }
+export * from "./runtime/index.js";

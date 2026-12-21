@@ -1,0 +1,19 @@
+[workspace]
+resolver = "3"
+
+[package]
+name = "composed-host"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.98"
+publish = false
+
+[dependencies]
+anyhow = "1"
+loop-host = { path = "../../crates/loop-host", default-features = false, features = ["presentation"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+
+[profile.dev]
+debug = 0

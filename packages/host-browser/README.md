@@ -121,6 +121,19 @@ requires a usable WebGPU adapter. It checks GPU readback, optional query-set cre
 shutdown and reopen. Unit tests cover unsupported adapters and device loss without
 relying on a particular browser or GPU.
 
+For **guest-authored GPU work**, use `createBrowserComponentRuntime` with the
+[composed application contract](../../contracts/runtime/wit/runtime.wit).
+The host approves the exact `loop compose` receipt, profile, importer IDs and
+program. It supplies a trusted translator and WebGPU platform. The guest passes
+one batch per frame, never a device. See the [Chrome runner](../../tooling/composed-browser/run.ts)
+for real JCO instantiation without ambient WASI. A frame returns application bytes;
+request `readback: true` only for diagnostic RGBA8 copies. Dispose the runtime in
+`finally`. Failure or abort retires it, not earlier submissions. Synchronous Wasm
+cannot be interrupted here; run only reviewed artifacts. To edit, allowlist the
+initial and replacement module digests in `gpu.shaderVariants` at creation and
+pass the current `shader(index)` object to `replaceShader`. Invalid edits preserve
+the live pipelines. A successful change invalidates the old token, even on rollback.
+
 Verify: `bun run repo verify host-browser`; actual two-launch/stop-A-leaves-B,
 relocated static output and real Component interaction:
 `bun tooling/host-browser/acceptance.ts`. These runtime fixture plans are synthetic;
