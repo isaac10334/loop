@@ -3,7 +3,7 @@ mod work;
 
 use anyhow::{Result, ensure};
 use direct::{Direct, Gpu, Probe};
-use loop_gpu::{Budget, Session};
+use loop_host::runtime::graphics::{Budget, Session};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::time::{Duration, Instant};

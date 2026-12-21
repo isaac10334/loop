@@ -1,4 +1,4 @@
-use crate::program::*;
+use super::program::*;
 use anyhow::{Context, Result, ensure};
 use std::collections::HashSet;
 
@@ -24,7 +24,7 @@ impl Program {
         self.validate_for(budget, &wgpu::Limits::default())
     }
 
-    pub(crate) fn validate_for(&self, budget: Budget, limits: &wgpu::Limits) -> Result<u64> {
+    pub(super) fn validate_for(&self, budget: Budget, limits: &wgpu::Limits) -> Result<u64> {
         ensure!(self.version == 1, "unsupported GPU program version");
         ensure!(
             budget.max_in_flight > 0,
@@ -88,7 +88,7 @@ impl Program {
         Ok(budget.max_resident_bytes - bytes)
     }
 
-    pub(crate) fn has_depth(&self) -> bool {
+    pub(super) fn has_depth(&self) -> bool {
         self.pipelines
             .iter()
             .any(|p| matches!(p, Pipeline::Render { depth: true, .. }))
@@ -165,7 +165,7 @@ impl Program {
         Ok(b)
     }
 
-    pub(crate) fn range(&self, id: u32, usage: Usage, offset: u64, size: u64) -> Result<()> {
+    pub(super) fn range(&self, id: u32, usage: Usage, offset: u64, size: u64) -> Result<()> {
         let b = self.buffer(id, usage)?;
         ensure!(
             offset.is_multiple_of(4)
@@ -177,7 +177,7 @@ impl Program {
         Ok(())
     }
 
-    pub(crate) fn batch(
+    pub(super) fn batch(
         &self,
         commands: &[Command],
         budget: Budget,
@@ -287,7 +287,7 @@ impl Program {
     }
 }
 
-pub(crate) struct Transfers {
+pub(super) struct Transfers {
     pub writes: u64,
     pub copies: u64,
 }

@@ -9,7 +9,7 @@ publish = false
 
 [dependencies]
 anyhow = "1"
-loop-gpu = { path = "../../crates/loop-gpu" }
+loop-host = { path = "../../crates/loop-host", default-features = false, features = ["loop-gpu"] }
 pollster = "0.4"
 serde_json = "1"
 sha2 = "0.10"

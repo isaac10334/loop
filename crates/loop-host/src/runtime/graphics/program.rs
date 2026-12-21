@@ -72,7 +72,7 @@ pub enum Binding {
 }
 
 impl Binding {
-    pub(crate) fn slot(&self) -> u32 {
+    pub(super) fn slot(&self) -> u32 {
         match *self {
             Self::Uniform { binding, .. }
             | Self::Storage { binding, .. }
@@ -105,12 +105,12 @@ pub enum Pipeline {
 }
 
 impl Pipeline {
-    pub(crate) fn shader(&self) -> usize {
+    pub(super) fn shader(&self) -> usize {
         match *self {
             Self::Compute { shader, .. } | Self::Render { shader, .. } => shader as usize,
         }
     }
-    pub(crate) fn bindings(&self) -> &[Binding] {
+    pub(super) fn bindings(&self) -> &[Binding] {
         match self {
             Self::Compute { bindings, .. } | Self::Render { bindings, .. } => bindings,
         }

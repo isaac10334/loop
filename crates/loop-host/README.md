@@ -72,7 +72,8 @@ grants. `--expect-host` additionally pins `hostPlans[0].planId` for headless or
 requires fresh review. No profile can supply a grant. An authorized provider
 can delegate through its own API, so review the whole closure.
 
-Enable `loop-host` feature `loop-gpu` for `profile::Linked::load` plus
+Enable the `loop-gpu` feature for [offscreen graphics](src/runtime/graphics/README.md)
+through `loop_host::runtime::graphics` or use `profile::Linked::load` plus
 `runtime::Instance::launch(&linked, approved_sha, grants)`. Use `instance.input()`
 to get the next sequence and dimensions, populate keys/pointer/checkpoint, then
 `instance.frame(&input)` for the returned bytes. A guest can stage one ordered

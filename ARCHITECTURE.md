@@ -50,8 +50,8 @@ package snapshots and live GPU resource indices have different identities.
 
 `loop-core::host_plan::native` binds an executable and a kit's selected profile
 to an application and platform. A plan ID cannot start a program by itself.
-`loop-replay` owns the older renderer and save protocol. `loop-host` and
-`loop-gpu` run the [linked application profile](specs/host-kits.md#composed-application-profile-candidate)
+`loop-replay` owns the older renderer and save protocol. `loop-host` with its optional
+`loop-gpu` feature runs the [linked application profile](specs/host-kits.md#composed-application-profile-candidate)
 without a workspace server, JavaScript runtime or domain-specific renderer.
 A Rust embedder can replace the coordinator; a browser supplies its own trusted
 translation and device adapters. Hosts dispose their own stores and devices.

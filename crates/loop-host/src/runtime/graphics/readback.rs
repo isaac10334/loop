@@ -1,11 +1,11 @@
-use crate::{Session, Usage, checked};
+use super::{Session, Usage, checked};
 use anyhow::{Context, Result, ensure};
 use std::{
     sync::mpsc::{self, Receiver, TryRecvError},
     time::Duration,
 };
 
-pub(crate) struct Pending {
+pub(super) struct Pending {
     buffer: wgpu::Buffer,
     done: Receiver<Result<(), wgpu::BufferAsyncError>>,
 }

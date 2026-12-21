@@ -124,7 +124,7 @@ pub struct Report {
     pub target_hz: u32,
     pub warmup_frames: u64,
     /// Guest program counters only, excluding host blits.
-    pub gpu: loop_gpu::Stats,
+    pub gpu: crate::runtime::graphics::Stats,
     /// Successful FIFO queue.present calls, not confirmed displays.
     pub presented: u64,
     pub skipped: u64,

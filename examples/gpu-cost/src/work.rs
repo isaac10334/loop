@@ -1,4 +1,4 @@
-use loop_gpu::{Binding, Buffer, Command, Pipeline, Program, Usage};
+use loop_host::runtime::graphics::{Binding, Buffer, Command, Pipeline, Program, Usage};
 
 pub const W: u32 = 512;
 pub const H: u32 = 256;

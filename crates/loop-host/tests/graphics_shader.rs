@@ -1,5 +1,6 @@
+#![cfg(feature = "loop-gpu")]
 use anyhow::Result;
-use loop_gpu::{
+use loop_host::runtime::graphics::{
     Budget, Command, Program, Session,
     shader::{Field, Live, Source, Value},
 };

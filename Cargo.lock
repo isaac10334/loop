@@ -3353,18 +3353,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "loop-gpu"
-version = "0.2.0"
-dependencies = [
- "anyhow",
- "naga",
- "pollster",
- "serde",
- "serde_json",
- "wgpu",
-]
-
-[[package]]
 name = "loop-host"
 version = "0.2.0"
 dependencies = [
@@ -3374,7 +3362,7 @@ dependencies = [
  "cap-std",
  "loop-captp",
  "loop-core",
- "loop-gpu",
+ "naga",
  "pollster",
  "semver",
  "serde",

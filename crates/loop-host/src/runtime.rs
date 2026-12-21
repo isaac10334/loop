@@ -17,7 +17,7 @@ use wasmtime::{
 };
 
 use graphics::{Budget, Command, Program, Session};
-pub use loop_gpu as graphics;
+pub mod graphics;
 
 mod bindings {
     wasmtime::component::bindgen!({
