@@ -7,6 +7,8 @@ use sha2::{Digest, Sha256};
 use std::{fs, io::Read};
 
 const INSPECT: &str = "local:manifest@1";
+const DAG_VERIFY: &str = "local:dag-verify@1";
+const DAG_CHECK: &str = "local:dag-check@1";
 const WATCH: &str = "local:toml-watch@1";
 const TOML: &str = "local:toml@1";
 const KIT: &str = "local:host-kit@1";
@@ -75,6 +77,12 @@ struct Plan {
     grants: Vec<&'static str>,
     unavailable: Option<String>,
     input_digest: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    rehearsal: Option<serde_json::Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    rollout: Option<rollout::Review>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    dag: Option<serde_json::Value>,
 }
 pub(crate) fn literal(root: &Path, name: &str) -> Result<Option<Vec<u8>>> {
     let path = root.join(name);
@@ -129,7 +137,7 @@ impl Catalog {
                 !plans.iter().any(|p: &Plan| p.id == id),
                 "E_TASK_COLLISION: {id}"
             );
-            let read = provider == INSPECT;
+            let read = read_provider(provider);
             plans.push(Plan {
                 schema_version: 1,
                 embedded: manifest.as_ref().is_some_and(|m| m.replay_adapter()),
@@ -139,12 +147,28 @@ impl Catalog {
                 provenance: source.into(),
                 target: profile.unwrap_or_else(|| target.into()),
                 args: vec![],
-                cost: if read {
+                cost: if provider == DAG_CHECK {
+                    "trusted native tools; offline cache, not a sandbox"
+                } else if read {
                     "local read"
                 } else {
                     "host execution; may compile or download"
                 },
-                requested: if read {
+                requested: if provider == DAG_CHECK {
+                    vec![
+                        "read:manifest",
+                        "read:inputs",
+                        "read:cache",
+                        "execute:host",
+                        "write:outputs",
+                    ]
+                } else if provider == DAG_VERIFY {
+                    vec!["read:manifest", "read:dag", "read:inputs", "read:outputs"]
+                } else if provider == rollout::PROVIDER {
+                    vec!["read:manifest", "read:rollout"]
+                } else if provider == rehearsal::PROVIDER {
+                    vec!["read:manifest", "read:rehearsal"]
+                } else if read {
                     vec!["read:manifest"]
                 } else {
                     vec!["execute:host"]
@@ -152,6 +176,9 @@ impl Catalog {
                 grants: vec![],
                 unavailable,
                 input_digest: digest.clone(),
+                rehearsal: None,
+                rollout: None,
+                dag: None,
             });
             Ok(())
         };
@@ -184,7 +211,9 @@ impl Catalog {
                     "E_TASK_ID: invalid task name"
                 );
                 match (binding.provider.as_str(), binding.profile) {
-                    (INSPECT, None) => add(id, INSPECT, "loop.tasks.json", None, None)?,
+                    (provider, None) if read_provider(provider) || provider == DAG_CHECK => {
+                        add(id, provider, "loop.tasks.json", None, None)?
+                    }
                     (COMPONENT, Some(name)) if name.ends_with(".loop.toml") => {
                         loop_host::profile::check_filename(&name)?;
                         add(
@@ -199,7 +228,7 @@ impl Catalog {
                         )?;
                     }
                     _ => bail!(
-                        "E_TASK_PROVIDER: expected {INSPECT} or {COMPONENT} with a flat .loop.toml profile; no fallback"
+                        "E_TASK_PROVIDER: unknown provider or invalid profile; only {COMPONENT} accepts a flat .loop.toml profile; no fallback"
                     ),
                 }
             }
@@ -257,17 +286,52 @@ pub(crate) fn select(root: &Path, operation: &str, kit: &KitSelectors) -> Result
 }
 
 mod browser;
+mod rehearsal;
+mod rollout;
 pub(crate) mod watch;
 pub use browser::browse;
+
+fn read_provider(provider: &str) -> bool {
+    matches!(
+        provider,
+        INSPECT | rehearsal::PROVIDER | rollout::PROVIDER | DAG_VERIFY
+    )
+}
+
 impl Plan {
+    fn read_only(&self) -> bool {
+        read_provider(&self.provider)
+    }
     // Parse provider flags once using the legacy command grammar, before approval.
     // Never let an argument change providers after the digest has been checked.
     fn bind(&mut self) -> Result<Option<Command>> {
-        if self.provider == INSPECT {
+        if self.read_only() {
             ensure!(
-                self.args.is_empty(),
-                "E_TASK_ARGS: manifest inspection takes no arguments"
+                self.args.is_empty() || self.provider == DAG_VERIFY,
+                "E_TASK_ARGS: read tasks take no arguments"
             );
+            if self.provider == rehearsal::PROVIDER {
+                self.rehearsal = Some(rehearsal::read(&self.root)?);
+            } else if self.provider == rollout::PROVIDER {
+                self.rollout = Some(rollout::read(&self.root)?);
+            } else if self.provider == DAG_VERIFY {
+                #[derive(clap::Parser)]
+                #[command(disable_help_flag = true)]
+                struct Scope {
+                    #[arg(long)]
+                    changed: Vec<String>,
+                }
+                let scope = Scope::try_parse_from(std::iter::once(&self.id).chain(&self.args))
+                    .context("E_TASK_ARGS: expected --changed PATH")?;
+                self.dag = Some(loop_host::dag_host::verify_records(
+                    &literal(&self.root, "plan.json")?.context("E_DAG_PLAN: missing plan.json")?,
+                    &literal(&self.root, "receipt.json")?
+                        .context("E_DAG_RECEIPT: missing receipt.json")?,
+                    &self.root,
+                    true,
+                    &scope.changed,
+                )?);
+            }
             return Ok(None);
         }
         if self.provider == COMPONENT {
@@ -483,8 +547,22 @@ pub fn execute(task: Task) -> Result<()> {
         .find(|p| p.id == id)
         .context("E_TASK_MISSING: use loop task list --root <directory>")?;
     plan.args = args;
-    let command = plan.bind()?;
+    let (check, command) = if plan.provider == DAG_CHECK {
+        ensure!(
+            !run || expect.is_some(),
+            "E_TASK_PIN: review the task plan and pass --expect DIGEST"
+        );
+        let check = crate::dag_host::check::Check::prepare(&plan.root, &plan.args)?;
+        plan.dag = Some(serde_json::to_value(&check)?);
+        (Some(check), None)
+    } else {
+        (None, plan.bind()?)
+    };
     let digest = plan.digest()?;
+    ensure!(
+        !run || plan.rollout.is_none() || expect.is_some(),
+        "E_ROLLOUT_PIN: review the plan and pass --expect DIGEST"
+    );
     ensure!(
         expect.is_none_or(|pin| pin == digest),
         "E_TASK_STALE: preview changed; plan again"
@@ -499,8 +577,24 @@ pub fn execute(task: Task) -> Result<()> {
                 serde_json::to_string_pretty(&proposal)?
             }
         );
-    } else if plan.provider == INSPECT {
-        let report = json!({"schemaVersion":1,"status":"ok","plan":plan,"digest":digest,"grants":["read:manifest"],"result":{"executedConfig":false,"manifest":catalog.manifest,"dev":dev}});
+    } else if plan.read_only() || check.is_some() {
+        let result = if let Some(check) = check {
+            json!({"status":"checked","receipt":check.run()?})
+        } else {
+            match &plan.rehearsal {
+                Some(summary) => {
+                    json!({"executedConfig":false,"head":summary["head"],"status":"consistent"})
+                }
+                None if plan.dag.is_some() => {
+                    json!({"executedConfig":false,"status":"current-inputs"})
+                }
+                None if plan.rollout.is_some() => {
+                    json!({"executedConfig":false,"status":"pins-match","deployed":false})
+                }
+                None => json!({"executedConfig":false,"manifest":catalog.manifest,"dev":dev}),
+            }
+        };
+        let report = json!({"schemaVersion":1,"status":"ok","plan":plan,"digest":digest,"grants":plan.requested,"result":result});
         println!(
             "{}",
             if json {

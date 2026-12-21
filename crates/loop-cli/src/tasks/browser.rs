@@ -73,7 +73,7 @@ impl Run {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        if plan.provider == INSPECT {
+        if plan.read_only() {
             cmd.arg("--json");
         }
         if !plan.args.is_empty() {
@@ -221,6 +221,13 @@ pub fn browse(root: &Path) -> Result<()> {
                         continue;
                     }
                 }
+                if p.provider == DAG_CHECK {
+                    println!(
+                        "Use task plan {} with an explicit planner pin, trusted cache and changed paths",
+                        p.id
+                    );
+                    continue;
+                }
                 p.bind()?;
                 println!("{}", p.preview()?);
                 if p.unavailable.is_none() {
@@ -237,7 +244,7 @@ pub fn browse(root: &Path) -> Result<()> {
                     println!("Plan an available task first");
                     continue;
                 };
-                if plan.provider != INSPECT && !key.ends_with(" trusted-host") {
+                if !plan.read_only() && !key.ends_with(" trusted-host") {
                     println!("Explicit trusted-host approval required");
                     continue;
                 }
@@ -248,7 +255,7 @@ pub fn browse(root: &Path) -> Result<()> {
                     continue;
                 }
                 let mut next = Run::start(plan)?;
-                if plan.provider == INSPECT {
+                if plan.read_only() {
                     next.child.wait()?;
                     next.logs()?;
                 } else {

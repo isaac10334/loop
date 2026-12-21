@@ -9,6 +9,7 @@ import { RegistryError, releaseKey, type Release } from './registry.js';
 import { button, panel, row, text } from './surface.js';
 import { featuredPanel } from './featured-panel.js';
 import { kitPanel } from './kit-panel.js';
+import { objectPanel } from './object-panel.js';
 
 export interface WorkbenchHandle { dispose(): Promise<void> }
 
@@ -420,7 +421,7 @@ function mountMarketplace(container: HTMLElement, signal: AbortSignal) {
     }
   }
   render();
-  container.replaceChildren(source.root, curated.root, kits.root, controls.root, operator.root, stage, author);
+  container.replaceChildren(source.root, curated.root, kits.root, controls.root, operator.root, stage, objectPanel(doc, signal), author);
 }
 
 if (typeof document !== 'undefined') {

@@ -1,4 +1,15 @@
 /* Marketplace + local authoring only. All artwork comes from the site build. */
+.loop-market [data-object-review] {margin-top:20px;overflow-wrap:anywhere}
+.loop-market [data-object-review] .market-featured-actions {align-items:end}
+.loop-market [data-object-review] label {min-width:0;flex:1 1 18rem}
+.loop-market [data-report-body] fieldset {min-width:0;border:1px solid var(--m-rule);margin:12px 0}
+.loop-market [data-report-body] fieldset label {grid-template-columns:auto minmax(0,1fr);padding:8px 0;cursor:pointer;max-width:none}
+.loop-market [data-report-body] fieldset input {width:1.1rem;height:1.1rem;margin:0 4px 0 0;align-self:center}
+.loop-market [data-report-body] fieldset code {grid-column:2}
+.loop-market [data-report-body] ul {display:grid;gap:1px;max-height:24rem;overflow:auto;padding:0;background:var(--m-rule)}
+.loop-market [data-report-body] li {display:flex;gap:8px 16px;align-items:center;flex-wrap:wrap;padding:10px;background:var(--m-sheet);font-size:14px}
+.loop-market [data-report-body] button {white-space:normal;overflow-wrap:anywhere;max-width:100%;text-align:left}
+.loop-market [data-report-body] code {flex-basis:100%;white-space:normal;font:12px/1.6 var(--m-mono)}
 .loop-market .market-featured {margin:0 0 18px;padding:4px 16px;background:var(--m-soft);border-radius:5px}
 .loop-market .market-featured[open] {padding-bottom:16px}
 .loop-market .market-featured p {font-size:14px;margin:6px 0 12px}

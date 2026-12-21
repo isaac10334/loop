@@ -22,7 +22,9 @@ $repoRoot = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).Path
 $loopExe = (Resolve-Path -LiteralPath $Binary).Path
 
 # 1. Compile the real Rust Wasm Component planner.
-& cargo build --locked --manifest-path (Join-Path $repoRoot 'contracts/workspace-dag/repo-dag-planner/Cargo.toml') --target wasm32-wasip2 --release
+$guest = Join-Path $repoRoot 'contracts/workspace-dag/repo-dag-planner'
+# The parity test reads this guest at a fixed path, even with a shared host target.
+& cargo build --locked --manifest-path (Join-Path $guest 'Cargo.toml') --target-dir (Join-Path $guest 'target') --target wasm32-wasip2 --release
 if ($LASTEXITCODE -ne 0) { throw 'Failed to compile repo-dag-planner Wasm Component.' }
 
 $plannerWasm = Join-Path $repoRoot 'contracts/workspace-dag/repo-dag-planner/target/wasm32-wasip2/release/loop_repo_dag_planner.wasm'
@@ -104,12 +106,17 @@ try {
     $manifest | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $manifestPath -Encoding UTF8
 
     # 3. Deterministic `loop plan` across both `bun` and `node-pnpm` profiles (zero execution).
-    $planPath = Join-Path $testRoot 'plan-bun.json'
-    $planBunRaw = & $loopExe plan --planner $plannerWasm --planner-sha256 $plannerSha --workspace $repoRoot --js-runtime bun --out $planPath --json
-    if ($LASTEXITCODE -ne 0) { throw "loop plan (bun) failed: $planBunRaw" }
-    $planBun = $planBunRaw | ConvertFrom-Json
+    $plannerArgs = @('--planner',$plannerWasm,'--planner-sha256',$plannerSha,'--workspace',$repoRoot,'--json')
+    function Get-Review([string]$ProfileName) {
+        $raw = & $loopExe plan @plannerArgs --js-runtime $ProfileName --inputs
+        if ($LASTEXITCODE) { throw "Planning $ProfileName failed: $raw" }
+        $review = $raw | ConvertFrom-Json
+        if ($review.inputsDigest -cnotmatch '^sha256:[0-9a-f]{64}$') { throw 'Missing input pin' }
+        return $review
+    }
+    $planBun = Get-Review bun
 
-    $planPnpmRaw = & $loopExe plan --planner $plannerWasm --planner-sha256 $plannerSha --workspace $repoRoot --js-runtime node-pnpm --json
+    $planPnpmRaw = & $loopExe plan @plannerArgs --js-runtime node-pnpm
     if ($LASTEXITCODE -ne 0) { throw "loop plan (node-pnpm) failed: $planPnpmRaw" }
     $planPnpm = $planPnpmRaw | ConvertFrom-Json
     if ($planPnpm.plan.tasks.'ts-workspace-conformance'.toolId -ne 'pnpm') {
@@ -123,45 +130,67 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Failed to approve bun pin.' }
 
     # 5. Execute real multi-target DAG on the Loop repo itself!
-    $receiptPath = Join-Path $testRoot 'receipt.json'
-    $runRaw = & $loopExe dag run --planner $plannerWasm --planner-sha256 $plannerSha --manifest $manifestPath --workspace $repoRoot --cache-dir $cacheDir --fixture-dir $fixtureDir --js-runtime bun --plan-out $planPath --receipt-out $receiptPath --json
-    if ($LASTEXITCODE -ne 0) { throw "loop dag run failed: $runRaw" }
-    $receipt = $runRaw | ConvertFrom-Json
-
-    # 6. Independently verify emitted artifacts against receipt SHA-256.
-    $verifyRaw = & $loopExe dag verify --plan $planPath --receipt $receiptPath --workspace $repoRoot --json
-    if ($LASTEXITCODE -ne 0) { throw "loop dag verify failed: $verifyRaw" }
+    $runArgs = @('--manifest',$manifestPath,'--cache-dir',$cacheDir)
+    function Invoke-ReviewedCheck($Review, [switch]$Offline) {
+        $runtime = $Review.jsRuntime
+        $name = "$runtime-$Offline"
+        $planPath = Join-Path $testRoot "$name.plan.json"
+        $receiptPath = Join-Path $testRoot "$name.receipt.json"
+        $source = @(if ($Offline) { '--offline' } else { '--fixture-dir'; $fixtureDir })
+        $raw = & $loopExe dag run @plannerArgs @runArgs @source --js-runtime $runtime --expect-inputs $Review.inputsDigest --plan-out $planPath --receipt-out $receiptPath
+        if ($LASTEXITCODE) { throw "Execution failed: $name $raw" }
+        $result = $raw | ConvertFrom-Json
+        if ($result.workspaceDigest -cne $Review.inputsDigest -or $result.graphDigest -cne $Review.plan.graphDigest -or
+            $result.tasks.Count -ne 2 -or $result.tasks[0].cacheHit -or $result.tasks[1].cacheHit -or $result.tasks[1].toolId -cne $runtime) {
+            throw "Expected two fresh tasks matching the reviewed $name inputs"
+        }
+        # 6. Re-read the saved plan, receipt, outputs and current source trees.
+        $verify = & $loopExe dag verify --plan $planPath --receipt $receiptPath --workspace $repoRoot --current-inputs --json
+        if ($LASTEXITCODE) { throw "Verification failed: $name $verify" }
+        $checked = $verify | ConvertFrom-Json
+        if (!$checked.verified -or $checked.inputsDigest -cne $Review.inputsDigest -or $checked.receiptDigest -cne $result.receiptDigest) {
+            throw "Verification disagrees with the $name receipt"
+        }
+        return $result
+    }
+    $receipt = Invoke-ReviewedCheck $planBun
 
     if ($NodeVersion) {
-        $nodeRun = @('dag','run','--planner',$plannerWasm,'--planner-sha256',$plannerSha,'--manifest',$manifestPath,'--workspace',$repoRoot,'--cache-dir',$cacheDir,'--js-runtime','node','--json')
-        $denied = & $loopExe @nodeRun --fixture-dir $fixtureDir 2>&1
+        $planNode = Get-Review node
+        $denied = & $loopExe dag run @plannerArgs @runArgs --js-runtime node --expect-inputs $planNode.inputsDigest --fixture-dir $fixtureDir 2>&1
         if (!$LASTEXITCODE -or ($denied -join ' ') -notmatch 'E_TOOLCHAIN_UNAPPROVED') { throw "Expected Node approval refusal: $denied" }
         & $loopExe toolchain approve --manifest $manifestPath --tool node --cache-dir $cacheDir --json | Out-Null
         if ($LASTEXITCODE) { throw 'Node approval failed' }
-        $nodeRaw = & $loopExe @nodeRun --fixture-dir $fixtureDir --plan-out $planPath --receipt-out $receiptPath
-        if ($LASTEXITCODE) { throw 'Node execution failed' }
-        $nodeReceipt = $nodeRaw | ConvertFrom-Json
-        if ($nodeReceipt.tasks[0].cacheHit -or $nodeReceipt.tasks[1].cacheHit -or $nodeReceipt.tasks[1].toolId -ne 'node') { throw 'Expected fresh Rust and Node executions' }
-        & $loopExe dag verify --plan $planPath --receipt $receiptPath --workspace $repoRoot --json | Out-Null
-        if ($LASTEXITCODE) { throw 'Node receipt verification failed' }
+        $nodeReceipt = Invoke-ReviewedCheck $planNode
     }
     # 7. Warm-cache OFFLINE re-run without the tool source; cached tools must still execute.
     Remove-Owned $fixtureDir $testRoot -Recurse
     if ($NodeVersion) {
-        $warm = & $loopExe @nodeRun --offline
-        if ($LASTEXITCODE) { throw 'Node offline run failed' }
-        $tasks = ($warm | ConvertFrom-Json).tasks
-        if ($tasks.Count -ne 2 -or $tasks[0].cacheHit -or $tasks[1].cacheHit) { throw 'Expected fresh offline checks' }
+        Invoke-ReviewedCheck $planNode -Offline | Out-Null
         Write-Host "PASS: Node $NodeVersion after approval refusal, verified receipt $($nodeReceipt.receiptDigest), fresh offline checks."
     }
-    $offlineRaw = & $loopExe dag run --planner $plannerWasm --planner-sha256 $plannerSha --manifest $manifestPath --workspace $repoRoot --cache-dir $cacheDir --js-runtime bun --offline --json
-    if ($LASTEXITCODE -ne 0) { throw "loop dag run --offline failed: $offlineRaw" }
-    $offlineReceipt = $offlineRaw | ConvertFrom-Json
-    foreach ($task in $offlineReceipt.tasks) {
-        if ($task.cacheHit) {
-            throw "Offline task '$($task.taskId)' reused a stale result instead of running."
-        }
+    $offlineReceipt = Invoke-ReviewedCheck $planBun -Offline
+
+    # The task catalog supplies no arguments or grants. Test the named adapter
+    # in an isolated workspace with only the reviewed Workbench inputs.
+    $sample = Join-Path $testRoot 'review'
+    $site = Join-Path $sample 'site/workbench'
+    New-Item -ItemType Directory -Path $site -Force | Out-Null
+    foreach ($file in 'package.json','tsconfig.json','site/workbench/object-panel.ts','site/workbench/object-report.ts','site/workbench/object-report.test.ts') {
+        Copy-Item -LiteralPath (Join-Path $repoRoot $file) -Destination (Join-Path $sample $file)
     }
+    Set-Content -LiteralPath (Join-Path $sample 'loop.tasks.json') -Value '{"version":1,"tasks":[{"id":"check","provider":"local:dag-check@1"}]}' -Encoding utf8NoBOM
+    $checkArgs = @('--planner',$plannerWasm,'--planner-sha256',$plannerSha,'--manifest',$manifestPath,'--cache-dir',$cacheDir,'--js-runtime','bun-workbench','--changed','site/workbench/object-report.ts')
+    $preview = & $loopExe task plan check --root $sample --json '--' @checkArgs | ConvertFrom-Json
+    if ($LASTEXITCODE -or !$preview.digest) { throw 'Named plan failed' }
+    $changedFile = Join-Path $site 'object-report.ts'
+    Add-Content -LiteralPath $changedFile -Value '// edit after preview'
+    $stale = & $loopExe task run check --root $sample --expect $preview.digest --json '--' @checkArgs 2>&1
+    if (!$LASTEXITCODE -or ($stale -join ' ') -notmatch 'E_TASK_STALE' -or (Test-Path (Join-Path $sample 'out'))) { throw "Expected stale task refusal before execution: $stale" }
+    Copy-Item -LiteralPath (Join-Path $repoRoot 'site/workbench/object-report.ts') -Destination $changedFile
+    $checked = & $loopExe task run check --root $sample --expect $preview.digest --json '--' @checkArgs | ConvertFrom-Json
+    if ($LASTEXITCODE -or $checked.result.status -ne 'checked' -or $checked.result.receipt.workspaceDigest -cne $preview.plan.dag.inputsDigest) { throw 'Named check receipt mismatch' }
+    Write-Host 'PASS: Named offline Workbench check rejected changed inputs, then executed the reviewed graph.'
 
     Write-Host "PASS: Real Loop repo dogfood DAG verified (plannerSha256=$plannerSha, graphDigest=$($planBun.plan.graphDigest), receiptDigest=$($receipt.receiptDigest), offline-executions=$($offlineReceipt.tasks.Count))."
 } finally {

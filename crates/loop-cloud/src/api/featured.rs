@@ -11,7 +11,7 @@ use axum::{
     routing::get,
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{collections::HashSet, io::Read, path::PathBuf, sync::Arc};
 use tower_http::cors::CorsLayer;
@@ -98,8 +98,45 @@ fn parse(bytes: &[u8]) -> Result<Menu> {
     Ok(menu)
 }
 
+/// Reviewed release metadata without the menu's source text.
+#[derive(Debug, Serialize, Deserialize, Eq, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct RegistryPin {
+    pub release_id: String,
+    pub digest: String,
+    pub source_sha256: String,
+    pub target: String,
+    pub revision: String,
+    pub license: String,
+}
+
+/// Validate a Component-only featured menu and return its pins sorted by release ID.
+/// Unlike runtime withdrawal, an empty menu is an error, as is any invalid entry.
+/// This checks source hashes locally, not release visibility or stored artifacts.
+pub fn registry_pins(bytes: &[u8]) -> Result<Vec<RegistryPin>> {
+    let menu = parse(bytes)?;
+    let choices = menu.entries;
+    if !menu.kits.is_empty() || choices.is_empty() {
+        return Err(unavailable());
+    }
+    let mut pins = Vec::with_capacity(choices.len());
+    for choice in choices {
+        choice.validate()?;
+        pins.push(RegistryPin {
+            release_id: choice.release_id,
+            digest: choice.digest,
+            source_sha256: choice.source_sha256,
+            target: choice.target,
+            revision: choice.revision,
+            license: choice.license,
+        });
+    }
+    pins.sort_unstable_by(|a, b| a.release_id.cmp(&b.release_id));
+    Ok(pins)
+}
+
 impl Choice {
-    fn entry(&self, host: &CloudState) -> Result<Value> {
+    fn validate(&self) -> Result<()> {
         if !hex(&self.digest, 64)
             || !hex(&self.revision, 40)
             || !label(&self.target)
@@ -111,6 +148,11 @@ impl Choice {
         {
             return Err(missing());
         }
+        Ok(())
+    }
+
+    fn entry(&self, host: &CloudState) -> Result<Value> {
+        self.validate()?;
         let release = host
             .db
             .get_release_authorized(None, &self.digest, Some(&self.release_id))
@@ -302,6 +344,9 @@ mod tests {
         ));
         select(json!([entry]))?;
         assert_eq!(fetch(digest.clone()).await?, bytes);
+        let mixed = json!({"schema":1,"entries":[choice("0")],"kits":[entry]}).to_string();
+        assert!(parse(mixed.as_bytes()).is_ok());
+        assert!(registry_pins(mixed.as_bytes()).is_err());
         let mut drift = entry.clone();
         drift.version = "2.0.0".into();
         select(json!([drift]))?;
@@ -317,13 +362,46 @@ mod tests {
         Ok(())
     }
 
+    fn choice(id: &str) -> Value {
+        json!({"release_id":id.repeat(32),"digest":"a".repeat(64),"source":"text","source_sha256":sha256_hex(b"text"),
+            "target":"component","license":"MIT","revision":"c".repeat(40)})
+    }
+
+    fn menu(entries: Vec<Value>) -> Vec<u8> {
+        serde_json::to_vec(&json!({"schema":1,"entries":entries})).unwrap()
+    }
+
+    #[test]
+    fn pins_sort_and_preserve_only_reviewed_metadata() {
+        let mut first = choice("0");
+        let mut last = choice("f");
+        last["license"] = json!("Apache-2.0");
+        let pins: Vec<crate::RegistryPin> =
+            crate::registry_pins(&menu(vec![last.clone(), first.clone()])).unwrap();
+        first.as_object_mut().unwrap().remove("source");
+        last.as_object_mut().unwrap().remove("source");
+        let expected = json!([first, last]);
+        assert_eq!(serde_json::to_value(&pins).unwrap(), expected);
+        assert_eq!(
+            serde_json::from_value::<Vec<RegistryPin>>(expected).unwrap(),
+            pins
+        );
+    }
+
+    #[test]
+    fn pins_require_a_nonempty_fully_valid_menu() {
+        assert!(registry_pins(&menu(vec![])).is_err());
+        assert!(registry_pins(&menu(vec![choice("0"), choice("0")])).is_err());
+        for field in ["source", "digest", "target", "revision", "license"] {
+            let mut invalid = choice("1");
+            invalid[field] = json!("not valid");
+            assert!(registry_pins(&menu(vec![choice("0"), invalid])).is_err());
+        }
+    }
+
     #[test]
     fn bounded_unambiguous_operator_selection() {
-        let item = json!({"release_id":"0".repeat(32),"digest":"a".repeat(64),"source":"text","source_sha256":sha256_hex(b"text"),
-            "target":"component","license":"MIT","revision":"c".repeat(40)});
-        let menu = |entries: Vec<Value>| {
-            serde_json::to_vec(&json!({"schema":1,"entries":entries})).unwrap()
-        };
+        let item = choice("0");
         assert!(parse(&menu(vec![item.clone()])).is_ok());
         assert!(parse(&menu(vec![item.clone(), item])).is_err());
         let empty = parse(&menu(vec![])).unwrap();

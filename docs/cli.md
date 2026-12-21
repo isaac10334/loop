@@ -47,7 +47,7 @@ loop-dev task plan run --root hello -- --offline --headless
 
 List, plan and read receipts use `schemaVersion: 1`. A plan grants nothing.
 `--expect` rejects a changed preview. It pins the selected binding and literal
-inputs, not the entire build tree. Read receipts grant only `read:manifest`.
+inputs, not the entire build tree. Manifest inspection grants only `read:manifest`.
 `task run inspect` describes the binding, whereas `inspect` still validates
 project metadata, plans and snapshots. Execution providers keep their own
 output: put provider options after `--`, including `--json` for a host kit.
@@ -72,11 +72,149 @@ For a custom **read-only** name, put this literal in `hello/loop.tasks.json`:
 ```
 
 Run `loop-dev task run explain --root hello --json`. The current extension
-accepts only this pinned provider, not arbitrary commands. IDs start with a
+accepts pinned read providers and the [offline check](#run-a-reviewed-offline-check), not arbitrary commands. IDs start with a
 lowercase ASCII letter and contain at most 64 lowercase letters, digits or
 hyphens. Duplicate names, reserved names (`dev`, `build`, `run`, `inspect`),
-unknown providers, unexpected fields and arguments to read tasks are errors.
+unknown providers, unexpected fields and unsupported arguments are errors.
 The TOML and task files each have a 64 KiB limit.
+
+### Check whether a DAG receipt still covers the declared inputs (source build)
+
+`loop-dev dag verify` checks the historical plan, receipt and output bytes.
+Use the following three flags together to check the source tree as well:
+
+1. Add `--inputs` to `loop-dev plan --json`. Review the graph and retain
+   `inputsDigest` independently. `--out` still saves just the plan.
+2. Add `--expect-inputs DIGEST` to `loop-dev dag run` with the same planner,
+   workspace and runtime. A mismatch stops the run before it leases a tool.
+   A successful pinned run records this digest in `receipt.workspaceDigest`.
+3. Add `--current-inputs` to `loop-dev dag verify --plan PLAN --receipt RECEIPT
+   --workspace ROOT --json`. Compare `inputsDigest` with the retained value.
+   Older or unpinned receipts fail this check. Replan and rerun after changes.
+
+The digest covers the planner bytes, platform, JS profile, canonical graph,
+root manifest summary and each declared input tree, including new files and
+empty directories. It does not cover undeclared reads, the toolchain manifest
+or ambient environment. Use a trusted, stable workspace. Keep plan and receipt
+files outside input trees. A matching digest is neither execution approval nor
+proof of a fresh run. See the [repository example](../scripts/test-repo-dogfood.ps1).
+
+For a named read-only check in `task browse`, save `plan.json` and `receipt.json`
+(each at most 64 KiB) at the workspace root outside the declared inputs. Add
+`{"id":"verify","provider":"local:dag-verify@1"}` to the `tasks` array in
+`loop.tasks.json`. `task plan verify --json` runs the same current-input check
+and returns `plan.dag`. `task run verify --expect DIGEST --json` rechecks it
+against that **task plan** digest without invoking the planner or tools.
+
+### Require checks for specific changed files
+
+Add `--changed PATH` for each file to all three commands above. Supply up to
+128 distinct, portable workspace-relative paths with forward slashes. For
+example, use the repository planner with `--js-runtime bun-workbench` on both
+plan and run to test the Workbench report inspector. Pass
+`--changed site/workbench/object-report.ts` to plan, run and verify.
+
+Plan and verify return `declaredBy`, mapping each supplied file to the tasks
+whose snapshots include it. The check uses exact names, not path prefixes.
+An uncovered file stops the run before tool use with `E_DAG_UNCOVERED`.
+For a missing file, deletion or rename, widen the review rather than dropping
+the old path. To require the same scope in a named task, append
+`-- --changed PATH` to both `task plan verify` and `task run verify`.
+
+The file list is a caller assertion, not Git discovery. It is part of the named
+task preview, not the DAG receipt. Reapply it when verifying. Loop runs the
+whole selected graph. A declaration does not prove a test reads the file or
+covers its behavior. The inspector suite does not check layout, the CLI or
+browser integration. Keep those checks separate.
+
+### Run a reviewed offline check
+
+In a trusted workspace, add `{"id":"check","provider":"local:dag-check@1"}`
+to the task catalog. The binding supplies no commands or permissions. Use the
+explicit CLI, not the interactive browser, to provide a reviewed planner digest,
+tool manifest and absolute private cache path outside the workspace. This
+source-build example uses Bash and a previously approved `local-fixture` Bun
+pin for the current platform.
+
+```bash
+check=(--planner "$PLANNER" --planner-sha256 "$SHA" --manifest "$MANIFEST"
+       --cache-dir "$CACHE" --js-runtime bun-workbench
+       --changed site/workbench/object-report.ts)
+loop-dev task plan check --json -- "${check[@]}"
+# Inspect plan.dag, then set REVIEW to the top-level digest you reviewed.
+loop-dev task run check --expect "$REVIEW" --json -- "${check[@]}"
+```
+
+Check the workspace, planner, tool pins, commands, inputs and output paths.
+The task digest binds the selected tools and the full preview, including your
+arguments. The run recomputes that preview and requires independent cached tool
+approvals. It executes the same graph as `dag run` and writes the graph's
+outputs. Offline mode refuses tool downloads and network-requesting tasks;
+it cannot prevent native code from using your account or network.
+
+Save `plan.dag.plan` and `result.receipt` from the successful run as separate
+JSON files for `dag verify`. Use the original `plan.dag.inputsDigest` to check
+current inputs. For online acquisition, other providers or a different
+workspace name, use the low-level commands instead.
+
+### Review a Registry rollout without starting it (source build)
+
+Use a stable directory containing the exact reader binaries `prior` and `candidate`
+(1 byte to 128 MiB each) and the corresponding [operator menus](../deploy/README.md#local-curated-reads)
+`prior.json` and `candidate.json` (up to 2 MiB each). This local review checks
+Component releases only. It rejects menus with kit packages rather than omitting
+them from the comparison. Add `loop.tasks.json`:
+
+```json
+{"version":1,"tasks":[{"id":"rollout","provider":"local:registry-rollout@1"}]}
+```
+
+Describe the intended local test in `rollout.json`. Only `local-test` and
+`rehearsal` are accepted. Use a lowercase project slug and a port from 1024 to 65535.
+
+```json
+{"schema":1,"project":"studio","connection":"local-test","environment":"rehearsal","port":8788}
+```
+
+Run `loop-dev task plan rollout --root trial --json` or type `plan rollout` in
+`task browse`. Check `plan.rollout.target`, both binaries and both menus against
+independently retained pins. Review `added` and `removed` by release ID, even if
+two IDs share component bytes. Empty menus, conflicting pins for the same ID and
+unchanged binaries with the same release set fail review.
+
+`loop-dev task run rollout --root trial --json --expect DIGEST` requires the
+plan digest. It rereads the files, granting only `read:manifest` and `read:rollout`.
+`pins-match` means the reviewed inputs still match. The target is a declaration,
+not a connection. Loop does not inspect executable behavior, verify live visibility,
+start services or authorize a switch. Before any separately approved rehearsal,
+[check the running reader](../deploy/README.md#read-only-registry-process). Never
+restore withdrawn releases just because an earlier menu listed them.
+
+### Check a local rehearsal transcript (source build)
+
+To review a completed SQLite recovery drill, put the two service binaries
+(`prior` and `candidate`, each 1 byte to 128 MiB) and `events.jsonl` in a
+trusted, stable directory. Use this `loop.tasks.json` there:
+
+```json
+{"version":1,"tasks":[{"id":"history","provider":"local:rehearsal@1"}]}
+```
+
+Run `loop-dev task plan history --root trial --json` or use `plan history` in
+`task browse`. Compare `plan.rehearsal.head` with a digest retained independently
+from the drill. Then use `loop-dev task run history --root trial --json --expect DIGEST`
+with the **plan** digest. The run rereads the files and grants `read:manifest`
+and `read:rehearsal` only. Neither command starts a binary or contacts a host.
+
+The [checker](../crates/loop-cli/src/tasks/rehearsal.rs) accepts seven compact,
+key-sorted JSON records with LF terminators, at most 64 KiB total. Each `id`
+is lowercase SHA-256 over that record without `id` or LF. Each `prior` links
+to the preceding ID, starting with `null`. It checks the two binary hashes,
+public and private release identities, failed artifact probe despite healthy
+status, rollback, same-candidate retry, fresh-directory recovery and cleanup.
+`consistent` means the records agree. Anyone who can replace the evidence can
+write a new chain. It does not attest to a probe, establish the current host
+state or authorize promotion.
 
 ## Check an import-free Component before running it (source build)
 

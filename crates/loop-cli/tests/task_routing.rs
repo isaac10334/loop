@@ -135,6 +135,73 @@ fn custom_task_pins_the_proposal_and_rejects_shadowing() {
 }
 
 #[test]
+fn dag_check_requires_operator_inputs_and_explicit_review() {
+    let work = tempfile::tempdir().unwrap();
+    let root = work.path();
+    let path = root.join("loop.tasks.json");
+    let binding = r#"{"version":1,"tasks":[{"id":"check","provider":"local:dag-check@1"}]}"#;
+    fs::write(&path, binding).unwrap();
+    let catalog = json(root, &["task", "list", "--json"]);
+    let task = catalog["tasks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["id"] == "check")
+        .unwrap();
+    assert_eq!(task["grants"], serde_json::json!([]));
+    assert!(
+        task["requested"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|v| v == "execute:host")
+    );
+    for (args, reason) in [
+        (vec!["task", "run", "check"], "E_TASK_PIN"),
+        (vec!["task", "plan", "check"], "E_TASK_ARGS"),
+        (
+            vec!["task", "run", "check", "--expect", "a", "--", "--online"],
+            "E_TASK_ARGS",
+        ),
+        (
+            vec![
+                "task",
+                "plan",
+                "check",
+                "--",
+                "--planner",
+                "x",
+                "--planner-sha256",
+                "x",
+                "--manifest",
+                "x",
+                "--js-runtime",
+                "bun",
+                "--changed",
+                "test.ts",
+                "--cache-dir",
+                root.to_str().unwrap(),
+            ],
+            "E_TASK_CACHE",
+        ),
+    ] {
+        let out = cli(root, &args);
+        assert!(!out.status.success());
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains(reason),
+            "{out:?}"
+        );
+    }
+    fs::write(
+        &path,
+        binding.replace("\"check\"", r#""check","args":["--planner","x"]"#),
+    )
+    .unwrap();
+    assert!(!cli(root, &["task", "list"]).status.success());
+    assert!(!root.join("out").exists());
+}
+
+#[test]
 fn diagnostic_json_and_explicit_target_are_decided_before_execution() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();

@@ -2,7 +2,7 @@
 use anyhow::Result;
 use clap::{Args, Subcommand};
 use loop_core::{
-    task_dag::{CancellationToken, DagReceipt, TaskPlan, WorkspaceContext},
+    task_dag::{CancellationToken, TaskPlan, WorkspaceContext},
     toolchain::{ExecutionGrant, ExecutionMode, ToolchainRegistry},
 };
 use loop_host::{
@@ -13,6 +13,7 @@ use loop_host::{
     },
 };
 use std::{fs, path::PathBuf};
+pub(crate) mod check;
 /// CLI options for `loop plan`.
 #[derive(Args)]
 pub struct PlanOptions {
@@ -31,6 +32,12 @@ pub struct PlanOptions {
     /// Runtime/PM-agnostic JS profile (repo planner: `bun`, `node` or `node-pnpm`).
     #[arg(long, default_value = "bun")]
     pub js_runtime: String,
+    /// Include a digest of the planner, graph, runtime, platform and declared input trees.
+    #[arg(long)]
+    pub inputs: bool,
+    /// Require this workspace-relative file in the input snapshot. Repeat for each change.
+    #[arg(long, requires = "inputs")]
+    pub changed: Vec<String>,
     /// Optional output path to save the deterministic plan JSON.
     #[arg(long)]
     pub out: Option<PathBuf>,
@@ -69,6 +76,12 @@ pub struct DagRunOptions {
     pub js_runtime: String,
     #[arg(long)]
     pub offline: bool,
+    /// Require the inputsDigest from `loop plan --inputs` before leasing tools.
+    #[arg(long)]
+    pub expect_inputs: Option<String>,
+    /// Require each changed file in the reviewed input snapshot before leasing tools.
+    #[arg(long, requires = "expect_inputs")]
+    pub changed: Vec<String>,
     #[arg(long)]
     pub plan_out: Option<PathBuf>,
     #[arg(long)]
@@ -87,6 +100,12 @@ pub enum DagCommand {
         plan: PathBuf,
         #[arg(long)]
         receipt: PathBuf,
+        /// Also require a receipt bound with --expect-inputs and unchanged declared inputs.
+        #[arg(long)]
+        current_inputs: bool,
+        /// Require each changed file in the verified snapshot. Repeat for each change.
+        #[arg(long, requires = "current_inputs")]
+        changed: Vec<String>,
         #[arg(long, default_value = ".")]
         workspace: PathBuf,
         #[arg(long)]
@@ -94,33 +113,65 @@ pub enum DagCommand {
     },
 }
 
-/// Execute `loop plan ...`.
-pub fn execute_plan(options: PlanOptions) -> Result<()> {
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Preview {
+    planner_sha256: String,
+    workspace_digest: String,
+    js_runtime: String,
+    plan: TaskPlan,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    inputs_digest: Option<String>,
+    #[serde(skip_serializing_if = "Coverage::is_empty")]
+    declared_by: Coverage,
+}
+
+fn preview(options: &PlanOptions) -> Result<Preview> {
     let workspace = options
         .workspace
         .canonicalize()
-        .unwrap_or(options.workspace);
+        .unwrap_or_else(|_| options.workspace.clone());
     let root_digest = compute_workspace_root_digest(&workspace)?;
     let ctx = WorkspaceContext {
-        workspace_name: options.workspace_name,
+        workspace_name: options.workspace_name.clone(),
         root_digest: root_digest.clone(),
         platform: current_platform().to_string(),
         js_runtime: options.js_runtime.clone(),
     };
     let (planner_sha256, plan) =
         load_and_plan(&options.planner, options.planner_sha256.as_deref(), &ctx)?;
+    let (inputs_digest, declared_by) = if options.inputs {
+        let (digest, covered) = review_inputs(
+            &workspace,
+            &plan,
+            &planner_sha256,
+            &options.js_runtime,
+            &root_digest,
+            &options.changed,
+        )?;
+        (Some(digest), covered)
+    } else {
+        (None, Coverage::new())
+    };
+    Ok(Preview {
+        planner_sha256,
+        workspace_digest: root_digest,
+        js_runtime: options.js_runtime.clone(),
+        plan,
+        inputs_digest,
+        declared_by,
+    })
+}
+
+/// Execute `loop plan ...`.
+pub fn execute_plan(options: PlanOptions) -> Result<()> {
+    let out = preview(&options)?;
     if let Some(out_path) = &options.out {
         if let Some(parent) = out_path.parent() {
             fs::create_dir_all(parent)?;
         }
-        fs::write(out_path, serde_json::to_string_pretty(&plan)?)?;
+        fs::write(out_path, serde_json::to_string_pretty(&out.plan)?)?;
     }
-    let out = serde_json::json!({
-        "plannerSha256": planner_sha256,
-        "workspaceDigest": root_digest,
-        "jsRuntime": options.js_runtime,
-        "plan": plan,
-    });
     if options.json {
         println!("{}", serde_json::to_string(&out)?);
     } else {
@@ -145,6 +196,8 @@ pub fn execute_dag(options: DagOptions) -> Result<()> {
                 proto_sha256,
                 js_runtime,
                 offline,
+                expect_inputs,
+                changed,
                 plan_out,
                 receipt_out,
                 json,
@@ -159,13 +212,20 @@ pub fn execute_dag(options: DagOptions) -> Result<()> {
             };
             let (actual_planner_sha, plan) =
                 load_and_plan(&planner, planner_sha256.as_deref(), &ctx)?;
-            if let Some(p_out) = &plan_out {
-                if let Some(parent) = p_out.parent() {
-                    fs::create_dir_all(parent)?;
+            // Preserve the old diagnostic plan on unpinned failures. A stale
+            // pinned attempt must not overwrite the independently reviewed plan.
+            let save_plan = || -> Result<()> {
+                if let Some(p_out) = &plan_out {
+                    if let Some(parent) = p_out.parent() {
+                        fs::create_dir_all(parent)?;
+                    }
+                    fs::write(p_out, serde_json::to_string_pretty(&plan)?)?;
                 }
-                fs::write(p_out, serde_json::to_string_pretty(&plan)?)?;
+                Ok(())
+            };
+            if expect_inputs.is_none() {
+                save_plan()?;
             }
-
             let loaded_manifest = load_manifest(&manifest)?;
             let approvals = load_approvals(&cache_dir)?;
 
@@ -193,13 +253,15 @@ pub fn execute_dag(options: DagOptions) -> Result<()> {
             let grant = ExecutionGrant::for_approved_policy("cli-dag-run", mode);
             let cancel = CancellationToken::new();
 
-            let receipt = execute_dag_plan(
+            let receipt = execute_with_review(
                 &plan,
                 &actual_planner_sha,
                 &root_digest,
                 &js_runtime,
                 &workspace,
-                &cache_dir,
+                expect_inputs
+                    .as_deref()
+                    .map(|pin| (pin, changed.as_slice())),
                 &loaded_manifest,
                 &approvals,
                 &grant,
@@ -207,6 +269,9 @@ pub fn execute_dag(options: DagOptions) -> Result<()> {
                 &cancel,
             )?;
             verify_dag_outputs(&receipt, &plan, &workspace)?;
+            if expect_inputs.is_some() {
+                save_plan()?;
+            }
 
             if let Some(r_out) = &receipt_out {
                 if let Some(parent) = r_out.parent() {
@@ -226,17 +291,17 @@ pub fn execute_dag(options: DagOptions) -> Result<()> {
             plan,
             receipt,
             workspace,
+            current_inputs,
+            changed,
             json,
         } => {
-            let plan: TaskPlan = serde_json::from_str(&fs::read_to_string(&plan)?)?;
-            let receipt: DagReceipt = serde_json::from_str(&fs::read_to_string(&receipt)?)?;
-            verify_dag_outputs(&receipt, &plan, &workspace)?;
-            let out = serde_json::json!({
-                "verified": true,
-                "graphDigest": receipt.graph_digest,
-                "receiptDigest": receipt.receipt_digest,
-                "tasks": receipt.tasks.len(),
-            });
+            let out = verify_records(
+                &fs::read(plan)?,
+                &fs::read(receipt)?,
+                &workspace,
+                current_inputs,
+                &changed,
+            )?;
             if json {
                 println!("{}", serde_json::to_string(&out)?);
             } else {

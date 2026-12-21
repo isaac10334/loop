@@ -23,6 +23,163 @@ proof is not a claim that the editor UI already executes as a Rust/WASM Componen
 The existing Rust CLI/application ABI is preserved and has not been promoted into
 a generic package host by this work.
 
+## Accept named objects locally
+
+Use `loop workspace decisions` when one trusted operator needs to reopen a
+reviewed [object selection](../crates/loop-core/README.md#preview-named-object-replacements)
+after a restart. This separate SQLite store contains source and history. Keep it
+in a private directory on local disk, outside the checkout. Anyone who controls
+that file or runs the command with your filesystem access can act as the operator.
+Do not give that access to a proposer or a remote client.
+
+Start with the `snapshot` object alone in `snapshot.json`. Use `workspace selection`
+to prepare proposals and check the candidate. Save only the `operation` object
+(`preview`, `recheck` or `pick`) in `operation.json`. The store supplies its own current
+snapshot. Verify source, dependency coverage, grants and the affected consumers
+independently; set `EVIDENCE` to the `sha256:` digest of that evidence. The CLI
+binds the reference to the review. It does not verify the evidence for you.
+
+For a [single upstream pick](../crates/loop-core/README.md#pick-one-upstream-change),
+verify the source record before review. The review stores both upstream snapshots,
+including unpicked source. Check that you can retain them. Stop on `unchanged`.
+On acceptance, match the receipt's `pick` to the reviewed one. It records one
+object only. It does not update the upstream, acknowledge a release or confirm
+another store. If several projects must agree before activation, wait for each
+authority to confirm its exact pin independently.
+
+For [competing writes](../crates/loop-core/README.md#resolve-competing-writes),
+preview the returned successor with the remaining selection. Review that preview,
+not the `resolve` operation. `loop workspace decisions --store ./objects.db show-review --review "$REVIEW"`
+replays a saved review against its original snapshot and epoch. Compare `operation`
+(including both original sources), `preview`, `base` and `epoch` with the current
+`head` and `current_epoch`. A recorded review can be stale or revoked. Reading it
+does not accept it, refresh its evidence or renew approval.
+
+```sh
+loop workspace decisions --store ./objects.db init < snapshot.json
+loop workspace decisions --store ./objects.db review --evidence "$EVIDENCE" < operation.json
+```
+
+Check `base`, `epoch`, `evidence`, `preview.affected` and `preview.candidate`.
+Only if you approve that exact result, set `REVIEW` to the returned `review`
+digest and `REQUEST` to a fresh ID (1–96 ASCII letters, digits, `_` or `-`).
+
+```sh
+loop workspace decisions --store ./objects.db accept --review "$REVIEW" --request "$REQUEST"
+loop workspace decisions --store ./objects.db receipt --request "$REQUEST"
+loop workspace decisions --store ./objects.db show
+```
+
+If the reply is lost, look up the receipt or retry with the **same** review and
+request. A missing receipt is not proof of failure. A stale or revoked submission
+exits nonzero and keeps its decision. Start a new review and request; don't edit
+the old record. `show --generation DIGEST` reads a historical snapshot without
+moving the head. `revoke --epoch N` fences outstanding reviews when `N` is still
+current. It does not undo accepted decisions or revoke filesystem access.
+
+To [trace affected consumers](../crates/loop-core/README.md#compare-object-generations)
+across two saved generations, use both exact generation digests, not review IDs:
+
+```sh
+loop workspace decisions --store ./objects.db compare --from "$OLD" --to "$NEW"
+```
+
+This read-only comparison checks both stored snapshots. It does not move the
+head, renew a review or authorize skipping checks outside the declared graph.
+
+Acceptance changes only this store. It does not run the source, update a checkout,
+publish to Cloud or modify existing `workspace log` history.
+
+## Check delivery across local authorities
+
+After a delayed or lost reply, run `loop workspace sync-status` with your
+original delivery plan. It reads a trusted local Git metadata directory and
+1–16 private decision stores. Use a trusted Git executable on `PATH` and local
+disk paths. The command does not fetch, retry a write or activate a selection.
+
+```sh
+loop workspace sync-status --git-dir ./upstream.git \
+  --store fork=./fork.db --store second=./second.db < pins.json
+```
+
+Replace these placeholders with the reviewed pins. Use full lowercase Git
+commit IDs (40 or 64 hex digits), distinct `before` and `after`, and `sha256:`
+digests from each review. The branch is a short name using 1–96 ASCII letters,
+digits, `_` or `-`. Each store key must equal the local snapshot's authority.
+
+```json
+{
+  "format": "loop-sync-status-v1",
+  "git": {"branch": "main", "before": "BASE_COMMIT", "after": "TARGET_COMMIT"},
+  "stores": {
+    "fork": {"request": "pick-1", "review": "REVIEW_A", "generation": "GENERATION_A"},
+    "second": {"request": "pick-2", "review": "REVIEW_B", "generation": "GENERATION_B"}
+  }
+}
+```
+
+Only `confirmed: true` exits successfully. Check each `status` and `reason`:
+
+- `accepted`: Git points to the target commit, or a reproduced review and accepted
+  receipt match the current store generation. Git confirms a head, not who wrote it.
+- `pending`: Git still points to the base or a current review lacks a decision.
+  Inspect the original request before retrying.
+- `rejected`: the requested pins no longer fit. Inspect the competing head or
+  refused decision and prepare a new review. A prior acceptance can remain valid
+  history even after the head advances.
+- `unknown`: restore access or verify the authority and record integrity, then
+  read again. Do not infer success from an earlier notification.
+
+The `plan` digest identifies the submitted pins, not the paths or the operator.
+Keep the entire required set and its trusted path mapping independently. Reads
+are sequential, not an atomic snapshot or a lease. Recheck expected heads at
+the point of use. The command neither connects to GitHub nor authenticates a
+remote authority.
+
+## Inspect a saved report in Marketplace
+
+Save standard output from `workspace decisions compare` or `workspace sync-status`
+as UTF-8 JSON. Keep diagnostic output separate. In a trusted Marketplace build,
+open **Inspect a workspace report** and choose the file (up to 256 KiB). Select
+an affected object to trace its dependencies before and after the change. For a
+delivery report, compare the plan digest and inspect each authority's result.
+
+The panel reads the file locally. It checks the report format, not the source,
+operator or current heads. It does not accept changes. Use **Clear report** to
+remove the display. Keep the original file private: object names and revision
+pins can disclose project information. Recheck the live authorities with the CLI
+before acting on a saved result.
+
+### Choose proposals for local review
+
+Put one to three distinct proposals from the current generation in a private
+`preview` operation. Keep that file on the operator's machine. To compare every
+nonempty combination without sharing source, export a choices report:
+
+```sh
+loop workspace decisions --store ./objects.db choices < operation.json > choices.json
+```
+
+Open `choices.json` in **Inspect a workspace report**. Select proposals to see
+the affected objects, byte count and candidate pin computed by the CLI. A
+blocked combination leaves the last valid preview visible but disables the
+download. Deselect a proposal or repair it locally and export a new report.
+
+Choose **Download choice** for a valid combination. Return the small JSON file
+to the operator. Keep the original private operation in the same order. After
+checking the intended sources and evidence, reproduce the selection locally:
+
+```sh
+loop workspace decisions --store ./objects.db review-choice --choice choice.json --evidence "$EVIDENCE" < operation.json
+```
+
+The CLI checks the store, generation, revocation epoch and proposal set, then
+recomputes the selected preview and checks its selection and generation pins.
+It records a normal review for the selected proposals only. The choice file is
+not signed: someone can substitute a different valid combination. Compare the
+returned sources, selection and generation with your intended change before
+[explicit acceptance](#accept-named-objects-locally). No choice accepts itself.
+
 ## Source and Git change requests
 
 A file workspace declares `loop.package.json` with `version: 1`, an `id`, explicit
