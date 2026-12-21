@@ -1,0 +1,92 @@
+name: Publish Rust core
+on:
+  workflow_dispatch:
+    inputs:
+      expected_sha:
+        description: Full reviewed main commit SHA
+        required: true
+        type: string
+      version:
+        description: Exact loop-core version without v
+        required: true
+        type: string
+      publish:
+        description: Request crates review for loop-core publication
+        type: boolean
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: publish-core
+  cancel-in-progress: false
+jobs:
+  verify:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    outputs:
+      digest: ${{ steps.package.outputs.digest }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - name: Check reviewed source and core version
+        env:
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          test "$EXPECTED_SHA" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          cargo metadata --locked --no-deps --format-version 1 > "$RUNNER_TEMP/metadata.json"
+          node -e 'const packages = require(process.argv[1]).packages;
+            const core = packages.filter(p => p.name === "loop-core");
+            if (core.length !== 1 || core[0].version !== process.env.VERSION) throw Error("Wrong loop-core version");' "$RUNNER_TEMP/metadata.json"
+      - name: Test and package against crates.io without credentials
+        id: package
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          cargo test --locked -p loop-core --all-features
+          cargo publish --locked --dry-run -p loop-core --registry crates-io
+          archive="target/package/loop-core-$VERSION.crate"
+          sum=$(sha256sum "$archive")
+          echo "digest=${sum%% *}" >> "$GITHUB_OUTPUT"
+          echo "loop-core $VERSION at $GITHUB_SHA — SHA-256: ${sum%% *}" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: verified-core-${{ github.run_attempt }}
+          path: target/package/loop-core-${{ inputs.version }}.crate
+          if-no-files-found: error
+  publish:
+    if: ${{ inputs.publish && github.ref == 'refs/heads/main' }}
+    needs: verify
+    runs-on: ubuntu-latest
+    environment: crates
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - name: Require unchanged main and reproduce reviewed archive before token exchange
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DIGEST: ${{ needs.verify.outputs.digest }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$GITHUB_SHA"
+          cargo publish --locked --dry-run --no-verify -p loop-core --registry crates-io
+          sum=$(sha256sum "target/package/loop-core-$VERSION.crate")
+          test "${sum%% *}" = "$DIGEST"
+      - name: Authenticate to crates.io with OIDC
+        id: auth
+        uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1
+      - name: Publish loop-core only
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
+        run: |
+          test -n "$CARGO_REGISTRY_TOKEN"
+          cargo publish --locked --no-verify -p loop-core --registry crates-io

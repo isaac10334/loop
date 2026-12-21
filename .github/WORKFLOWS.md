@@ -20,7 +20,7 @@ For existing packages, run `pwsh -NoProfile -File scripts/setup-publishers.ps1`
 to preview the upstream bindings. Add `-Apply` in a private interactive terminal
 for registry setup; use `-Registry npm` or `-Registry crates` to retry one side.
 The helper never publishes. Use a temporary crates.io token scoped only to Trusted
-Publishing for the three crates and revoke it promptly. Run npm directly in the
+Publishing for `loop-core` and `loop-host` and revoke it promptly. Run npm directly in the
 terminal without piping output: browser 2FA needs interactive input and output.
 For each package, type `add` only when no publisher exists. Otherwise keep the
 binding and compare it with the table below. Review any mismatch on npmjs.com.
@@ -70,7 +70,16 @@ expiry, 2FA/disallow-token settings and retiring old automation credentials.
 Interactive bootstrap publishes real versions: do not try to publish those same
 versions again through the workflow.
 
-## Host crate and Windows CLI
+## Rust crates and Windows CLI
+
+[Publish Rust core](workflows/publish-core.yml) packages only `loop-core` on
+Ubuntu. Supply the exact core `version` and full reviewed `main` SHA as
+`expected_sha`. Leave `publish` false to test and dry-run without registry
+credentials. Inspect `verified-core-<attempt>` and its SHA-256 in the job
+summary. For a separately authorized publication, review the new attempt's
+archive before approving `crates`. The job checks `main` and reproduces the
+archive digest before exchanging OIDC credentials. Keep `main` frozen;
+this check does not lock the branch.
 
 [Publish Rust host](workflows/publish-host.yml) defaults to `publish: false`.
 Set `expected_sha` to the reviewed full `main` commit and `version` to the
@@ -83,14 +92,14 @@ Only `publish: true`, successful verification and approval of the `crates`
 environment admit the publication job. Both jobs check out the same dispatch SHA.
 
 A human owner must sign in to crates.io through GitHub, verify their email and
-confirm ownership. For `loop-core`, `loop-captp` and `loop-host`, open Settings → Trusted Publishing
+confirm ownership. For `loop-core` and `loop-host`, open Settings → Trusted Publishing
 → Add → GitHub and configure these exact fields:
 
 | crates.io GitHub field | Value |
 | --- | --- |
 | Repository owner | `<repository-owner>` |
 | Repository name | `<repository-name>` |
-| Workflow filename | `publish-host.yml` |
+| Workflow filename | `publish-core.yml` for `loop-core`; `publish-host.yml` for `loop-host` |
 | Environment | `crates` |
 
 Use the target GitHub owner/org and repository name, e.g. the upstream repository.
@@ -101,7 +110,10 @@ those protection rules. These settings are prerequisites, not changes performed
 by this workflow. First dispatch with `publish: false`; review the source and dry
 run before a separate explicit publication dispatch at that revision.
 
-The publication job uses GitHub-hosted Windows, `id-token: write` and
+Do not grant either workflow publication rights to `loop-captp`. Review any
+old `publish-host.yml` bindings on core or CapTP separately; the helper does
+not remove them. The host job uses GitHub-hosted Windows. Both publishers use
+`id-token: write` and
 [`rust-lang/crates-io-auth-action@v1`](https://github.com/rust-lang/crates-io-auth-action/tree/v1).
 The action needs no inputs for crates.io (`url` defaults to `https://crates.io`);
 its `token` output is passed only to the Cargo step as `CARGO_REGISTRY_TOKEN`.
