@@ -35,13 +35,28 @@ function comparison({ screen }: PressFigure, base: URL) {
   };
 }
 
+function paletteComparison() {
+  const rows = ['Rust crate', 'JavaScript package', 'Wasm Component'];
+  const warm = '17, 8, 0';
+  const cool = '0, 8, 17';
+  const caption = 'Palette replies at exposure 17, in RGB. The swatches amplify each channel 15 times so you can see the difference. These are input values, not screenshots.';
+  const cell = (rgb: string) => `<td><span class="blog-tint ${rgb === warm ? 'warm' : 'cool'}" aria-hidden="true"></span>${rgb}</td>`;
+  return {
+    html: `<figure class="blog-figure"><table class="blog-palette"><thead><tr><th scope="col">Provider</th><th scope="col">1.0.0</th><th scope="col">1.1.0</th></tr></thead>
+      <tbody>${rows.map((label,i) => `<tr><th scope="row">${label}</th>${cell(warm)}${cell(i === 2 ? warm : cool)}</tr>`).join('')}</tbody></table>
+      <figcaption>${caption}</figcaption></figure>`,
+    markdown: `| Provider | 1.0.0 | 1.1.0 |\n| --- | --- | --- |\n${rows.map((label,i) => `| ${label} | ${warm} | ${i === 2 ? warm : cool} |`).join('\n')}\n\n${caption}`,
+  };
+}
+
 export const postHref = (post: Post) => `blog/${post.slug}/`;
 const sourcePath = (post: Post) => `site/blog/posts/${post.slug}.md`;
 
 /** Resolve repository links only to other published content. Never fall back to a source tree URL. */
 export function article(post: Post, catalog: readonly Post[], base: URL) {
   const url = new URL(postHref(post), base);
-  const page = { id: postHref(post) + 'index', sourcePath: sourcePath(post) };
+  // resolveLink counts path segments back to the site root, including the blog directory.
+  const page = { id: postHref(post).slice(0, -1), sourcePath: sourcePath(post) };
   const links = new Map<string, string>();
   function link(href: string): string {
     if (href.startsWith('#') || /^https?:\/\//i.test(href)) {
@@ -71,7 +86,7 @@ export function article(post: Post, catalog: readonly Post[], base: URL) {
   const markers = markdown.match(/^:::.*$/gm) ?? [];
   if (new Set(markers.map(marker => marker.split(' ')[0])).size !== markers.length) throw Error(`${post.slug}: only one embed of each kind per article`);
   for (const marker of markers) {
-    const embed = marker === ':::film triangle' ? {
+    const embed = marker === ':::palette workshop' ? paletteComparison() : marker === ':::film triangle' ? {
       html: filmMarkup(),
       markdown: frames.map(({ key, action, pixel, stateSha256 }, i) =>
         `[Tick ${i + 1} · ${key}](${new URL(`film/${i}.png`,base)}) ${action} Center: \`${pixel}\`. Scene SHA-256: \`${stateSha256}\`.`).join('\n\n'),

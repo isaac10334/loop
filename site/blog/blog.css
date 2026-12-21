@@ -71,6 +71,12 @@
 .blog .heading-anchor { font: 400 .55em var(--blog-mono); margin-left: .45em; text-decoration: none; vertical-align: middle; color: var(--blog-dim); }
 .blog .heading-anchor:hover { text-decoration: underline; }
 .blog .blog-prose > .blog-figure { grid-column: 1 / -1; margin: .5rem 0 1.9em; scroll-margin-top: 6rem; }
+.blog .blog-palette { width: min(100%, 41rem); margin: auto; border-collapse: collapse; table-layout: fixed; font: .94rem/1.3 var(--blog-mono); }
+.blog .blog-palette :is(th,td) { text-align: left; vertical-align: middle; padding: .65rem .25rem; border-bottom: 1px solid var(--blog-rule); overflow-wrap: anywhere; }
+.blog .blog-palette th { font: 600 1rem/1.3 'Loop Sans', sans-serif; }
+.blog .blog-tint { display: block; height: 3rem; margin-bottom: .4rem; }
+.blog .blog-tint.warm { background: rgb(255 120 0); }
+.blog .blog-tint.cool { background: rgb(0 120 255); }
 .blog .blog-proof-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: clamp(.6rem, 2vw, 1.4rem); }
 .blog .blog-proof-pair a { color: inherit; text-align: center; font-size: .94rem; }
 .blog .blog-proof-pair span { display: block; margin-top: .45rem; }
