@@ -135,6 +135,123 @@ fn preview_install_offline_rollback_and_revoke_are_distinct() -> Result<()> {
 }
 
 #[test]
+fn recipient_pins_select_exact_inputs_without_installing_or_falling_back() -> Result<()> {
+    use loop_host::assembly::{resolve_candidate, stage};
+    let temp = tempdir()?;
+    let root = temp.path();
+    let store = root.join("store");
+    let request = root.join("request.json");
+    let first = package(root, "1.0.0")?;
+    let second = package(root, "2.0.0")?;
+    let mut kit = description("2.0.0");
+    kit["sourceSha256"] = json!(hash(&serde_json::to_vec(
+        &json!({"src/lib.rs":hash(b"2.0.0"),"web/package.json":hash(b"{}")})
+    )?));
+    kit["lockSha256"] = json!(hash(&serde_json::to_vec(
+        &json!({"Cargo.lock":hash(b"pins")})
+    )?));
+    fs::write(&second, serde_json::to_vec(&kit)?)?;
+    let pins = json!({"schema":1,"manifestSha256":hash(&fs::read(&second)?),"target":"portable","contract":"sample:kit/entry@1.0.0","providers":{"math":"cargo","view":"npm"},"locks":["Cargo.lock"]});
+    let choices = [first, second.clone()];
+    let check = |pins: &Value| -> Result<_> {
+        fs::write(&request, serde_json::to_vec(pins)?)?;
+        resolve_candidate(&store, &request, &choices)
+    };
+    for (key, value, reason) in [
+        ("target", json!("other"), "E_KIT_TARGET"),
+        (
+            "contract",
+            json!("sample:kit/entry@1.0.1"),
+            "E_KIT_CONTRACT",
+        ),
+        ("providers", json!({"math":"cargo"}), "E_KIT_PROVIDERS"),
+        (
+            "providers",
+            json!({"math":"cargo","view":"native-executable"}),
+            "E_KIT_PROVIDERS",
+        ),
+        ("locks", json!(["missing"]), "E_KIT_LOCK_PATH"),
+        (
+            "locks",
+            json!(["Cargo.lock", "Cargo.lock"]),
+            "E_KIT_LOCK_PATH",
+        ),
+        ("locks", json!([]), "E_KIT_SOURCE_DIGEST"),
+        ("manifestSha256", json!(hash(b"missing")), "E_KIT_NO_MATCH"),
+    ] {
+        let mut invalid = pins.clone();
+        invalid[key] = value;
+        denied(check(&invalid), reason);
+    }
+    let mut forged = kit.clone();
+    forged["lockSha256"] = json!(hash(b"invented"));
+    fs::write(&second, serde_json::to_vec(&forged)?)?;
+    let mut repinned = pins.clone();
+    repinned["manifestSha256"] = json!(hash(&fs::read(&second)?));
+    denied(check(&repinned), "E_KIT_LOCK_DIGEST");
+    fs::write(&second, serde_json::to_vec(&kit)?)?;
+    let selection = check(&pins)?;
+    assert_eq!(selection.manifest_path, second);
+    denied(
+        resolve_candidate(&store, &request, &[second.clone(), second.clone()]),
+        "E_KIT_AMBIGUOUS",
+    );
+    assert!(!store.exists());
+    fs::write(root.join("2.0.0/Cargo.lock"), "changed")?;
+    denied(check(&pins), "E_KIT_PIN");
+    denied(
+        stage(&store, &second, &selection.review.approval),
+        "E_KIT_PIN",
+    );
+    denied(resolve(&store), "E_KIT_INACTIVE");
+    Ok(())
+}
+
+#[test]
+fn staging_is_inert_and_activation_requires_an_independent_current_review() -> Result<()> {
+    use loop_host::assembly::{activate, preview_activation, preview_stage, stage};
+    let work = tempdir()?;
+    let root = work.path();
+    let store = root.join("store");
+    let first = package(root, "1.0.0")?;
+    let second = package(root, "2.0.0")?;
+    let copy = preview_stage(&store, &first)?;
+    assert!(!store.exists());
+    denied(install(&store, &first, &copy.approval), "E_KIT_APPROVAL");
+    denied(
+        stage(&store, &first, &preview(&store, &first)?.approval),
+        "E_KIT_APPROVAL",
+    );
+    let a = stage(&store, &first, &copy.approval)?.manifest_sha256;
+    assert_eq!(copy.manifest_sha256, a);
+    assert!(!store.join("selection.json").exists());
+    denied(resolve(&store), "E_KIT_INACTIVE");
+    denied(preview_activation(&store, "../other"), "E_KIT_PIN");
+    denied(activate(&store, &a, &copy.approval), "E_KIT_APPROVAL");
+    let approval = preview_activation(&store, &a)?.approval;
+    fs::write(first, "source no longer available")?;
+    let active = activate(&store, &a, &approval)?;
+    assert_eq!(active.generation, 1);
+    let previous = fs::read(store.join("selection.json"))?;
+    let update = preview_stage(&store, &second)?;
+    let b = stage(&store, &second, &update.approval)?.manifest_sha256;
+    assert_eq!(previous, fs::read(store.join("selection.json"))?);
+    let change = preview_activation(&store, &b)?;
+    assert_eq!(change.changes.modified, ["math"]);
+    let stored = store.join("objects").join(&b).join("files/src/lib.rs");
+    fs::write(&stored, "altered")?;
+    denied(activate(&store, &b, &change.approval), "E_KIT_PIN");
+    assert_eq!(resolve(&store)?.manifest_sha256, a);
+    fs::write(&stored, "2.0.0")?;
+    revoke(&store, 1)?;
+    denied(activate(&store, &b, &change.approval), "E_KIT_APPROVAL");
+    denied(resolve(&store), "E_KIT_INACTIVE");
+    let fresh = preview_activation(&store, &b)?;
+    assert_eq!(activate(&store, &b, &fresh.approval)?.generation, 3);
+    Ok(())
+}
+
+#[test]
 fn partial_copy_and_tampered_snapshots_never_activate() -> Result<()> {
     let temp = tempdir()?;
     let store = temp.path().join("store");

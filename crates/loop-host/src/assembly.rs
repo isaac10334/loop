@@ -10,6 +10,9 @@
 
 mod files;
 mod manifest;
+mod selection;
+
+pub use selection::{Selection, resolve_candidate};
 
 use std::{
     io::Write,
@@ -27,7 +30,16 @@ pub use manifest::{Changes, Kind, Manifest, Provider};
 #[serde(rename_all = "lowercase")]
 pub enum Action {
     Install,
+    Stage,
+    Activate,
     Rollback,
+}
+
+/// Verified storage only. No selection generation, executable handle or grant.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Staged {
+    pub manifest_sha256: String,
 }
 
 /// Full before/after descriptions plus a provider-level diff for review.
@@ -145,6 +157,7 @@ impl State {
 }
 
 fn snapshot(store: &Path, hash: &str) -> Result<Manifest> {
+    ensure!(manifest::pin(hash), "E_KIT_PIN: expected manifest SHA-256");
     let object = files::object(store, hash);
     let bytes = files::document(&object.join("manifest.json"))?;
     ensure!(digest(&bytes) == hash, "E_KIT_PIN: stored manifest");
@@ -163,18 +176,57 @@ fn resolved(store: &Path, hash: String, manifest: Manifest, generation: u64) -> 
     }
 }
 
-/// Read-only review of a strict JSON manifest and its adjacent pinned files.
+/// Review a combined copy and selection. For storage only use [`preview_stage`].
 pub fn preview(registry: &Path, manifest: &Path) -> Result<Preview> {
+    review_source(registry, manifest, Action::Install)
+}
+
+/// Review the files to copy. The approval cannot change the active selection.
+pub fn preview_stage(registry: &Path, manifest: &Path) -> Result<Preview> {
+    review_source(registry, manifest, Action::Stage)
+}
+
+fn review_source(registry: &Path, manifest: &Path, action: Action) -> Result<Preview> {
     let store = absolute(registry)?;
     let path = absolute(manifest)?;
     let bytes = files::document(&path)?;
     let kit = Manifest::parse(&bytes)?;
     files::verify(&kit, path.parent().context("E_KIT_PATH")?, None)?;
-    State::load(&store)?.preview(&store, Action::Install, digest(&bytes), kit)
+    State::load(&store)?.preview(&store, action, digest(&bytes), kit)
 }
 
-/// Recheck the exact preview under an OS writer lock and publish verified copies.
+/// Copy reviewed files without changing selection, generation or rollback history.
+pub fn stage(registry: &Path, manifest: &Path, approval: &str) -> Result<Staged> {
+    publish(
+        registry,
+        manifest,
+        approval,
+        Action::Stage,
+        |_, _, hash, _| {
+            Ok(Staged {
+                manifest_sha256: hash,
+            })
+        },
+    )
+}
+
+/// Copy and select together under one lock. Requires a combined [`preview`] approval.
 pub fn install(registry: &Path, manifest: &Path, approval: &str) -> Result<Resolved> {
+    publish(registry, manifest, approval, Action::Install, select)
+}
+
+fn select(store: &Path, state: State, hash: String, verified: Manifest) -> Result<Resolved> {
+    let generation = state.commit(store, Some(&hash))?;
+    Ok(resolved(store, hash, verified, generation))
+}
+
+fn publish<T>(
+    registry: &Path,
+    manifest: &Path,
+    approval: &str,
+    action: Action,
+    finish: impl FnOnce(&Path, State, String, Manifest) -> Result<T>,
+) -> Result<T> {
     let store = absolute(registry)?;
     let path = absolute(manifest)?;
     let bytes = files::document(&path)?;
@@ -183,14 +235,14 @@ pub fn install(registry: &Path, manifest: &Path, approval: &str) -> Result<Resol
     // under the writer lock even if the store didn't exist at review time.
     if !files::exists(&store)? {
         ensure!(
-            State::default().approval(&store, Action::Install, &hash)? == approval,
+            State::default().approval(&store, action, &hash)? == approval,
             "E_KIT_APPROVAL"
         );
     }
     let _lock = files::lock(&store)?;
     let state = State::load(&store)?;
     ensure!(
-        state.approval(&store, Action::Install, &hash)? == approval,
+        state.approval(&store, action, &hash)? == approval,
         "E_KIT_APPROVAL"
     );
     ensure!(state.active.as_ref() != Some(&hash), "E_KIT_ALREADY_ACTIVE");
@@ -204,8 +256,7 @@ pub fn install(registry: &Path, manifest: &Path, approval: &str) -> Result<Resol
         &files::object(&store, &hash),
     )?;
     let verified = snapshot(&store, &hash)?;
-    let generation = state.commit(&store, Some(&hash))?;
-    Ok(resolved(&store, hash, verified, generation))
+    finish(&store, state, hash, verified)
 }
 
 /// Offline lookup. Never repairs, rebuilds, fetches or silently falls back.
@@ -215,6 +266,34 @@ pub fn resolve(registry: &Path) -> Result<Resolved> {
     let hash = state.active.context("E_KIT_INACTIVE")?;
     let manifest = snapshot(&store, &hash)?;
     Ok(resolved(&store, hash, manifest, state.generation))
+}
+
+/// Review a stored snapshot against the current selection, without source access.
+pub fn preview_activation(registry: &Path, hash: &str) -> Result<Preview> {
+    let store = absolute(registry)?;
+    let manifest = snapshot(&store, hash)?;
+    State::load(&store)?.preview(&store, Action::Activate, hash.to_owned(), manifest)
+}
+
+/// Select verified local bytes for future resolutions. No code runs or gains rights.
+pub fn activate(registry: &Path, hash: &str, approval: &str) -> Result<Resolved> {
+    let store = absolute(registry)?;
+    ensure!(
+        manifest::pin(hash) && files::exists(&store)?,
+        "E_KIT_PIN: expected stored manifest"
+    );
+    let _lock = files::lock(&store)?;
+    let state = State::load(&store)?;
+    ensure!(
+        state.approval(&store, Action::Activate, hash)? == approval,
+        "E_KIT_APPROVAL"
+    );
+    ensure!(
+        state.active.as_deref() != Some(hash),
+        "E_KIT_ALREADY_ACTIVE"
+    );
+    state.current(&store)?;
+    select(&store, state, hash.to_owned(), snapshot(&store, hash)?)
 }
 
 /// Review the previous verified selection without touching the source tree.
@@ -238,8 +317,7 @@ pub fn rollback(registry: &Path, approval: &str) -> Result<Resolved> {
     );
     state.current(&store)?;
     let manifest = snapshot(&store, &hash)?;
-    let generation = state.commit(&store, Some(&hash))?;
-    Ok(resolved(&store, hash, manifest, generation))
+    select(&store, state, hash, manifest)
 }
 
 /// Retire this selection and its rollback pointer even if stored files were
