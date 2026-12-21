@@ -2,6 +2,44 @@
 
 The [Windows v0.2.0 CLI](installation.md) ships the host kits, the original `game-app` starter and the separate `authored-game` world. Check `loop --version` and `loop run --help` on the binary you actually invoke. The v0.1.1 ZIP supports host kits and `game-app`, but not authored scenes or custom WIT calls.
 
+## Linked applications (source candidate only)
+
+These commands are **not** in the published v0.2.0 ZIP. Check `loop help compose`
+and the executable SHA-256. The [filter example](../../examples/composed-filter/README.md)
+builds a typed application and two interchangeable providers. From its directory,
+with a candidate binary and a hardware Vulkan adapter:
+
+```powershell
+python build.py
+$p = loop compose out/filter.loop.toml | ConvertFrom-Json
+$p.profile  # review component pins, bindings and WGSL before approving
+loop run out/filter.loop.toml --headless --offline --approve-plan $p.sha256 --expect-host $p.hostPlans[0].planId --gpu-for app --lookup palette:exposure=17 --rgba warm.rgba
+python oracle.py warm.rgba --provider warm --shader normal
+```
+
+Expect a tint of `17,8,0`, a resource retirement count of one and an exact
+836-byte comparison. Output paths must be vacant. For the native window remove
+`--headless` and `--rgba`, choose `hostPlans[1]` and optionally set `--frames 360
+--warmup-frames 60 --target-hz 120`. `--capture-every 1` measures synchronous
+readback overhead; `presented` counts API calls, not physical scanout.
+
+`loop compose PROFILE --output linked.wasm` links without executing the guest.
+See the [profile format](../../crates/loop-host/README.md) and [GPU program](../../crates/loop-gpu/README.md).
+`loop task plan NAME --root DIR --json -- OPTIONS` also accepts a literal
+`local:component@1` binding in `loop.tasks.json`. Use `task run` with the same
+options and `--expect DIGEST` before `--`. The digest detects drift; the caller
+still supplies grants. On a plan mismatch, inspect the new bytes; never silently
+approve a replacement. Use `--write-state NEW` and `--restore-state FILE` only
+with the application's own compatible bytes. Preserve the previous snapshot.
+For legacy replay, keep the original manifest, brush, trace, scope, checkpoint
+and exact Component. `loop run PROJECT --headless --offline --component-file FILE
+--component-sha256 HEX --scope NAME --checkpoint SAVE --trace SUFFIX` bypasses
+Cargo. A composed response is not a legacy checkpoint.
+
+For local provider installation and rollback use the [kit workshop](../../examples/kit-workshop/README.md).
+For development jobs use the [operator profile](../../examples/development-host/README.md).
+Neither installing a package nor approving a build grants application access.
+
 ## Rust game host and desktop commands (no JS prerequisite)
 
 | Task | Command |

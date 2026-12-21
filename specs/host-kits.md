@@ -12,7 +12,26 @@ contain proposed help and two complete source projects. The existing
 [execution plan](../docs/development-alpha/execution-plan.md#host-kit-implementation-lane)
 own sequencing. [Architecture](../ARCHITECTURE.md) describes implemented software.
 
-## Follow-up direction: author, build, activate, revert
+## Author, build, activate, revert
+
+The source candidate implements [local provider assembly](../examples/kit-workshop/README.md)
+and a [replaceable development planner](../examples/development-host/README.md).
+`assembly preview` compares typed manifests and provider IDs. The approval covers
+operation, operator store, generation and old/new manifest identities. Installation
+copies and verifies the named files, never runs a package manager or plugin, and
+switches the selection under a writer lock. Source, lock and toolchain claims
+need separate verification; a manifest digest is not a publisher signature.
+Keep each release's executable under its reviewed digest, not just a shared
+Cargo output name. Rollback needs fresh consent. Revocation prevents subsequent
+resolution but does not terminate a previously launched native process.
+
+The local workspace handler takes only an operator policy. It verifies an installed
+`development-planner` against `loopkit:workspace-dag/task-dag@0.1.0`. A job needs
+both operator authorization for the graph and a caller-approved snapshot. The
+[resident protocol](../examples/workspace-client/README.md) persists an attempt
+before effects; restart fences old epochs and retains terminal metadata, not live
+objects. No client can request a tool path or issue application grants. This is
+not a remote execution or collaborative editing protocol.
 
 The [foreground byte proof](../tooling/host-browser/README.md) connects a pinned
 [workspace recipe](../packages/workspace/README.md) to a trusted local compiler,
@@ -681,6 +700,8 @@ only after compiler/runtime feasibility; it is not implemented by naming it here
 
 | Path | Implemented evidence | Missing host-kit acceptance |
 | --- | --- | --- |
+| Linked Component candidate | [Filter](../examples/composed-filter/README.md): typed nominal resource, two portable providers, trusted Wasmtime and npm adapters. [Volume](../examples/composed-volume/README.md): persistent GPU edits on Windows Vulkan and Chrome WebGPU. | Only versioned peer interfaces, one exact importer per non-WASI outer port. No arbitrary outer API, GPU preemption, forced stop of synchronous browser Wasm or native plugin isolation. |
+| Native embedding candidate | [Standalone host](../examples/composed-host/README.md) uses the public runtime and presentation features. [Compute/readback comparison](../examples/gpu-ports/README.md) checks storage and depth. | Windows Vulkan presentation only, one UI event loop per process. No wasi-gfx/WebGPU ABI or sustained frame-rate guarantee. |
 | Ordinary TS host/providers | Independent scopes/leases/tasks and public package consumers | Typed kits/config/resolution, per-instance startup supervisor and adapters. No isolation claim. |
 | Public semantic UI | Frames/events, registries/controllers/descriptors, recording adapter | General standalone DOM renderer kit; host application still owns its React adapter and product UI. |
 | Rust legacy app | Async dispatch/timer, sync notes grants, native/headless package proof | New async document resource/CAS profile and bridge to TS host; native UI semantics differ from public UI. |
