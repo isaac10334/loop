@@ -72,7 +72,7 @@ For a custom **read-only** name, put this literal in `hello/loop.tasks.json`:
 ```
 
 Run `loop-dev task run explain --root hello --json`. The current extension
-accepts only pinned read providers, not arbitrary commands. IDs start with a
+accepts pinned read providers and the [offline check](#run-a-reviewed-offline-check), not arbitrary commands. IDs start with a
 lowercase ASCII letter and contain at most 64 lowercase letters, digits or
 hyphens. Duplicate names, reserved names (`dev`, `build`, `run`, `inspect`),
 unknown providers, unexpected fields and unsupported arguments are errors.
@@ -126,6 +126,36 @@ task preview, not the DAG receipt. Reapply it when verifying. Loop runs the
 whole selected graph. A declaration does not prove a test reads the file or
 covers its behavior. The inspector suite does not check layout, the CLI or
 browser integration. Keep those checks separate.
+
+### Run a reviewed offline check
+
+In a trusted workspace, add `{"id":"check","provider":"local:dag-check@1"}`
+to the task catalog. The binding supplies no commands or permissions. Use the
+explicit CLI, not the interactive browser, to provide a reviewed planner digest,
+tool manifest and absolute private cache path outside the workspace. This
+source-build example uses Bash and a previously approved `local-fixture` Bun
+pin for the current platform.
+
+```bash
+check=(--planner "$PLANNER" --planner-sha256 "$SHA" --manifest "$MANIFEST"
+       --cache-dir "$CACHE" --js-runtime bun-workbench
+       --changed site/workbench/object-report.ts)
+loop-dev task plan check --json -- "${check[@]}"
+# Inspect plan.dag, then set REVIEW to the top-level digest you reviewed.
+loop-dev task run check --expect "$REVIEW" --json -- "${check[@]}"
+```
+
+Check the workspace, planner, tool pins, commands, inputs and output paths.
+The task digest binds the selected tools and the full preview, including your
+arguments. The run recomputes that preview and requires independent cached tool
+approvals. It executes the same graph as `dag run` and writes the graph's
+outputs. Offline mode refuses tool downloads and network-requesting tasks;
+it cannot prevent native code from using your account or network.
+
+Save `plan.dag.plan` and `result.receipt` from the successful run as separate
+JSON files for `dag verify`. Use the original `plan.dag.inputsDigest` to check
+current inputs. For online acquisition, other providers or a different
+workspace name, use the low-level commands instead.
 
 ### Review a Registry rollout without starting it (source build)
 

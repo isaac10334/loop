@@ -221,6 +221,13 @@ pub fn browse(root: &Path) -> Result<()> {
                         continue;
                     }
                 }
+                if p.provider == DAG_CHECK {
+                    println!(
+                        "Use task plan {} with an explicit planner pin, trusted cache and changed paths",
+                        p.id
+                    );
+                    continue;
+                }
                 p.bind()?;
                 println!("{}", p.preview()?);
                 if p.unavailable.is_none() {

@@ -21,6 +21,7 @@ use loop_core::toolchain::{
     ToolchainManifest, ToolchainRegistry, bytes_digest,
 };
 use loop_host::task_dag::TaskPlannerComponent;
+pub(crate) mod check;
 mod snapshot;
 pub(crate) use snapshot::hash_task_inputs;
 use std::collections::BTreeMap;
@@ -585,53 +586,66 @@ pub fn verify_dag_outputs(receipt: &DagReceipt, plan: &TaskPlan, workspace: &Pat
     Ok(())
 }
 
-/// Execute `loop plan ...`.
-pub fn execute_plan(options: PlanOptions) -> Result<()> {
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Preview {
+    planner_sha256: String,
+    workspace_digest: String,
+    js_runtime: String,
+    plan: TaskPlan,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    inputs_digest: Option<String>,
+    #[serde(skip_serializing_if = "Coverage::is_empty")]
+    declared_by: Coverage,
+}
+
+fn preview(options: &PlanOptions) -> Result<Preview> {
     let workspace = options
         .workspace
         .canonicalize()
-        .unwrap_or(options.workspace);
+        .unwrap_or_else(|_| options.workspace.clone());
     let root_digest = compute_workspace_root_digest(&workspace)?;
     let ctx = WorkspaceContext {
-        workspace_name: options.workspace_name,
+        workspace_name: options.workspace_name.clone(),
         root_digest: root_digest.clone(),
         platform: current_platform().to_string(),
         js_runtime: options.js_runtime.clone(),
     };
     let (planner_sha256, plan) =
         load_and_plan(&options.planner, options.planner_sha256.as_deref(), &ctx)?;
-    let reviewed = if options.inputs {
+    let (inputs_digest, declared_by) = if options.inputs {
         let inputs = snapshot_inputs(&workspace, &plan)?;
-        Some((
-            inputs_digest(
+        (
+            Some(inputs_digest(
                 &plan,
                 &planner_sha256,
                 &options.js_runtime,
                 &root_digest,
                 &inputs,
-            )?,
+            )?),
             coverage(&inputs, &options.changed)?,
-        ))
+        )
     } else {
-        None
+        (None, Coverage::new())
     };
+    Ok(Preview {
+        planner_sha256,
+        workspace_digest: root_digest,
+        js_runtime: options.js_runtime.clone(),
+        plan,
+        inputs_digest,
+        declared_by,
+    })
+}
+
+/// Execute `loop plan ...`.
+pub fn execute_plan(options: PlanOptions) -> Result<()> {
+    let out = preview(&options)?;
     if let Some(out_path) = &options.out {
         if let Some(parent) = out_path.parent() {
             fs::create_dir_all(parent)?;
         }
-        fs::write(out_path, serde_json::to_string_pretty(&plan)?)?;
-    }
-    let mut out = serde_json::json!({
-        "plannerSha256": planner_sha256,
-        "workspaceDigest": root_digest,
-        "jsRuntime": options.js_runtime,
-        "plan": plan,
-    });
-    if let Some((digest, covered)) = reviewed {
-        out["inputsDigest"] = digest.into();
-        if !covered.is_empty() {
-            out["declaredBy"] = serde_json::to_value(covered)?;
-        }
+        fs::write(out_path, serde_json::to_string_pretty(&out.plan)?)?;
     }
     if options.json {
         println!("{}", serde_json::to_string(&out)?);
@@ -1020,6 +1034,39 @@ mod tests {
         assert!(!rcpt2.tasks[0].cache_hit);
         assert!(!rcpt2.tasks[1].cache_hit);
         check_current_inputs(&rcpt2, &plan_bun, &workspace, &[]).unwrap();
+
+        // Named checks must not change the tool PATH (and hence the action
+        // key) by normalizing the caller's absolute cache path on Windows.
+        let pins = tmp.path().join("tools.json");
+        fs::write(&pins, serde_json::to_vec(&manifest).unwrap()).unwrap();
+        let args = [
+            "--planner",
+            planner_wasm.to_str().unwrap(),
+            "--planner-sha256",
+            &planner_sha,
+            "--manifest",
+            pins.to_str().unwrap(),
+            "--cache-dir",
+            cache_dir.to_str().unwrap(),
+            "--js-runtime",
+            "bun",
+            "--changed",
+            "packages/workspace/src/index.ts",
+        ]
+        .map(String::from);
+        let prepare = || check::Check::prepare(&workspace.canonicalize().unwrap(), &args).unwrap();
+        assert!(
+            prepare()
+                .run()
+                .unwrap_err()
+                .to_string()
+                .contains("E_TOOLCHAIN_UNAPPROVED")
+        );
+        crate::toolchain_host::save_approvals(&cache_dir, &approvals).unwrap();
+        let named = prepare().run().unwrap();
+        assert_eq!(named.workspace_digest, rcpt2.workspace_digest);
+        assert_eq!(named.tasks, rcpt2.tasks);
+
         let added = workspace.join("packages/workspace/added.test.ts");
         fs::write(&added, "throw new Error('new test')").unwrap();
         verify_dag_outputs(&rcpt2, &plan_bun, &workspace).unwrap();

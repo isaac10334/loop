@@ -8,6 +8,7 @@ use std::{fs, io::Read};
 
 const INSPECT: &str = "local:manifest@1";
 const DAG_VERIFY: &str = "local:dag-verify@1";
+const DAG_CHECK: &str = "local:dag-check@1";
 const WATCH: &str = "local:toml-watch@1";
 const TOML: &str = "local:toml@1";
 const KIT: &str = "local:host-kit@1";
@@ -140,12 +141,22 @@ impl Catalog {
                     provenance: source.into(),
                     target: target.into(),
                     args: vec![],
-                    cost: if read {
+                    cost: if provider == DAG_CHECK {
+                        "trusted native tools; offline cache, not a sandbox"
+                    } else if read {
                         "local read"
                     } else {
                         "host execution; may compile or download"
                     },
-                    requested: if provider == DAG_VERIFY {
+                    requested: if provider == DAG_CHECK {
+                        vec![
+                            "read:manifest",
+                            "read:inputs",
+                            "read:cache",
+                            "execute:host",
+                            "write:outputs",
+                        ]
+                    } else if provider == DAG_VERIFY {
                         vec!["read:manifest", "read:dag", "read:inputs", "read:outputs"]
                     } else if provider == rollout::PROVIDER {
                         vec!["read:manifest", "read:rollout"]
@@ -194,8 +205,8 @@ impl Catalog {
                     "E_TASK_ID: invalid task name"
                 );
                 ensure!(
-                    read_provider(&binding.provider),
-                    "E_TASK_PROVIDER: unknown read provider; no fallback"
+                    read_provider(&binding.provider) || binding.provider == DAG_CHECK,
+                    "E_TASK_PROVIDER: unknown provider; no fallback"
                 );
                 add(id, &binding.provider, "loop.tasks.json", None)?;
             }
@@ -463,7 +474,17 @@ pub fn execute(task: Task) -> Result<()> {
         .find(|p| p.id == id)
         .context("E_TASK_MISSING: use loop task list --root <directory>")?;
     plan.args = args;
-    let command = plan.bind()?;
+    let (check, command) = if plan.provider == DAG_CHECK {
+        ensure!(
+            !run || expect.is_some(),
+            "E_TASK_PIN: review the task plan and pass --expect DIGEST"
+        );
+        let check = crate::dag_host::check::Check::prepare(&plan.root, &plan.args)?;
+        plan.dag = Some(serde_json::to_value(&check)?);
+        (Some(check), None)
+    } else {
+        (None, plan.bind()?)
+    };
     let digest = plan.digest()?;
     ensure!(
         !run || plan.rollout.is_none() || expect.is_some(),
@@ -483,16 +504,22 @@ pub fn execute(task: Task) -> Result<()> {
                 serde_json::to_string_pretty(&proposal)?
             }
         );
-    } else if plan.read_only() {
-        let result = match &plan.rehearsal {
-            Some(summary) => {
-                json!({"executedConfig":false,"head":summary["head"],"status":"consistent"})
+    } else if plan.read_only() || check.is_some() {
+        let result = if let Some(check) = check {
+            json!({"status":"checked","receipt":check.run()?})
+        } else {
+            match &plan.rehearsal {
+                Some(summary) => {
+                    json!({"executedConfig":false,"head":summary["head"],"status":"consistent"})
+                }
+                None if plan.dag.is_some() => {
+                    json!({"executedConfig":false,"status":"current-inputs"})
+                }
+                None if plan.rollout.is_some() => {
+                    json!({"executedConfig":false,"status":"pins-match","deployed":false})
+                }
+                None => json!({"executedConfig":false,"manifest":catalog.manifest,"dev":dev}),
             }
-            None if plan.dag.is_some() => json!({"executedConfig":false,"status":"current-inputs"}),
-            None if plan.rollout.is_some() => {
-                json!({"executedConfig":false,"status":"pins-match","deployed":false})
-            }
-            None => json!({"executedConfig":false,"manifest":catalog.manifest,"dev":dev}),
         };
         let report = json!({"schemaVersion":1,"status":"ok","plan":plan,"digest":digest,"grants":plan.requested,"result":result});
         println!(
