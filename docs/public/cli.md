@@ -75,8 +75,35 @@ Standard error carries one JSON event per observed edit. `observedToPresentUs`
 measures from the file check to queue presentation, not physical scanout.
 Rapid writes can coalesce. Close the window or revoke the name from another
 terminal to end development. Restore the pinned bytes before a normal run,
-or update the profile pins and review a new approval. This command doesn't
+or update the profile pins and review a new approval. Shader mode doesn't
 build sources or replace Components.
+
+### Try a replacement Component (Windows)
+
+Start with a second copy of the approved bundle in a trusted staging directory.
+Use this mode only for an application whose frame response is a complete
+checkpoint, including the data needed to recreate GPU resources. Both versions
+must implement the same protocol: the first eight bytes are the agreed ASCII
+letters or digits, and the guest must reject incompatible checkpoint contents.
+The tag below is an example, not a format Loop adds to the guest.
+
+```powershell
+$stage = @('filter', '--staged-profile', '.\stage\filter.loop.toml', '--state-tag', 'SCENE001')
+$dev = loop profile develop @stage | ConvertFrom-Json
+$dev.scope
+loop profile develop @stage --approve-dev $dev.approval
+```
+
+This authorizes new root code to receive the existing grants and tagged state.
+It doesn't authorize a build command. Write the new root artifact to staging,
+then atomically replace the staging profile with its updated digest. Keep all
+filenames, bindings, dependencies and the GPU program unchanged.
+
+Loop tries one frame in a separate instance using the last committed response.
+A failed trial or `reset-required` leaves the current instance running. To roll
+back without recompiling, stage the previous bundle again. It resumes where it
+stopped, **not** at the latest state of the replacement. This mode neither
+reads production saves nor changes their verification rules.
 
 ### Link without launching
 
