@@ -14,6 +14,10 @@ from contextlib import closing, suppress
 from pathlib import Path
 
 FEATURED = "/api/v1/featured"
+KITS = "/api/v1/featured-kits"
+KIT_LIMIT = 2 << 20
+KIT_LABELS = {"name", "version", "target", "contract"}
+KIT_HASHES = {"packageSha256", "manifestSha256"}
 MENU_LIMIT = 2 * 1024 * 1024
 TIMEOUT = 15
 PINS = {"release_id", "digest", "source_sha256", "target", "license", "revision"}
@@ -35,16 +39,45 @@ def unique(pairs):
     return obj
 
 
-def document(data, fields):
+def document(data, fields, optional=frozenset()):
     obj = json.loads(data.decode("utf-8"), object_pairs_hook=unique)
-    require(isinstance(obj, dict) and obj.keys() == fields | {"schema"}
+    require(isinstance(obj, dict) and obj.keys() - optional == fields | {"schema"}
             and type(obj["schema"]) is int and obj["schema"] == 1, "expected schema 1")
     return obj
 
 
-def catalog(data, menu=False):
-    entries = document(data, {"entries"})["entries"]
-    require(isinstance(entries, list) and 1 <= len(entries) <= 16, "expected 1-16 entries")
+def kit_rows(rows):
+    require(isinstance(rows, list) and len(rows) <= 16, "invalid kit count")
+    seen = set()
+    for row in rows:
+        require(isinstance(row, dict) and row.keys() == KIT_LABELS | KIT_HASHES | {"sizeBytes"}
+                and type(row["sizeBytes"]) is int and 1 <= row["sizeBytes"] <= KIT_LIMIT
+                and all(isinstance(row[k], str) for k in KIT_LABELS | KIT_HASHES)
+                and all(re.fullmatch(r"[!-~]{1,256}", row[k]) for k in KIT_LABELS)
+                and all(re.fullmatch(r"[0-9a-f]{64}", row[k]) for k in KIT_HASHES), "invalid kit fields")
+        require(row["packageSha256"] not in seen, "duplicate kit")
+        seen.add(row["packageSha256"])
+    return rows
+
+
+def check_kits(port, expected):
+    listed = document(get(port, KITS), {"kits"})["kits"]
+    require(kit_rows(listed) == expected, "kit listing differs from menu")
+    for row in expected:
+        digest = row["packageSha256"]
+        raw = get(port, KITS + "/" + digest, package_size=row["sizeBytes"])
+        require(len(raw) == row["sizeBytes"] and hashlib.sha256(raw).hexdigest() == digest,
+                "kit package differs from pinned bytes")
+        package = document(raw, {"manifest", "blobs"})
+        encoded = package["manifest"]
+        require(isinstance(package["blobs"], dict) and isinstance(encoded, str), "invalid kit package")
+        manifest = base64.b64decode(encoded, validate=True)
+        require(1 <= len(manifest) <= 1 << 20 and base64.b64encode(manifest).decode("ascii") == encoded
+                and hashlib.sha256(manifest).hexdigest() == row["manifestSha256"], "invalid kit manifest pin")
+
+
+def catalog(entries, menu=False):
+    require(isinstance(entries, list) and len(entries) <= 16, "expected at most 16 entries")
     rows = {}
     fields = PINS | ({"source"} if menu else LABELS)
     for row in entries:
@@ -70,7 +103,7 @@ def expire(sock):
         sock.shutdown(socket.SHUT_RDWR)
 
 
-def get(port, path, status=200):
+def get(port, path, status=200, *, package_size=None):
     # Direct HTTP: no proxy, redirects, cookie jar or ambient authentication.
     with closing(http.client.HTTPConnection("127.0.0.1", port, timeout=TIMEOUT)) as conn:
         conn.connect()
@@ -82,9 +115,11 @@ def get(port, path, status=200):
                 require(res.status == status, f"expected HTTP {status}, got {res.status}")
                 require(res.getheader("Cache-Control", "").strip().lower() == "no-store", "expected no-store")
                 require("Access-Control-Allow-Origin" not in res.headers, "unexpected ambient CORS")
+                limit = 4096
                 if status == 200:
-                    require(res.headers.get_content_type() == "application/json", "expected JSON")
-                limit = 768 * 1024 if status == 200 else 4096
+                    media = "application/octet-stream" if package_size else "application/json"
+                    require(res.headers.get_content_type() == media, "unexpected response type")
+                    limit = package_size or 768 * 1024
                 body = res.read(limit + 1)
                 require(len(body) <= limit, "response too large")
                 if "Content-Length" in res.headers:
@@ -102,13 +137,16 @@ def probe(port, menu):
     with menu.open("rb") as f:
         data = f.read(MENU_LIMIT + 1)
     require(len(data) <= MENU_LIMIT, "menu too large")
-    expected = catalog(data, menu=True)
+    selection = document(data, {"entries"}, optional={"kits"})
+    expected = catalog(selection["entries"], menu=True)
+    kits = kit_rows(selection.get("kits", []))
+    require(expected or kits, "expected at least one release or kit")
     for path in ("/dashboard", "/healthz", "/", "/api/v1/components", FEATURED + "?probe=1"):
         get(port, path, 404)
     absent = next(f"{i:032x}" for i in range(17) if f"{i:032x}" not in expected)
     get(port, FEATURED + "/" + absent, 404)
 
-    listed = catalog(get(port, FEATURED))
+    listed = catalog(document(get(port, FEATURED), {"entries"})["entries"])
     require(listed.keys() == expected.keys(), "listing differs from menu")
     for rid, choice in expected.items():
         require(all(listed[rid][k] == choice[k] for k in PINS), "metadata pin mismatch")
@@ -119,7 +157,13 @@ def probe(port, menu):
         require(len(wasm) <= 192 * 1024 and wasm.startswith(b"\0asm\x0d\0\x01\0")
                 and base64.b64encode(wasm).decode("ascii") == detail["wasm_base64"]
                 and hashlib.sha256(wasm).hexdigest() == choice["digest"], "invalid component or digest")
-    return len(expected)
+    # Omitting kits means none are approved, not that the endpoint is unchecked.
+    digests = {row["packageSha256"] for row in kits}
+    missing = next(f"{i:064x}" for i in range(17) if f"{i:064x}" not in digests)
+    get(port, KITS + "?probe=1", 404)
+    get(port, KITS + "/" + missing, 404)
+    check_kits(port, kits)
+    return len(expected) + len(kits)
 
 
 class Parser(argparse.ArgumentParser):

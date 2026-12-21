@@ -71,7 +71,9 @@ Use `cargo build --locked --release -p loop-cloud --bin loop-registry-read` for 
 1. With the private writer, prepare the public releases and [operator selection](#local-curated-reads). Stop the writer. The reader takes the same exclusive PostgreSQL session lock, checks the existing schema marker and bucket namespace, and opens transactions read-only. It never initializes storage. Allow downtime for a restart or catalog publication.
 2. Inject the [remote storage settings](#remote-registry) with **separate read credentials**. Use a [restricted PostgreSQL login](#rehearse-reader-permissions) and grant list and get only on a dedicated public-release bucket. Do not pass an operator token, webhook secret, worker settings, `LOOP_CLOUD_BIND` or `LOOP_CLOUD_FEATURED_FILE`.
 3. Set `LOOP_REGISTRY_MENU` to the absolute operator file, `LOOP_REGISTRY_BIND` to `127.0.0.1:8788`, and optionally `LOOP_REGISTRY_ORIGIN` to one exact HTTPS origin without a trailing slash. Omit it to reject requests containing `Origin`. CORS is not access control. The service admits anonymous GETs without cookies or authorization headers.
-4. Start `loop-registry-read`. Probe `/api/v1/featured` and `/api/v1/featured/{release_id}` with a known release and compare [both hashes](../crates/loop-cloud/README.md#read-a-curated-release-without-a-token). Require private and withdrawn IDs, `/healthz`, `/dashboard` and writes to fail. An empty list cannot prove object availability. Invalid selection data can leave the process running but unable to answer; do not promote on a listening socket alone.
+4. Start `loop-registry-read`. Check both catalogs and their selected downloads against the reviewed menu. Require private and withdrawn IDs, `/healthz`, `/dashboard` and writes to fail. Invalid selection data can leave the process running but unable to answer; do not promote on a listening socket alone.
+
+For kits, add a `kits` array beside `entries`. Select at most 16 distinct packages. Retain the reviewed `packageSha256`, `manifestSha256`, `sizeBytes` (1 byte to 2 MiB), `name`, `version`, `target` and `contract` for each. Keep `entries: []` for a kit-only selection. Omitting `kits` means `kits: []`, never permission to serve unreviewed packages.
 
 With BuildKit, build just the reader from the repository root:
 
@@ -87,9 +89,14 @@ Before switching traffic, run the [probe](probe-registry.py) with Python 3.11+ f
 python3 -I -B deploy/probe-registry.py --port 8788 --menu /review/expected.json
 ```
 
-Require exit 0. The probe checks the nonempty release set, source and component hashes, matching metadata, `no-store` and denial of unrelated GETs. It does not test writes, TLS, a real withdrawn ID or policy isolation. If the probe fails, keep traffic off, restore the prior binary and compatible menu and repeat it against the prior pins.
+Require exit 0. The probe requires at least one Component or kit and checks **both** listings, even if one is empty. It checks Component source and artifact hashes, kit order and metadata, package length and hash, the embedded manifest hash, `no-store` and denial of unrelated GETs. It does not verify publisher identity, execute kits or test writes, TLS, a real withdrawn ID or policy isolation. A reader without the kit endpoint fails this probe. For rollback, restore the previous reader, its compatible menu and its matching probe, then repeat verification against the prior pins before restoring traffic.
 
-The HTTP/1 listener permits four connections and spaces accepts by 50 ms. The socket and sequential remote storage waits share one 12-second deadline. It bounds waiting, not server-side cancellation. A trusted local proxy must terminate TLS, limit per-client requests and connection lifetimes, avoid retries and caching, and forward only the two GET paths. Stop the reader to return to the previous binary and selection, then repeat the probes. No live origin is implied.
+Terminate TLS at a trusted local proxy. Forward only these GET paths, without query strings:
+
+- `/api/v1/featured` and `/api/v1/featured/{release_id}` (32 lowercase hex digits)
+- `/api/v1/featured-kits` and `/api/v1/featured-kits/{packageSha256}` (64 lowercase hex digits)
+
+Limit per-client requests and connection lifetimes. Disable retries and caching. The HTTP/1 listener permits four connections and spaces accepts by 50 ms. The socket and sequential remote storage waits share one 12-second deadline. It bounds waiting, not server-side cancellation. No live origin is implied.
 
 #### Rehearse reader permissions
 
