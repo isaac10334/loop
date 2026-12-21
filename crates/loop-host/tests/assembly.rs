@@ -15,6 +15,42 @@ fn hash(value: &[u8]) -> String {
     format!("{:x}", Sha256::digest(value))
 }
 
+#[test]
+fn documented_component_manifest_selects_exact_files_without_running_them() -> Result<()> {
+    let docs = include_str!("../../../docs/public/cli.md");
+    let example = docs
+        .split("### Distribute a Component")
+        .nth(1)
+        .unwrap()
+        .split("```json")
+        .nth(1)
+        .unwrap()
+        .split("```")
+        .next()
+        .unwrap();
+    let root = tempdir()?;
+    let store = root.path().join("slot");
+    let kit = root.path().join("kit.json");
+    let component = b"not executable; installation only checks pins";
+    let contract = b"package press:sheet@1.0.0; interface colors {}";
+    fs::write(root.path().join("ink.wasm"), component)?;
+    fs::write(root.path().join("sheet.wit"), contract)?;
+    fs::write(
+        &kit,
+        example
+            .replace("<source archive>", &hash(b"source"))
+            .replace("<Cargo.lock>", &hash(b"lock"))
+            .replace("<component>", &hash(component))
+            .replace("<contract>", &hash(contract)),
+    )?;
+    let plan = preview(&store, &kit)?;
+    let result = install(&store, &kit, &plan.approval)?;
+    assert_eq!(result.generation, 1);
+    assert_eq!(fs::read(result.directory.join("ink.wasm"))?, component);
+    assert_eq!(fs::read(result.directory.join("sheet.wit"))?, contract);
+    Ok(())
+}
+
 fn description(version: &str) -> Value {
     json!({"schema":1, "name":"sample", "version":version, "target":"portable",
     "contract":"sample:kit/entry@1.0.0", "sourceSha256":hash(version.as_bytes()),

@@ -2,6 +2,26 @@ use anyhow::Result;
 use loop_gpu::{Budget, Command, Program, Session};
 use serde_json::json;
 
+#[test]
+#[ignore = "requires a live Vulkan device"]
+fn documented_program_draws_every_pixel() -> Result<()> {
+    let snippet = include_str!("../README.md")
+        .split("```json")
+        .nth(1)
+        .unwrap()
+        .split("```")
+        .next()
+        .unwrap();
+    let mut session = Session::new(&serde_json::from_str(snippet)?, Budget::default())?;
+    session.submit(&[Command::Draw {
+        pipeline: 0,
+        vertices: 3,
+        instances: 1,
+    }])?;
+    assert_eq!(session.read_rgba8()?, [255, 0, 0, 255].repeat(32 * 24));
+    Ok(())
+}
+
 fn program() -> Program {
     serde_json::from_value(json!({
         "version":1,"width":7,"height":3,

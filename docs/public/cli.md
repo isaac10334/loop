@@ -36,9 +36,45 @@ and exact Component. `loop run PROJECT --headless --offline --component-file FIL
 --component-sha256 HEX --scope NAME --checkpoint SAVE --trace SUFFIX` bypasses
 Cargo. A composed response is not a legacy checkpoint.
 
-For local provider installation and rollback use the [kit workshop](../../examples/kit-workshop/README.md).
-For development jobs use the [operator profile](../../examples/development-host/README.md).
-Neither installing a package nor approving a build grants application access.
+### Distribute a Component without an installer
+
+Give the recipient your WIT, the Component and a UTF-8 `kit.json` alongside it.
+For example, replace each placeholder below with a lowercase 64-digit SHA-256.
+
+```json
+{
+  "schema": 1, "name": "ink", "version": "1.0.0", "target": "wasm32-wasip2",
+  "contract": "press:sheet/colors@1.0.0", "toolchain": "rustc 1.98.0",
+  "sourceSha256": "<source archive>", "lockSha256": "<Cargo.lock>",
+  "providers": [{"id":"ink", "kind":"component",
+    "files":{"ink.wasm":"<component>", "sheet.wit":"<contract>"}}]
+}
+```
+
+Package version is SemVer. Contract is an exact versioned WIT interface.
+Use portable relative paths (no links), one owner per file, up to 32 provider IDs
+and 512 files. Kinds are `component`, `cargo`, `npm`, `native-executable` and
+`development-planner`. Only named files are copied. Source, lock and toolchain
+claims are **not** verified provenance. Check them and the recipient's expected
+manifest hash independently; an embedded digest cannot establish trust.
+
+```powershell
+$change = loop assembly preview kit.json --store $slot | ConvertFrom-Json
+$change.changes  # also inspect both full manifests and actual files
+loop assembly install kit.json --store $slot --approve $change.approval
+loop assembly active --store $slot
+# After an upgrade, inspect the previous selection and request fresh consent:
+$back = loop assembly preview-rollback --store $slot | ConvertFrom-Json
+loop assembly rollback --store $slot --approve $back.approval
+```
+
+Use a private operator-controlled directory per slot. Copy reviewed bytes from
+`active.directory` to a fresh application bundle, bind the exact interface and
+pin the file in its profile. `assembly revoke --store DIR --generation N` disables
+new resolutions, not copies or existing instances. For real package managers see
+the [kit workshop](../../examples/kit-workshop/README.md). For development jobs
+use the [operator profile](../../examples/development-host/README.md). Neither
+installing a package nor approving a build grants application access.
 
 ## Rust game host and desktop commands (no JS prerequisite)
 

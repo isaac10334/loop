@@ -23,6 +23,32 @@ supported. A renderer maps portable semantic frames/events to DOM or another
 platform; React is optional. Selecting a kit does not isolate trusted host code,
 authorize guests or require all tooling/product code to become WASM Components.
 
+## Move a native application to the candidate
+
+Keep any existing project and last good save intact. A `loop.toml` replay
+project still chooses the explicit replay adapter by WIT identity. To verify a
+saved session without building sources, use the original brush, recorded suffix,
+scope and exact Component, not a newly compiled guest with the same world name:
+
+```powershell
+loop run $project --headless --offline --component-file $wasm --component-sha256 $pin --scope $scope --checkpoint $save --trace $suffix --json
+```
+
+Compare `stateSha256` with the uninterrupted replay. If the pins or schema do
+not match, recover the old release and matching data. Do not change the save's
+digest to make a new build accept it. A loaded kit checks export compatibility
+in a disposable store; live runs start in a fresh store.
+
+For new applications start with the [linked profile](public/cli.md#linked-applications-source-candidate-only).
+`loopkit:runtime/application@0.1.0` returns application-owned bytes, not a replay
+checkpoint. Author and test an explicit converter before importing any old data.
+Review the profile, shaders and provider closure before granting access. To own
+the window or distribution policy, start from the [Rust host](../examples/composed-host/README.md).
+It uses the public instance API rather than a CLI subprocess. The
+[browser runtime](../packages/host-browser/README.md) uses injected translation
+and browser GPU services instead. Neither requires a development service in the
+frame loop. See [support](public/support.md) for the limits of these source builds.
+
 ## Browser and desktop wiring
 
 The **two official kits** are our own **Rust desktop host** (Wasmtime execution,

@@ -22,6 +22,17 @@ if running outside the SDK. Only the seed uses Cargo directly. `results.json`
 records timings, denied attempts, duplicate request recovery and digest-checked
 artifacts. No active installation outside the supplied directory changes.
 
+## Build targets from two clients
+
+On Windows x64 MSVC, try `python -B targets.py --loop $cli --out $anotherFreshDirectory`
+from the SDK's example directory. This separate fixture uses the same seed and
+operator checks. It drives Cargo once in-process and once via the independent
+Python client. It compares complete approved plans and the output bytes of a
+native utility and a browser-targeted [Component](../composed-filter/README.md).
+It preserves each first result before rebuilding. The native program must print
+`120`; no browser is started by this test. Use the browser runner with the
+reviewed filter providers to test browser execution separately.
+
 ## Use the resulting development profile
 
 The CLI never searches a project for an operator policy. In this exercise the
@@ -70,7 +81,12 @@ does not remember previous attempts.
 The trusted native executor checks the selected tool before spawn. This does
 **not** isolate Cargo build scripts, project configuration, macros, subprocesses,
 filesystem or sockets. Offline means no automatic tool acquisition and Cargo
-offline mode, not an OS firewall. For untrusted code, stop at inert inspection or
+offline mode, not an OS firewall. The driver also checks that a policy under the
+project is refused (`E_WORKSPACE_TRUST_ROOT`), unavailable tools fail with
+`E_WORKSPACE_TOOL_MISSING`, changed tools fail with `E_WORKSPACE_TOOL_PIN`, and
+a throwing project config never runs. Locate or restore the reviewed executable
+outside the project and replan; never copy a new digest from project metadata.
+For untrusted code, stop at inert inspection or
 use a separately isolated machine. For a broken planner, use `assembly active`,
 `preview-rollback` and `rollback` with the original operator store, then update
 the policy generation after review. No project plugin or service needs to run

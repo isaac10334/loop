@@ -13,7 +13,8 @@ It supports Loop's application dispatch contract, including Rust async component
 ## Link your own Components (source candidate)
 
 Compile each WIT world to a separate binary Component. With Rust 1.98, use
-`wit-bindgen = "=0.61.1"`, `wit_bindgen::generate!`, a `cdylib` and
+`wit-bindgen = "=0.61.1"`, a `cdylib`,
+`wit_bindgen::generate!({ world: "client", path: "wit", generate_all });` and
 `cargo build --locked --release --target wasm32-wasip2`. Put the
 [stock WIT](wit/runtime/runtime.wit) under the guest's `wit/deps/runtime/`.
 Define *your* world: export `loopkit:runtime/application@0.1.0`, import your

@@ -6,7 +6,6 @@ use loopkit::workspace_dag::task_dag::TaskNode;
 struct Project;
 impl Guest for Project {
     fn plan(ctx: WorkspaceContext) -> Result<TaskGraph, String> {
-        let check = ctx.js_runtime == "check";
         let (description, args, inputs) = match ctx.js_runtime.as_str() {
             "check" => {
                 let mut args = vec![
@@ -25,6 +24,45 @@ impl Guest for Project {
                     vec!["sample/src", "sample/Cargo.toml", "sample/Cargo.lock"],
                 )
             }
+            "native" => (
+                "Build the Windows conversion utility",
+                vec![
+                    "rustc",
+                    "--manifest-path",
+                    "sample/Cargo.toml",
+                    "--release",
+                    "--offline",
+                    "--locked",
+                    "--bin",
+                    "unit-conversion",
+                    "--",
+                    "-C",
+                    "link-arg=/Brepro",
+                ],
+                vec!["sample/src", "sample/Cargo.toml", "sample/Cargo.lock"],
+            ),
+            "browser" => (
+                "Build the portable browser application",
+                vec![
+                    "build",
+                    "--manifest-path",
+                    "filter/Cargo.toml",
+                    "--release",
+                    "--offline",
+                    "--locked",
+                    "--target",
+                    "wasm32-wasip2",
+                ],
+                vec![
+                    "filter/app.rs",
+                    "filter/Cargo.toml",
+                    "filter/Cargo.lock",
+                    "filter/wit",
+                    "filter/warm",
+                    "filter/cool",
+                    "filter/provider.rs",
+                ],
+            ),
             "upgrade" => (
                 "Build a candidate planner without activating it",
                 vec![
@@ -42,10 +80,15 @@ impl Guest for Project {
             _ => return Err("unsupported profile".into()),
         };
         let id = ctx.js_runtime;
-        let mut outputs = vec![format!("out/{id}.json")];
-        if !check {
-            outputs.push("target/wasm32-wasip2/release/project_planner.wasm".to_owned());
-        }
+        let outputs = match id.as_str() {
+            "native" => vec!["sample/target/release/unit-conversion.exe".to_owned()],
+            "browser" => vec!["filter/target/wasm32-wasip2/release/filter_app.wasm".to_owned()],
+            "upgrade" => vec![
+                format!("out/{id}.json"),
+                "target/wasm32-wasip2/release/project_planner.wasm".to_owned(),
+            ],
+            _ => vec![format!("out/{id}.json")],
+        };
         Ok(TaskGraph {
             format: "loop-task-dag-v1".into(),
             graph_id: "project".into(),

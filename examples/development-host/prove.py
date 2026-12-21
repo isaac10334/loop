@@ -109,6 +109,21 @@ class Trial:
 
     def run(self):
         base = self.install(self.package(self.home / 'seed' / WASM, '1.0.0'))
+        # The project cannot adopt itself as operator or substitute a tool.
+        policy = self.policy(base, 'check')
+        settings = json.loads(policy.read_text())
+        forged = save(self.project / 'operator.json', settings)
+        self.call('workspace', 'once', '--journal', self.home / 'journal', '--policy', forged,
+                  '--request', json.dumps({'op': 'plan', 'input': {'profile': 'check', 'watch': False}}),
+                  fail='E_WORKSPACE_TRUST_ROOT')
+        settings['tools']['cargo']['sha256'] = 'sha256:' + '0' * 64
+        save(policy, settings)
+        self.once('check', fail='E_WORKSPACE_TOOL_PIN')
+        settings['tools']['cargo']['path'] = str(self.home / 'missing-cargo')
+        save(policy, settings)
+        self.once('check', fail='E_WORKSPACE_TOOL_MISSING')
+        # A broken executable config must not interfere with the pinned plan or recovery.
+        (self.project / 'loop.config.ts').write_text('throw Error("unexpected config execution");\n')
         first = self.review(base, 'check')
         src = self.project / 'sample/src/lib.rs'
         src.write_bytes(src.read_bytes() + b'\n// Reviewed edit\n')
