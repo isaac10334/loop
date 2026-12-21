@@ -9,6 +9,9 @@ import sys
 import tempfile
 import threading
 import unittest
+import http.client
+import runpy
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parent
 FEATURED = '/api/v1/featured'
@@ -36,7 +39,10 @@ class Reader(BaseHTTPRequestHandler):
     def do_GET(self):
         self.server.paths.append(self.path)
         body, media = self.server.routes.get(self.path, (b'', JSON))
-        self.send_response(200 if self.path in self.server.routes else 404)
+        self.server.origins.append(self.headers.get('Origin'))
+        self.send_response(self.server.status.get(self.path, 200 if self.path in self.server.routes else 404))
+        for key, value in self.server.extra.items():
+            self.send_header(key, value)
         self.send_header('Cache-Control', self.server.cache.get(self.path, 'no-store'))
         self.send_header('Content-Type', media)
         self.send_header('Content-Length', str(len(body)))
@@ -66,6 +72,10 @@ class ProbeTest(unittest.TestCase):
 
     def setUp(self):
         self.server.cache = {}
+        self.server.paths = []
+        self.server.origins = []
+        self.server.extra = {}
+        self.server.status = {}
         self.routes = self.server.routes = {FEATURED: (wire(entries=[]), JSON)}
         self.manifest = b'{"name":"demo"}\n'
         self.package = wire(manifest=b64(self.manifest), blobs={})
@@ -107,6 +117,52 @@ class ProbeTest(unittest.TestCase):
         self.routes[self.detail] = (b'wrong', RAW)
         self.check(1, data, pin=pin)
         self.assertEqual(self.server.paths[-1], self.detail)
+
+    def test_public_arguments(self):
+        pin = ['--package-sha256', self.kit['packageSha256']]
+        public = ['--https-origin', 'https://registry.example']
+        for args in [public, public + pin + ['--menu', 'PRIVATE_MARKER'],
+                     public + pin + ['--port', '8788'], public + ['--package-sha256', 'PRIVATE_MARKER'],
+                     *[['--https-origin', url, *pin] for url in (
+                         'http://registry.example', 'https://user@registry.example', 'https://registry.example/',
+                         'https://registry.example?PRIVATE_MARKER', 'https://registry.example:65536')]]:
+            result = subprocess.run([sys.executable, '-I', '-B', str(ROOT / 'probe-registry.py'), *args],
+                                    capture_output=True, text=True, timeout=10)
+            self.assertEqual(result.returncode, 2)
+            self.assertNotIn('PRIVATE_MARKER', result.stderr + result.stdout)
+
+    def test_public_kit(self):
+        probe = runpy.run_path(str(ROOT / 'probe-registry.py'))
+        site = 'https://market.example'
+        pin = self.kit['packageSha256']
+
+        def fixture(host, timeout):
+            self.assertEqual(host, 'registry.example')
+            return http.client.HTTPConnection('127.0.0.1', self.server.server_port, timeout=timeout)
+
+        with patch('http.client.HTTPSConnection', fixture):
+            def check(digest=pin, origin=site):
+                self.server.paths = []
+                probe['public_kit']('https://registry.example', digest, origin)
+
+            check(origin=None)
+            self.server.extra = {'Access-Control-Allow-Origin': site}
+            check()
+            self.assertEqual(self.server.paths, [KITS, self.detail])
+            self.assertEqual(self.server.origins, [None, None, site, site])
+            self.assertRaises(probe['Failure'], check, '0'*64)
+            self.assertEqual(self.server.paths, [KITS])
+            self.assertRaises(probe['Failure'], check, pin, 'https://other.example')
+            self.server.extra['Access-Control-Allow-Credentials'] = 'true'
+            self.assertRaises(probe['Failure'], check)
+            del self.server.extra['Access-Control-Allow-Credentials']
+            self.server.status[KITS] = 302
+            self.server.extra['Location'] = 'https://other.example'
+            self.assertRaises(probe['Failure'], check)
+            self.assertEqual(self.server.paths, [KITS])
+            self.server.status.clear()
+            self.routes[self.detail] = (b'x' * len(self.package), RAW)
+            self.assertRaises(probe['Failure'], check)
 
     def test_kit_only(self):
         self.check(0)
