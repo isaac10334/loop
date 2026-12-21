@@ -23,6 +23,7 @@ describe('all declared Cargo graph boundaries (no active metadata filtering)',()
   const result=inspectRustBoundaries(resolve(import.meta.dir,'..')); expect(result.violations).toEqual([]);
   expect(result.edges.some(e=>e.from==='loop-cli' && e.to==='loop-host' && e.features.includes('desktop'))).toBe(true);
   expect(result.edges.some(e=>e.to==='wry' && e.optional && e.target==='cfg(windows)')).toBe(true);
+   expect(result.edges.filter(e=>e.to==='loop-gpu').map(e=>[e.from,e.optional])).toEqual([['loop-host',true]]);
  });
  test('the host can import CapTP only as a native test dependency',()=>{
   const result=inspectRustBoundaries(resolve(import.meta.dir,'..'));

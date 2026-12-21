@@ -2,6 +2,7 @@ mod cli_requirement;
 #[cfg(test)]
 mod cli_tests;
 mod cloud;
+mod composed;
 mod config_process;
 mod dag_host;
 mod dev;
@@ -68,6 +69,13 @@ struct CreateOptions {
 }
 #[derive(Subcommand)]
 enum Command {
+    /// Verify and statically link a pinned Component profile without executing it.
+    Compose {
+        profile: PathBuf,
+        /// Write the linked Component to a new file, without overwriting.
+        #[arg(long)]
+        output: Option<PathBuf>,
+    },
     /// Discover, preview or run workspace tasks by id.
     Task {
         #[command(subcommand)]
@@ -104,6 +112,8 @@ enum Command {
         headless: bool,
         #[command(flatten)]
         invocation: Box<typed_world::Invocation>,
+        #[command(flatten)]
+        composed: Box<composed::Options>,
         #[arg(long)]
         writable: bool,
         /// Build Rust project sources with a prepared Cargo cache or vendor directory, without downloads.
@@ -395,6 +405,7 @@ fn execute() -> Result<()> {
 }
 fn dispatch(command: Command) -> Result<()> {
     match command {
+        Command::Compose { profile, output } => composed::inspect(&profile, output.as_deref()),
         Command::Task { command } => tasks::execute(command),
         Command::Trust { command } => trust::manage(command),
         Command::Upgrade => manage::start("Upgrade"),
@@ -507,6 +518,7 @@ fn dispatch(command: Command) -> Result<()> {
             path,
             headless,
             invocation,
+            composed,
             writable,
             offline,
             approve_tools,
@@ -522,6 +534,9 @@ fn dispatch(command: Command) -> Result<()> {
             hold_ms,
             kit,
         } => {
+            if composed.approve_plan.is_some() || composed::is_profile(&path) {
+                return composed::run(&path, *composed, headless);
+            }
             if capture.profile_authored == Some(game_host::ProfileMode::NoCapture)
                 && capture.sample_every.is_some()
             {

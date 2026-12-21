@@ -258,6 +258,12 @@ impl Plan {
                 .chain(self.args.iter().map(String::as_str)),
         )?
         .command;
+        if let Command::Run { composed, .. } = &cmd {
+            ensure!(
+                composed.approve_plan.is_none() && !crate::composed::is_profile(&self.root),
+                "E_TASK_PROVIDER: composed profiles require a direct, explicitly approved run"
+            );
+        }
         let kit = match &cmd {
             Command::Run { kit, .. } | Command::Dev { kit, .. } | Command::Build { kit, .. } => kit,
             _ => bail!("E_TASK_PROVIDER: not a workspace operation"),

@@ -642,6 +642,26 @@ manager embedding, bootstrap/install rollback and published-host relocation test
 Skill payload embedding and crate licenses need explicit file inventories; source
 `include_str!` that works only in the workspace is not release acceptance.
 
+## Composed application profile (candidate)
+
+An author can add a service interface without recompiling a stock host. Link the
+selected Components before instantiation. For each consumer import, name exactly
+one dependency by its pinned bytes and versioned export, or leave a reviewed
+host port. Validate actual Component types including nominal resources. Only the
+root exports leave the graph. A host port requires an independent operator grant
+for its importing node; never union grants when composing. A restricted oracle
+still rejects imports.
+
+The [runtime contract](../contracts/runtime/wit/runtime.wit) separates frame
+input, scoped lookup and batched GPU commands. Resource indices refer to one
+reviewed program in one live instance. A guest may request work, not change the
+program or install a grant. A failed frame must not submit staged work. Retiring
+an instance invalidates its imports and discards pending work; it cannot undo
+an earlier submission. Test an external resource provider swap with fixed
+consumer bytes, missing dependency rights with a healthy sibling, and compare
+actual compute-to-render pixels against an independent reference after a shader
+edit. These are acceptance criteria, not release claims.
+
 ## 7. Component profile and runtime gap matrix
 
 The [async document runtime](async-document-runtime.md) remains G1/G2's authority.

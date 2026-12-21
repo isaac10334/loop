@@ -1,0 +1,6 @@
+package volume:sculpt@1.0.0;
+
+world sculptor {
+    import loopkit:runtime/gpu@0.1.0;
+    export loopkit:runtime/application@0.1.0;
+}

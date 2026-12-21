@@ -16,7 +16,7 @@ path = "src/main.rs"
 anyhow = "1"
 clap = { version = "4", features = ["derive", "env"] }
 loop-core = { path = "../loop-core", version = "=0.1.1" }
-loop-host = { path = "../loop-host", version = "=0.2.0", features = ["desktop"] }
+loop-host = { path = "../loop-host", version = "=0.2.0", features = ["desktop", "presentation"] }
 loop-cloud = { path = "../loop-cloud", version = "=0.1.1" }
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros"] }

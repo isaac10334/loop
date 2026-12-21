@@ -1,0 +1,221 @@
+//! CLI adapter for a pinned, local Component assembly. Never consult executable config.
+use anyhow::{Context, Result, ensure};
+use loop_host::{
+    profile::Linked,
+    runtime::{Grants, Instance},
+};
+use serde_json::json;
+use std::{
+    collections::BTreeMap,
+    io::Write,
+    path::{Path, PathBuf},
+};
+
+#[derive(clap::Args)]
+pub struct Options {
+    /// Approve the exact SHA-256 of a reviewed .loop.toml profile and its pins.
+    #[arg(long, conflicts_with_all=["actions","wit_input","writable","config","target","instance","profile","port","remember_here","use_remembered","trust_local_config","approve_tools","scope","brush","brush_sha256","trace","checkpoint","save_checkpoint","smoke","measure","screenshot","hold_ms","offscreen","record_interaction","replay_interaction","replica_stdio","capture_ticks","capture_hud","trace_sha256","record_frames","sample_every","input_script","profile_authored","profile_1080p","pace_120hz","interaction_sha256"])]
+    pub approve_plan: Option<String>,
+    /// Authorize the pinned GPU program for exactly this importing Component ID.
+    #[arg(long, requires = "approve_plan")]
+    gpu_for: Option<String>,
+    /// Supply a read-only integer entry to a single importer: NODE:KEY=VALUE.
+    #[arg(long, requires = "approve_plan")]
+    lookup: Vec<String>,
+    /// Write the final unpadded RGBA8 capture to a new file.
+    #[arg(long, requires_all=["approve_plan","gpu_for","headless"])]
+    rgba: Option<PathBuf>,
+    /// Number of frames, unpaced when headless. Windowed runs default to open-ended.
+    #[arg(long, requires="approve_plan",value_parser=clap::value_parser!(u32).range(1..=100000))]
+    frames: Option<u32>,
+    /// Native window target cadence. Reported presents are not confirmed scanout.
+    #[arg(long, requires = "approve_plan", conflicts_with = "headless")]
+    target_hz: Option<u32>,
+    /// Exclude these initial windowed frames from timing distributions.
+    #[arg(long, requires = "approve_plan", conflicts_with = "headless")]
+    warmup_frames: Option<u64>,
+    /// Request a native resize and inject a key and pointer in a finite windowed run.
+    #[arg(long, requires_all=["approve_plan","frames"], conflicts_with="headless")]
+    exercise_surface: bool,
+    /// Repeated application-defined input keys for the first headless frame.
+    #[arg(long,requires_all=["approve_plan","headless"])]
+    key: Vec<String>,
+    /// Deliver a key at a particular zero-based frame, e.g. 2:Space.
+    #[arg(long, requires_all=["approve_plan","headless"])]
+    key_at: Vec<String>,
+    /// Pass up to 256 KiB of application-owned checkpoint bytes to the first frame.
+    #[arg(long, requires = "approve_plan")]
+    restore_state: Option<PathBuf>,
+    /// Save the final successful application response to a new file.
+    #[arg(long, requires = "approve_plan")]
+    write_state: Option<PathBuf>,
+}
+
+pub fn is_profile(path: &Path) -> bool {
+    path.file_name()
+        .and_then(|n| n.to_str())
+        .is_some_and(|n| n.ends_with(".loop.toml"))
+}
+fn read_state(path: PathBuf) -> Result<Vec<u8>> {
+    use std::io::Read;
+    let file = std::fs::File::open(path)?;
+    ensure!(file.metadata()?.is_file(), "E_STATE_FILE");
+    let mut bytes = Vec::new();
+    file.take((256 << 10) + 1).read_to_end(&mut bytes)?;
+    ensure!(bytes.len() <= 256 << 10, "E_STATE_LIMIT");
+    Ok(bytes)
+}
+
+fn create(path: &Path, data: &[u8]) -> Result<()> {
+    let dir = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let mut file = tempfile::NamedTempFile::new_in(dir)?;
+    file.write_all(data)?;
+    file.as_file().sync_all()?;
+    ensure!(!crate::dev::cancellation_requested(), "E_FRAME_CANCELLED");
+    file.persist_noclobber(path)
+        .with_context(|| format!("E_OUTPUT: create {}", path.display()))?;
+    Ok(())
+}
+
+pub fn inspect(path: &Path, output: Option<&Path>) -> Result<()> {
+    let linked = Linked::load(path)?;
+    if let Some(path) = output {
+        create(path, linked.component())?;
+    }
+    println!(
+        "{}",
+        json!({"profile":linked.profile(),"sha256":linked.sha256(),"componentSha256":linked.component_sha256(),"bytes":linked.component().len(),"executed":false})
+    );
+    Ok(())
+}
+
+fn grants(gpu: Option<String>, values: Vec<String>) -> Result<Grants> {
+    let mut lookup = None;
+    for value in values {
+        let (node, entry) = value
+            .split_once(':')
+            .context("E_LOOKUP: expected NODE:KEY=VALUE")?;
+        let (key, number) = entry
+            .split_once('=')
+            .context("E_LOOKUP: expected NODE:KEY=VALUE")?;
+        ensure!(
+            !node.is_empty() && (1..=256).contains(&key.len()),
+            "E_LOOKUP: invalid node/key"
+        );
+        let (owner, entries) = lookup.get_or_insert_with(|| (node.to_owned(), BTreeMap::new()));
+        ensure!(
+            owner == node
+                && entries
+                    .insert(key.to_owned(), number.parse::<u32>()?)
+                    .is_none(),
+            "E_LOOKUP: duplicate key or multiple importers"
+        );
+    }
+    Ok(Grants { gpu, lookup })
+}
+
+pub fn run(path: &Path, options: Options, headless: bool) -> Result<()> {
+    ensure!(is_profile(path), "E_PROFILE_PATH: supply a .loop.toml file");
+    let approved = options.approve_plan.context(
+        "E_PROFILE_APPROVAL: inspect with loop compose, then supply --approve-plan SHA256",
+    )?;
+    let linked = Linked::load(path)?;
+    let grants = grants(options.gpu_for, options.lookup)?;
+    let mut checkpoint = options.restore_state.map(read_state).transpose()?;
+    if !headless {
+        #[cfg(not(windows))]
+        anyhow::bail!("E_PROFILE_MODE: native presentation requires Windows, use --headless");
+        #[cfg(windows)]
+        {
+            use loop_host::presentation;
+            let report = presentation::run(
+                &linked,
+                &approved,
+                grants,
+                presentation::Options {
+                    max_frames: options.frames.map(u64::from),
+                    target_hz: options.target_hz.unwrap_or(120),
+                    warmup_frames: options.warmup_frames.unwrap_or(0),
+                    scripted: options.exercise_surface,
+                    cancelled: Some(Box::new(crate::dev::cancellation_requested)),
+                    checkpoint,
+                    ..Default::default()
+                },
+            )?;
+            ensure!(
+                report.exit != "cancelled" && !crate::dev::cancellation_requested(),
+                "E_FRAME_CANCELLED"
+            );
+            if let Some(output) = options.write_state {
+                ensure!(report.presented != 0, "E_STATE_EMPTY: no presented frame");
+                create(&output, &report.last_response)?;
+            }
+            println!(
+                "{}",
+                json!({"sha256":linked.sha256(),"componentSha256":linked.component_sha256(),"presentation":report})
+            );
+            return Ok(());
+        }
+    }
+    let mut instance = Instance::launch(&linked, &approved, grants)?;
+    let frames = options.frames.unwrap_or(1);
+    let mut response = vec![];
+    let mut keys = BTreeMap::from([(0u32, options.key)]);
+    for value in options.key_at {
+        let (index, key) = value
+            .split_once(':')
+            .context("E_KEY_AT: expected INDEX:KEY")?;
+        let index = index.parse::<u32>()?;
+        ensure!(
+            index < frames && !key.is_empty(),
+            "E_KEY_AT: invalid frame or key"
+        );
+        keys.entry(index).or_default().push(key.to_owned());
+    }
+    for index in 0..frames {
+        let mut input = instance.input();
+        input.keys = keys.remove(&index).unwrap_or_default();
+        input.checkpoint = checkpoint.take();
+        response = instance.frame_with_cancel(&input, crate::dev::cancellation_requested)?;
+    }
+    if let Some(output) = options.rgba {
+        let pixels = instance.capture()?;
+        ensure!(!crate::dev::cancellation_requested(), "E_FRAME_CANCELLED");
+        create(&output, &pixels)?;
+    }
+    ensure!(!crate::dev::cancellation_requested(), "E_FRAME_CANCELLED");
+    if let Some(output) = options.write_state {
+        create(&output, &response)?;
+    }
+    println!(
+        "{}",
+        json!({"sha256":linked.sha256(),"componentSha256":linked.component_sha256(),"frames":frames,"response":response,"gpu":instance.graphics().map(|g|json!({"adapter":g.adapter(),"stats":g.stats()}))})
+    );
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn published_state_is_complete_and_cannot_overwrite() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let output = directory.path().join("response.bin");
+        create(&output, b"first")?;
+        assert!(create(&output, b"second").is_err());
+        assert_eq!(std::fs::read(output)?, b"first");
+        assert_eq!(directory.path().read_dir()?.count(), 1);
+        Ok(())
+    }
+    #[test]
+    fn lookup_grants_cannot_merge_principals_or_overwrite_entries() {
+        for bad in ["other:x=2", "one:x=2", "one:=1", "one:key=-1"] {
+            assert!(grants(None, vec!["one:x=1".into(), bad.into()]).is_err());
+        }
+        let g = grants(None, vec!["one:x=1".into(), "one:y=2".into()]).unwrap();
+        assert_eq!(g.lookup.unwrap().1["y"], 2);
+    }
+}
