@@ -6,7 +6,7 @@ provider option, not a new kit.
 
 ## Select an application, provider and renderer
 
-Stop the starter, then open `greetings/loop.config.ts`. Here's the v0.2.0
+Stop the starter, then open `greetings/loop.config.ts`. Here's the v0.3.0
 configuration with the fields spread out:
 
 ```ts

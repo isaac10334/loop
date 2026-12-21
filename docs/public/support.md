@@ -16,11 +16,11 @@ you can necessarily acquire. A game viewport or replay feature doesn't establish
 a general GPU or checkpoint service for every app. Compare [runtime compatibility](compatibility.md)
 and [published versions](installation.md) before choosing a host.
 
-### Source candidate, not available in the v0.2.0 ZIP
+### Linked applications in v0.3.0
 
 | Operation | Demonstrated path | Limit |
 | --- | --- | --- |
-| [Link versioned services](cli.md#linked-applications-source-candidate-only) | Static Component links with resource ownership; native Wasmtime and translated browser execution | No automatic new outer host imports, ambient WASI or cycles |
+| [Link versioned services](cli.md#linked-applications) | Static Component links with resource ownership; native Wasmtime and translated browser execution | No automatic new outer host imports, ambient WASI or cycles |
 | Program GPU work | Guest batches on Windows Vulkan and browser WebGPU; native offscreen capture and windowed presentation | Reviewed WGSL, fixed group and view model, no shader preemption or general WebGPU ABI |
 | Select local providers | Explicit manifest preview, pinned installation, rollback and revoke | No trust by discovery or signature claim; native code runs with user authority |
 | Develop locally | Shared native planner and executor, embedded or on authenticated loopback; read-only browser metadata | One private journal per owner, no network deployment or automatic retry of uncertain effects |

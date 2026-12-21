@@ -12,7 +12,7 @@ create `package.json` containing `{"private":true,"type":"module"}` and install
 the two [public SDK packages](installation.md):
 
 ```sh
-bun add --exact --ignore-scripts @loop-kit/capabilities@0.1.2 @loop-kit/host@0.1.2
+bun add --exact --ignore-scripts @loop-kit/capabilities@0.1.3 @loop-kit/host@0.1.3
 ```
 
 Save this as `counter.ts`:
@@ -79,7 +79,7 @@ the [Component adapter](../../packages/component-polyengine/README.md). This
 example uses only the host API; it doesn't start a worker or load a Component.
 
 ```sh
-bun add --exact --ignore-scripts @loop-kit/component-polyengine@0.1.2
+bun add --exact --ignore-scripts @loop-kit/component-polyengine@0.1.3
 ```
 
 Save this as `access.ts` and run `bun access.ts`:

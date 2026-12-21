@@ -2,7 +2,7 @@
 
 Try the [live counter](https://isaac10334.github.io/loop/playground/?example=counter) without installing anything, or [build two counters in TypeScript](providers.md) with Bun and the standalone SDK. Neither needs the CLI.
 
-For a new project, [install the Windows x64 CLI](installation.md), then pick **one** starter. These examples use v0.2.0 without a Loop checkout.
+For a new project, [install the Windows x64 CLI](installation.md), then pick **one** starter. These examples use v0.3.0 without a Loop checkout.
 
 - [Rust game](#1-create-inspect-build-and-run-a-native-rust-game-host) — replay saved input or open a native window. Install the [Rust and Windows build tools](installation.md#choose-tools-for-your-project). The CLI includes the game host.
 - [Browser app](#run-the-installed-browser-starter) — change a greeting with a button. Use [Bun](https://bun.sh/) 1.3.14 and a browser. The separate [counter](#2-build-a-browser-counter-typescript-host-kit) also uses npm.
@@ -41,7 +41,7 @@ Both the resumed run and the full replay should end at `scene.tick` 8 with the s
 loop stop native --root my-game --json
 ```
 
-The starter uses the sample renderer. For your own camera, lights and mesh, use v0.2.0's separate [authored scene contract](https://github.com/isaac10334/loop/blob/v0.2.0/crates/loop-cli/WINDOWS.md#supply-your-own-game-scene).
+The starter uses the sample renderer. For your own camera, lights and mesh, use v0.3.0's separate [authored scene contract](https://github.com/isaac10334/loop/blob/v0.3.0/crates/loop-cli/WINDOWS.md#supply-your-own-game-scene).
 
 > **Choosing the right template:**
 > - `--template game --language rust --yes`: Native `wgpu` viewport + semantic Loop UI + fixed-step Rust Component + headless replay (no WebView2, no JS).
@@ -66,7 +66,7 @@ loop inspect ticker --json
 
 Review `ticker/loop.config.ts`, `ticker/src/app.ts` and the dependencies in
 `ticker/package.json`. This starter pins `@loop-kit/host` and
-`@loop-kit/capabilities` at `0.1.2` with CLI v0.2.0, or `0.1.0` with v0.1.1.
+`@loop-kit/capabilities` at `0.1.3` with CLI v0.3.0, or `0.1.0` with v0.1.1.
 Keep the generated pins. Use the [published CLI and matching SDKs](installation.md) rather than substituting versions.
 Install without lifecycle scripts and inspect the new `bun.lock` before use:
 
@@ -105,7 +105,7 @@ cd greetings
 loop inspect . --json
 ```
 
-Check `package.json`. CLI v0.2.0 pins `@loop-kit/host`, `@loop-kit/capabilities` and `@loop-kit/ui` at `0.1.2`, and `@loop-kit/host-browser` at `0.2.0`. Install those dependencies without running lifecycle scripts:
+Check `package.json`. CLI v0.3.0 pins `@loop-kit/host` and `@loop-kit/capabilities` at `0.1.3`, `@loop-kit/ui` at `0.2.0`, and `@loop-kit/host-browser` at `0.3.0`. Install those dependencies without running lifecycle scripts:
 
 ```powershell
 bun install --ignore-scripts
@@ -135,8 +135,8 @@ the DOM adapter.
 
 ## Prerequisites
 
-Use the [Windows v0.2.0 CLI](installation.md), Bun 1.3.14, npm and a browser.
-The [tagged counter](https://github.com/isaac10334/loop/tree/v0.2.0/examples/host-kits/custom-provider)
+Use the [Windows v0.3.0 CLI](installation.md), Bun 1.3.14, npm and a browser.
+The [tagged counter](https://github.com/isaac10334/loop/tree/v0.3.0/examples/host-kits/custom-provider)
 uses the same four public packages as the browser starter. You only need the
 example files, not the Loop workspace.
 
@@ -145,7 +145,7 @@ example files, not the Loop workspace.
 In PowerShell outside any workspace, download the example into a new directory:
 
 ```powershell
-$base = 'https://raw.githubusercontent.com/isaac10334/loop/v0.2.0/examples/host-kits/custom-provider'
+$base = 'https://raw.githubusercontent.com/isaac10334/loop/v0.3.0/examples/host-kits/custom-provider'
 New-Item -ItemType Directory counter -ErrorAction Stop
 cd counter
 $files = 'package.json','loop.package.json','official.config.ts','loop.config.ts',

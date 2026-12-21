@@ -40,7 +40,7 @@ service name or drawing a button doesn't grant access to a document. Try a
 
 ## Developer preview
 
-The [Windows CLI v0.2.0](https://github.com/isaac10334/loop/releases/tag/v0.2.0)
+The [Windows CLI v0.3.0](https://github.com/isaac10334/loop/releases/tag/v0.3.0)
 creates browser and headless starters that use public npm packages. Keep the
 versions each starter pins. The TypeScript native kit still needs a private
 package. Check [installation](installation.md) for each distribution channel,
