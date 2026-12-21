@@ -17,9 +17,14 @@ pub enum CloudCommand {
     Kits {
         #[arg(long)]
         url: String,
+        /// Pin the exact package bytes (lowercase hex).
         #[arg(long, requires = "out")]
         package_sha256: Option<String>,
-        #[arg(long, requires = "package_sha256")]
+        /// Match a trusted manifest hash locally. Both pins must agree if supplied.
+        #[arg(long, requires = "out")]
+        manifest_sha256: Option<String>,
+        /// New file for the unique match. Requires at least one pin.
+        #[arg(long)]
         out: Option<PathBuf>,
     },
     /// List public featured releases, or download a verified release to a new directory.
@@ -209,8 +214,17 @@ async fn run_async(command: CloudCommand) -> Result<()> {
         CloudCommand::Kits {
             url,
             package_sha256,
+            manifest_sha256,
             out,
-        } => featured::kits(&url, package_sha256.as_deref(), out.as_deref()).await,
+        } => {
+            featured::kits(
+                &url,
+                package_sha256.as_deref(),
+                manifest_sha256.as_deref(),
+                out.as_deref(),
+            )
+            .await
+        }
         CloudCommand::Featured {
             url,
             release_id,
