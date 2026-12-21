@@ -38,6 +38,7 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ github.sha }}
+          fetch-depth: 0 # Compare the 0.3.0 dashboard correction with the published host tree.
       - name: Check reviewed source and matching CLI and host versions
         env:
           EXPECTED_SHA: ${{ inputs.expected_sha }}
@@ -101,7 +102,17 @@ jobs:
           Invoke-WebRequest "https://static.crates.io/crates/loop-host/loop-host-$env:RELEASE_VERSION.crate" -OutFile $archive
           if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ne $live.checksum) { throw 'Published host checksum mismatch.' }
           $vcs = tar -xOf $archive "loop-host-$env:RELEASE_VERSION/.cargo_vcs_info.json" | ConvertFrom-Json
-          if ($LASTEXITCODE -or $vcs.git.dirty -or $vcs.git.sha1 -cne $env:GITHUB_SHA) { throw 'Published host is not from the reviewed revision.' }
+          if ($LASTEXITCODE -or $vcs.path_in_vcs -cne 'crates/loop-host') { throw 'Invalid published host source.' }
+          if ($env:RELEASE_VERSION -ceq '0.3.0') {
+            # The host was published before the Windows rehearsal caught a stale dashboard.
+            $source = '455fe940d2eb7060fa8050a4045bbbfc7b32582e'
+            if ($vcs.git.dirty -or $vcs.git.sha1 -cne $source -or $live.checksum -cne '33e40c98124c40d4373a1bb5823cfd8b0e5ac14125a95fd58708561a2eebffa7') { throw 'Unexpected 0.3.0 host.' }
+            git merge-base --is-ancestor $source $env:GITHUB_SHA
+            if ($LASTEXITCODE) { throw 'Expected the published host revision in history.' }
+            $allowed = @('crates/loop-cloud/assets/dashboard.html', '.github/workflows/release.yml', '.github/WORKFLOWS.md', 'RELEASING.md')
+            $changed = git diff --no-renames --name-only $source $env:GITHUB_SHA --
+            if ($LASTEXITCODE -or ($changed | Where-Object { $_ -cnotin $allowed })) { throw 'Changes outside the dashboard correction.' }
+          } elseif ($vcs.git.dirty -or $vcs.git.sha1 -cne $env:GITHUB_SHA) { throw 'Published host is not from the reviewed revision.' }
           ./scripts/test-release.ps1 -Binary target/release/loop.exe
       - name: Bind review to the tested archive and notes for one day
         id: qualified
