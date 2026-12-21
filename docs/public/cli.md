@@ -51,7 +51,32 @@ outside repositories. Records under `.loop-user/linked-v1` in `LOCALAPPDATA`
 text. Checksums detect changes, not forgery by programs running as you. CI may
 not approve or replay. A changed CLI, profile, binding or dependency requires
 review. Use `loop profile revoke filter` before approving a replacement. Revocation
-blocks future launches; it doesn't stop active windows or delete saves.
+blocks future launches; it doesn't stop ordinary runs or delete saves.
+
+### Edit shaders while the window stays open (Windows)
+
+Use a trusted working copy. Anyone who can write the watched program can
+supply GPU code for this session. A normal named launch never watches files.
+Start with the unchanged desktop profile approved above:
+
+```powershell
+$dev = loop profile develop filter | ConvertFrom-Json
+$dev.scope  # check the absolute program path and limits
+loop profile develop filter --approve-dev $dev.approval
+```
+
+After `ready`, change the inline WGSL in the watched program and save.
+Loop stages only changed pipelines, then switches them between frames.
+Invalid WGSL or a layout change leaves the previous pipelines running.
+Restore the previous shader sources to switch back without recompilation.
+Neither switch rewinds application state or resident buffer contents.
+
+Standard error carries one JSON event per observed edit. `observedToPresentUs`
+measures from the file check to queue presentation, not physical scanout.
+Rapid writes can coalesce. Close the window or revoke the name from another
+terminal to end development. Restore the pinned bytes before a normal run,
+or update the profile pins and review a new approval. This command doesn't
+build sources or replace Components.
 
 ### Link without launching
 

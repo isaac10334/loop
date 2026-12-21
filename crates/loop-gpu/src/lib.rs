@@ -6,6 +6,8 @@ mod encode;
 mod program;
 mod readback;
 mod resources;
+mod revision;
+pub use revision::{ShaderBuild, ShaderRevision};
 pub mod shader;
 mod validate;
 
@@ -41,6 +43,8 @@ pub struct Session {
     budget: Budget,
     resources: Resources,
     passes: Vec<Pass>,
+    shader_generation: std::sync::Arc<()>,
+    shader_ticket: std::sync::Arc<()>,
     in_flight: VecDeque<wgpu::SubmissionIndex>,
     summary: Option<readback::Pending>,
     stats: Stats,
@@ -119,6 +123,8 @@ impl Session {
             budget,
             resources,
             passes,
+            shader_generation: Default::default(),
+            shader_ticket: Default::default(),
             stats,
             in_flight: VecDeque::new(),
             summary: None,
@@ -146,31 +152,11 @@ impl Session {
         if old == source {
             return Ok(());
         }
-        let other = self.program.shaders.iter().map(String::len).sum::<usize>() - old.len();
-        ensure!(
-            source.len() <= (1 << 20) - other && !source.trim().is_empty(),
-            "invalid replacement WGSL size"
-        );
-        let module = compile(&self.device, source).with_context(|| format!("shader {index}"))?;
-        let mut changed = Vec::new();
-        for (i, p) in self
-            .program
-            .pipelines
-            .iter()
-            .enumerate()
-            .filter(|(_, p)| p.shader() == index)
-        {
-            changed.push((
-                i,
-                Pass::build(&self.device, &self.resources, p, &module)
-                    .with_context(|| format!("pipeline {i}"))?,
-            ));
-        }
-        self.stats.pipeline_builds += changed.len() as u64;
-        for (i, pass) in changed {
-            self.passes[i] = pass;
-        }
-        self.program.shaders[index] = source.to_owned();
+        ensure!(source.len() <= 1 << 20, "invalid replacement WGSL size");
+        let mut sources = self.program.shaders.clone();
+        sources[index] = source.to_owned();
+        let revision = self.begin_shader_build().stage(sources)?;
+        self.swap_shaders(revision)?;
         Ok(())
     }
 

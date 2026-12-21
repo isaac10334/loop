@@ -84,6 +84,14 @@ rollback of already committed work or transparent retry. With `presentation`,
 `presentation::run` owns one Windows event loop on the UI thread. It takes the
 same pins and grants. The standalone host needs neither CLI nor daemon at runtime.
 
+For [live WGSL edits](../../docs/public/cli.md#edit-shaders-while-the-window-stays-open-windows),
+`presentation::Options::development` requires a trusted, absolute program path,
+a continuing authorization check and an event sink. Keep both callbacks fast:
+they run on the UI thread. One worker validates source changes against existing
+layouts. The presenter rechecks the file and authorization before switching and
+retains one inverse revision. On exit it stops and joins the worker before
+releasing the device. Do not authorize untrusted shader authors.
+
 ## Existing semantic document host
 
 For the semantic document profile, a trusted Rust host issues a `DocumentLease`

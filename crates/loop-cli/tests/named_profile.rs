@@ -68,6 +68,16 @@ fn named_consent_is_local_exact_and_revocable() {
     run(&approval, true);
     run(&approval, false);
     assert_eq!(run(&inspect, true), v);
+    #[cfg(windows)]
+    assert!(
+        run(
+            &["profile", "develop", "demo", "--approve-dev", token],
+            false
+        )
+        .as_str()
+        .unwrap()
+        .contains("E_DEV_PROGRAM")
+    );
     run(&["run", "--named", "demo", "--headless"], false);
     run(&["run", ".", "--named", "demo"], false);
     run(&["profile", "inspect", "../demo"], false);

@@ -5,6 +5,7 @@ use wgpu::{BufferUsages as BU, TextureUsages as TU};
 pub(crate) const COLOR: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 
+#[derive(Clone)]
 pub(crate) struct Resources {
     pub buffers: Vec<wgpu::Buffer>,
     textures: Vec<wgpu::TextureView>,

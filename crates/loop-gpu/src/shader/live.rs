@@ -62,6 +62,7 @@ impl Variant {
         }
     }
     fn install(&self, session: &mut Session) {
+        session.shader_generation = Default::default();
         session.program.shaders[self.index as usize].clone_from(&self.wgsl);
         for (i, pass) in &self.passes {
             session.passes[*i] = retain(pass);

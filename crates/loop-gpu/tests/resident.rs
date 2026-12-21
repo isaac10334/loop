@@ -74,6 +74,38 @@ fn compute_feeds_draw_across_frames() -> Result<()> {
 }
 
 #[test]
+#[ignore = "requires a live Vulkan device"]
+fn staged_shaders_keep_resident_edits_and_rollback_without_rebuild() -> Result<()> {
+    let p = program();
+    let mut session = Session::new(&p, Budget::default())?;
+    session.submit(&[ADVANCE, DRAW])?;
+    let mut edited = p.shaders.clone();
+    edited[0] = edited[0].replace("+ 3u;", "+ 5u;");
+    edited[1] = edited[1].replace("83.", "99.");
+    let stale = session.begin_shader_build().stage(edited.clone())?;
+    let build = session.begin_shader_build();
+    let worker = std::thread::spawn(move || build.stage(edited));
+    session.submit(&[ADVANCE, DRAW])?;
+    assert_eq!(&session.read_rgba8()?[..4], &[6, 0, 83, 255]);
+    assert!(session.swap_shaders(stale).is_err());
+    let previous = session.swap_shaders(worker.join().unwrap()?)?;
+    session.submit(&[ADVANCE, DRAW])?;
+    assert_eq!(&session.read_rgba8()?[..4], &[11, 0, 99, 255]);
+    let mut invalid = p.shaders.clone();
+    invalid[1] = "invalid shader".into();
+    assert!(session.begin_shader_build().stage(invalid).is_err());
+    session.submit(&[ADVANCE, DRAW])?;
+    assert_eq!(&session.read_rgba8()?[..4], &[16, 0, 99, 255]);
+    let pending = session.begin_shader_build().stage(p.shaders)?;
+    session.swap_shaders(previous)?;
+    assert!(session.swap_shaders(pending).is_err());
+    session.submit(&[ADVANCE, DRAW])?;
+    assert_eq!(&session.read_rgba8()?[..4], &[19, 0, 83, 255]);
+    assert_eq!(session.stats().pipeline_builds, 4);
+    Ok(())
+}
+
+#[test]
 fn strict_package_and_bounded_residency() {
     let mut data = serde_json::to_value(program()).unwrap();
     let parse = |value| serde_json::from_value::<Program>(value);
