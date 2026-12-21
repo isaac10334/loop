@@ -1,11 +1,12 @@
+#![cfg(feature = "loop-gpu")]
 use anyhow::Result;
-use loop_gpu::{Budget, Command, Program, Session};
+use loop_host::runtime::graphics::{Budget, Command, Program, Session};
 use serde_json::json;
 
 #[test]
 #[ignore = "requires a live Vulkan device"]
 fn documented_program_draws_every_pixel() -> Result<()> {
-    let snippet = include_str!("../README.md")
+    let snippet = include_str!("../src/runtime/graphics/README.md")
         .split("```json")
         .nth(1)
         .unwrap()

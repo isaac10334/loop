@@ -1,12 +1,12 @@
-use crate::{checked, program::*};
+use super::{checked, program::*};
 use anyhow::{Context, Result};
 use wgpu::{BufferUsages as BU, TextureUsages as TU};
 
-pub(crate) const COLOR: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
+pub(super) const COLOR: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 
 #[derive(Clone)]
-pub(crate) struct Resources {
+pub(super) struct Resources {
     pub buffers: Vec<wgpu::Buffer>,
     textures: Vec<wgpu::TextureView>,
     samplers: Vec<wgpu::Sampler>,
@@ -170,17 +170,17 @@ impl Resources {
     }
 }
 
-pub(crate) struct Pass {
+pub(super) struct Pass {
     pub group: wgpu::BindGroup,
     pub pipeline: Compiled,
 }
 
-pub(crate) enum Compiled {
+pub(super) enum Compiled {
     Compute(wgpu::ComputePipeline),
     Render(wgpu::RenderPipeline, bool),
 }
 
-pub(crate) fn compile(device: &wgpu::Device, source: &str) -> Result<wgpu::ShaderModule> {
+pub(super) fn compile(device: &wgpu::Device, source: &str) -> Result<wgpu::ShaderModule> {
     checked(device, || {
         device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: None,

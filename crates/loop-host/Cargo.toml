@@ -30,22 +30,23 @@ sha2 = "0.10"
 toml = "0.8"
 wac-graph = "=0.12.1"
 wasmparser = "=0.254.0"
-loop-gpu = { path = "../loop-gpu", version = "=0.2.0", optional = true }
+naga = { version = "=30.0.2", optional = true, features = ["wgsl-in"] }
+pollster = { version = "0.4", optional = true }
+wgpu = { version = "=30.0.1", optional = true, default-features = false, features = ["std", "vulkan", "wgsl"] }
 
 [dev-dependencies]
 wat = "1"
 
 [features]
 desktop = ["dep:wry", "dep:tao"]
-presentation = ["loop-gpu", "dep:wgpu", "dep:winit", "dep:pollster"]
+loop-gpu = ["dep:wgpu", "dep:naga", "dep:pollster"]
+presentation = ["loop-gpu", "dep:winit"]
 
 [target.'cfg(not(target_family = "wasm"))'.dev-dependencies]
 loop-captp = { path = "../loop-captp", version = "=0.1.1", features = ["iroh-transport"] }
 tokio = { version = "1", features = ["io-util", "process"] }
 
 [target.'cfg(windows)'.dependencies]
-pollster = { version = "0.4", optional = true }
-wgpu = { version = "=30.0.1", optional = true, default-features = false, features = ["std", "vulkan", "wgsl"] }
 winit = { version = "=0.30.13", optional = true, default-features = false, features = ["rwh_06"] }
 wry = { version = "=0.56.1", optional = true }
 tao = { version = "=0.37.0", optional = true }

@@ -108,7 +108,7 @@ reads production saves nor changes their verification rules.
 ### Link without launching
 
 `loop compose PROFILE --output linked.wasm` links without executing the guest.
-See the [profile format](../../crates/loop-host/README.md) and [GPU program](../../crates/loop-gpu/README.md).
+See the [profile format](../../crates/loop-host/README.md) and [GPU program](../../crates/loop-host/src/runtime/graphics/README.md).
 `loop task plan NAME --root DIR --json -- OPTIONS` also accepts a literal
 `local:component@1` binding in `loop.tasks.json`. Use `task run` with the same
 options and `--expect DIGEST` before `--`. The digest detects drift; the caller

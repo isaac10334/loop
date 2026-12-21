@@ -1,4 +1,7 @@
-# loop-gpu — reviewed, resident GPU programs
+# Reviewed, resident GPU programs
+
+Enable the `loop-gpu` feature of `loop-host` and import the types from
+`loop_host::runtime::graphics`. Offscreen use does not require `presentation`.
 
 Use `Session::new(&program, budget)` and `submit(&commands)` without a graph,
 Component or window. `from_device` accepts a compatible host-owned device/queue.

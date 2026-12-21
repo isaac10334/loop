@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/loop-replay", "crates/loop-gpu", "crates/loop-core", "crates/loop-host", "crates/loop-cli", "crates/loop-captp", "crates/loop-cloud"]
+members = ["crates/loop-replay", "crates/loop-core", "crates/loop-host", "crates/loop-cli", "crates/loop-captp", "crates/loop-cloud"]
 resolver = "3"
 
 [workspace.package]

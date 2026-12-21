@@ -1,4 +1,4 @@
-use crate::{Command, Session, checked, resources::Compiled};
+use super::{Command, Session, checked, resources::Compiled};
 use anyhow::Result;
 
 impl Session {
@@ -32,7 +32,7 @@ impl Session {
         Ok(Some(staging))
     }
 
-    pub(crate) fn encode(&self, commands: &[Command], bytes: u64) -> Result<wgpu::CommandBuffer> {
+    pub(super) fn encode(&self, commands: &[Command], bytes: u64) -> Result<wgpu::CommandBuffer> {
         let upload = self.upload(commands, bytes)?;
         let buffers = &self.resources.buffers;
         checked(&self.device, || {

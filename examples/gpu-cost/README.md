@@ -1,7 +1,8 @@
 # Headless GPU cost comparison
 
 Run from this directory with a Vulkan adapter. The example has its own Cargo lock
-and uses the adjacent public `loop-gpu` crate. No Loop executable or window is involved.
+and uses `loop_host::runtime::graphics` with the `loop-gpu` feature. No Loop executable
+or window is involved.
 
 ```sh
 cargo test --release --locked -j 3 -- --include-ignored
