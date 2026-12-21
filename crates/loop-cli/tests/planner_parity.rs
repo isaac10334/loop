@@ -16,6 +16,7 @@ fn embedded_and_component_plans_match() {
     for (name, runtime) in [
         ("loop", "bun"),
         ("loop", "bun-legacy"),
+        ("loop", "bun-workbench"),
         ("loop", "node-pnpm"),
         ("loop", "node"),
         (" ", "bun"),
@@ -35,10 +36,14 @@ fn embedded_and_component_plans_match() {
                 let plan = plan_dag(graph).unwrap();
                 assert_eq!(plan_dag(actual).unwrap(), plan);
                 assert_eq!(plan_dag(component.plan(&ctx).unwrap()).unwrap(), plan);
-                assert_eq!(
-                    plan.order,
-                    ["rust-core-wasm-check", "ts-workspace-conformance"]
-                );
+                if runtime == "bun-workbench" {
+                    assert_eq!(plan.order, ["workbench-report-tests"]);
+                } else {
+                    assert_eq!(
+                        plan.order,
+                        ["rust-core-wasm-check", "ts-workspace-conformance"]
+                    );
+                }
                 eprintln!("{runtime} {}", plan.graph_digest);
             }
             Err(message) => assert_eq!(

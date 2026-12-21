@@ -5,6 +5,8 @@
 //! event log (`events.jsonl`) + content-addressed blob store (`blobs/`) is the
 //! primary Source of Truth.
 
+mod decisions;
+
 use anyhow::{Context, Result, ensure};
 use clap::{Args, Subcommand};
 use loop_core::meta_graph::{
@@ -33,6 +35,12 @@ pub struct Options {
 pub enum WorkspaceCommand {
     #[command(flatten)]
     Development(crate::workspace::Development),
+    /// Propose or preview pinned object replacements from strict JSON on stdin. Never writes a store.
+    Selection,
+    /// Review and accept object snapshots in a private, single-operator SQLite store.
+    Decisions(decisions::Options),
+    /// Reconcile pinned local Git and decision-store heads against strict JSON on stdin.
+    SyncStatus(decisions::sync::Options),
     /// Ingest a repository checkout into an append-only Truth Store (Git as ingress-only).
     Ingest {
         #[arg(long, default_value = ".")]
@@ -517,6 +525,30 @@ pub fn reconcile_view(
 pub fn execute(options: Options) -> Result<()> {
     match options.command {
         WorkspaceCommand::Development(command) => command.run(),
+        WorkspaceCommand::Decisions(options) => decisions::execute(options),
+        WorkspaceCommand::SyncStatus(options) => decisions::sync::execute(options),
+        WorkspaceCommand::Selection => {
+            use loop_core::selection::{MAX_INPUT, evaluate};
+            use std::io::Read;
+            let mut input = Vec::new();
+            std::io::stdin()
+                .lock()
+                .take(MAX_INPUT as u64 + 1)
+                .read_to_end(&mut input)?;
+            match evaluate(&input) {
+                Ok(bytes) => {
+                    std::io::stdout().lock().write_all(&bytes)?;
+                    Ok(())
+                }
+                Err(reason) => {
+                    println!(
+                        "{}",
+                        serde_json::json!({"status":"refused", "finding":reason})
+                    );
+                    anyhow::bail!("object selection refused")
+                }
+            }
+        }
         WorkspaceCommand::Ingest {
             repo,
             store,

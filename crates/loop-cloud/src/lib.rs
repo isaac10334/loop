@@ -7,6 +7,7 @@ pub mod db;
 pub mod executor;
 mod registry;
 mod remote;
+pub use api::featured::{RegistryPin, registry_pins};
 pub use registry::serve_registry;
 pub mod types;
 

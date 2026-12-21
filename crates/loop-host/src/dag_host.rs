@@ -110,6 +110,8 @@ pub fn execute_dag_plan(
     )
 }
 
+mod review;
+pub use review::{Coverage, execute_with_review, review_inputs, verify_records};
 type Snapshots = BTreeMap<String, BTreeMap<String, String>>;
 
 pub(crate) fn snapshot_plan(workspace: &Path, plan: &TaskPlan) -> Result<Snapshots> {
@@ -394,7 +396,39 @@ pub fn verify_dag_outputs(receipt: &DagReceipt, plan: &TaskPlan, workspace: &Pat
 
 #[cfg(test)]
 mod tests {
+    use super::review::{check_current_inputs, coverage, inputs_digest};
     use super::*;
+    #[test]
+    fn scope_requires_observed_files_and_preserves_all_direct_owners() {
+        let dir = TempDir::new().unwrap();
+        let root = dir.path();
+        fs::create_dir(root.join("src")).unwrap();
+        fs::write(root.join("src/ui.ts"), "").unwrap();
+        let (a, b) = (String::from("a"), String::from("b"));
+        let snapshot = Snapshots::from([
+            (a, hash_task_inputs(root, &["src".into()]).unwrap()),
+            (b, hash_task_inputs(root, &["src/ui.ts".into()]).unwrap()),
+        ]);
+        assert_eq!(
+            coverage(&snapshot, &["src/ui.ts".into()]).unwrap()["src/ui.ts"],
+            ["a", "b"]
+        );
+        assert!(coverage(&snapshot, &[]).unwrap().is_empty());
+        for file in ["src", "src/absent.ts", "src2/ui.ts", "src/UI.ts"] {
+            let err = coverage(&snapshot, &["src/ui.ts".into(), file.into()]).unwrap_err();
+            assert!(err.to_string().contains("E_DAG_UNCOVERED"));
+        }
+        for file in ["src/ui.ts", "src/../ui.ts", "", "/src/ui.ts", "src\\ui.ts"] {
+            assert!(
+                coverage(&snapshot, &["src/ui.ts".into(), file.into()])
+                    .unwrap_err()
+                    .to_string()
+                    .contains("E_DAG_SCOPE")
+            );
+        }
+        assert!(coverage(&snapshot, &vec!["src/ui.ts".into(); 129]).is_err());
+    }
+
     use loop_core::toolchain::{TOOLCHAIN_MANIFEST_FORMAT, ToolPin};
     use tempfile::TempDir;
 
@@ -585,13 +619,22 @@ mod tests {
         // 4. Offline uses cached tools but must rerun both checks.
         fs::remove_dir_all(&fixture_dir).unwrap();
         let offline_grant = ExecutionGrant::for_approved_policy("g-off", ExecutionMode::Offline);
-        let rcpt2 = execute_dag_plan(
+        assert!(check_current_inputs(&rcpt1, &plan_bun, &workspace, &[]).is_err());
+        let reviewed = inputs_digest(
+            &plan_bun,
+            &planner_sha,
+            "bun",
+            &root_digest,
+            &snapshot_plan(&workspace, &plan_bun).unwrap(),
+        )
+        .unwrap();
+        let rcpt2 = execute_with_review(
             &plan_bun,
             &planner_sha,
             &root_digest,
             "bun",
             &workspace,
-            &cache_dir,
+            Some((&reviewed, &[])),
             &manifest,
             &approvals,
             &offline_grant,
@@ -601,7 +644,29 @@ mod tests {
         .unwrap();
         assert!(!rcpt2.tasks[0].cache_hit);
         assert!(!rcpt2.tasks[1].cache_hit);
+        check_current_inputs(&rcpt2, &plan_bun, &workspace, &[]).unwrap();
+
+        let added = workspace.join("packages/workspace/added.test.ts");
+        fs::write(&added, "throw new Error('new test')").unwrap();
         verify_dag_outputs(&rcpt2, &plan_bun, &workspace).unwrap();
+        assert!(check_current_inputs(&rcpt2, &plan_bun, &workspace, &[]).is_err());
+        let refusal = execute_with_review(
+            &plan_bun,
+            &planner_sha,
+            &root_digest,
+            "bun",
+            &workspace,
+            Some((&reviewed, &[])),
+            &manifest,
+            &approvals,
+            &offline_grant,
+            &exec_ctx,
+            &cancel,
+        )
+        .unwrap_err();
+        assert!(refusal.to_string().contains("E_DAG_STALE_INPUT"));
+        fs::remove_file(added).unwrap();
+        check_current_inputs(&rcpt2, &plan_bun, &workspace, &[]).unwrap();
 
         // 5. Mutating a declared input invalidates cache key & forces re-execution!
         fs::write(

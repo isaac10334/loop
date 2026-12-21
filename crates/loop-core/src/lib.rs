@@ -11,6 +11,7 @@ pub mod document;
 pub mod host_plan;
 pub mod json;
 pub mod meta_graph;
+pub mod selection;
 pub mod surface;
 pub mod task_dag;
 pub mod toolchain;
