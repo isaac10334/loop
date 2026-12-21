@@ -16,6 +16,7 @@ use std::{
     time::Duration,
 };
 
+pub mod sync;
 #[cfg(test)]
 mod tests;
 
@@ -212,14 +213,15 @@ fn preview(
     Ok((review, value))
 }
 
+fn valid_key(request: &str) -> bool {
+    (1..=96).contains(&request.len())
+        && request
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"_-".contains(&b))
+}
+
 fn receipt(db: &Connection, request: &str) -> Result<Option<Value>> {
-    ensure!(
-        (1..=96).contains(&request.len())
-            && request
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b"_-".contains(&b)),
-        "invalid request key"
-    );
+    ensure!(valid_key(request), "invalid request key");
     let record: Option<String> = db
         .query_row(
             "SELECT receipt FROM decisions WHERE request=?1",

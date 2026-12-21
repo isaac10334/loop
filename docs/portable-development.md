@@ -90,6 +90,52 @@ head, renew a review or authorize skipping checks outside the declared graph.
 Acceptance changes only this store. It does not run the source, update a checkout,
 publish to Cloud or modify existing `workspace log` history.
 
+## Check delivery across local authorities
+
+After a delayed or lost reply, run `loop workspace sync-status` with your
+original delivery plan. It reads a trusted local Git metadata directory and
+1–16 private decision stores. Use a trusted Git executable on `PATH` and local
+disk paths. The command does not fetch, retry a write or activate a selection.
+
+```sh
+loop workspace sync-status --git-dir ./upstream.git \
+  --store fork=./fork.db --store second=./second.db < pins.json
+```
+
+Replace these placeholders with the reviewed pins. Use full lowercase Git
+commit IDs (40 or 64 hex digits), distinct `before` and `after`, and `sha256:`
+digests from each review. The branch is a short name using 1–96 ASCII letters,
+digits, `_` or `-`. Each store key must equal the local snapshot's authority.
+
+```json
+{
+  "format": "loop-sync-status-v1",
+  "git": {"branch": "main", "before": "BASE_COMMIT", "after": "TARGET_COMMIT"},
+  "stores": {
+    "fork": {"request": "pick-1", "review": "REVIEW_A", "generation": "GENERATION_A"},
+    "second": {"request": "pick-2", "review": "REVIEW_B", "generation": "GENERATION_B"}
+  }
+}
+```
+
+Only `confirmed: true` exits successfully. Check each `status` and `reason`:
+
+- `accepted`: Git points to the target commit, or a reproduced review and accepted
+  receipt match the current store generation. Git confirms a head, not who wrote it.
+- `pending`: Git still points to the base or a current review lacks a decision.
+  Inspect the original request before retrying.
+- `rejected`: the requested pins no longer fit. Inspect the competing head or
+  refused decision and prepare a new review. A prior acceptance can remain valid
+  history even after the head advances.
+- `unknown`: restore access or verify the authority and record integrity, then
+  read again. Do not infer success from an earlier notification.
+
+The `plan` digest identifies the submitted pins, not the paths or the operator.
+Keep the entire required set and its trusted path mapping independently. Reads
+are sequential, not an atomic snapshot or a lease. Recheck expected heads at
+the point of use. The command neither connects to GitHub nor authenticates a
+remote authority.
+
 ## Source and Git change requests
 
 A file workspace declares `loop.package.json` with `version: 1`, an `id`, explicit

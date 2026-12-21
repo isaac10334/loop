@@ -37,6 +37,8 @@ pub enum WorkspaceCommand {
     Selection,
     /// Review and accept object snapshots in a private, single-operator SQLite store.
     Decisions(decisions::Options),
+    /// Reconcile pinned local Git and decision-store heads against strict JSON on stdin.
+    SyncStatus(decisions::sync::Options),
     /// Ingest a repository checkout into an append-only Truth Store (Git as ingress-only).
     Ingest {
         #[arg(long, default_value = ".")]
@@ -521,6 +523,7 @@ pub fn reconcile_view(
 pub fn execute(options: Options) -> Result<()> {
     match options.command {
         WorkspaceCommand::Decisions(options) => decisions::execute(options),
+        WorkspaceCommand::SyncStatus(options) => decisions::sync::execute(options),
         WorkspaceCommand::Selection => {
             use loop_core::selection::{MAX_INPUT, evaluate};
             use std::io::Read;

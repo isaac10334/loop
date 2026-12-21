@@ -177,6 +177,51 @@ fn review_pick(path: &Path, op: &Value) -> Result<Value> {
 }
 
 #[test]
+fn sync_requires_a_matching_receipt_reproducible_review_and_current_head() {
+    let (dir, path) = store();
+    let review = review_pick(&path, &pick(&path, b"sync")).unwrap();
+    let id = review["review"].as_str().unwrap();
+    let mut plan = json!({"format":"loop-sync-status-v1", "git":{"branch":"main","before":"1".repeat(40),"after":"2".repeat(40)},
+        "stores":{"editor":{"request":"apply","review":id,"generation":review["preview"]["generation"]}}});
+    let inspect = |pins: &Value| {
+        sync::reconcile(
+            sync::Options {
+                git_dir: dir.path().join("absent"),
+                store: vec![format!("editor={}", path.display())],
+            },
+            &serde_json::to_vec(pins).unwrap(),
+        )
+    };
+    let status = |pins: &Value| {
+        let result = inspect(pins).unwrap();
+        assert_eq!(result["git"]["status"], "unknown");
+        assert_eq!(result["confirmed"], false);
+        result["stores"]["editor"]["status"].clone()
+    };
+    assert_eq!(status(&plan), "pending");
+    submit(&path, id, "apply").unwrap();
+    let before = std::fs::read(&path).unwrap();
+    assert_eq!(status(&plan), "accepted");
+    assert_eq!(before, std::fs::read(&path).unwrap());
+    plan["stores"]["editor"]["request"] = json!("other");
+    assert_eq!(status(&plan), "rejected");
+    plan["stores"]["editor"]["request"] = json!("apply");
+    run(&path, Action::Revoke { epoch: 1 }, &[]).unwrap();
+    assert_eq!(status(&plan), "accepted");
+    open(&path, true)
+        .unwrap()
+        .execute(
+            "UPDATE reviews SET evidence=?1",
+            [bytes_digest(b"modified")],
+        )
+        .unwrap();
+    assert_eq!(status(&plan), "unknown");
+    plan["git"]["branch"] = json!("../HEAD");
+    assert!(inspect(&plan).is_err());
+    assert!(!dir.path().join("absent").exists());
+}
+
+#[test]
 fn pick_origin_distinguishes_pending_reviews_not_candidate_generations() {
     let (_dir, path) = store();
     let first = review_pick(&path, &pick(&path, b"first")).unwrap();
