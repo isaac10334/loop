@@ -1,5 +1,19 @@
 import { kitCatalog, ManifestPinError, type Kit } from './kits.js';
 
+// Reviewed outside the Registry. A catalog edit cannot add a trusted version.
+export const alphaOrigin = 'https://registry.ijharvey456.workers.dev';
+const palettePins = new Map([
+  ['1.0.0', 'a097c8c4eafe0c0859d1846e56f9784ff804e5985c9acbe328f97067aadeb5a7'],
+  ['1.1.0', '9c33d9f422fc525c43b771ca57537d90ea76d8e28a1af05a97f4da318fdf6109'],
+]);
+export function checkAlphaKit(origin: string, kit: Kit) {
+  if (origin !== alphaOrigin) return;
+  if (kit.name !== 'kit-workshop' || kit.contract !== 'filter:tones/palette@1.0.0' ||
+      kit.target !== 'x86_64-pc-windows-msvc' || palettePins.get(kit.version) !== kit.manifestSha256) {
+    throw new ManifestPinError('This listing does not match a reviewed Loop Cloud kit. No package was requested.');
+  }
+}
+
 /** Read-only browser. No stored origin, operator credential or package activation. */
 export function kitPanel(doc: Document, lifetime: AbortSignal) {
   function node<K extends keyof HTMLElementTagNameMap>(tag: K, text = '', key?: string) {
@@ -26,8 +40,14 @@ export function kitPanel(doc: Document, lifetime: AbortSignal) {
   const status = node('p', '', 'status'); status.setAttribute('role', 'status');
   const list = node('div', '', 'list');
   const detail = node('div', '', 'detail');
-  root.append(node('summary', 'Provider kits'),
-    node('p', 'Compare complete kits by target and contract. Select a version to check its files before downloading. No sign-in, installation or execution.'),
+  const alpha = button('Browse Loop Cloud alpha', 'alpha');
+  alpha.addEventListener('click', () => {
+    input.value = alphaOrigin;
+    connect.click();
+  }, {signal:lifetime});
+  root.append(node('summary', 'Provider kits · Loop Cloud alpha'),
+    node('p', 'Compare two Windows palette kits. Version 1.1.0 changes the Rust and web palettes while keeping the same Wasm provider.'),
+    alpha, node('p', `Connect to ${alphaOrigin} or enter another registry below. No sign-in, installation or execution.`),
     label, pinLabel, actions, status, list, detail);
   let session: AbortController | undefined;
   let selection: AbortController | undefined;
@@ -66,6 +86,7 @@ export function kitPanel(doc: Document, lifetime: AbortSignal) {
         const selected = () => current() && !view.aborted && pin.value === expected;
         detail.replaceChildren(); status.textContent = 'Checking package, manifest and file hashes…';
         try {
+          checkAlphaKit(catalog.origin, kit);
           const result = await catalog.verify(kit, view, expected);
           if (!selected()) return;
           const info = node('dl');
@@ -82,7 +103,9 @@ export function kitPanel(doc: Document, lifetime: AbortSignal) {
           }, {signal:view});
           status.textContent = expected
             ? 'Manifest matches your SHA-256. Publisher identity is not verified.'
-            : 'Hashes match the registry. Publisher identity is not verified.';
+            : catalog.origin === alphaOrigin
+              ? 'Manifest matches the Marketplace pin. Publisher identity is not verified.'
+              : 'Hashes match the registry. Publisher identity is not verified.';
           detail.append(node('h3', `${kit.name} · ${kit.version}`), info, download,
             node('p', 'Confirm the manifest hash through a trusted channel before using loop assembly unpack. Inspect native code and dependencies before running them.'));
         } catch (error) {

@@ -1,6 +1,18 @@
 import { expect, test } from 'bun:test';
 import { kitCatalog } from './kits.js';
 import { hash } from './registry.js';
+import { alphaOrigin, checkAlphaKit } from './kit-panel.js';
+
+test('the alpha checks independent manifest pins without restricting other registries', () => {
+  const kit = {name:'kit-workshop', version:'1.0.0', contract:'filter:tones/palette@1.0.0',
+    target:'x86_64-pc-windows-msvc', sizeBytes:265676, packageSha256:'487266a7ad4bc7335e39f2af7fbc767888d1ff53988416e9a34b06d46db78e08',
+    manifestSha256:'a097c8c4eafe0c0859d1846e56f9784ff804e5985c9acbe328f97067aadeb5a7'};
+  checkAlphaKit(alphaOrigin, kit);
+  for (const change of [{version:'1.1.0'}, {name:'other'}, {target:'other'}, {contract:'other'}, {manifestSha256:'0'.repeat(64)}]) {
+    expect(() => checkAlphaKit(alphaOrigin, {...kit,...change})).toThrow('No package was requested');
+    checkAlphaKit('https://example.org', {...kit,...change});
+  }
+});
 
 const bytes = (text: string) => new TextEncoder().encode(text).buffer;
 const origin = 'https://example.org';
