@@ -47,7 +47,9 @@ jobs:
           VERSION: ${{ inputs.version }}
         run: |
           cargo test --locked -p loop-core --all-features
-          cargo publish --locked --dry-run -p loop-core --registry crates-io
+          cargo publish --locked --dry-run --no-verify -p loop-core --registry crates-io
+          # A publish dry run uses temporary storage, not a reviewable archive.
+          cargo package --locked -p loop-core --registry crates-io
           archive="target/package/loop-core-$VERSION.crate"
           sum=$(sha256sum "$archive")
           echo "digest=${sum%% *}" >> "$GITHUB_OUTPUT"
@@ -78,7 +80,7 @@ jobs:
         run: |
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$GITHUB_SHA"
-          cargo publish --locked --dry-run --no-verify -p loop-core --registry crates-io
+          cargo package --locked --no-verify -p loop-core --registry crates-io
           sum=$(sha256sum "target/package/loop-core-$VERSION.crate")
           test "${sum%% *}" = "$DIGEST"
       - name: Authenticate to crates.io with OIDC
