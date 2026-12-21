@@ -136,6 +136,20 @@ are sequential, not an atomic snapshot or a lease. Recheck expected heads at
 the point of use. The command neither connects to GitHub nor authenticates a
 remote authority.
 
+## Inspect a saved report in Marketplace
+
+Save standard output from `workspace decisions compare` or `workspace sync-status`
+as UTF-8 JSON. Keep diagnostic output separate. In a trusted Marketplace build,
+open **Inspect a workspace report** and choose the file (up to 256 KiB). Select
+an affected object to trace its dependencies before and after the change. For a
+delivery report, compare the plan digest and inspect each authority's result.
+
+The panel reads the file locally. It checks the report format, not the source,
+operator or current heads. It does not accept changes. Use **Clear report** to
+remove the display. Keep the original file private: object names and revision
+pins can disclose project information. Recheck the live authorities with the CLI
+before acting on a saved result.
+
 ## Source and Git change requests
 
 A file workspace declares `loop.package.json` with `version: 1`, an `id`, explicit
