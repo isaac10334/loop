@@ -1,0 +1,33 @@
+package filter:tones@1.0.0;
+
+interface palette {
+    record tint {
+        red: u8,
+        green: u8,
+        blue: u8,
+    }
+
+    variant problem {
+        unavailable(string),
+        out-of-range(u32),
+    }
+
+    resource preset {
+        constructor(key: string);
+        resolve: func() -> result<tint, problem>;
+    }
+
+    /// Number of preset destructors run in this instance, modulo 2^32.
+    retired: func() -> u32;
+}
+
+world provider {
+    import loopkit:runtime/lookup@0.1.0;
+    export palette;
+}
+
+world consumer {
+    import palette;
+    import loopkit:runtime/gpu@0.1.0;
+    export loopkit:runtime/application@0.1.0;
+}

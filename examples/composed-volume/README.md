@@ -1,0 +1,95 @@
+# Sculpt a sandstone arch
+
+Orbit a rock formation, cut through its walls and restore the result in another
+process. The Rust Component owns the edit log, camera and GPU commands. Its only
+Loop import is `loopkit:runtime/gpu@0.1.0`. The host supplies input, approves the
+program and decides whether to save the reply. No mesh or field comes back to the CPU.
+
+## Run a burst and restore it
+
+Copy this directory anywhere. Build with Rust 1.98.0 and `wasm32-wasip2`,
+`wasm-tools` 1.263.0 and Python 3.11+ (standard library only). Use a Loop executable
+that supports `run --approve-plan`. From this directory in PowerShell:
+
+```powershell
+python build.py
+# Review out/volume.loop.toml and its pinned program and guest before approval.
+$pin = (Get-FileHash out/volume.loop.toml -Algorithm SHA256).Hash.ToLowerInvariant()
+$scene = @('run','out/volume.loop.toml','--headless','--offline','--gpu-for','app','--approve-plan',$pin)
+loop @scene --frames 3 --key-at 2:KeyB --write-state burst.vxl --rgba burst.rgba --json
+loop @scene --frames 2 --restore-state burst.vxl --rgba restored.rgba --json
+Get-FileHash burst.rgba,restored.rgba
+```
+
+Use new output paths. Both captures should match on the same adapter. They are
+768 × 432 tightly packed RGBA8 by default. Change `--width` and `--height` at
+build time. The second profile, `out/azurite.loop.toml`, pins the same Component
+with a different [material](shaders/azurite.wgsl). Each profile needs its own
+approval. `python build.py --skip-build` re-pins edited shaders and the existing
+trusted guest. Neither pins nor compiler-generated WASI imports grant authority.
+
+## Controls
+
+A presenter passes held physical key codes and pointer coordinates in output pixels
+from the top left. Headless `--key` applies on frame 0; repeat `--key-at N:CODE` for
+additional frames. Movement steps once per frame. Edits fire once per press.
+
+| Input | Effect |
+| --- | --- |
+| Arrow keys | Orbit and tilt |
+| A / D, S / W, Q / E | Move the brush along X, Y, Z |
+| Space / F | Carve / fill one sphere |
+| B | Cut a diagonal bore with eight overlapping strokes |
+| MouseLeft / MouseRight | Aim in the plane through the brush and carve / fill on press |
+| H / R | Hide the brush while held / reset the scene |
+
+## What to inspect
+
+- [The guest](app.rs) subtracts a camera-relative origin in `f64` before packing
+  `f32` uniforms. At startup it generates a 96 × 64 × 64 coarse field and the front
+  half of a 128 × 96 × 96 detail field. The next frame fills the back half. Coarse
+  samples remain available at the moving boundary and outside the detail box.
+- [Field generation](shaders/field.wgsl) evaluates the tunnel and ordered strokes
+  directly into two resident 3D textures. A new stroke dispatches just its box plus
+  the half-metre distance band and a texel of filter support. A burst shares one
+  box per level. After refinement, orbiting skips both field dispatches.
+- [Culling](shaders/cull.wgsl) tests each 16 × 16 screen tile against occupied
+  two-metre bricks. Carves may leave conservative false positives until reset.
+  Compute writes both the compact tile list and indirect draw arguments.
+  [Ray marching](shaders/march.wgsl) samples the textures for distance, normals
+  and shadows. Water, rock and the brush share a depth buffer.
+- `application.frame` returns `VXL1`, then little-endian 16-bit yaw, pitch, brush
+  XYZ, stroke count and signed XYZR strokes in sixteenths of a metre. Negative
+  radii cut. The log holds 128 strokes; a batch that cannot fit is ignored in full.
+  Restore one selected reply as the **first** input checkpoint in a fresh instance.
+  The guest rejects malformed or late checkpoints. It never persists GPU handles.
+
+## Verify
+
+`cargo test --workspace --locked` checks the scheduler, bounds, rebasing and
+checkpoint codec. For real GPU comparisons, review both generated profiles first:
+[check.py](check.py) automatically approves them. Run it on the default-size
+trusted build, with a new results directory:
+
+```powershell
+python check.py --loop (Get-Command loop).Source --out out --results out/proof
+```
+
+Inspect the PNGs and `reports.json`. The checks compare resident edits with clean
+regeneration, distinguish two saved replies, test buried versus visible brush pixels,
+verify camera-only command counts and swap the material without changing guest bytes.
+They compare exact captures within a backend, not across different graphics drivers.
+They do not measure presentation pacing.
+
+Add `--diagnostics` to generate and approve four test-only profiles under the
+results directory. Review [their WGSL edits](diagnostics.py) first. One profile
+uses three corner pixels to report clipped texel work and emitted tiles. The
+others force coarse sampling, disable tile rejection, or swap the lit red and
+blue channels. `diagnostics.json` compares counts with the expected dirty boxes,
+not elapsed GPU time. These checks also restore divergent same-length replies,
+reject a truncated log and compare an edit across a camera origin change with
+an unculled restart. Selection uses explicit `--restore-state` paths, not a
+replication or conflict-resolution service.
+
+To refresh both vendored WIT files, run `python build.py --copy-wit-from DIR` with
+`composed-volume/wit/volume.wit` and `runtime/wit/runtime.wit` under `DIR`.

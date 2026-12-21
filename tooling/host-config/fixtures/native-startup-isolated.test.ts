@@ -16,7 +16,12 @@ if(process.env.LOOP_ISOLATED_NATIVE_TEST!=='1'){
  test('native partial-start process ownership',async()=>{
   const root=await mkdtemp(resolve(tmpdir(),'loop-native-startup-')),previous=process.cwd();let pid=0;
   try{
-   await writeFile(resolve(root,'native-surface'),"await Bun.write('backend.pid',String(process.pid));await new Promise(resolve=>setTimeout(resolve,4000));\n");process.chdir(root);
+   // The connector polls for existence. Publish the complete PID atomically;
+   // opening a just-created empty marker can turn Number('') into PID zero.
+   await writeFile(resolve(root,'native-surface'),`import {rename} from 'node:fs/promises';
+await Bun.write('backend.tmp',String(process.pid));
+await rename('backend.tmp','backend.pid');
+await Bun.sleep(4000);`);process.chdir(root);
    const signal=new AbortController().signal,marker=resolve(root,'backend.pid');
    const connect=()=>{const deadline=Date.now()+2000;while(!existsSync(marker)&&Date.now()<deadline)Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,20);if(!existsSync(marker))throw Error('Fake backend did not start');pid=Number(readFileSync(marker,'utf8'));if(!alive(pid))throw Error('Fake backend exited before connector');throw Error('CONNECT_SENTINEL');};
    const result=await startNativeRuntime({plan,modules:{unit:{connect}},root,profileDir:resolve(root,'profile'),instanceId:'test',epoch:'first',signal,backend:process.execPath}).then(()=>null,error=>error);

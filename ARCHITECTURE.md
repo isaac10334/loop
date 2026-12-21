@@ -28,6 +28,34 @@ provide a local execution path. Object-level merging, cross-host resumption and
 a unified task interface across all clients are design targets, not implied by
 these local proofs.
 
+The source candidate separates installation, planning and live authority:
+
+```text
+operator → preview/approve local packages → verified installation (digest, generation)
+   ├─ development policy → embedded Session OR loopback Server → Workspace
+   │   → Component planner → validated task DAG → scoped tool leases → receipts
+   └─ application approval + per-importer grants → native kit / browser adapter
+       → linked root Component → typed provider → granted dependency
+       → per-instance command batch → persistent GPU session → output / presentation
+```
+
+`loop-host` owns the shared planner adapter, DAG executor, tool supervision and
+resident journal. The operator chooses an external policy and journal. Workspace
+clients send requests, not executable locations. A planner gets data, never a
+process handle. Approval of a graph is separate from approval of the exact
+source snapshot; watch mode explicitly opts into subsequent input changes.
+A workspace job ID identifies a durable attempt, not a cache hit. An interrupted
+effect is unknown, not retryable by default. Meta-Graph views, task receipts,
+package snapshots and live GPU resource indices have different identities.
+
+`loop-core::host_plan::native` binds an executable and a kit's selected profile
+to an application and platform. A plan ID cannot start a program by itself.
+`loop-replay` owns the older renderer and save protocol. `loop-host` and
+`loop-gpu` run the [linked application profile](specs/host-kits.md#composed-application-profile-candidate)
+without a workspace server, JavaScript runtime or domain-specific renderer.
+A Rust embedder can replace the coordinator; a browser supplies its own trusted
+translation and device adapters. Hosts dispose their own stores and devices.
+
 The internal `@loop-kit/workspace` package describes immutable text snapshots,
 pins, build receipts and checked Git change requests. `tooling/workspace.ts`
 adapts files and Git; `tooling/github-change-port.ts` submits authenticated draft

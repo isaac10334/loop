@@ -13,10 +13,11 @@ name = "loop"
 path = "src/main.rs"
 
 [dependencies]
+loop-replay = { path = "../loop-replay", version = "=0.2.0" }
 anyhow = "1"
 clap = { version = "4", features = ["derive", "env"] }
 loop-core = { path = "../loop-core", version = "=0.1.1" }
-loop-host = { path = "../loop-host", version = "=0.2.0", features = ["desktop"] }
+loop-host = { path = "../loop-host", version = "=0.2.0", features = ["desktop", "presentation"] }
 loop-cloud = { path = "../loop-cloud", version = "=0.1.1" }
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
@@ -30,19 +31,8 @@ tempfile = "3"
 ctrlc = "3"
 base64 = "0.22"
 wasmtime = { version = "=48.0.0", default-features = false, features = ["anyhow", "std", "runtime", "cranelift", "component-model"] }
-wasmtime-wasi = { version = "=48.0.0", default-features = false, features = ["p2"] }
 wit-parser = "=0.254.0"
 wit-component = "=0.254.0"
-
-[target.'cfg(windows)'.dependencies]
-bytemuck = "1"
-egui = { version = "=0.38.0", features = ["default_fonts"] }
-egui-wgpu = { version = "=0.38.0", default-features = false }
-egui-winit = { version = "=0.38.0", default-features = false }
-pollster = "0.4"
-windows-sys = { version = "=0.61.2", features = ["Win32_System_ProcessStatus", "Win32_System_Threading"] }
-wgpu = { version = "=30.0.1", default-features = false, features = ["std", "vulkan", "wgsl"] }
-winit = { version = "=0.30.13", default-features = false, features = ["rwh_06"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

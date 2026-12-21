@@ -1,0 +1,25 @@
+[workspace]
+members = ["warm", "cool"]
+resolver = "3"
+
+[workspace.dependencies]
+wit-bindgen = { version = "=0.61.1", default-features = false, features = ["macros", "realloc", "std"] }
+
+[profile.release]
+opt-level = "s"
+lto = true
+strip = true
+panic = "abort"
+
+[package]
+name = "filter-app"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+path = "app.rs"
+
+[dependencies]
+wit-bindgen.workspace = true

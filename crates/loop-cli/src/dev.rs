@@ -92,6 +92,9 @@ impl Grants {
     }
 }
 impl Manifest {
+    pub fn replay_adapter(&self) -> bool {
+        self.runtime.is_none() && loop_replay::supports(&self.bindings)
+    }
     pub fn read(dir: &Path) -> Result<Self> {
         Self::parse(&fs::read(dir.join("loop.toml")).context("read loop.toml")?)
     }
@@ -144,7 +147,13 @@ impl Manifest {
             );
             return profile.validate();
         }
-        if self.item_type == "game" {
+        // Old manifests encode a template name as a type. Validate that tag for
+        // compatibility only; the exact WIT identity selects the runtime.
+        if self.replay_adapter() {
+            ensure!(
+                self.item_type == "game",
+                "E_GAME_HOST: replay bindings require the legacy game manifest"
+            );
             ensure!(
                 matches!(self.language, Language::Rust),
                 "game template requires --language rust (no JS prerequisite)"
@@ -153,19 +162,11 @@ impl Manifest {
                 self.host == "embedded" && self.host_source.is_none(),
                 "E_GAME_HOST: game projects require host = embedded without host_source"
             );
-            ensure!(
-                matches!(
-                    self.bindings.as_str(),
-                    "loopkit:game/game-app@0.1.0"
-                        | crate::game_host::AUTHORED
-                        | crate::game_host::RESIDENT
-                        | crate::game_host::FIELD
-                        | crate::game_host::LINKED_FIELD
-                        | crate::game_host::SPATIAL
-                ),
-                "game template requires bindings = loopkit:game/game-app@0.1.0, loopkit:game/authored-game@0.1.0, loopkit:game/resident-game@0.1.0, loopkit:game/field-game@0.1.0, loopkit:game/linked-field@0.1.0 or loopkit:game/spatial-game@0.1.0"
-            );
         } else {
+            ensure!(
+                self.item_type != "game",
+                "E_GAME_BINDINGS: unsupported replay contract; restore the saved version or supply an explicit .loop.toml application profile"
+            );
             ensure!(
                 self.host != "embedded",
                 "E_GAME_HOST: embedded host requires a game project"
@@ -353,7 +354,7 @@ fn scaffold(dir: &Path, m: &Manifest) -> Result<()> {
         dir.join(".gitignore"),
         "**/target/\n**/node_modules/\n**/dist/\n.loop/\n",
     )?;
-    if m.item_type == "game" {
+    if m.replay_adapter() {
         write(
             dir.join("component/wit/game.wit"),
             include_str!("../assets/game.wit"),

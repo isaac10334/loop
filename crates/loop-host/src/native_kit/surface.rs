@@ -5,9 +5,7 @@
 //! trusted presentation dispatch.
 
 use crate::document_runtime::SurfacePort;
-use loop_core::json::decode_strict_json;
 use loop_core::surface::SurfaceState;
-use serde_json::Value;
 use std::sync::{
     Arc, Mutex,
     atomic::{AtomicUsize, Ordering},
@@ -15,8 +13,9 @@ use std::sync::{
 use tokio::sync::Notify;
 
 /// Strict bounded JSON rejects duplicate decoded keys instead of last-writer-wins.
-pub(crate) fn decode(bytes: &[u8]) -> wasmtime::Result<Value> {
-    decode_strict_json(bytes).map_err(|e| wasmtime::Error::msg(e.to_string()))
+#[cfg(any(test, all(windows, feature = "desktop")))]
+pub(crate) fn decode(bytes: &[u8]) -> wasmtime::Result<serde_json::Value> {
+    loop_core::json::decode_strict_json(bytes).map_err(|e| wasmtime::Error::msg(e.to_string()))
 }
 
 /// Narrow surface owner. Render callback only sees validated bounded JSON; events
@@ -44,6 +43,7 @@ impl NativeSurface {
         self.pending.load(Ordering::SeqCst)
     }
 
+    #[cfg(all(windows, feature = "desktop"))]
     pub(crate) fn take_queued_event(&self) -> Option<String> {
         self.state.lock().unwrap().pop_event()
     }

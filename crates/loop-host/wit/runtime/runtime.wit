@@ -1,0 +1,41 @@
+package loopkit:runtime@0.1.0;
+
+/// Reads only the entries supplied to this import by the host.
+interface lookup {
+    get: func(key: string) -> result<u32, string>;
+}
+
+/// Indices are local to the instance's approved program. A successful submit
+/// stages one batch. The host commits only after a successful frame return.
+interface gpu {
+    record upload { buffer: u32, offset: u64, data: list<u8> }
+    record compute { pipeline: u32, x: u32, y: u32, z: u32 }
+    record render { pipeline: u32, vertices: u32, instances: u32 }
+    record indirect { pipeline: u32, buffer: u32, offset: u64 }
+    record transfer { src: u32, dst: u32, src-offset: u64, dst-offset: u64, size: u64 }
+    variant command {
+        write(upload), dispatch(compute), draw(render), draw-indirect(indirect),
+        dispatch-indirect(indirect), copy(transfer),
+    }
+    submit: func(commands: list<command>) -> result<_, string>;
+}
+
+interface application {
+    record input {
+        sequence: u64,
+        width: u32,
+        height: u32,
+        elapsed-us: u64,
+        keys: list<string>,
+        pointer: option<tuple<f32, f32>>,
+        checkpoint: option<list<u8>>,
+    }
+    /// Application-defined response. Persistence is a separate host decision.
+    frame: func(event: input) -> result<list<u8>, string>;
+}
+
+world runner {
+    import lookup;
+    import gpu;
+    export application;
+}

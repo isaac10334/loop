@@ -1,7 +1,7 @@
 //! Line-mode terminal client. Only explicit starts create a process. Capture the last
 //! 32 KiB per stream, never interpret child output as terminal control sequences.
 use super::*;
-use crate::config_process::ProcessTree;
+use loop_host::process_tree::ProcessTree;
 use std::{
     io::{self, BufRead, Write},
     process::{Child, Command as Process, Stdio},

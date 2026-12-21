@@ -316,18 +316,31 @@ pub async fn headless(
 }
 /// Portable, I/O-free micro-kernel primitives shared with `wasm32` targets.
 pub use loop_core as core;
+pub mod assembly;
+pub mod composition;
+pub mod dag_host;
 #[cfg(feature = "desktop")]
 pub mod desktop;
 /// Async nominal document execution, separate from legacy application dispatch.
 pub mod document_runtime;
 /// Native lifecycle/presentation through bounded semantic surface ports.
 pub mod native_kit;
+#[cfg(all(windows, feature = "presentation"))]
+pub mod presentation;
+pub mod process_tree;
+pub mod profile;
 /// Sandboxed, import-free `invoke-v1` Wasm Component plugin execution.
 pub mod pure_component;
+pub mod resident;
+#[cfg(feature = "loop-gpu")]
+pub mod runtime;
 /// Sandboxed Wasm Component host for code-defined `task-planner` DAGs.
 pub mod task_dag;
+pub mod toolchain_host;
+pub mod transfer;
 /// Language-agnostic black-box WIT-boundary oracle runner for Wasm Components.
 pub mod wit_oracle;
+pub mod workspace;
 
 #[cfg(test)]
 mod tests {

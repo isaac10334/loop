@@ -8,7 +8,11 @@ const sha=(bytes:Uint8Array)=>new Bun.CryptoHasher('sha256').update(bytes).diges
 const sources:Record<string,string>={};
 for(const glob of ['crates/loop-cli/host-tools/**/*.ts','crates/loop-cli/templates/**/*','skills/**/*','packages/*/dist/**/*']) for await(const path of new Bun.Glob(glob).scan({cwd:root,onlyFiles:true})) {
  if(path.includes('/node_modules/')||path.includes('\\node_modules\\'))continue;
- sources[path.replaceAll('\\','/')]=sha(new Uint8Array(await Bun.file(resolve(root,path)).arrayBuffer()));
+ const portable = path.replaceAll('\\','/');
+ // Retired packages may leave ignored dist trees in a long-lived checkout.
+ const owner = /^(packages\/[^/]+)\/dist\//.exec(portable)?.[1];
+ if (owner && !(await Bun.file(resolve(root, owner, 'package.json')).exists())) continue;
+ sources[portable]=sha(new Uint8Array(await Bun.file(resolve(root,path)).arrayBuffer()));
 }
 for(const [source,target] of [['contracts/host-kit-protocol-golden.json','protocol-golden.json'],['scripts/manage.ps1','manage.ps1'],['rust-toolchain.toml','rust-toolchain.toml'],['contracts/application/wit/application.wit','application.wit'],['contracts/game/wit/game.wit','game.wit']]) {
  const bytes=await Bun.file(resolve(root,source!)).bytes();

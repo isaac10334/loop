@@ -1,0 +1,434 @@
+//! Windows UI-thread owner for a linked application's resident RGBA8 output.
+//! The swapchain follows physical window size; the reviewed output and frame
+//! dimensions stay fixed. No pixel readback or guest access to window handles.
+
+mod input;
+mod surface;
+mod timing;
+
+use crate::{
+    profile::Linked,
+    runtime::{Grants, Instance},
+};
+use anyhow::{Context, Result, ensure};
+use input::Controls;
+use serde::Serialize;
+use std::time::{Duration, Instant};
+use surface::View;
+pub use timing::Distribution;
+use timing::{Cadence, Frame, Timing};
+use winit::{
+    application::ApplicationHandler,
+    dpi::PhysicalSize,
+    event::WindowEvent,
+    event_loop::{ActiveEventLoop, ControlFlow, EventLoop},
+    platform::windows::EventLoopBuilderExtWindows,
+    window::WindowId,
+};
+
+/// Trusted caller policy, never read from a guest or a profile.
+pub struct Options {
+    pub title: String,
+    /// Initial client area in physical pixels.
+    pub size: [u32; 2],
+    /// Total presents including warmup; `None` runs until closed or cancelled.
+    pub max_frames: Option<u64>,
+    pub target_hz: u32,
+    pub warmup_frames: u64,
+    /// Diagnostic only: synchronously read the resident output before every Nth
+    /// present, including warmup. The ordinary path performs no capture.
+    pub capture_every: Option<u64>,
+    /// Requires at least three finite frames. After the first, request an OS
+    /// resize and inject ArrowRight + center pointer for one frame. This does
+    /// not simulate OS events or contribute to OS input latency samples.
+    pub scripted: bool,
+    /// Application-defined data delivered only on the first guest frame.
+    pub checkpoint: Option<Vec<u8>>,
+    /// Fast, monotonic predicate polled on the UI thread, including when idle
+    /// and before guest command commit. Cannot preempt a driver or guest call.
+    pub cancelled: Option<Box<dyn Fn() -> bool>>,
+}
+
+impl Default for Options {
+    fn default() -> Self {
+        Self {
+            title: "Loop".into(),
+            size: [960, 540],
+            max_frames: None,
+            target_hz: 120,
+            warmup_frames: 0,
+            capture_every: None,
+            scripted: false,
+            checkpoint: None,
+            cancelled: None,
+        }
+    }
+}
+
+impl Options {
+    fn validate(&self) -> Result<()> {
+        ensure!(
+            self.size.iter().all(|side| (1..=16384).contains(side)),
+            "invalid initial size"
+        );
+        ensure!((1..=1000).contains(&self.target_hz), "invalid target Hz");
+        ensure!(
+            self.capture_every
+                .is_none_or(|n| n > 0 && self.max_frames.is_none_or(|limit| n <= limit)),
+            "capture interval must be positive and within the frame budget"
+        );
+        ensure!(
+            self.max_frames.is_none_or(|n| n > self.warmup_frames),
+            "require a frame after warmup"
+        );
+        ensure!(
+            !self.scripted || matches!(self.max_frames, Some(3..)),
+            "script requires at least three finite frames"
+        );
+        ensure!(
+            self.checkpoint
+                .as_ref()
+                .is_none_or(|b| b.len() <= 256 << 10),
+            "E_FRAME_INPUT: checkpoint too large"
+        );
+        Ok(())
+    }
+
+    fn cancelled(&self) -> bool {
+        self.cancelled.as_ref().is_some_and(|f| f())
+    }
+}
+
+/// Timings are host wall-clock observations, not GPU timestamps or scanout.
+/// Distributions and misses exclude warmup; all other counters include it.
+#[derive(Default, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Report {
+    pub adapter: String,
+    pub output_size: [u32; 2],
+    pub surface_size: [u32; 2],
+    pub target_hz: u32,
+    pub warmup_frames: u64,
+    /// Guest program counters only, excluding host blits.
+    pub gpu: loop_gpu::Stats,
+    /// Successful FIFO queue.present calls, not confirmed displays.
+    pub presented: u64,
+    pub skipped: u64,
+    /// Changes in size between actually presented frames.
+    pub resizes: u64,
+    pub input_events: u64,
+    pub scripted_inputs: u64,
+    pub interval_us: Distribution,
+    /// Absolute deviation of each measured interval from the target period.
+    pub jitter_us: Distribution,
+    /// How late redraw began relative to the scheduled start (not just timer latency).
+    pub start_late_us: Distribution,
+    /// Present returns after their slot's absolute end. Unlike interval overruns,
+    /// this tests whether the work fit the schedule, not just inter-frame jitter.
+    pub scheduled_misses: u64,
+    /// Whole elapsed slots bypassed instead of issuing catch-up draws after stalls.
+    pub skipped_slots: u64,
+    pub captures: u64,
+    pub capture_us: Distribution,
+    /// SHA-256 of the last captured packed RGBA8 output, hashed after the loop.
+    pub last_capture_sha256: Option<String>,
+    /// Number of present-to-present intervals strictly greater than 1/target_hz.
+    pub missed_deadlines: u64,
+    /// Longest consecutive run of missed deadlines across all measured frames.
+    pub longest_miss_streak: u64,
+    pub acquire_us: Distribution,
+    /// After acquisition through queue.present, including any blocking waits.
+    pub frame_cpu_us: Distribution,
+    /// Oldest pending OS input callback to the corresponding queue.present.
+    pub input_to_present_us: Distribution,
+    pub startup_us: u64,
+    pub teardown_us: u64,
+    /// `closed`, `cancelled` or `frame-limit`.
+    pub exit: &'static str,
+    /// Opaque guest data. Persistence and trust decisions remain with the caller.
+    pub last_response: Vec<u8>,
+}
+
+/// Run one winit event loop on the calling Windows UI thread (once per
+/// process). Keep this thread available for callbacks until `run` returns.
+/// `keys` contains held physical winit codes (`KeyA`, `ArrowLeft`, `Space`,
+/// etc.) and `MouseLeft`/`MouseMiddle`/`MouseRight`; quick taps last one frame.
+/// Pointer coordinates are output pixels from top left. Elapsed time starts at
+/// the first acquired frame. Device/surface loss and guest errors terminate the
+/// session; restart in a fresh process, never replay an uncertain submission.
+pub fn run(
+    linked: &Linked,
+    approved_sha256: &str,
+    grants: Grants,
+    options: Options,
+) -> Result<Report> {
+    let start = Instant::now();
+    options.validate()?;
+    Instance::check_grants(linked, approved_sha256, &grants)?;
+    ensure!(
+        linked.program().is_some(),
+        "presentation requires a GPU program"
+    );
+    let event_loop = EventLoop::builder().with_any_thread(true).build()?;
+    let mut app = App {
+        linked,
+        approved: approved_sha256,
+        grants: Some(grants),
+        clock: Cadence::new(start, options.target_hz),
+        report: Report {
+            target_hz: options.target_hz,
+            ..Report::default()
+        },
+        options,
+        start,
+        capture: None,
+        epoch: None,
+        view: None,
+        outcome: None,
+        controls: Controls::default(),
+        timing: Timing::default(),
+    };
+    event_loop.run_app(&mut app)?;
+    app.report.exit = app.outcome.context("unexpected event loop exit")??;
+    app.report.input_events = app.controls.events;
+    app.report.last_capture_sha256 = app.capture.as_deref().map(crate::profile::digest);
+    app.timing.finish(&mut app.report);
+    Ok(app.report)
+}
+
+struct App<'a> {
+    linked: &'a Linked,
+    approved: &'a str,
+    grants: Option<Grants>,
+    options: Options,
+    start: Instant,
+    clock: Cadence,
+    epoch: Option<Instant>,
+    capture: Option<Vec<u8>>,
+    view: Option<View>,
+    outcome: Option<Result<&'static str>>,
+    controls: Controls,
+    timing: Timing,
+    report: Report,
+}
+
+impl App<'_> {
+    fn stop(&mut self, event_loop: &ActiveEventLoop, outcome: Result<&'static str>) {
+        self.outcome.get_or_insert(outcome);
+        event_loop.exit();
+    }
+
+    fn open(&mut self, event_loop: &ActiveEventLoop, grants: Grants) -> Result<()> {
+        let view = View::open(
+            event_loop,
+            self.linked,
+            self.approved,
+            grants,
+            &self.options,
+        )?;
+        let input = view.instance.input();
+        self.report.output_size = [input.width, input.height];
+        self.report.adapter = view
+            .instance
+            .graphics()
+            .context("missing GPU session")?
+            .adapter()
+            .to_owned();
+        self.view = Some(view);
+        let ready = Instant::now();
+        self.report.startup_us = (ready - self.start).as_micros() as u64;
+        self.start = ready;
+        self.clock = Cadence::new(ready, self.options.target_hz);
+        Ok(())
+    }
+
+    fn redraw(&mut self) -> Result<Option<&'static str>> {
+        let view = self.view.as_mut().context("missing presentation view")?;
+        let start = Instant::now();
+        if start < self.clock.due() {
+            return Ok(None);
+        }
+        let size = view.window.inner_size();
+        let Some(frame) = view.acquire(size)? else {
+            self.report.skipped += 1;
+            self.report.skipped_slots += self.clock.advance(Instant::now());
+            return Ok(None);
+        };
+        let acquired = Instant::now();
+        let mut input = view.instance.input();
+        input.elapsed_us = (acquired - *self.epoch.get_or_insert(acquired)).as_micros() as u64;
+        input.checkpoint = self.options.checkpoint.take();
+        let mut event = self.controls.sample(&mut input, size);
+        if self.options.scripted && self.report.presented == 1 {
+            if !input.keys.iter().any(|key| key == "ArrowRight") {
+                input.keys.push("ArrowRight".into());
+            }
+            input.pointer = Some((input.width as f32 / 2.0, input.height as f32 / 2.0));
+            self.report.scripted_inputs += 1;
+            event = None;
+        }
+        // Distinguish cancellation actually observed by the runtime from a
+        // concurrent signal arriving after an unrelated guest or GPU failure.
+        let cancelled = std::cell::Cell::new(false);
+        self.report.last_response = match view.instance.frame_with_cancel(&input, || {
+            cancelled.set(self.options.cancelled());
+            cancelled.get()
+        }) {
+            Ok(response) => response,
+            Err(_) if cancelled.get() => return Ok(Some("cancelled")),
+            Err(error) => return Err(error),
+        };
+        let capture = if self
+            .options
+            .capture_every
+            .is_some_and(|n| (self.report.presented + 1).is_multiple_of(n))
+        {
+            let before = Instant::now();
+            self.capture = Some(view.instance.capture()?);
+            self.report.captures += 1;
+            Some(before.elapsed())
+        } else {
+            None
+        };
+        view.present(frame)?;
+        let now = Instant::now();
+        let warmup = self.report.presented < self.options.warmup_frames;
+        self.timing.record(
+            &self.clock,
+            Frame {
+                start,
+                acquired,
+                presented: now,
+                event,
+                capture,
+            },
+            warmup,
+        );
+        self.report.skipped_slots += self.clock.advance(now);
+        self.report.warmup_frames += u64::from(warmup);
+        if self.report.presented > 0 && self.report.surface_size != [size.width, size.height] {
+            self.report.resizes += 1;
+        }
+        self.report.surface_size = [size.width, size.height];
+        self.report.presented += 1;
+        if self.options.scripted && self.report.presented == 1 {
+            let width = if size.width > 400 {
+                size.width - 64
+            } else {
+                size.width + 64
+            };
+            let _ = view
+                .window
+                .request_inner_size(PhysicalSize::new(width, size.height));
+        }
+        if Some(self.report.presented) == self.options.max_frames {
+            ensure!(
+                !self.options.scripted || self.report.resizes > 0,
+                "script did not present a resized surface"
+            );
+            return Ok(Some("frame-limit"));
+        }
+        Ok(None)
+    }
+}
+
+impl ApplicationHandler for App<'_> {
+    fn resumed(&mut self, event_loop: &ActiveEventLoop) {
+        if let Some(grants) = self.grants.take()
+            && let Err(error) = self.open(event_loop, grants)
+        {
+            self.stop(event_loop, Err(error));
+        }
+    }
+
+    fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
+        if self.outcome.is_some() || self.view.as_ref().is_none_or(|v| v.window.id() != id) {
+            return;
+        }
+        match event {
+            WindowEvent::CloseRequested | WindowEvent::Destroyed => {
+                self.stop(event_loop, Ok("closed"))
+            }
+            WindowEvent::RedrawRequested => match self.redraw() {
+                Ok(None) => (),
+                Ok(Some(reason)) => self.stop(event_loop, Ok(reason)),
+                Err(error) => self.stop(event_loop, Err(error)),
+            },
+            _ => self.controls.event(&event),
+        }
+    }
+
+    fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        if self.outcome.is_some() {
+            return;
+        }
+        let Some(view) = &self.view else { return };
+        if self.options.cancelled() {
+            return self.stop(event_loop, Ok("cancelled"));
+        }
+        if let Err(error) = view.check() {
+            return self.stop(event_loop, Err(error));
+        }
+        let now = Instant::now();
+        let last = self.timing.last_present.unwrap_or(self.start);
+        if self.options.max_frames.is_some() && now - last > Duration::from_secs(15) {
+            return self.stop(
+                event_loop,
+                Err(anyhow::anyhow!("no presentation progress for 15 seconds")),
+            );
+        }
+        let idle = now + Duration::from_millis(100);
+        let wake = if view.window.is_minimized() == Some(true) {
+            idle
+        } else if now >= self.clock.due() {
+            view.window.request_redraw();
+            idle
+        } else {
+            self.clock.due().min(idle)
+        };
+        event_loop.set_control_flow(ControlFlow::WaitUntil(wake));
+    }
+
+    fn exiting(&mut self, _: &ActiveEventLoop) {
+        if let Some(view) = self.view.take() {
+            let start = Instant::now();
+            view.instance.cancellation().revoke();
+            if let Some(graphics) = view.instance.graphics() {
+                self.report.gpu = graphics.stats();
+            }
+            if let Err(error) = view.drain()
+                && !matches!(self.outcome, Some(Err(_)))
+            {
+                self.outcome = Some(Err(error));
+            }
+            drop(view);
+            self.report.teardown_us = start.elapsed().as_micros() as u64;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn validate_finite_script_and_frame_budget_before_startup() {
+        let mut options = Options {
+            scripted: true,
+            ..Options::default()
+        };
+        assert!(options.validate().is_err());
+        options.max_frames = Some(2);
+        assert!(options.validate().is_err());
+        options.max_frames = Some(3);
+        assert!(options.validate().is_ok());
+        for n in [0, 4] {
+            options.capture_every = Some(n);
+            assert!(options.validate().is_err());
+        }
+        options.capture_every = Some(3);
+        assert!(options.validate().is_ok());
+        options.warmup_frames = 3;
+        assert!(options.validate().is_err());
+    }
+}

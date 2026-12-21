@@ -7,6 +7,8 @@ metadata never grants access. Existing identities remain compatibility contracts
 | Contract source | State and owner |
 | --- | --- |
 | [Native application](application/wit/application.wit) | Implemented scoped Rust host/starter profile; not a generic TypeScript host adapter. |
+| [Composed application](runtime/wit/runtime.wit) | Candidate frame, scoped lookup and batched GPU imports. See [profile and limits](../specs/host-kits.md). |
+| [Palette](composed-filter/wit/tones.wit) and [volume](composed-volume/wit/volume.wit) | Project-owned example contracts. Neither is built into the runtime. |
 | [Scripting engine](scripting/engine/world.wit) | Fixed engine imports/exports; dynamic script methods use this engine ABI. |
 | [Scripting services](scripting/wit/services.wit) | Engine service bridge; concrete hosts enforce access. |
 | [UI surfaces](ui/wit/surfaces.wit) | Surface protocol; support depends on the actual host/profile. |

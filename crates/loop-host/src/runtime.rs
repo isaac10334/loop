@@ -1,0 +1,405 @@
+//! Stock, synchronous Wasmtime + wgpu host for a linked application. Each launch
+//! owns an engine (including its interrupt epoch), a store and an optional GPU
+//! session. No WASI context, native plugin loading or implicit dependency grants.
+use crate::{profile::Linked, transfer};
+use anyhow::{Result, ensure};
+use std::{
+    collections::BTreeMap,
+    sync::{
+        Arc, Weak,
+        atomic::{AtomicBool, Ordering},
+    },
+};
+use wasmtime::error::Context as WasmtimeContext;
+use wasmtime::{
+    Config, Engine, Store, StoreLimits, StoreLimitsBuilder,
+    component::{Component, HasSelf, Linker},
+};
+
+use graphics::{Budget, Command, Program, Session};
+pub use loop_gpu as graphics;
+
+mod bindings {
+    wasmtime::component::bindgen!({
+        path: "wit/runtime", world: "runner",
+        additional_derives: [serde::Deserialize, serde::Serialize],
+    });
+}
+pub use bindings::exports::loopkit::runtime::application::Input;
+use bindings::loopkit::runtime::{gpu, lookup};
+
+pub const GPU: &str = "loopkit:runtime/gpu@0.1.0";
+pub const LOOKUP: &str = "loopkit:runtime/lookup@0.1.0";
+const APPLICATION: &str = "loopkit:runtime/application@0.1.0";
+const MAX_RESPONSE: usize = 256 << 10;
+const FUEL: u64 = 100_000_000;
+
+/// Issued by the embedder, never deserialized from the application. Each port
+/// names the *importing* node, not a transitively privileged root. Explicitly
+/// granting an empty lookup allows calls but discloses no entries.
+#[derive(Default)]
+pub struct Grants {
+    pub gpu: Option<String>,
+    pub lookup: Option<(String, BTreeMap<String, u32>)>,
+}
+
+struct Gate {
+    engine: Engine,
+    retired: AtomicBool,
+}
+
+/// A retained cancellation handle cannot keep an instance or its engine alive.
+/// Cancellation interrupts Wasm, not a driver call. An already admitted GPU
+/// operation may finish, including a callback on the submitting thread. A replacement instance has a different gate.
+#[derive(Clone)]
+pub struct Cancellation(Weak<Gate>);
+impl Cancellation {
+    pub fn revoke(&self) {
+        if let Some(gate) = self.0.upgrade() {
+            gate.retired.store(true, Ordering::Release);
+            gate.engine.increment_epoch();
+        }
+    }
+    pub fn retired(&self) -> bool {
+        self.0
+            .upgrade()
+            .is_none_or(|gate| gate.retired.load(Ordering::Acquire))
+    }
+}
+
+struct State {
+    limits: StoreLimits,
+    gate: Arc<Gate>,
+    entries: BTreeMap<String, u32>,
+    active: bool,
+    invalid: bool,
+    pending: Option<Vec<gpu::Command>>,
+}
+
+impl lookup::Host for State {
+    fn get(&mut self, key: String) -> Result<u32, String> {
+        if self.gate.retired.load(Ordering::Acquire) || !self.active || key.len() > 256 {
+            return Err("E_LOOKUP_DENIED".into());
+        }
+        self.entries
+            .get(&key)
+            .copied()
+            .ok_or_else(|| "E_LOOKUP_DENIED".into())
+    }
+}
+impl gpu::Host for State {
+    fn submit(&mut self, commands: Vec<gpu::Command>) -> Result<(), String> {
+        if !self.active
+            || self.invalid
+            || self.pending.is_some()
+            || self.gate.retired.load(Ordering::Acquire)
+            || !(1..=4096).contains(&commands.len())
+        {
+            self.invalid = true;
+            return Err("E_FRAME_BATCH".into());
+        }
+        self.pending = Some(commands);
+        Ok(())
+    }
+}
+
+fn lower(command: gpu::Command) -> Command {
+    match command {
+        gpu::Command::Write(w) => Command::Write {
+            buffer: w.buffer,
+            offset: w.offset,
+            data: w.data,
+        },
+        gpu::Command::Dispatch(d) => Command::Dispatch {
+            pipeline: d.pipeline,
+            groups: [d.x, d.y, d.z],
+        },
+        gpu::Command::Draw(d) => Command::Draw {
+            pipeline: d.pipeline,
+            vertices: d.vertices,
+            instances: d.instances,
+        },
+        gpu::Command::DispatchIndirect(d) => Command::DispatchIndirect {
+            pipeline: d.pipeline,
+            buffer: d.buffer,
+            offset: d.offset,
+        },
+        gpu::Command::DrawIndirect(d) => Command::DrawIndirect {
+            pipeline: d.pipeline,
+            buffer: d.buffer,
+            offset: d.offset,
+        },
+        gpu::Command::Copy(c) => Command::Copy {
+            src: c.src,
+            dst: c.dst,
+            src_offset: c.src_offset,
+            dst_offset: c.dst_offset,
+            size: c.size,
+        },
+    }
+}
+
+/// A live application. Drop retires the generation. On frame failure discard
+/// the instance: guest state may have advanced, even without a GPU submission.
+pub struct Instance {
+    store: Store<State>,
+    runner: bindings::Runner,
+    session: Option<Session>,
+    size: [u32; 2],
+    sequence: u64,
+}
+
+impl Instance {
+    /// Approve the exact profile separately from issuing rights. Program and
+    /// Component bytes have already been captured; no paths are reopened.
+    pub fn launch(linked: &Linked, approved_sha256: &str, grants: Grants) -> Result<Self> {
+        Self::open(linked, approved_sha256, grants, |program| {
+            Session::new(program, Budget::default())
+        })
+    }
+
+    /// Share the presenter's device without exposing it to application code.
+    #[cfg(all(windows, feature = "presentation"))]
+    pub fn launch_on(
+        linked: &Linked,
+        approved_sha256: &str,
+        grants: Grants,
+        device: wgpu::Device,
+        queue: wgpu::Queue,
+    ) -> Result<Self> {
+        Self::open(linked, approved_sha256, grants, |program| {
+            Session::from_device(program, Budget::default(), device, queue)
+        })
+    }
+
+    /// Check selection and explicit grants before allocating platform resources.
+    pub fn check_grants(linked: &Linked, approved_sha256: &str, grants: &Grants) -> Result<()> {
+        ensure!(
+            linked.sha256() == approved_sha256,
+            "E_PROFILE_APPROVAL: expected the independently reviewed profile SHA-256"
+        );
+        for node in &linked.profile().component {
+            for (port, target) in &node.bindings {
+                ensure!(
+                    target != "$host"
+                        || port.starts_with("wasi:")
+                        || matches!(port.as_str(), GPU | LOOKUP),
+                    "E_PROFILE_PORT: no stock provider for {port}"
+                );
+            }
+        }
+        ensure!(
+            linked.importer(GPU) == grants.gpu.as_deref(),
+            "E_GPU_GRANT: require exact importer {:?}",
+            linked.importer(GPU)
+        );
+        ensure!(
+            linked.importer(LOOKUP) == grants.lookup.as_ref().map(|(id, _)| id.as_str()),
+            "E_LOOKUP_GRANT: require exact importer {:?}",
+            linked.importer(LOOKUP)
+        );
+        ensure!(
+            linked.program().is_some() == grants.gpu.is_some(),
+            "E_GPU_PROGRAM: require exactly one program for a GPU import"
+        );
+        Ok(())
+    }
+
+    fn open(
+        linked: &Linked,
+        approved_sha256: &str,
+        grants: Grants,
+        device: impl FnOnce(&Program) -> Result<Session>,
+    ) -> Result<Self> {
+        Self::check_grants(linked, approved_sha256, &grants)?;
+        let program = linked
+            .program()
+            .map(serde_json::from_slice::<Program>)
+            .transpose()?;
+        let size = if let Some(p) = &program {
+            p.validate(Budget::default())?;
+            [p.width, p.height]
+        } else {
+            [0, 0]
+        };
+        let mut config = Config::new();
+        config
+            .consume_fuel(true)
+            .epoch_interruption(true)
+            .wasm_component_model(true);
+        let engine = Engine::new(&config)?;
+        let component = Component::from_binary(&engine, linked.component())?;
+        transfer::check_other_imports(&component, &[(LOOKUP, "get"), (GPU, "submit")])?;
+        ensure!(
+            component
+                .component_type()
+                .exports(&engine)
+                .any(|(name, _)| name == APPLICATION),
+            "E_PROFILE_APPLICATION: missing {APPLICATION}"
+        );
+        let mut linker = Linker::new(&engine);
+        // Leave only validated WASI adapter members to be filled by trap stubs.
+        bindings::Runner::add_to_linker::<_, HasSelf<_>>(&mut linker, |s| s)?;
+        linker.define_unknown_imports_as_traps(&component)?;
+        let gate = Arc::new(Gate {
+            engine: engine.clone(),
+            retired: AtomicBool::new(false),
+        });
+        let mut store = Store::new(
+            &engine,
+            State {
+                gate,
+                entries: grants
+                    .lookup
+                    .map(|(_, entries)| entries)
+                    .unwrap_or_default(),
+                limits: StoreLimitsBuilder::new()
+                    .memory_size(64 << 20)
+                    .memories(32)
+                    .instances(256)
+                    .tables(64)
+                    .table_elements(65536)
+                    .build(),
+                active: false,
+                invalid: false,
+                pending: None,
+            },
+        );
+        store.limiter(|s| &mut s.limits);
+        // Wasmtime charges the outer list slots as well as the upload bytes.
+        store.set_hostcall_fuel(transfer::TRANSFER_BYTES + 4096 * size_of::<gpu::Command>());
+        store.set_fuel(FUEL)?;
+        store.set_epoch_deadline(1);
+        let runner = bindings::Runner::instantiate(&mut store, &component, &linker)
+            .context("E_PROFILE_START: link application")?;
+        ensure!(
+            !store.data().invalid,
+            "E_PROFILE_START: work attempted before first frame"
+        );
+        let session = program.as_ref().map(device).transpose()?;
+        Ok(Self {
+            store,
+            runner,
+            session,
+            size,
+            sequence: 0,
+        })
+    }
+
+    pub fn cancellation(&self) -> Cancellation {
+        Cancellation(Arc::downgrade(&self.store.data().gate))
+    }
+    pub fn graphics(&self) -> Option<&Session> {
+        self.session.as_ref()
+    }
+    /// Return a fresh input envelope. The host supplies elapsed time and events.
+    pub fn input(&self) -> Input {
+        Input {
+            sequence: self.sequence,
+            width: self.size[0],
+            height: self.size[1],
+            elapsed_us: 0,
+            keys: vec![],
+            pointer: None,
+            checkpoint: None,
+        }
+    }
+    /// Submit only after a successful guest return and cancellation check.
+    pub fn frame(&mut self, input: &Input) -> Result<Vec<u8>> {
+        self.frame_with_cancel(input, || false)
+    }
+
+    /// Poll a cooperative cancellation source at admission and again immediately
+    /// before commit. Use `cancellation().revoke()` to interrupt in-flight Wasm.
+    pub fn frame_with_cancel(
+        &mut self,
+        input: &Input,
+        cancelled: impl Fn() -> bool,
+    ) -> Result<Vec<u8>> {
+        ensure!(!cancelled(), "E_FRAME_CANCELLED");
+        ensure!(
+            input.sequence == self.sequence && [input.width, input.height] == self.size,
+            "E_FRAME_STALE"
+        );
+        ensure!(
+            input.keys.len() <= 256
+                && input.keys.iter().all(|k| k.len() <= 128)
+                && input
+                    .checkpoint
+                    .as_ref()
+                    .is_none_or(|data| data.len() <= MAX_RESPONSE),
+            "E_FRAME_INPUT"
+        );
+        let cancellation = self.cancellation();
+        ensure!(!cancellation.retired(), "E_FRAME_REVOKED");
+        let result = self.execute(input, cancelled);
+        if result.is_err() {
+            cancellation.revoke();
+        }
+        result
+    }
+    fn execute(&mut self, input: &Input, cancelled: impl Fn() -> bool) -> Result<Vec<u8>> {
+        self.store.set_fuel(FUEL)?;
+        self.store.data_mut().active = true;
+        let answer = self
+            .runner
+            .loopkit_runtime_application()
+            .call_frame(&mut self.store, input);
+        let state = self.store.data_mut();
+        state.active = false;
+        let pending = state.pending.take();
+        let response = answer
+            .context("E_FRAME_TRAP")?
+            .map_err(|e| anyhow::anyhow!("E_FRAME: {e}"))?;
+        ensure!(
+            !state.invalid && response.len() <= MAX_RESPONSE,
+            "E_FRAME_INVALID"
+        );
+        let next = self.sequence.checked_add(1).context("E_FRAME_EXHAUSTED")?;
+        ensure!(!cancelled(), "E_FRAME_CANCELLED");
+        // Commit point. Do not hold a lock over poll/submit: driver callbacks
+        // may synchronously signal cancellation from this same thread.
+        ensure!(
+            !state.gate.retired.load(Ordering::Acquire),
+            "E_FRAME_REVOKED"
+        );
+        if let Some(commands) = pending {
+            let commands: Vec<_> = commands.into_iter().map(lower).collect();
+            self.session
+                .as_mut()
+                .context("E_GPU_GRANT")?
+                .submit(&commands)?;
+        }
+        self.sequence = next;
+        Ok(response)
+    }
+    /// Host-only bounded buffer readback. Never grants a guest a mapping or device.
+    /// At most one pending summary per instance. Poll it on this same instance.
+    pub fn request_summary(&mut self, buffer: u32, offset: u64, size: u64) -> Result<()> {
+        ensure!(!self.cancellation().retired(), "E_FRAME_REVOKED");
+        self.session
+            .as_mut()
+            .context("E_GPU_GRANT")?
+            .request_summary(buffer, offset, size)
+    }
+    /// Revocation discards even an already queued summary. Never route a pending
+    /// result into the instance that replaces its owner.
+    pub fn poll_summary(&mut self) -> Result<Option<Vec<u8>>> {
+        ensure!(!self.cancellation().retired(), "E_FRAME_REVOKED");
+        let value = self
+            .session
+            .as_mut()
+            .context("E_GPU_GRANT")?
+            .poll_summary()?;
+        ensure!(!self.cancellation().retired(), "E_FRAME_REVOKED");
+        Ok(value)
+    }
+    /// Explicit diagnostic readback, not part of the ordinary frame path.
+    pub fn capture(&mut self) -> Result<Vec<u8>> {
+        ensure!(
+            !self.store.data().gate.retired.load(Ordering::Acquire),
+            "E_FRAME_REVOKED"
+        );
+        self.session.as_mut().context("E_GPU_GRANT")?.read_rgba8()
+    }
+}

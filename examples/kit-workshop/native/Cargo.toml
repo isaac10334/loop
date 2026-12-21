@@ -1,0 +1,14 @@
+[workspace]
+
+[package]
+name = "workshop-host"
+version = "1.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+workshop-palette = { path = "palette", version = "=1.0.0" }
+wasmtime = { version = "=48.0.0", default-features = false, features = ["std", "runtime", "cranelift", "component-model"] }
+
+[profile.dev]
+debug = 0
