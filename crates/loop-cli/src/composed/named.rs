@@ -6,8 +6,14 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{fs, io::Read};
 
+#[cfg(windows)]
+mod stage;
+
 #[derive(clap::Subcommand)]
 pub enum Action {
+    /// Preview or run one trusted frozen Cargo build into a separate staged profile.
+    #[cfg(windows)]
+    Stage(stage::Build),
     /// Show the complete launch scope and approval digest without executing.
     Preview(Request),
     /// Save that exact scope under a new name. Never executes the application.
@@ -161,6 +167,8 @@ fn load(name: &str) -> Result<Receipt> {
 impl Action {
     pub fn run(self) -> Result<()> {
         match self {
+            #[cfg(windows)]
+            Self::Stage(build) => return build.run(),
             Self::Preview(request) => println!("{}", serde_json::to_string(&capture(request)?.0)?),
             Self::Approve { request, approve } => {
                 let (receipt, _) = capture(request)?;
