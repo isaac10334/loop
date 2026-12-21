@@ -105,6 +105,34 @@ back without recompiling, stage the previous bundle again. It resumes where it
 stopped, **not** at the latest state of the replacement. This mode neither
 reads production saves nor changes their verification rules.
 
+### Rebuild the staged root from Rust (Windows)
+
+In a second terminal, point `stage` at a trusted Cargo project whose root package
+builds one `cdylib`. Prepare the `wasm32-wasip2` target, lockfile and cached
+dependencies first. Keep the approved bundle, staging copy and sources separate.
+
+```powershell
+$build = @('filter', '.\source', '--staged-profile', '.\stage\filter.loop.toml',
+           '--cargo', (rustup which cargo), '--rustc', (rustup which rustc))
+$review = loop profile stage @build | ConvertFrom-Json
+$review.scope | ConvertTo-Json -Depth 8
+# Only after reviewing the paths, tool hashes, lockfile and build authority:
+loop profile stage @build --approve-build $review.approval
+```
+
+Each approved invocation runs one frozen, offline release build. The approval
+covers the recipe, **not** source edits, Cargo configuration or the environment.
+Native build scripts inherit your account's access, including network access.
+Use trusted tools and code in an environment without secrets. Review again after
+changing the manifest, lockfile, tools, named approval or paths.
+
+A failed compile leaves the staging copy alone. Loop checks the linked candidate
+and grants before replacing the staged root, then commits the profile last. Use
+one writer. If interrupted between replacements, restore the staging copy from
+the approved bundle. `changed: false` means the linked bytes were unchanged.
+A changed digest confirms staging, not a successful frame. Check the development
+window's `applied` or rejection event separately.
+
 ### Link without launching
 
 `loop compose PROFILE --output linked.wasm` links without executing the guest.
