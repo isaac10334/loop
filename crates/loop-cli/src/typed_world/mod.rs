@@ -3,7 +3,7 @@ mod values;
 
 use crate::{
     dev::{self, Manifest},
-    game_host::sha256_bytes,
+    sha256_bytes,
 };
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};

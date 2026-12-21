@@ -1,6 +1,4 @@
-//! Supported Rust game host: fixed-step Wasm Component, two independently disposable modes
-//! (native wgpu viewport + semantic Loop UI, and headless replay from scoped checkpoints),
-//! Loop-owned pinned tool inspection/consent, build DAG receipts, and instance stop/restart.
+//! Fixed contract implementation. No tool execution or project discovery.
 
 #[cfg(windows)]
 mod hud_gpu;
@@ -39,12 +37,12 @@ use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
+#[cfg(windows)]
+use std::process::{Command, Stdio};
 use std::{
-    collections::BTreeMap,
     fs,
     io::{Read, Write},
     path::{Path, PathBuf},
-    process::{Command, Stdio},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use wasmtime::{
@@ -58,7 +56,6 @@ wasmtime::component::bindgen!({
     path: "assets/game.wit",
 });
 
-const RUST_TOOLCHAIN: &str = "1.98.0";
 const MAX_BRUSH_BYTES: u64 = 16 * 1024;
 const MAX_TRACE_BYTES: u64 = 256 * 1024;
 // Fuel bounds guest computation, not compilation or time blocked in a host import.
@@ -512,576 +509,6 @@ fn trace_with_digest(path: &Path) -> Result<(Vec<GameCommand>, String)> {
     Ok((commands, sha256_bytes(&bytes)))
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct PinnedToolInfo {
-    pub id: String,
-    pub toolchain: String,
-    pub available: bool,
-    pub path: Option<String>,
-    pub version: Option<String>,
-    pub sha256: Option<String>,
-    pub approved: bool,
-    pub approved_sha256: Option<String>,
-    pub checksum_match: Option<bool>,
-    pub diagnostic: Option<String>,
-}
-
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct ToolApprovalsFile {
-    schema_version: u32,
-    toolchain: String,
-    approved_at_unix: u64,
-    approved_by: String,
-    tools: BTreeMap<String, ApprovedToolEntry>,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct ApprovedToolEntry {
-    path: String,
-    version: String,
-    sha256: String,
-}
-
-fn approvals_path(project_root: &Path) -> PathBuf {
-    project_root.join(".loop").join("tool-approvals.json")
-}
-
-fn find_executable_on_path(name: &str) -> Option<PathBuf> {
-    let path_var = std::env::var_os("PATH")?;
-    let exe_name = format!("{name}{}", std::env::consts::EXE_SUFFIX);
-    for dir in std::env::split_paths(&path_var) {
-        let candidate = dir.join(&exe_name);
-        if candidate.is_file() {
-            return Some(candidate);
-        }
-    }
-    None
-}
-
-fn probe_tool(
-    tool: &str,
-) -> (
-    Option<PathBuf>,
-    Option<String>,
-    Option<String>,
-    Option<String>,
-) {
-    // Hash the selected compiler and Cargo, not two copies of a rustup shim.
-    // A standalone installation still has to report the exact pinned release.
-    let path = find_executable_on_path("rustup")
-        .and_then(|rustup| {
-            Command::new(rustup)
-                .args(["which", "--toolchain", RUST_TOOLCHAIN, tool])
-                .env("RUSTUP_AUTO_INSTALL", "0")
-                .stdin(Stdio::null())
-                .output()
-                .ok()
-        })
-        .filter(|output| output.status.success())
-        .and_then(|output| String::from_utf8(output.stdout).ok())
-        .map(|s| PathBuf::from(s.trim()))
-        .filter(|p| p.is_absolute() && p.is_file())
-        .or_else(|| find_executable_on_path(tool).and_then(|p| p.canonicalize().ok()));
-    let Some(exe) = path else {
-        return (
-            None,
-            None,
-            None,
-            Some(format!(
-                "tool `{tool}` not found on PATH; install Rust {RUST_TOOLCHAIN} with target wasm32-wasip2"
-            )),
-        );
-    };
-    let hash = sha256_file(&exe).ok();
-    let out = Command::new(&exe)
-        .arg("--version")
-        .env("RUSTUP_TOOLCHAIN", RUST_TOOLCHAIN)
-        .env("RUSTUP_AUTO_INSTALL", "0")
-        .stdin(Stdio::null())
-        .output();
-    match out {
-        Ok(o) if o.status.success() => (
-            Some(exe),
-            Some(String::from_utf8_lossy(&o.stdout).trim().to_string()),
-            hash,
-            None,
-        ),
-        Ok(o) => (
-            Some(exe),
-            None,
-            hash,
-            Some(String::from_utf8_lossy(&o.stderr).trim().to_string()),
-        ),
-        Err(e) => (Some(exe), None, hash, Some(e.to_string())),
-    }
-}
-
-fn probe_wasm32_wasip2_target(rustc_exe: &Path) -> (bool, Option<String>) {
-    let out = Command::new(rustc_exe)
-        .args(["--print", "sysroot"])
-        .env("RUSTUP_TOOLCHAIN", RUST_TOOLCHAIN)
-        .env("RUSTUP_AUTO_INSTALL", "0")
-        .stdin(Stdio::null())
-        .output();
-    match out {
-        Ok(o) if o.status.success() => {
-            let sysroot = PathBuf::from(String::from_utf8_lossy(&o.stdout).trim());
-            let target_dir = sysroot.join("lib/rustlib/wasm32-wasip2/lib");
-            if target_dir.is_dir() {
-                (true, None)
-            } else {
-                (
-                    false,
-                    Some(format!(
-                        "missing wasm32-wasip2 target for Rust {RUST_TOOLCHAIN}; run `rustup target add wasm32-wasip2 --toolchain {RUST_TOOLCHAIN}`"
-                    )),
-                )
-            }
-        }
-        Ok(o) => (
-            false,
-            Some(String::from_utf8_lossy(&o.stderr).trim().to_string()),
-        ),
-        Err(e) => (false, Some(e.to_string())),
-    }
-}
-
-pub fn inspect_game_tools(project_root: &Path) -> Result<Vec<PinnedToolInfo>> {
-    let approvals: Option<ToolApprovalsFile> = approvals_path(project_root)
-        .is_file()
-        .then(|| {
-            fs::read(approvals_path(project_root))
-                .ok()
-                .and_then(|b| serde_json::from_slice(&b).ok())
-        })
-        .flatten();
-
-    let mut infos = Vec::new();
-    let mut rustc_path = None;
-    for tool in ["cargo", "rustc"] {
-        let (path, version, sha256, diag) = probe_tool(tool);
-        if tool == "rustc" {
-            rustc_path = path.clone();
-        }
-        let pinned = version
-            .as_deref()
-            .is_some_and(|v| v.split_whitespace().take(2).eq([tool, RUST_TOOLCHAIN]));
-        let diag = diag.or_else(|| {
-            (!pinned || sha256.is_none())
-                .then(|| format!("expected hashable {tool} {RUST_TOOLCHAIN}"))
-        });
-        let approved_entry = approvals
-            .as_ref()
-            .filter(|a| a.schema_version == 1 && a.toolchain == RUST_TOOLCHAIN)
-            .and_then(|a| a.tools.get(tool));
-        let approved_sha256 = approved_entry.map(|e| e.sha256.clone());
-        let checksum_match = match (&sha256, &approved_sha256) {
-            (Some(actual), Some(expected)) => Some(actual.eq_ignore_ascii_case(expected)),
-            _ => None,
-        };
-        infos.push(PinnedToolInfo {
-            id: tool.to_string(),
-            toolchain: RUST_TOOLCHAIN.to_string(),
-            available: pinned && sha256.is_some(),
-            path: path.map(|p| p.display().to_string()),
-            version,
-            sha256,
-            approved: approved_entry.is_some(),
-            approved_sha256,
-            checksum_match,
-            diagnostic: diag,
-        });
-    }
-    let (target_ok, target_diag) = match rustc_path {
-        Some(ref exe) => probe_wasm32_wasip2_target(exe),
-        None => (
-            false,
-            Some("rustc missing; cannot verify wasm32-wasip2 target".to_string()),
-        ),
-    };
-    infos.push(PinnedToolInfo {
-        id: "target:wasm32-wasip2".to_string(),
-        toolchain: RUST_TOOLCHAIN.to_string(),
-        available: target_ok,
-        path: None,
-        version: Some("wasm32-wasip2".to_string()),
-        sha256: None,
-        approved: approvals.is_some(),
-        approved_sha256: None,
-        checksum_match: None,
-        diagnostic: target_diag,
-    });
-    Ok(infos)
-}
-
-pub fn approve_game_tools(project_root: &Path, approved_by: &str) -> Result<Value> {
-    let dir = project_root.canonicalize()?;
-    let infos = inspect_game_tools(&dir)?;
-    let mut tools = BTreeMap::new();
-    for info in &infos {
-        if !info.available {
-            bail!(
-                "E_TOOL_MISSING: required pinned tool `{}` unavailable ({})",
-                info.id,
-                info.diagnostic.as_deref().unwrap_or("missing")
-            );
-        }
-        if info.id == "cargo" || info.id == "rustc" {
-            tools.insert(
-                info.id.clone(),
-                ApprovedToolEntry {
-                    path: info.path.clone().unwrap_or_default(),
-                    version: info.version.clone().unwrap_or_default(),
-                    sha256: info.sha256.clone().unwrap_or_default(),
-                },
-            );
-        }
-    }
-    let file = ToolApprovalsFile {
-        schema_version: 1,
-        toolchain: RUST_TOOLCHAIN.to_string(),
-        approved_at_unix: unix_now(),
-        approved_by: approved_by.to_string(),
-        tools,
-    };
-    let path = approvals_path(&dir);
-    fs::create_dir_all(path.parent().unwrap())?;
-    fs::write(&path, serde_json::to_vec_pretty(&file)?)?;
-    Ok(json!({
-        "schemaVersion": 1,
-        "operation": "game-approve-tools",
-        "projectRoot": dir.display().to_string(),
-        "approvalsFile": path.display().to_string(),
-        "toolchain": RUST_TOOLCHAIN,
-        "approvedBy": approved_by,
-        "tools": inspect_game_tools(&dir)?,
-    }))
-}
-
-fn verify_approved_tools(project_root: &Path, auto_approve: bool) -> Result<Vec<PinnedToolInfo>> {
-    if auto_approve && !approvals_path(project_root).is_file() {
-        let _ = approve_game_tools(project_root, "explicit-flag")?;
-    }
-    let infos = inspect_game_tools(project_root)?;
-    for info in &infos {
-        if !info.available {
-            bail!(
-                "E_TOOL_MISSING: pinned tool `{}` unavailable ({})",
-                info.id,
-                info.diagnostic.as_deref().unwrap_or("missing")
-            );
-        }
-        if info.id == "cargo" || info.id == "rustc" {
-            if !info.approved {
-                bail!(
-                    "E_TOOL_UNAPPROVED: pinned tool `{}` ({}) requires explicit consent; inspect with `loop inspect \"{}\" --json` and approve with `--approve-tools` or `loop build \"{}\" --approve-tools`",
-                    info.id,
-                    info.sha256.as_deref().unwrap_or("unknown"),
-                    project_root.display(),
-                    project_root.display(),
-                );
-            }
-            if info.checksum_match != Some(true) {
-                bail!(
-                    "E_TOOL_CHECKSUM_MISMATCH: pinned tool `{}` sha256 changed (approved {}, actual {}); re-verify and re-approve before building",
-                    info.id,
-                    info.approved_sha256.as_deref().unwrap_or("none"),
-                    info.sha256.as_deref().unwrap_or("none"),
-                );
-            }
-        }
-    }
-    Ok(infos)
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct DagStepReceipt {
-    pub id: String,
-    pub status: String,
-    pub duration_ms: u128,
-    pub detail: String,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct BuildReceipt {
-    pub schema_version: u32,
-    pub project_name: String,
-    pub profile: String,
-    pub offline: bool,
-    pub component_path: String,
-    pub component_sha256: String,
-    pub inputs: BTreeMap<String, String>,
-    pub tools: BTreeMap<String, String>,
-    pub dag_steps: Vec<DagStepReceipt>,
-    pub built_at_unix: u64,
-}
-
-pub fn build_receipt_path(project_root: &Path) -> PathBuf {
-    project_root
-        .join(".loop")
-        .join("receipts")
-        .join("build.json")
-}
-
-pub fn build_game_project(
-    project_root: &Path,
-    release: bool,
-    offline: bool,
-    approve_tools: bool,
-) -> Result<BuildReceipt> {
-    prepare_game(project_root, release, offline, approve_tools).map(|(receipt, _)| receipt)
-}
-
-// Finish compilation before advertising a stoppable epoch. Hand off the
-// verified code in memory, never a mutable store or a path to re-open.
-fn prepare_game(
-    project_root: &Path,
-    release: bool,
-    offline: bool,
-    approve_tools: bool,
-) -> Result<(BuildReceipt, Component)> {
-    let dir = project_root.canonicalize()?;
-    let manifest = crate::dev::Manifest::read(&dir)?;
-    ensure!(
-        manifest.item_type == "game",
-        "project {} is not a Rust game project",
-        dir.display()
-    );
-    let mut dag_steps = Vec::new();
-
-    // DAG Step 1: verify pinned tools & operator consent
-    let t0 = Instant::now();
-    let tool_infos = verify_approved_tools(&dir, approve_tools)?;
-    let mut tool_hashes = BTreeMap::new();
-    for info in &tool_infos {
-        if let Some(hash) = &info.sha256 {
-            tool_hashes.insert(info.id.clone(), hash.clone());
-        }
-    }
-    dag_steps.push(DagStepReceipt {
-        id: "verify-tools".into(),
-        status: "ok".into(),
-        duration_ms: t0.elapsed().as_millis(),
-        detail: format!("verified pinned Rust {RUST_TOOLCHAIN} + wasm32-wasip2"),
-    });
-
-    // DAG Step 2: hash declared inputs
-    let t1 = Instant::now();
-    let source = dir.join(&manifest.source);
-    let mut inputs = BTreeMap::new();
-    for rel in [
-        "loop.toml",
-        "component/Cargo.toml",
-        "component/Cargo.lock",
-        "component/wit/game.wit",
-        "component/src/lib.rs",
-        "assets/brush.json",
-    ] {
-        let p = dir.join(rel);
-        if p.is_file() {
-            inputs.insert(rel.to_string(), sha256_file(&p)?);
-        }
-    }
-    dag_steps.push(DagStepReceipt {
-        id: "hash-inputs".into(),
-        status: "ok".into(),
-        duration_ms: t1.elapsed().as_millis(),
-        detail: format!("hashed {} project inputs", inputs.len()),
-    });
-
-    let profile = if release { "release" } else { "debug" };
-    let expected_wasm = source.join(format!(
-        "target/wasm32-wasip2/{profile}/{}.wasm",
-        manifest.name.replace('-', "_")
-    ));
-
-    let receipt_file = build_receipt_path(&dir);
-    // DAG Step 3: Even the generated starter can grow modules or path crates.
-    // Always ask Cargo to validate its dependency graph; a prior receipt is not a build.
-    let t2 = Instant::now();
-    {
-        if offline {
-            let lock = source.join("Cargo.lock");
-            ensure!(
-                lock.is_file(),
-                "E_OFFLINE_LOCK_MISSING: offline build requires {}; prepare it on a connected machine with `cargo +{RUST_TOOLCHAIN} generate-lockfile --manifest-path \"{}\"`",
-                lock.display(),
-                source.join("Cargo.toml").display()
-            );
-        }
-        let mut args = vec!["build", "--target", "wasm32-wasip2"];
-        if offline {
-            args.push("--frozen");
-        }
-        if release {
-            args.push("--release");
-        }
-        eprintln!("[loop-dag / compile-component] cargo {}", args.join(" "));
-        let tool_path = |id: &str| {
-            tool_infos
-                .iter()
-                .find(|info| info.id == id)
-                .and_then(|info| info.path.as_deref())
-                .context("E_TOOL_MISSING: missing verified path")
-        };
-        let mut cmd = Command::new(tool_path("cargo")?);
-        cmd.args(&args)
-            .env("RUSTC", tool_path("rustc")?)
-            .env_remove("RUSTC_WRAPPER")
-            .env_remove("RUSTC_WORKSPACE_WRAPPER")
-            .current_dir(&source)
-            .stdin(Stdio::null())
-            .env("RUSTUP_TOOLCHAIN", RUST_TOOLCHAIN)
-            .env("CARGO_TARGET_DIR", source.join("target"));
-        if offline {
-            cmd.env("RUSTUP_AUTO_INSTALL", "0");
-        }
-        let messages = tempfile::tempfile()?;
-        let status = cmd
-            .args(["--lib", "--message-format=json-render-diagnostics"])
-            .stdout(messages.try_clone()?)
-            .status()
-            .context("spawn pinned cargo for game component build")?;
-        if !status.success() {
-            if offline {
-                bail!(
-                    "E_OFFLINE_BUILD_FAILED: frozen Cargo build failed ({status}). Prepare dependencies on a connected machine: `rustup toolchain install {RUST_TOOLCHAIN} --target wasm32-wasip2` and `cargo +{RUST_TOOLCHAIN} fetch --locked --target wasm32-wasip2 --manifest-path \"{}\"` (or Cargo vendor).",
-                    source.join("Cargo.toml").display()
-                );
-            }
-            bail!("E_BUILD_FAILED: cargo component build failed with {status}");
-        }
-        crate::typed_world::check_artifact(messages, &source, &expected_wasm)?;
-        ensure!(
-            expected_wasm.is_file(),
-            "E_BUILD_MISSING_ARTIFACT: expected {}",
-            expected_wasm.display()
-        );
-        dag_steps.push(DagStepReceipt {
-            id: "compile-component".into(),
-            status: "built".into(),
-            duration_ms: t2.elapsed().as_millis(),
-            detail: format!("compiled {}", expected_wasm.display()),
-        });
-    }
-
-    // DAG Step 4: verify compiled Component in Wasmtime
-    let t3 = Instant::now();
-    let component_sha256 = sha256_bytes(&read_bounded(&expected_wasm, MAX_COMPONENT_BYTES)?);
-    let component = GameComponentRuntime::compile(&expected_wasm, &component_sha256)?;
-    let mut rt = GameComponentRuntime::instantiate(&component)?;
-    ensure!(
-        rt.is_authored()
-            == matches!(
-                manifest.bindings.as_str(),
-                AUTHORED | RESIDENT | FIELD | LINKED_FIELD | SPATIAL
-            )
-            && rt.stream.is_some() == matches!(manifest.bindings.as_str(), RESIDENT | SPATIAL)
-            && rt.field.is_some() == matches!(manifest.bindings.as_str(), FIELD | LINKED_FIELD)
-            && rt.save.is_some() == (rt.field.is_some() || manifest.bindings == SPATIAL)
-            && rt.camera.is_some() == (manifest.bindings == SPATIAL)
-            && rt.replica.is_some() == (manifest.bindings == LINKED_FIELD),
-        "E_GAME_BINDINGS: viewport export must match the declared game world"
-    );
-    let init_state = rt.init(2)?;
-    rt.frame(init_state.tick)?;
-    let _ = rt.render_hud_json(true)?;
-    dag_steps.push(DagStepReceipt {
-        id: "verify-component".into(),
-        status: "ok".into(),
-        duration_ms: t3.elapsed().as_millis(),
-        detail: format!(
-            "verified {} (tick={}, sha256={})",
-            manifest.bindings,
-            init_state.tick,
-            &component_sha256[..12]
-        ),
-    });
-
-    let receipt = BuildReceipt {
-        schema_version: 1,
-        project_name: manifest.name,
-        profile: profile.to_string(),
-        offline,
-        component_path: expected_wasm.display().to_string(),
-        component_sha256,
-        inputs,
-        tools: tool_hashes,
-        dag_steps,
-        built_at_unix: unix_now(),
-    };
-    fs::create_dir_all(receipt_file.parent().unwrap())?;
-    fs::write(&receipt_file, serde_json::to_vec_pretty(&receipt)?)?;
-    Ok((receipt, component))
-}
-
-pub fn inspect_game_project(project_root: &Path, manifest: &crate::dev::Manifest) -> Result<Value> {
-    let dir = project_root.canonicalize()?;
-    let lock_path = dir.join("component/Cargo.lock");
-    let lock_sha256 = lock_path
-        .is_file()
-        .then(|| sha256_file(&lock_path))
-        .transpose()?;
-    let brush_path = dir.join("assets/brush.json");
-    let brush_sha256 = brush_path
-        .is_file()
-        .then(|| sha256_file(&brush_path))
-        .transpose()?;
-    let tools = inspect_game_tools(&dir)?;
-    let receipt: Option<BuildReceipt> = build_receipt_path(&dir)
-        .is_file()
-        .then(|| {
-            fs::read(build_receipt_path(&dir))
-                .ok()
-                .and_then(|b| serde_json::from_slice(&b).ok())
-        })
-        .flatten();
-    let mut instances = Vec::new();
-    let inst_root = dir.join(".loop/instances");
-    if inst_root.is_dir() {
-        for mode_entry in fs::read_dir(&inst_root)? {
-            let mode_entry = mode_entry?;
-            if !mode_entry.file_type()?.is_dir() {
-                continue;
-            }
-            for inst_entry in fs::read_dir(mode_entry.path())? {
-                let inst_entry = inst_entry?;
-                if !inst_entry.file_type()?.is_dir() {
-                    continue;
-                }
-                for epoch_entry in fs::read_dir(inst_entry.path())? {
-                    let epoch_entry = epoch_entry?;
-                    let launch = epoch_entry.path().join("launch.json");
-                    if launch.is_file()
-                        && let Ok(v) = serde_json::from_slice::<Value>(&fs::read(&launch)?)
-                    {
-                        instances.push(v);
-                    }
-                }
-            }
-        }
-    }
-    Ok(json!({
-        "projectType": "game",
-        "name": manifest.name,
-        "bindings": manifest.bindings,
-        "host": manifest.host,
-        "hostVersion": manifest.host_version,
-        "embeddedHostVersion": env!("CARGO_PKG_VERSION"),
-        "modes": ["native", "headless"],
-        "componentLockSha256": lock_sha256,
-        "brushSha256": brush_sha256,
-        "tools": tools,
-        "latestBuildReceipt": receipt,
-        "instances": instances,
-    }))
-}
-
 // Readers in other processes must never see a partially rewritten lifecycle record.
 fn publish_record(path: &Path, record: &Value) -> Result<()> {
     let mut file =
@@ -1093,6 +520,7 @@ fn publish_record(path: &Path, record: &Value) -> Result<()> {
 }
 
 pub struct InstanceGuard {
+    cancelled: fn() -> bool,
     project_root: PathBuf,
     mode: String,
     instance_id: String,
@@ -1197,6 +625,7 @@ impl InstanceGuard {
             return Err(error);
         }
         Ok(Self {
+            cancelled: || false,
             _owner: owner,
             project_root: project_root.to_path_buf(),
             mode: mode.to_string(),
@@ -1224,7 +653,7 @@ impl InstanceGuard {
     fn check_replay(&mut self) -> Result<()> {
         let reason = if self.stop_request_path().try_exists()? {
             "loop-stop"
-        } else if crate::dev::cancellation_requested() {
+        } else if (self.cancelled)() {
             "ctrl-c"
         } else {
             return Ok(());
@@ -1393,11 +822,10 @@ pub struct CaptureFlags {
     pub interaction_sha256: Option<String>,
 }
 
-pub struct GameRunOptions {
+pub struct RunOptions {
     pub project_root: PathBuf,
     pub headless: bool,
-    pub offline: bool,
-    pub approve_tools: bool,
+    pub cancelled: fn() -> bool,
     pub instance: String,
     pub scope: String,
     pub brush: Option<PathBuf>,
@@ -1412,6 +840,7 @@ pub struct GameRunOptions {
 }
 
 pub struct NativeRunConfig {
+    cancelled: fn() -> bool,
     pub replica_stdio: bool,
     pub component_sha256: String,
     pub brush_gain: i32,
@@ -1427,124 +856,198 @@ pub struct NativeRunConfig {
     recorder: Option<interaction::Recorder>,
 }
 
-pub fn run_game_project(options: GameRunOptions) -> Result<Value> {
-    #[cfg(not(windows))]
-    ensure!(
-        !options.capture.replica_stdio
-            && options.capture.offscreen.is_none()
-            && options.capture.record_interaction.is_none()
-            && options.capture.replay_interaction.is_none(),
-        "E_CAPTURE_UNAVAILABLE: offscreen replay requires Windows Vulkan hardware"
-    );
-    let dir = options.project_root.canonicalize()?;
-    validate_scope(&options.scope)?;
-    let (build, component) = prepare_game(&dir, false, options.offline, options.approve_tools)?;
-    let brush_path = options
-        .brush
-        .unwrap_or_else(|| dir.join("assets/brush.json"));
-    let (brush, brush_sha256) = read_pinned_brush(&brush_path, options.brush_sha256.as_deref())?;
+/// Legacy exact contract set. New projects implement the composable runtime ports instead.
+pub fn supports(world: &str) -> bool {
+    matches!(
+        world,
+        "loopkit:game/game-app@0.1.0" | AUTHORED | RESIDENT | FIELD | LINKED_FIELD | SPATIAL
+    )
+}
 
-    let restore = if let Some(cp_path) = &options.checkpoint {
-        let cp: ScopedCheckpoint = serde_json::from_slice(
-            &read_bounded(cp_path, 64 * 1024)
-                .with_context(|| format!("read checkpoint {}", cp_path.display()))?,
-        )
-        .with_context(|| format!("parse checkpoint {}", cp_path.display()))?;
-        ensure!(
-            cp.version == cp.scene.checkpoint_version(),
-            "E_CHECKPOINT_VERSION: unsupported checkpoint version {}",
-            cp.version
-        );
-        ensure!(
-            cp.scope == options.scope,
-            "E_CHECKPOINT_SCOPE: checkpoint scope `{}` does not match requested scope `{}`",
-            cp.scope,
-            options.scope
-        );
-        ensure!(
-            cp.brush_sha256.eq_ignore_ascii_case(&brush_sha256),
-            "E_CHECKPOINT_BRUSH_MISMATCH: checkpoint brush sha256 does not match"
-        );
-        ensure!(
-            cp.component_sha256
-                .eq_ignore_ascii_case(&build.component_sha256),
-            "E_CHECKPOINT_COMPONENT_MISMATCH: checkpoint component sha256 does not match"
-        );
-        ensure!(
-            cp.state_sha256 == sha256_bytes(&serde_json::to_vec(&cp.scene)?),
-            "E_CHECKPOINT_STATE: state digest mismatch"
-        );
-        Some(cp.scene)
-    } else {
-        None
-    };
-    if options.headless {
-        let mut guard = InstanceGuard::acquire(&dir, "headless", &options.instance)?;
-        #[cfg(windows)]
-        if let Some(root) = &options.capture.replay_interaction {
-            return interaction::replay(
-                root,
-                &build,
-                &component,
-                &options.scope,
-                &brush_sha256,
-                options.capture.interaction_sha256.as_deref(),
-                guard,
-            );
+impl loop_core::host_plan::native::NativeKit for Prepared {
+    fn selection(&self) -> loop_core::host_plan::native::Selection {
+        use loop_core::host_plan::{VersionedId, native::Selection};
+        let (id, version) = self.world.split_once('@').expect("validated world");
+        Selection {
+            kit: VersionedId {
+                id: "loop:kit/replay".into(),
+                version: env!("CARGO_PKG_VERSION").into(),
+            },
+            profile: VersionedId {
+                id: id.into(),
+                version: version.into(),
+            },
+            application: self.component_sha256.clone(),
+            config: sha256_bytes(self.world.as_bytes()),
+            options: json!({"world":self.world}),
         }
-        let trace_path = options
-            .trace
-            .unwrap_or_else(|| dir.join("assets/trace.json"));
-        let (commands, trace_sha256) = trace_with_digest(&trace_path)?;
-        if let Some(expected) = &options.capture.trace_sha256 {
-            ensure!(
-                trace_sha256.eq_ignore_ascii_case(expected),
-                "E_CAPTURE_TRACE: trace SHA-256 mismatch"
-            );
-        }
-        guard.check_replay()?;
-        let mut runtime = GameComponentRuntime::instantiate(&component)?;
-        guard.check_replay()?;
-        let (restore_fuel, restored) = if let Some(state) = restore {
-            let restored = runtime.restore(state)?;
-            (
-                runtime.restore_budget() - runtime.store.get_fuel()?,
-                Some(restored),
+    }
+}
+
+pub struct Prepared {
+    world: String,
+    component: Component,
+    component_sha256: String,
+    tick: u64,
+}
+impl Prepared {
+    pub fn sha256(&self) -> &str {
+        &self.component_sha256
+    }
+    pub fn initial_tick(&self) -> u64 {
+        self.tick
+    }
+    /// Runs initialization and export checks only after verifying the expected content pin.
+    pub fn open(path: &Path, expected_sha256: &str, world: &str) -> Result<Self> {
+        ensure!(
+            supports(world),
+            "E_GAME_BINDINGS: unsupported legacy contract {world}"
+        );
+        let component = GameComponentRuntime::compile(path, expected_sha256)?;
+        let mut rt = GameComponentRuntime::instantiate(&component)?;
+        ensure!(
+            rt.is_authored()
+                == matches!(world, AUTHORED | RESIDENT | FIELD | LINKED_FIELD | SPATIAL)
+                && rt.stream.is_some() == matches!(world, RESIDENT | SPATIAL)
+                && rt.field.is_some() == matches!(world, FIELD | LINKED_FIELD)
+                && rt.save.is_some() == (rt.field.is_some() || world == SPATIAL)
+                && rt.camera.is_some() == (world == SPATIAL)
+                && rt.replica.is_some() == (world == LINKED_FIELD),
+            "E_GAME_BINDINGS: viewport export must match the declared game world"
+        );
+        let init_state = rt.init(2)?;
+        rt.frame(init_state.tick)?;
+        let _ = rt.render_hud_json(true)?;
+
+        Ok(Self {
+            component,
+            world: world.to_owned(),
+            component_sha256: expected_sha256.to_ascii_lowercase(),
+            tick: u64::from(init_state.tick),
+        })
+    }
+    pub fn run(&self, options: RunOptions) -> Result<Value> {
+        let component = self.component.clone();
+        #[cfg(not(windows))]
+        ensure!(
+            !options.capture.replica_stdio
+                && options.capture.offscreen.is_none()
+                && options.capture.record_interaction.is_none()
+                && options.capture.replay_interaction.is_none(),
+            "E_CAPTURE_UNAVAILABLE: offscreen replay requires Windows Vulkan hardware"
+        );
+        let dir = options.project_root.canonicalize()?;
+        validate_scope(&options.scope)?;
+        let brush_path = options
+            .brush
+            .unwrap_or_else(|| dir.join("assets/brush.json"));
+        let (brush, brush_sha256) =
+            read_pinned_brush(&brush_path, options.brush_sha256.as_deref())?;
+
+        let restore = if let Some(cp_path) = &options.checkpoint {
+            let cp: ScopedCheckpoint = serde_json::from_slice(
+                &read_bounded(cp_path, 64 * 1024)
+                    .with_context(|| format!("read checkpoint {}", cp_path.display()))?,
             )
-        } else {
-            runtime.init(brush.gain)?;
-            (0, None)
-        };
-        guard.check_replay()?;
-        let mut scene = runtime.snapshot()?;
-        if let Some(expected) = restored.filter(|s| s.logical.is_some()) {
+            .with_context(|| format!("parse checkpoint {}", cp_path.display()))?;
             ensure!(
-                scene == expected,
-                "E_SAVE_ROUNDTRIP: initial snapshot differs from checkpoint"
+                cp.version == cp.scene.checkpoint_version(),
+                "E_CHECKPOINT_VERSION: unsupported checkpoint version {}",
+                cp.version
             );
-        }
-        #[cfg(windows)]
-        let mut capture = if let Some(destination) = options.capture.offscreen {
             ensure!(
-                runtime.is_authored(),
-                "E_CAPTURE_WORLD: capture requires authored-game"
+                cp.scope == options.scope,
+                "E_CHECKPOINT_SCOPE: checkpoint scope `{}` does not match requested scope `{}`",
+                cp.scope,
+                options.scope
             );
-            Some(offscreen::Capture::new(
-                destination,
-                options
-                    .capture
-                    .capture_ticks
-                    .as_deref()
-                    .context("E_CAPTURE_TICKS: select ticks")?,
-                options.capture.capture_hud,
-            )?)
+            ensure!(
+                cp.brush_sha256.eq_ignore_ascii_case(&brush_sha256),
+                "E_CHECKPOINT_BRUSH_MISMATCH: checkpoint brush sha256 does not match"
+            );
+            ensure!(
+                cp.component_sha256
+                    .eq_ignore_ascii_case(&self.component_sha256),
+                "E_CHECKPOINT_COMPONENT_MISMATCH: checkpoint component sha256 does not match"
+            );
+            ensure!(
+                cp.state_sha256 == sha256_bytes(&serde_json::to_vec(&cp.scene)?),
+                "E_CHECKPOINT_STATE: state digest mismatch"
+            );
+            Some(cp.scene)
         } else {
             None
         };
-        #[cfg(windows)]
-        let initial_state_sha256 = sha256_bytes(&serde_json::to_vec(&scene)?);
-        let mut observe =
-            |runtime: &mut GameComponentRuntime, state: &SceneState, _step: usize| -> Result<()> {
+        if options.headless {
+            let mut guard = InstanceGuard::acquire(&dir, "headless", &options.instance)?;
+            guard.cancelled = options.cancelled;
+            #[cfg(windows)]
+            if let Some(root) = &options.capture.replay_interaction {
+                return interaction::replay(
+                    root,
+                    &self.component_sha256,
+                    &component,
+                    &options.scope,
+                    &brush_sha256,
+                    options.capture.interaction_sha256.as_deref(),
+                    guard,
+                );
+            }
+            let trace_path = options
+                .trace
+                .unwrap_or_else(|| dir.join("assets/trace.json"));
+            let (commands, trace_sha256) = trace_with_digest(&trace_path)?;
+            if let Some(expected) = &options.capture.trace_sha256 {
+                ensure!(
+                    trace_sha256.eq_ignore_ascii_case(expected),
+                    "E_CAPTURE_TRACE: trace SHA-256 mismatch"
+                );
+            }
+            guard.check_replay()?;
+            let mut runtime = GameComponentRuntime::instantiate(&component)?;
+            guard.check_replay()?;
+            let (restore_fuel, restored) = if let Some(state) = restore {
+                let restored = runtime.restore(state)?;
+                (
+                    runtime.restore_budget() - runtime.store.get_fuel()?,
+                    Some(restored),
+                )
+            } else {
+                runtime.init(brush.gain)?;
+                (0, None)
+            };
+            guard.check_replay()?;
+            let mut scene = runtime.snapshot()?;
+            if let Some(expected) = restored.filter(|s| s.logical.is_some()) {
+                ensure!(
+                    scene == expected,
+                    "E_SAVE_ROUNDTRIP: initial snapshot differs from checkpoint"
+                );
+            }
+            #[cfg(windows)]
+            let mut capture = if let Some(destination) = options.capture.offscreen {
+                ensure!(
+                    runtime.is_authored(),
+                    "E_CAPTURE_WORLD: capture requires authored-game"
+                );
+                Some(offscreen::Capture::new(
+                    destination,
+                    options
+                        .capture
+                        .capture_ticks
+                        .as_deref()
+                        .context("E_CAPTURE_TICKS: select ticks")?,
+                    options.capture.capture_hud,
+                )?)
+            } else {
+                None
+            };
+            #[cfg(windows)]
+            let initial_state_sha256 = sha256_bytes(&serde_json::to_vec(&scene)?);
+            let mut observe = |runtime: &mut GameComponentRuntime,
+                               state: &SceneState,
+                               _step: usize|
+             -> Result<()> {
                 let _frame = runtime.frame(state.tick)?;
                 if _frame.is_some() {
                     ensure!(
@@ -1563,164 +1066,165 @@ pub fn run_game_project(options: GameRunOptions) -> Result<Value> {
                 }
                 Ok(())
             };
-        observe(&mut runtime, &scene, 0)?;
-        let mut step = 0;
-        let mut peak_step_fuel = 0;
-        guard.replay_steps(&commands, |cmd| {
-            scene = runtime.step(cmd)?;
-            peak_step_fuel = peak_step_fuel.max(SCENE_REBUILD_FUEL - runtime.store.get_fuel()?);
-            step += 1;
-            observe(&mut runtime, &scene, step)
-        })?;
-        let hud: Value = serde_json::from_str(&runtime.render_hud_json(true)?)
-            .context("E_HUD_JSON: invalid replay HUD")?;
-        // The interactive HUD is a separate guest call even without a HUD overlay.
-        // Never publish a checkpoint or capture for state the guest has since changed.
-        if runtime.is_authored() {
-            ensure!(
-                runtime.snapshot()? == scene,
-                "E_CAPTURE_STATE: final HUD changed simulation state"
-            );
-        }
-        let state_sha256 = sha256_bytes(&serde_json::to_vec(&scene)?);
-
-        if let Some(save_path) = &options.save_checkpoint {
-            let cp = ScopedCheckpoint {
-                version: scene.checkpoint_version(),
-                scope: options.scope.clone(),
-                component_sha256: build.component_sha256.clone(),
-                brush_sha256: brush_sha256.clone(),
-                scene: scene.clone(),
-                state_sha256: state_sha256.clone(),
-            };
-            save_checkpoint_noclobber(save_path, &cp, || guard.check_replay())?;
-        } else {
-            guard.check_replay()?;
-        }
-        #[cfg(windows)]
-        let capture_receipt = capture
-            .map(|gpu| {
-                let identity = json!({
-                    "componentSha256": build.component_sha256,
-                    "brushSha256": brush_sha256,
-                    "traceSha256": trace_sha256,
-                    "scope": options.scope,
-                    "initialStateSha256": initial_state_sha256,
-                    "finalStateSha256": state_sha256,
-                });
-                gpu.publish(&mut guard, identity)
-            })
-            .transpose()?;
-        #[cfg(not(windows))]
-        let capture_receipt: Option<Value> = None;
-        // A stop during the optional hold ends a completed replay. It cannot
-        // roll back an already published checkpoint.
-
-        let mut stopped_by = "replay-complete".to_string();
-        if let Some(hold_ms) = options.hold_ms {
-            let deadline = Instant::now() + Duration::from_millis(hold_ms);
-            let stop_file = guard.stop_request_path();
-            while Instant::now() < deadline {
-                if stop_file.is_file() {
-                    stopped_by = "loop-stop".to_string();
-                    break;
-                }
-                if crate::dev::cancellation_requested() {
-                    stopped_by = "ctrl-c".to_string();
-                    break;
-                }
-                std::thread::sleep(Duration::from_millis(50));
+            observe(&mut runtime, &scene, 0)?;
+            let mut step = 0;
+            let mut peak_step_fuel = 0;
+            guard.replay_steps(&commands, |cmd| {
+                scene = runtime.step(cmd)?;
+                peak_step_fuel = peak_step_fuel.max(SCENE_REBUILD_FUEL - runtime.store.get_fuel()?);
+                step += 1;
+                observe(&mut runtime, &scene, step)
+            })?;
+            let hud: Value = serde_json::from_str(&runtime.render_hud_json(true)?)
+                .context("E_HUD_JSON: invalid replay HUD")?;
+            // The interactive HUD is a separate guest call even without a HUD overlay.
+            // Never publish a checkpoint or capture for state the guest has since changed.
+            if runtime.is_authored() {
+                ensure!(
+                    runtime.snapshot()? == scene,
+                    "E_CAPTURE_STATE: final HUD changed simulation state"
+                );
             }
-        }
-        guard.set_stopped_by(&stopped_by);
-        let instance_id = guard.instance_id().to_string();
-        let epoch = guard.epoch().to_string();
-        let stop_receipt = guard.dispose().with_context(|| {
-            if capture_receipt.is_some() {
-                "E_CAPTURE_COMMITTED: frames published, but instance cleanup failed"
+            let state_sha256 = sha256_bytes(&serde_json::to_vec(&scene)?);
+
+            if let Some(save_path) = &options.save_checkpoint {
+                let cp = ScopedCheckpoint {
+                    version: scene.checkpoint_version(),
+                    scope: options.scope.clone(),
+                    component_sha256: self.component_sha256.clone(),
+                    brush_sha256: brush_sha256.clone(),
+                    scene: scene.clone(),
+                    state_sha256: state_sha256.clone(),
+                };
+                save_checkpoint_noclobber(save_path, &cp, || guard.check_replay())?;
             } else {
-                "headless instance cleanup failed"
+                guard.check_replay()?;
             }
-        })?;
-        Ok(json!({
-            "schemaVersion": 1,
-            "mode": "headless",
-            "capture": capture_receipt,
-            "traceSha256":trace_sha256,
-            "instance": instance_id,
-            "epoch": epoch,
-            "scope": options.scope,
-            "componentSha256": build.component_sha256,
-            "brushSha256": brush_sha256,
-            "steps": commands.len(),
-            "authoredScene": runtime.scene_receipt(),
-            "scene": scene,
-            "stateSha256": state_sha256,
-            "restoreFuel": restore_fuel,
-            "peakStepFuel": peak_step_fuel,
-            "hud": hud,
-            "stoppedBy": stopped_by,
-            "stopReceipt": stop_receipt.display().to_string(),
-        }))
-    } else {
-        #[cfg(windows)]
-        {
-            let recorder = interaction::Recorder::new(&options.capture)?;
-            let trace = if let Some(tp) = options.trace {
-                Some(read_trace(&tp)?)
-            } else if options.smoke {
-                Some(read_trace(&dir.join("assets/trace.json"))?)
-            } else {
-                None
-            };
-            let mut guard = InstanceGuard::acquire(&dir, "native", &options.instance)?;
-            let mut receipt = native::run_native_window(
-                component,
-                NativeRunConfig {
-                    replica_stdio: options.capture.replica_stdio,
-                    component_sha256: build.component_sha256,
-                    brush_gain: brush.gain,
-                    brush_sha256,
-                    scope: options.scope,
-                    trace,
-                    restore,
-                    smoke: options.smoke,
-                    measure: options.measure,
-                    screenshot: options.capture.screenshot,
-                    screenshot_after_resize: options.capture.screenshot_after_resize,
-                    recorder,
-                },
-                &mut guard,
-            )?;
-            let stopped_by = receipt["stoppedBy"]
-                .as_str()
-                .unwrap_or("window-closed")
-                .to_string();
-            guard.set_stopped_by(stopped_by);
+            #[cfg(windows)]
+            let capture_receipt = capture
+                .map(|gpu| {
+                    let identity = json!({
+                        "componentSha256": self.component_sha256,
+                        "brushSha256": brush_sha256,
+                        "traceSha256": trace_sha256,
+                        "scope": options.scope,
+                        "initialStateSha256": initial_state_sha256,
+                        "finalStateSha256": state_sha256,
+                    });
+                    gpu.publish(&mut guard, identity)
+                })
+                .transpose()?;
+            #[cfg(not(windows))]
+            let capture_receipt: Option<Value> = None;
+            // A stop during the optional hold ends a completed replay. It cannot
+            // roll back an already published checkpoint.
+
+            let mut stopped_by = "replay-complete".to_string();
+            if let Some(hold_ms) = options.hold_ms {
+                let deadline = Instant::now() + Duration::from_millis(hold_ms);
+                let stop_file = guard.stop_request_path();
+                while Instant::now() < deadline {
+                    if stop_file.is_file() {
+                        stopped_by = "loop-stop".to_string();
+                        break;
+                    }
+                    if (options.cancelled)() {
+                        stopped_by = "ctrl-c".to_string();
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(50));
+                }
+            }
+            guard.set_stopped_by(&stopped_by);
+            let instance_id = guard.instance_id().to_string();
+            let epoch = guard.epoch().to_string();
             let stop_receipt = guard.dispose().with_context(|| {
+                if capture_receipt.is_some() {
+                    "E_CAPTURE_COMMITTED: frames published, but instance cleanup failed"
+                } else {
+                    "headless instance cleanup failed"
+                }
+            })?;
+            Ok(json!({
+                "schemaVersion": 1,
+                "mode": "headless",
+                "capture": capture_receipt,
+                "traceSha256":trace_sha256,
+                "instance": instance_id,
+                "epoch": epoch,
+                "scope": options.scope,
+                "componentSha256": self.component_sha256,
+                "brushSha256": brush_sha256,
+                "steps": commands.len(),
+                "authoredScene": runtime.scene_receipt(),
+                "scene": scene,
+                "stateSha256": state_sha256,
+                "restoreFuel": restore_fuel,
+                "peakStepFuel": peak_step_fuel,
+                "hud": hud,
+                "stoppedBy": stopped_by,
+                "stopReceipt": stop_receipt.display().to_string(),
+            }))
+        } else {
+            #[cfg(windows)]
+            {
+                let recorder = interaction::Recorder::new(&options.capture)?;
+                let trace = if let Some(tp) = options.trace {
+                    Some(read_trace(&tp)?)
+                } else if options.smoke {
+                    Some(read_trace(&dir.join("assets/trace.json"))?)
+                } else {
+                    None
+                };
+                let mut guard = InstanceGuard::acquire(&dir, "native", &options.instance)?;
+                let mut receipt = native::run_native_window(
+                    component,
+                    NativeRunConfig {
+                        cancelled: options.cancelled,
+                        replica_stdio: options.capture.replica_stdio,
+                        component_sha256: self.component_sha256.clone(),
+                        brush_gain: brush.gain,
+                        brush_sha256,
+                        scope: options.scope,
+                        trace,
+                        restore,
+                        smoke: options.smoke,
+                        measure: options.measure,
+                        screenshot: options.capture.screenshot,
+                        screenshot_after_resize: options.capture.screenshot_after_resize,
+                        recorder,
+                    },
+                    &mut guard,
+                )?;
+                let stopped_by = receipt["stoppedBy"]
+                    .as_str()
+                    .unwrap_or("window-closed")
+                    .to_string();
+                guard.set_stopped_by(stopped_by);
+                let stop_receipt = guard.dispose().with_context(|| {
                 if receipt["interaction"].is_object() {
                     "E_INTERACTION_COMMITTED: recording published; failed to dispose native instance"
                 } else {
                     "dispose native instance"
                 }
             })?;
-            if let Some(obj) = receipt.as_object_mut() {
-                obj.insert(
-                    "stopReceipt".to_string(),
-                    Value::String(stop_receipt.display().to_string()),
+                if let Some(obj) = receipt.as_object_mut() {
+                    obj.insert(
+                        "stopReceipt".to_string(),
+                        Value::String(stop_receipt.display().to_string()),
+                    );
+                }
+                Ok(receipt)
+            }
+            #[cfg(not(windows))]
+            {
+                bail!(
+                    "E_NATIVE_UNSUPPORTED: native wgpu viewport is currently qualified on Windows x64; use `--headless` for portable deterministic replay (no web window fallback)"
                 );
             }
-            Ok(receipt)
-        }
-        #[cfg(not(windows))]
-        {
-            bail!(
-                "E_NATIVE_UNSUPPORTED: native wgpu viewport is currently qualified on Windows x64; use `--headless` for portable deterministic replay (no web window fallback)"
-            );
         }
     }
 }
-
 fn save_checkpoint_noclobber(
     path: &Path,
     checkpoint: &ScopedCheckpoint,

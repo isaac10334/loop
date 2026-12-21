@@ -7,7 +7,12 @@ mod config_process;
 mod dag_host;
 mod dev;
 mod ez;
-mod game_host;
+mod native;
+mod replay_build;
+fn sha256_bytes(bytes: &[u8]) -> String {
+    use sha2::Digest;
+    format!("{:x}", sha2::Sha256::digest(bytes))
+}
 mod kit_commands;
 mod manage;
 mod meta_graph_host;
@@ -122,35 +127,8 @@ enum Command {
         /// Record explicit operator consent for pinned Rust build tools (cargo/rustc SHA-256).
         #[arg(long, conflicts_with = "config")]
         approve_tools: bool,
-        /// Scoped replay / checkpoint identifier (1..=32 ASCII alphanumeric/hyphen/underscore).
-        #[arg(long, default_value = "default")]
-        scope: String,
-        /// Optional pinned brush asset JSON path (defaults to assets/brush.json for game projects).
-        #[arg(long)]
-        brush: Option<PathBuf>,
-        /// Expected SHA-256 hex digest of the pinned brush asset (fails closed on mismatch).
-        #[arg(long)]
-        brush_sha256: Option<String>,
-        /// Optional deterministic input trace JSON path (defaults to assets/trace.json).
-        #[arg(long)]
-        trace: Option<PathBuf>,
-        /// Optional scoped checkpoint JSON to restore before replaying the trace.
-        #[arg(long)]
-        checkpoint: Option<PathBuf>,
-        /// Optional path to write a non-overwriting scoped checkpoint JSON after replay.
-        #[arg(long)]
-        save_checkpoint: Option<PathBuf>,
-        /// Run the native wgpu two-viewport resize/dispose/restart lifecycle smoke test.
-        #[arg(long)]
-        smoke: bool,
-        /// Run the borderless 1920x1080 frame-time tail benchmark (`direct` or `hud`).
-        #[arg(long, value_parser = ["direct", "hud"])]
-        measure: Option<String>,
         #[command(flatten)]
-        capture: Box<game_host::CaptureFlags>,
-        /// Optional hold duration in milliseconds for headless managed instances (used for stop/sibling checks).
-        #[arg(long)]
-        hold_ms: Option<u64>,
+        native: Box<native::Options>,
         #[command(flatten)]
         kit: KitSelectors,
     },
@@ -373,13 +351,6 @@ fn reject_unselected_kit_flags(kit: &KitSelectors) -> Result<()> {
     }
     Ok(())
 }
-fn is_game_project(path: &Path) -> bool {
-    path.is_dir()
-        && dev::Manifest::read(path)
-            .ok()
-            .is_some_and(|m| m.item_type == "game")
-}
-
 fn legacy_selection(path: &Path, operation: &str) -> Result<()> {
     if path.is_dir() && path.join("loop.config.ts").exists() {
         if !path.join("loop.toml").exists() {
@@ -487,33 +458,23 @@ fn dispatch(command: Command) -> Result<()> {
             offline,
             approve_tools,
             kit,
-        } => {
-            if tasks::use_kit(&path, "build", &kit)? {
+        } => match tasks::select(&path, "build", &kit)? {
+            tasks::Source::Config => {
                 let mut req = request("build", path, kit);
                 req.release = release;
                 execute_kit(req)
-            } else if is_game_project(&path) {
-                let receipt =
-                    game_host::build_game_project(&path, release, offline, approve_tools)?;
-                if kit.json {
-                    println!("{}", serde_json::to_string(&receipt)?);
-                } else {
-                    println!(
-                        "Built {} (sha256: {})\nReceipt: {}",
-                        receipt.component_path,
-                        receipt.component_sha256,
-                        game_host::build_receipt_path(&path.canonicalize()?).display()
-                    );
-                }
-                Ok(())
-            } else {
+            }
+            tasks::Source::Embedded => {
+                native::build(&path, release, offline, approve_tools, kit.json)
+            }
+            tasks::Source::Project => {
                 println!(
                     "Built {}",
                     dev::build(&path, release, true, offline)?.display()
                 );
                 Ok(())
             }
-        }
+        },
         Command::Run {
             path,
             headless,
@@ -522,103 +483,44 @@ fn dispatch(command: Command) -> Result<()> {
             writable,
             offline,
             approve_tools,
-            scope,
-            brush,
-            brush_sha256,
-            trace,
-            checkpoint,
-            save_checkpoint,
-            smoke,
-            measure,
-            capture,
-            hold_ms,
+            native,
             kit,
         } => {
             if composed.approve_plan.is_some() || composed::is_profile(&path) {
-                return composed::run(&path, *composed, headless);
+                return composed::run(&path, *composed, headless, native.expect_host.as_deref());
             }
-            if capture.profile_authored == Some(game_host::ProfileMode::NoCapture)
-                && capture.sample_every.is_some()
-            {
-                bail!("E_PROFILE_MODE: --sample-every requires capture");
-            }
-            let screenshot_after_resize = capture.screenshot_after_resize;
-            if (capture.replica_stdio
-                || capture.offscreen.is_some()
-                || screenshot_after_resize
-                || capture.record_interaction.is_some()
-                || capture.replay_interaction.is_some())
-                && !is_game_project(&path)
-            {
-                bail!("E_CAPTURE_PROJECT: capture requires a game project");
-            }
-            if let Some(input) = invocation.wit_input {
-                let mut selectors = kit;
-                // This invocation always emits JSON, with or without --json.
+            let mut selectors = kit;
+            if invocation.wit_input.is_some() {
                 selectors.json = false;
-                if tasks::use_kit(&path, "run", &selectors)?
-                    || is_game_project(&path)
-                    || !path.is_dir()
-                {
+            }
+            native.validate_flags()?;
+            let source = tasks::select(&path, "run", &selectors)?;
+            native.validate(source)?;
+            if let Some(input) = invocation.wit_input {
+                if source != tasks::Source::Project || !path.is_dir() {
                     bail!("E_WIT_PROFILE: --wit-input requires a custom component project");
                 }
                 return typed_world::run(&path, offline, &input, invocation.max_fuel);
             }
-            if tasks::use_kit(&path, "run", &kit)? {
-                if headless
-                    || screenshot_after_resize
-                    || writable
-                    || std::env::args()
-                        .any(|arg| arg == "--actions" || arg.starts_with("--actions="))
-                {
-                    bail!(
-                        "E_CONFIG_FLAGS: legacy --headless/--writable/--actions are not kit grants or profiles"
-                    );
-                }
-                execute_kit(request("run", path, kit))
-            } else if is_game_project(&path) {
-                let measure_mode = measure.as_deref().map(|m| match m {
-                    "direct" => game_host::MeasureMode::Direct,
-                    _ => game_host::MeasureMode::Hud,
-                });
-                let instance = kit.instance.unwrap_or_else(|| {
-                    if headless {
-                        "headless".to_string()
-                    } else {
-                        "native".to_string()
+            match source {
+                tasks::Source::Config => {
+                    if headless
+                        || writable
+                        || std::env::args()
+                            .any(|arg| arg == "--actions" || arg.starts_with("--actions="))
+                    {
+                        bail!(
+                            "E_CONFIG_FLAGS: legacy --headless/--writable/--actions are not kit grants or profiles"
+                        );
                     }
-                });
-                #[cfg(windows)]
-                let linked = capture.replica_stdio;
-                let receipt = game_host::run_game_project(game_host::GameRunOptions {
-                    project_root: path,
-                    headless,
-                    offline,
-                    approve_tools,
-                    instance,
-                    scope,
-                    brush,
-                    brush_sha256,
-                    trace,
-                    checkpoint,
-                    save_checkpoint,
-                    smoke,
-                    measure: measure_mode,
-                    capture: *capture,
-                    hold_ms,
-                })?;
-                #[cfg(windows)]
-                if linked {
-                    return game_host::replica::finish_receipt(receipt);
+                    execute_kit(request("run", path, selectors))
                 }
-                if kit.json {
-                    println!("{}", serde_json::to_string(&receipt)?);
-                } else {
-                    println!("{}", serde_json::to_string_pretty(&receipt)?);
+                tasks::Source::Embedded => {
+                    native.run(path, headless, offline, approve_tools, selectors)
                 }
-                Ok(())
-            } else {
-                legacy_run(path, headless, invocation.actions, writable, offline)
+                tasks::Source::Project => {
+                    legacy_run(path, headless, invocation.actions, writable, offline)
+                }
             }
         }
         Command::Dev {
@@ -627,7 +529,7 @@ fn dispatch(command: Command) -> Result<()> {
             once,
             offline,
         } => {
-            if tasks::use_kit(&root, "dev", &kit)? {
+            if tasks::select(&root, "dev", &kit)? == tasks::Source::Config {
                 if once || offline {
                     bail!("E_CONFIG_FLAGS: --once and --offline require a TOML project");
                 }

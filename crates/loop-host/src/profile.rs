@@ -87,6 +87,25 @@ fn asset(dir: &Path, name: &str, max: u64) -> Result<Vec<u8>> {
     read(&dir.join(name), max).with_context(|| format!("E_PROFILE_FILE: {name}"))
 }
 
+impl loop_core::host_plan::native::NativeKit for Linked {
+    fn selection(&self) -> loop_core::host_plan::native::Selection {
+        use loop_core::host_plan::{VersionedId, native::Selection};
+        Selection {
+            kit: VersionedId {
+                id: "loop:kit/component".into(),
+                version: env!("CARGO_PKG_VERSION").into(),
+            },
+            profile: VersionedId {
+                id: "loopkit:runtime/application".into(),
+                version: "0.1.0".into(),
+            },
+            application: self.component_sha256(),
+            config: self.sha256().into(),
+            options: serde_json::json!({"root":self.profile.root,"program":self.profile.program.as_ref().map(|a|&a.sha256)}),
+        }
+    }
+}
+
 impl Linked {
     /// Verify pins and bind the exact import closure. Only the root is exported.
     pub fn load(path: impl AsRef<Path>) -> Result<Self> {

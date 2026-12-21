@@ -61,7 +61,7 @@ struct Binding {
 struct Plan {
     schema_version: u32,
     #[serde(skip)]
-    game: bool,
+    embedded: bool,
     root: PathBuf,
     id: String,
     target: String,
@@ -126,7 +126,7 @@ impl Catalog {
                 let read = provider == INSPECT;
                 plans.push(Plan {
                     schema_version: 1,
-                    game: manifest.as_ref().is_some_and(|m| m.item_type == "game"),
+                    embedded: manifest.as_ref().is_some_and(|m| m.replay_adapter()),
                     root: root.clone(),
                     id: id.into(),
                     provider: provider.into(),
@@ -191,7 +191,7 @@ impl Catalog {
     }
 }
 
-fn check_game_selectors(kit: &KitSelectors, operation: &str) -> Result<()> {
+fn check_embedded_selectors(kit: &KitSelectors, operation: &str) -> Result<()> {
     ensure!(
         kit.target.is_none()
             && kit.profile.is_none()
@@ -203,38 +203,37 @@ fn check_game_selectors(kit: &KitSelectors, operation: &str) -> Result<()> {
     Ok(())
 }
 
-pub fn use_kit(root: &Path, operation: &str, kit: &KitSelectors) -> Result<bool> {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Source {
+    Config,
+    Embedded,
+    Project,
+}
+
+/// Direct and task execution consult the same validated manifest. A configured
+/// source is never a fallback when a native profile cannot be prepared.
+pub(crate) fn select(root: &Path, operation: &str, kit: &KitSelectors) -> Result<Source> {
     if kit.config.is_some() {
-        return Ok(true);
+        return Ok(Source::Config);
     }
     if operation != "dev" && !root.is_dir() {
-        return Ok(false);
+        return Ok(Source::Project);
     }
-    // Direct commands never select custom tasks. Only task discovery and
-    // execution validate the optional catalog and bind it into the plan.
     let catalog = Catalog::load(root, false)?;
-    // A specialized TOML host owns its selectors (including --instance and
-    // --json). Only the component/application runner uses the legacy grammar.
-    // Unknown types are still rejected by Manifest::parse during discovery.
-    if operation != "dev"
-        && catalog
-            .manifest
-            .as_ref()
-            .is_some_and(|m| m.item_type == "game")
-    {
-        check_game_selectors(kit, operation)?;
-        return Ok(false);
-    }
     let plan = catalog.select(operation)?;
+    if operation != "dev" && plan.embedded {
+        check_embedded_selectors(kit, operation)?;
+        return Ok(Source::Embedded);
+    }
     if plan.provider == KIT && operation == "dev" {
-        return Ok(true);
+        return Ok(Source::Config);
     }
     legacy_selection(root, operation)?;
     if let Some(reason) = &plan.unavailable {
         bail!("E_TASK_UNAVAILABLE: {reason}");
     }
     reject_unselected_kit_flags(kit)?;
-    Ok(false)
+    Ok(Source::Project)
 }
 
 mod browser;
@@ -343,8 +342,8 @@ impl Plan {
                         .finalize()
                 );
             }
-            if self.game {
-                check_game_selectors(kit, &self.id)?;
+            if self.embedded {
+                check_embedded_selectors(kit, &self.id)?;
             } else if !matches!(&cmd, Command::Run { invocation, .. } if invocation.wit_input.is_some())
             {
                 reject_unselected_kit_flags(kit)?;

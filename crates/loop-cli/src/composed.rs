@@ -87,7 +87,7 @@ pub fn inspect(path: &Path, output: Option<&Path>) -> Result<()> {
     }
     println!(
         "{}",
-        json!({"profile":linked.profile(),"sha256":linked.sha256(),"componentSha256":linked.component_sha256(),"bytes":linked.component().len(),"executed":false})
+        json!({"profile":linked.profile(),"sha256":linked.sha256(),"componentSha256":linked.component_sha256(),"bytes":linked.component().len(),"executed":false,"hostPlans":crate::native::plans(&linked)?})
     );
     Ok(())
 }
@@ -117,7 +117,7 @@ fn grants(gpu: Option<String>, values: Vec<String>) -> Result<Grants> {
     Ok(Grants { gpu, lookup })
 }
 
-pub fn run(path: &Path, options: Options, headless: bool) -> Result<()> {
+pub fn run(path: &Path, options: Options, headless: bool, expected: Option<&str>) -> Result<()> {
     ensure!(is_profile(path), "E_PROFILE_PATH: supply a .loop.toml file");
     let approved = options.approve_plan.context(
         "E_PROFILE_APPROVAL: inspect with loop compose, then supply --approve-plan SHA256",
@@ -131,20 +131,23 @@ pub fn run(path: &Path, options: Options, headless: bool) -> Result<()> {
         #[cfg(windows)]
         {
             use loop_host::presentation;
-            let report = presentation::run(
-                &linked,
-                &approved,
-                grants,
-                presentation::Options {
-                    max_frames: options.frames.map(u64::from),
-                    target_hz: options.target_hz.unwrap_or(120),
-                    warmup_frames: options.warmup_frames.unwrap_or(0),
-                    scripted: options.exercise_surface,
-                    cancelled: Some(Box::new(crate::dev::cancellation_requested)),
-                    checkpoint,
-                    ..Default::default()
-                },
-            )?;
+            let (plan, report) =
+                crate::native::start(&linked, false, expected, grants, |linked, grants| {
+                    presentation::run(
+                        linked,
+                        &approved,
+                        grants,
+                        presentation::Options {
+                            max_frames: options.frames.map(u64::from),
+                            target_hz: options.target_hz.unwrap_or(120),
+                            warmup_frames: options.warmup_frames.unwrap_or(0),
+                            scripted: options.exercise_surface,
+                            cancelled: Some(Box::new(crate::dev::cancellation_requested)),
+                            checkpoint,
+                            ..Default::default()
+                        },
+                    )
+                })?;
             ensure!(
                 report.exit != "cancelled" && !crate::dev::cancellation_requested(),
                 "E_FRAME_CANCELLED"
@@ -155,12 +158,15 @@ pub fn run(path: &Path, options: Options, headless: bool) -> Result<()> {
             }
             println!(
                 "{}",
-                json!({"sha256":linked.sha256(),"componentSha256":linked.component_sha256(),"presentation":report})
+                json!({"hostPlanId":plan.plan_id,"sha256":linked.sha256(),"componentSha256":linked.component_sha256(),"presentation":report})
             );
             return Ok(());
         }
     }
-    let mut instance = Instance::launch(&linked, &approved, grants)?;
+    let (plan, mut instance) =
+        crate::native::start(&linked, true, expected, grants, |linked, grants| {
+            Instance::launch(linked, &approved, grants)
+        })?;
     let frames = options.frames.unwrap_or(1);
     let mut response = vec![];
     let mut keys = BTreeMap::from([(0u32, options.key)]);
@@ -192,7 +198,7 @@ pub fn run(path: &Path, options: Options, headless: bool) -> Result<()> {
     }
     println!(
         "{}",
-        json!({"sha256":linked.sha256(),"componentSha256":linked.component_sha256(),"frames":frames,"response":response,"gpu":instance.graphics().map(|g|json!({"adapter":g.adapter(),"stats":g.stats()}))})
+        json!({"hostPlanId":plan.plan_id,"sha256":linked.sha256(),"componentSha256":linked.component_sha256(),"frames":frames,"response":response,"gpu":instance.graphics().map(|g|json!({"adapter":g.adapter(),"stats":g.stats()}))})
     );
     Ok(())
 }

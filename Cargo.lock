@@ -3285,19 +3285,15 @@ version = "0.2.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
- "bytemuck",
  "clap",
  "ctrlc",
  "dialoguer",
- "egui",
- "egui-wgpu",
- "egui-winit",
  "libc",
  "loop-cloud",
  "loop-core",
  "loop-host",
+ "loop-replay",
  "minijinja",
- "pollster",
  "reqwest 0.12.28",
  "serde",
  "serde_json",
@@ -3306,11 +3302,7 @@ dependencies = [
  "tokio",
  "toml",
  "wasmtime",
- "wasmtime-wasi",
  "wat",
- "wgpu",
- "windows-sys 0.61.2",
- "winit",
  "wit-component",
  "wit-parser",
 ]
@@ -3374,14 +3366,18 @@ name = "loop-host"
 version = "0.2.0"
 dependencies = [
  "anyhow",
+ "cap-fs-ext",
+ "cap-std",
  "loop-captp",
  "loop-core",
  "loop-gpu",
  "pollster",
+ "semver",
  "serde",
  "serde_json",
  "sha2 0.10.9",
  "tao",
+ "tempfile",
  "thiserror 2.0.20",
  "tokio",
  "toml",
@@ -3393,6 +3389,30 @@ dependencies = [
  "wgpu",
  "winit",
  "wry",
+]
+
+[[package]]
+name = "loop-replay"
+version = "0.2.0"
+dependencies = [
+ "anyhow",
+ "bytemuck",
+ "clap",
+ "egui",
+ "egui-wgpu",
+ "egui-winit",
+ "loop-core",
+ "pollster",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "wasmtime",
+ "wasmtime-wasi",
+ "wat",
+ "wgpu",
+ "windows-sys 0.61.2",
+ "winit",
 ]
 
 [[package]]

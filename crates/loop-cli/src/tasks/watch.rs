@@ -56,8 +56,8 @@ pub(super) fn fingerprint(root: &Path, seed: &str) -> Result<String> {
 }
 
 fn preview(root: &Path, manifest: &dev::Manifest, offline: bool) -> Result<()> {
-    if manifest.item_type == "game" {
-        let receipt = game_host::build_game_project(root, false, offline, false)?;
+    if manifest.replay_adapter() {
+        let receipt = replay_build::build_game_project(root, false, offline, false)?;
         println!(
             "Built {} ({})",
             receipt.component_path, receipt.component_sha256

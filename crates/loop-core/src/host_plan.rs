@@ -3,6 +3,7 @@
 //! Mirrors `@loop-kit/host`'s `canonicalHostJson` and `resolveHostPlan` without
 //! filesystem, module loading, or Bun dependencies (`wasm32`-clean).
 
+pub mod native;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};

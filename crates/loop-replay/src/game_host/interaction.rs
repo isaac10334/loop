@@ -1,8 +1,8 @@
 //! Bounded, scene-only native interactions. Record the exact snapshots passed
 //! across WIT, not OS events, window titles, screen coordinates or text.
 use super::{
-    BuildReceipt, CaptureFlags, GameCommand, GameComponentRuntime, InstanceGuard, NativeRunConfig,
-    SceneState, ScopedCheckpoint, offscreen, read_bounded, sha256_bytes, sha256_file,
+    CaptureFlags, GameCommand, GameComponentRuntime, InstanceGuard, NativeRunConfig, SceneState,
+    ScopedCheckpoint, offscreen, read_bounded, sha256_bytes, sha256_file,
 };
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
@@ -355,7 +355,7 @@ impl Recorder {
     }
 }
 
-fn validate(t: &Timeline, build: &BuildReceipt, scope: &str, brush: &str) -> Result<String> {
+fn validate(t: &Timeline, component_sha256: &str, scope: &str, brush: &str) -> Result<String> {
     limits(t.frames.len(), t.sample_every)?;
     let initial = &t.initial;
     ensure!(
@@ -364,7 +364,7 @@ fn validate(t: &Timeline, build: &BuildReceipt, scope: &str, brush: &str) -> Res
             && matches!(t.viewport, [960, 540] | [1920, 1080])
             && initial.version == initial.scene.checkpoint_version()
             && initial.scope == scope
-            && initial.component_sha256 == build.component_sha256
+            && initial.component_sha256 == component_sha256
             && initial.brush_sha256 == brush
             && digest(&initial.scene)? == initial.state_sha256,
         "E_INTERACTION_IDENTITY: recording, scope, component, brush or initial checkpoint mismatch"
@@ -438,7 +438,7 @@ fn read_member(path: &Path, limit: u64) -> Result<Vec<u8>> {
 
 pub(super) fn replay(
     root: &Path,
-    build: &BuildReceipt,
+    component_sha256: &str,
     component: &wasmtime::component::Component,
     scope: &str,
     brush: &str,
@@ -453,7 +453,7 @@ pub(super) fn replay(
     );
     let t: Timeline = serde_json::from_value(loop_core::json::decode_strict_json(&bytes)?)
         .context("E_INTERACTION_MANIFEST: invalid recording")?;
-    let ticks = validate(&t, build, scope, brush)?;
+    let ticks = validate(&t, component_sha256, scope, brush)?;
     guard.check_replay()?;
     let mut runtime = GameComponentRuntime::instantiate(component)?;
     guard.check_replay()?;
@@ -519,7 +519,7 @@ pub(super) fn replay(
         last.version == last.scene.checkpoint_version()
             && last.scope == scope
             && last.brush_sha256 == brush
-            && last.component_sha256 == build.component_sha256
+            && last.component_sha256 == component_sha256
             && last.scene == state
             && last.state_sha256 == t.final_state_sha256
             && digest(&state)? == last.state_sha256,
@@ -533,7 +533,7 @@ pub(super) fn replay(
     guard.set_stopped_by("interaction-verified");
     let stop = guard.dispose()?;
     Ok(json!({
-        "mode":"headless", "scope":scope, "componentSha256":build.component_sha256,
+        "mode":"headless", "scope":scope, "componentSha256":component_sha256,
         "brushSha256":brush, "scene":state, "stateSha256":last.state_sha256,
         "manifestSha256":hash, "manifestPinned":pin.is_some(), "adapter":gpu.adapter_name(),
         "framesVerified":t.frames.len(),

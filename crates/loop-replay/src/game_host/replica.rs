@@ -81,7 +81,7 @@ impl Output {
             .context("E_REPLICA_OUTPUT: supervisor disconnected")
     }
 }
-pub(crate) fn finish_receipt(receipt: Value) -> Result<()> {
+pub fn finish_receipt(receipt: Value) -> Result<()> {
     let output = Output::start()?;
     output.send(receipt)?;
     output.finish()

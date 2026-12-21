@@ -504,8 +504,8 @@ fn inspect_project_static(root: &Path, config_rel: Option<&Path>) -> Result<Valu
     let game_report = if root.join("loop.toml").is_file() {
         let manifest = crate::dev::Manifest::read(root)
             .map_err(|e| KitError::from(format!("E_MANIFEST: {e:#}")))?;
-        (manifest.item_type == "game")
-            .then(|| crate::game_host::inspect_game_project(root, &manifest))
+        (manifest.replay_adapter())
+            .then(|| crate::replay_build::inspect_game_project(root, &manifest))
             .transpose()
             .map_err(|e| KitError::from(format!("E_GAME_INSPECT: {e:#}")))?
     } else {

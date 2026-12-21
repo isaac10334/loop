@@ -898,7 +898,7 @@ impl ApplicationHandler for App {
     }
 
     fn about_to_wait(&mut self, event: &ActiveEventLoop) {
-        if crate::dev::cancellation_requested() || self.stop_file.is_file() {
+        if (self.config.cancelled)() || self.stop_file.is_file() {
             self.stopped_by = if self.stop_file.is_file() {
                 "loop-stop".to_string()
             } else {
