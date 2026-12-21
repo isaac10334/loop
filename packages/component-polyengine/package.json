@@ -1,6 +1,6 @@
 {
   "name": "@loop-kit/component-polyengine",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "type": "module",
   "description": "Browser Wasm Component execution adapter for Loop Kit powered by Polyengine",
   "keywords": [

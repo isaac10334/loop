@@ -764,8 +764,8 @@ fn scaffold(r: &KitRequest) -> Result<Value, KitError> {
     // The packaged CLI has no checkout. Keep exact npm pins independent of kit/profile IDs;
     // the CLI fixture compares each generated manifest with the SDK package metadata.
     let mut dependencies = BTreeMap::from([
-        ("@loop-kit/capabilities", "0.1.2"),
-        ("@loop-kit/host", "0.1.2"),
+        ("@loop-kit/capabilities", "0.1.3"),
+        ("@loop-kit/host", "0.1.3"),
     ]);
     if kit == "headless" {
         std::fs::write(
@@ -797,7 +797,7 @@ fn scaffold(r: &KitRequest) -> Result<Value, KitError> {
         ));
     }
     let (package, version) = if kit == "browser" {
-        ("@loop-kit/host-browser", "0.2.0")
+        ("@loop-kit/host-browser", "0.3.0")
     } else {
         ("@loop-kit/host-native", "0.1.0") // Private fixture, not a public npm package.
     };
@@ -833,7 +833,7 @@ fn scaffold(r: &KitRequest) -> Result<Value, KitError> {
         r.root.join("src/status-provider.ts"),
         include_str!("../templates/kits/status-provider.ts"),
     )?;
-    dependencies.insert("@loop-kit/ui", "0.1.2");
+    dependencies.insert("@loop-kit/ui", "0.2.0");
     dependencies.insert(package, version);
     std::fs::write(
         r.root.join("package.json"),

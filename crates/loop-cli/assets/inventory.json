@@ -25,7 +25,7 @@
     },
     "assets/skills.mjs": {
       "bytes": 35982,
-      "sha256": "9ffffd4221f3dbfdb192d662a75f25ecaf795d1f9a1d71e039a2512dc18830bf"
+      "sha256": "10b2a7a20ecc0bfbb7e8860565332fe7e1a7b60abb4a15730c13985ae67d2be0"
     },
     "host-tools/dist/worker.js": {
       "bytes": 172531,
@@ -284,7 +284,7 @@
     "packages/workspace/dist/source.js.map": "48ec4494becf1563d23e7a8a7c52dc6431a1aeb24a02c040e600131a534c7849",
     "rust-toolchain.toml": "498d50dad27f454981329cdb69cad665c74695fb1de5653557c36b7cd36ee028",
     "scripts/manage.ps1": "8df41831420b8d9524754f18bc070203dbb52283b8d13162d39465b7657e6044",
-    "skills/catalog.json": "c272113c6b11cba20dae5a4a50c51b42d8019d1d76a8048c310fb97ef0c5d1b2",
+    "skills/catalog.json": "efd01eb6ec1d7fc250ca303fdda68cf5b204205ead88e4fce98f492743a315f6",
     "skills/knowledge-wiki/README.md": "58b77a14206b3e8e8afac99a423e5dcda1b14fa98d99347a292004308afd6d1c",
     "skills/knowledge-wiki/capture/SKILL.md": "d845bfc6e6e40901f3aaec2b0fad557c9f5fab7dd76ee3cbebaf1fb4a5329c13",
     "skills/knowledge-wiki/gap/SKILL.md": "829f146f4a8cc4f0c2dc7de3b2f196be1c1b2481873d273ea9f81dab1e6a5d30",
