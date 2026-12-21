@@ -56,6 +56,21 @@ test('the launch story works without JS and links into the same Pages deployment
   expect(page.text).not.toMatch(/docs\/public|https:\/\/|:::press/);
 });
 
+test('the architecture story links to the live alpha and compares all providers without JS', () => {
+  const {pages,files} = blogPublication(base);
+  const page = pages.find(page => page.href === 'blog/loop-kit-0-3-0/')!;
+  expect(page.body).toContain('href="../loop-kit-0-2-0/"');
+  expect(page.body).toContain('href="../../docs/reference/cli.html"');
+  expect(page.body).toContain('href="../../marketplace/"');
+  expect(page.body).toContain('https://registry.ijharvey456.workers.dev');
+  expect(page.body.match(/blog-tint warm/g)).toHaveLength(4);
+  expect(page.body.match(/blog-tint cool/g)).toHaveLength(2);
+  const source = files['blog/loop-kit-0-3-0/index.md']!;
+  expect(source).toContain('| Wasm Component | 17, 8, 0 | 17, 8, 0 |');
+  expect(source).not.toContain(':::palette');
+  expect(files['blog/rss.xml']).toContain('https://example.test/team/loop/blog/loop-kit-0-3-0/');
+});
+
 test('the next post gets a stable route, deep links, dates, escaped social tags and RSS', () => {
   const { pages, files } = blogPublication(base, [launch, second]);
   expect(pages.map(page => page.href)).toEqual(['blog/', 'blog/what-next/', 'blog/loop-kit-0-2-0/']);
