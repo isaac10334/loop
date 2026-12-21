@@ -14,6 +14,12 @@ pub struct Assembly {
 }
 #[derive(clap::Subcommand)]
 enum Action {
+    /// Resolve recipient pins among local kits and review staging without writing.
+    Resolve {
+        requirements: PathBuf,
+        #[arg(required = true)]
+        manifests: Vec<PathBuf>,
+    },
     /// Review copying a package without changing the selection.
     PreviewStage { manifest: PathBuf },
     /// Store verified bytes only. Requires a preview-stage approval.
@@ -59,6 +65,14 @@ impl Assembly {
             anyhow::anyhow!("E_ASSEMBLY_STORE: specify an operator-owned --store DIR")
         })?;
         let value = match self.action {
+            Action::Resolve {
+                requirements,
+                manifests,
+            } => to_value(assembly::resolve_candidate(
+                &store,
+                &requirements,
+                &manifests,
+            )?)?,
             Action::PreviewStage { manifest } => {
                 to_value(assembly::preview_stage(&store, &manifest)?)?
             }

@@ -10,6 +10,9 @@
 
 mod files;
 mod manifest;
+mod selection;
+
+pub use selection::{Selection, resolve_candidate};
 
 use std::{
     io::Write,

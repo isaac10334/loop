@@ -72,6 +72,29 @@ $back = loop assembly preview-rollback --store $slot | ConvertFrom-Json
 loop assembly rollback --store $slot --approve $back.approval
 ```
 
+For a [workshop kit](../../examples/kit-workshop/README.md), you can replace
+`preview-stage` with a pinned search. Save your own `requirements.json` with the
+manifest hash from a trusted channel, not from the download being checked:
+
+```json
+{"schema":1,"manifestSha256":"<reviewed SHA-256>","target":"x86_64-pc-windows-msvc",
+ "contract":"filter:tones/palette@1.0.0",
+ "providers":{"native":"cargo","web":"npm","portable":"component"},
+ "locks":["native/Cargo.lock","web/package-lock.json"]}
+```
+
+```powershell
+$copy = loop assembly resolve requirements.json 1.0.0/kit.json 1.1.0/kit.json --store $slot | ConvertFrom-Json
+$copy.manifestPath  # use this instead of kit.json in the stage command above
+```
+
+Exactly one of up to 32 local manifests must match. The host checks the declared
+target, contract and complete provider set. It verifies `lockSha256` against the
+sorted compact JSON map of lock paths to file hashes and `sourceSha256` against
+the map of all other files, then checks the files. This format differs from a
+single archive digest. Cargo and npm still validate their own dependency graphs.
+Resolution neither verifies a publisher nor proves the declared WIT interface links.
+
 The two reviews authorize different operations. To copy and select together,
 use `assembly preview` with `assembly install` instead. Neither path runs a
 provider or grants it access. If the selection changes, review again.

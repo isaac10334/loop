@@ -16,6 +16,10 @@ own sequencing. [Architecture](../ARCHITECTURE.md) describes implemented softwar
 
 The source candidate implements [local provider assembly](../examples/kit-workshop/README.md)
 and a [replaceable development planner](../examples/development-host/README.md).
+`assembly resolve` accepts a recipient pin and 1–32 local manifests. Exactly one
+must match its byte digest. The host checks target, versioned contract, exact
+provider IDs and kinds, and the [workshop file maps](../examples/kit-workshop/README.md)
+before offering a staging review. It never chooses a newer or fallback version.
 `assembly preview-stage` and `stage` verify and copy named files without selecting
 them. `preview-activation` and `activate` recheck a stored manifest and its exact
 file tree offline. `preview` and `install` combine copying and selection. Each
