@@ -135,6 +135,50 @@ fn preview_install_offline_rollback_and_revoke_are_distinct() -> Result<()> {
 }
 
 #[test]
+fn staging_is_inert_and_activation_requires_an_independent_current_review() -> Result<()> {
+    use loop_host::assembly::{activate, preview_activation, preview_stage, stage};
+    let work = tempdir()?;
+    let root = work.path();
+    let store = root.join("store");
+    let first = package(root, "1.0.0")?;
+    let second = package(root, "2.0.0")?;
+    let copy = preview_stage(&store, &first)?;
+    assert!(!store.exists());
+    denied(install(&store, &first, &copy.approval), "E_KIT_APPROVAL");
+    denied(
+        stage(&store, &first, &preview(&store, &first)?.approval),
+        "E_KIT_APPROVAL",
+    );
+    let a = stage(&store, &first, &copy.approval)?.manifest_sha256;
+    assert_eq!(copy.manifest_sha256, a);
+    assert!(!store.join("selection.json").exists());
+    denied(resolve(&store), "E_KIT_INACTIVE");
+    denied(preview_activation(&store, "../other"), "E_KIT_PIN");
+    denied(activate(&store, &a, &copy.approval), "E_KIT_APPROVAL");
+    let approval = preview_activation(&store, &a)?.approval;
+    fs::write(first, "source no longer available")?;
+    let active = activate(&store, &a, &approval)?;
+    assert_eq!(active.generation, 1);
+    let previous = fs::read(store.join("selection.json"))?;
+    let update = preview_stage(&store, &second)?;
+    let b = stage(&store, &second, &update.approval)?.manifest_sha256;
+    assert_eq!(previous, fs::read(store.join("selection.json"))?);
+    let change = preview_activation(&store, &b)?;
+    assert_eq!(change.changes.modified, ["math"]);
+    let stored = store.join("objects").join(&b).join("files/src/lib.rs");
+    fs::write(&stored, "altered")?;
+    denied(activate(&store, &b, &change.approval), "E_KIT_PIN");
+    assert_eq!(resolve(&store)?.manifest_sha256, a);
+    fs::write(&stored, "2.0.0")?;
+    revoke(&store, 1)?;
+    denied(activate(&store, &b, &change.approval), "E_KIT_APPROVAL");
+    denied(resolve(&store), "E_KIT_INACTIVE");
+    let fresh = preview_activation(&store, &b)?;
+    assert_eq!(activate(&store, &b, &fresh.approval)?.generation, 3);
+    Ok(())
+}
+
+#[test]
 fn partial_copy_and_tampered_snapshots_never_activate() -> Result<()> {
     let temp = tempdir()?;
     let store = temp.path().join("store");

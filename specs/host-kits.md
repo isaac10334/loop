@@ -16,10 +16,12 @@ own sequencing. [Architecture](../ARCHITECTURE.md) describes implemented softwar
 
 The source candidate implements [local provider assembly](../examples/kit-workshop/README.md)
 and a [replaceable development planner](../examples/development-host/README.md).
-`assembly preview` compares typed manifests and provider IDs. The approval covers
-operation, operator store, generation and old/new manifest identities. Installation
-copies and verifies the named files, never runs a package manager or plugin, and
-switches the selection under a writer lock. Source, lock and toolchain claims
+`assembly preview-stage` and `stage` verify and copy named files without selecting
+them. `preview-activation` and `activate` recheck a stored manifest and its exact
+file tree offline. `preview` and `install` combine copying and selection. Each
+review compares typed manifests and provider IDs. Approval covers operation,
+operator store, generation and old/new manifest identities. Writes hold a writer
+lock. No operation runs a package manager or plugin. Source, lock and toolchain claims
 need separate verification; a manifest digest is not a publisher signature.
 Keep each release's executable under its reviewed digest, not just a shared
 Cargo output name. Rollback needs fresh consent. Revocation prevents subsequent

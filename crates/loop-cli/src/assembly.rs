@@ -14,9 +14,25 @@ pub struct Assembly {
 }
 #[derive(clap::Subcommand)]
 enum Action {
-    /// Inspect an exact local candidate and the changes from the current generation.
+    /// Review copying a package without changing the selection.
+    PreviewStage { manifest: PathBuf },
+    /// Store verified bytes only. Requires a preview-stage approval.
+    Stage {
+        manifest: PathBuf,
+        #[arg(long)]
+        approve: String,
+    },
+    /// Verify a stored snapshot and review its selection changes offline.
+    PreviewActivation { manifest_sha256: String },
+    /// Select stored bytes for future resolutions. No execution or grant.
+    Activate {
+        manifest_sha256: String,
+        #[arg(long)]
+        approve: String,
+    },
+    /// Review a combined copy and selection of a local package.
     Preview { manifest: PathBuf },
-    /// Verify and stage reviewed bytes only. No package manager or code execution.
+    /// Copy AND select reviewed bytes in one operation. Does not execute code.
     Install {
         manifest: PathBuf,
         #[arg(long)]
@@ -43,6 +59,19 @@ impl Assembly {
             anyhow::anyhow!("E_ASSEMBLY_STORE: specify an operator-owned --store DIR")
         })?;
         let value = match self.action {
+            Action::PreviewStage { manifest } => {
+                to_value(assembly::preview_stage(&store, &manifest)?)?
+            }
+            Action::Stage { manifest, approve } => {
+                to_value(assembly::stage(&store, &manifest, &approve)?)?
+            }
+            Action::PreviewActivation { manifest_sha256 } => {
+                to_value(assembly::preview_activation(&store, &manifest_sha256)?)?
+            }
+            Action::Activate {
+                manifest_sha256,
+                approve,
+            } => to_value(assembly::activate(&store, &manifest_sha256, &approve)?)?,
             Action::Preview { manifest } => to_value(assembly::preview(&store, &manifest)?)?,
             Action::Install { manifest, approve } => {
                 to_value(assembly::install(&store, &manifest, &approve)?)?

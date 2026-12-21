@@ -59,14 +59,22 @@ claims are **not** verified provenance. Check them and the recipient's expected
 manifest hash independently; an embedded digest cannot establish trust.
 
 ```powershell
-$change = loop assembly preview kit.json --store $slot | ConvertFrom-Json
-$change.changes  # also inspect both full manifests and actual files
-loop assembly install kit.json --store $slot --approve $change.approval
+$copy = loop assembly preview-stage kit.json --store $slot | ConvertFrom-Json
+$copy.manifest  # compare the files and manifestSha256 with your trusted pins
+$stored = loop assembly stage kit.json --store $slot --approve $copy.approval | ConvertFrom-Json
+# The old selection is unchanged. You can review the stored copy offline later.
+$change = loop assembly preview-activation $stored.manifestSha256 --store $slot | ConvertFrom-Json
+$change.changes  # inspect both manifests and the target before selecting
+loop assembly activate $stored.manifestSha256 --store $slot --approve $change.approval
 loop assembly active --store $slot
 # After an upgrade, inspect the previous selection and request fresh consent:
 $back = loop assembly preview-rollback --store $slot | ConvertFrom-Json
 loop assembly rollback --store $slot --approve $back.approval
 ```
+
+The two reviews authorize different operations. To copy and select together,
+use `assembly preview` with `assembly install` instead. Neither path runs a
+provider or grants it access. If the selection changes, review again.
 
 Use a private operator-controlled directory per slot. Copy reviewed bytes from
 `active.directory` to a fresh application bundle, bind the exact interface and
