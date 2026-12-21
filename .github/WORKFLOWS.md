@@ -134,6 +134,9 @@ host to the [Windows release workflow](workflows/release.yml). It defaults to a
 dry run: check Cargo, build embedded tools, package the ZIP, test the installer
 and bootstrap, verify the published host checksum and source revision, then
 build a checkout-free app. A later unrelated commit will not match the host.
+For the [0.3.0 dashboard correction](../RELEASING.md#windows-030-dashboard-correction)
+only, dispatch Windows at the frozen correction SHA instead of the published
+host SHA. The workflow checks the allowed paths and pins the published crate.
 A dry-only artifact cannot be promoted. For a separately authorized promotion
 request, verify required reviewers and prevention of self-review on `release`.
 Only [Windows 0.3.0 solo review](../RELEASING.md#windows-030-solo-review)

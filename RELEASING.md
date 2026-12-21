@@ -142,6 +142,18 @@ A local `--host-source` override is not registry proof. The binary ships via
 GitHub, not `cargo publish`: [the crate named loop-cli](https://crates.io/crates/loop-cli)
 is unrelated. See [workflow setup](.github/WORKFLOWS.md) for account requirements.
 
+### Windows 0.3.0 dashboard correction
+
+The [first Windows rehearsal](https://github.com/isaac10334/loop/actions/runs/50891561535)
+found stale generated dashboard bytes after host publication. For 0.3.0 only,
+keep the [published host](https://github.com/isaac10334/loop/actions/runs/50887902870)
+at `455fe940d2eb7060fa8050a4045bbbfc7b32582e`. Use the reviewed correction
+commit as `expected_sha` for both Windows runs. Freeze it through promotion.
+The workflow pins the host checksum and requires the host commit as an ancestor.
+Only the generated dashboard, Windows workflow, this guide and the workflow
+setup guide may differ. Regeneration must still match the committed dashboard.
+Other versions require the exact host revision.
+
 ### Windows 0.3.0 solo review
 
 For one Windows `v0.3.0` promotion only, the sole maintainer may manually
