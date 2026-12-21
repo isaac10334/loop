@@ -1,7 +1,7 @@
 //! Unauthenticated, explicitly addressed featured catalog reader.
 //! All remote data is bounded and untrusted; no saved credentials or proxies are used.
 
-use anyhow::{Result, bail};
+use anyhow::{Context, Result, bail};
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use serde::{Deserialize, Serialize};
 use std::{io::Write, path::Path, time::Duration};
@@ -236,11 +236,38 @@ fn client() -> Result<reqwest::Client> {
         .map_err(|_| anyhow::anyhow!("could not create featured client"))
 }
 
-pub(super) async fn kits(url: &str, digest: Option<&str>, out: Option<&Path>) -> Result<()> {
+fn select_kit<'a>(
+    entries: &'a [loop_cloud::kits::KitEntry],
+    package: Option<&str>,
+    manifest: Option<&str>,
+) -> Result<&'a loop_cloud::kits::KitEntry> {
+    let mut matches = entries.iter().filter(|entry| {
+        package.is_none_or(|pin| pin == entry.package_sha256)
+            && manifest.is_none_or(|pin| pin.eq_ignore_ascii_case(&entry.manifest_sha256))
+    });
+    let entry = matches.next().context("kit not selected")?;
+    if matches.next().is_some() {
+        bail!("ambiguous kit selection; also specify --package-sha256");
+    }
+    Ok(entry)
+}
+
+pub(super) async fn kits(
+    url: &str,
+    package: Option<&str>,
+    manifest: Option<&str>,
+    out: Option<&Path>,
+) -> Result<()> {
     use loop_cloud::kits::{KitEntry, KitList, valid};
     let base = origin(url)?;
-    if digest.is_some() != out.is_some() || digest.is_some_and(|d| !lower_hex(d, 64)) {
-        bail!("expected a lowercase package digest and a new file");
+    if (package.is_some() || manifest.is_some()) != out.is_some() {
+        bail!("download requires --out and a package or manifest digest");
+    }
+    if package.is_some_and(|d| !lower_hex(d, 64)) {
+        bail!("expected a lowercase package digest");
+    }
+    if manifest.is_some_and(|d| d.len() != 64 || !d.bytes().all(|b| b.is_ascii_hexdigit())) {
+        bail!("expected a 64-digit hexadecimal manifest digest");
     }
     let client = client()?;
     let list: KitList =
@@ -249,12 +276,9 @@ pub(super) async fn kits(url: &str, digest: Option<&str>, out: Option<&Path>) ->
     if list.schema != 1 || !valid(&list.kits) {
         bail!("invalid kit list");
     }
-    if let (Some(digest), Some(out)) = (digest, out) {
-        let entry = list
-            .kits
-            .iter()
-            .find(|e| e.package_sha256 == digest)
-            .ok_or_else(|| anyhow::anyhow!("kit not selected"))?;
+    if let Some(out) = out {
+        let entry = select_kit(&list.kits, package, manifest)?;
+        let digest = &entry.package_sha256;
         let bytes = get(
             &client,
             base.join(&format!("/api/v1/featured-kits/{digest}"))?,
@@ -333,6 +357,39 @@ mod tests {
         serde_json::to_vec(&serde_json::json!({"schema":1,"entry":entry,"source":source,"wasm_base64":BASE64.encode(wasm)})).unwrap()
     }
     const WASM: &[u8] = b"\0asm\x0d\0\x01\0";
+
+    #[test]
+    fn kit_selection_requires_one_match_for_all_supplied_pins() {
+        use loop_cloud::kits::KitEntry;
+        let first = KitEntry {
+            package_sha256: "a".repeat(64),
+            manifest_sha256: "b".repeat(64),
+            size_bytes: 1,
+            name: "test".into(),
+            version: "1".into(),
+            target: "portable".into(),
+            contract: "sample".into(),
+        };
+        let mut second = first.clone();
+        second.package_sha256 = "c".repeat(64);
+        let entries = [first, second];
+        let manifest = "B".repeat(64);
+        let package = entries[1].package_sha256.as_str();
+        assert_eq!(
+            select_kit(&entries[..1], None, Some(&manifest)).unwrap(),
+            &entries[0]
+        );
+        assert!(select_kit(&entries, None, Some(&manifest)).is_err());
+        assert_eq!(
+            select_kit(&entries, Some(package), None).unwrap(),
+            &entries[1]
+        );
+        assert_eq!(
+            select_kit(&entries, Some(package), Some(&manifest)).unwrap(),
+            &entries[1]
+        );
+        assert!(select_kit(&entries, Some(package), Some(&"d".repeat(64))).is_err());
+    }
 
     #[test]
     fn origin_policy() {
