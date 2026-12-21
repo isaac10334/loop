@@ -30,8 +30,8 @@ loop create hello --template desktop --language rust --yes
 Get-Content .\hello\loop.toml
 ```
 
-Check for `host = "generated"` and `notes = "read-only"`. With CLI v0.2.0,
-`host_version` selects the exact `loop-host` 0.2.0 crate when you package the
+Check for `host = "generated"` and `notes = "read-only"`. With CLI v0.3.0,
+`host_version` selects the exact `loop-host` 0.3.0 crate when you package the
 application. Review `hello/component` before the first build.
 
 ### Create a fresh starter from the selected checkout

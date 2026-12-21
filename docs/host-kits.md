@@ -39,7 +39,7 @@ not match, recover the old release and matching data. Do not change the save's
 digest to make a new build accept it. A loaded kit checks export compatibility
 in a disposable store; live runs start in a fresh store.
 
-For new applications start with the [linked profile](public/cli.md#linked-applications-source-candidate-only).
+For new applications start with the [linked profile](public/cli.md#linked-applications).
 `loopkit:runtime/application@0.1.0` returns application-owned bytes, not a replay
 checkpoint. Author and test an explicit converter before importing any old data.
 Review the profile, shaders and provider closure before granting access. To own

@@ -15,12 +15,12 @@ powershell -c "irm https://isaac10334.github.io/loop/install.ps1 | iex"
 The installer checks the release SHA-256 checksum, installs the CLI into
 `%LOCALAPPDATA%\Loop\bin`, adds that directory to your user PATH and registers
 Loop CLI in Windows Settings. It also installs rustup if missing and prepares
-the release's Rust toolchain (1.98.0 for v0.2.0) and `wasm32-wasip2`. Existing
+the release's Rust toolchain (1.98.0 for v0.3.0) and `wasm32-wasip2`. Existing
 default toolchains stay unchanged. It never modifies system PATH.
 
 Open a new terminal after installation, then run `loop doctor`.
 
-To pin v0.2.0 or skip Rust with `-SkipRust`, [save and review the installer](../../docs/public/installation.md#save-and-review-the-installer)
+To pin v0.3.0 or skip Rust with `-SkipRust`, [save and review the installer](../../docs/public/installation.md#save-and-review-the-installer)
 instead. To avoid installation and PATH changes, use the [portable ZIP](../../docs/public/installation.md#portable-zip).
 
 > [!IMPORTANT]
@@ -63,13 +63,13 @@ stop it from another terminal in the same parent directory with
 
 #### Supply your own game scene
 
-The [v0.2.0 ZIP](https://github.com/isaac10334/loop/releases/tag/v0.2.0) includes the `authored-game` world. The [v0.1.1 ZIP](https://github.com/isaac10334/loop/releases/tag/v0.1.1) predates it. Generate the starter with the same compatible CLI you use to run it.
+The [v0.3.0 ZIP](https://github.com/isaac10334/loop/releases/tag/v0.3.0) includes the `authored-game` world. The [v0.1.1 ZIP](https://github.com/isaac10334/loop/releases/tag/v0.1.1) predates it. Generate the starter with the same compatible CLI you use to run it.
 
 Use the `game` starter and keep `host = "embedded"`. Set `bindings = "loopkit:game/authored-game@0.1.0"` in `loop.toml` and select `world: "authored-game"` in `wit_bindgen::generate!`. Implement both `simulation::Guest` and `viewport::Guest` in the same Component. See the [WIT contract](../../contracts/game/wit/game.wit) and [external fixture](../../tests/fixtures/authored-game/lib.rs). The original `game-app` world still uses the sample workload. A mismatch between world and viewport export fails the build.
 
 `render(resident)` returns the current simulation tick, camera, lighting and mesh revision. Return a complete mesh for the initial frame or a newer revision, and `none` for an unchanged revision. A new viewport or restart has no resident resources. The host validates before upload and releases the buffers with that viewport. It rejects decreasing ticks or revisions, invalid indices, non-finite values, degenerate cameras and oversized meshes. Use 3–200,000 vertices and 3–600,000 indices in triangles; coordinates within ±1,000,000, unit normals and sun direction, linear RGB in 0–1 and vertical FOV in 0.25–2.6 radians. `meshBytes` reports the packed resident mesh size (at most 9,600,000 bytes per revision), not driver allocations or measured transfer traffic. The guest has no device access.
 
-For partial updates on a source build, use the [resident surface example](../../examples/resident-surface/README.md). `resident-game` adds the `stream-v1` export alongside the original two interfaces. The 0.2.0 ZIP does not support that world. Existing projects need no conversion to continue on the full-mesh path.
+For partial updates, use the [resident surface example](../../examples/resident-surface/README.md). `resident-game` adds the `stream-v1` export alongside the original two interfaces. The older 0.2.0 ZIP does not support that world. Existing projects need no conversion to continue on the full-mesh path.
 
 For a fixed compute package, try [field pages](../../examples/field-pages/README.md). The `field-game` world supplies a sorted table of bounded tile parameters instead of generated vertices. The host can use its native compute pipeline or the Component's CPU mesh reference. Neither path grants shader, filesystem or device access. The field example also restores logical edits in version 2 checkpoints. Older worlds still write version 1.
 
@@ -111,7 +111,7 @@ For an independent window comparison, run the same trace with `--smoke --screens
 
 ### Verify a native interaction against submitted pixels
 
-Use the v0.2.0 CLI or a compatible source build with an external `authored-game` project, approved tools and a hardware Vulkan adapter. For a reproducible first run, the [triangle guest](../../tests/fixtures/authored-game/lib.rs) moves the camera with D, changes the occluder with E and returns with A. Run in PowerShell from the project directory. Use a new output name for every recording.
+Use the v0.3.0 CLI or a compatible source build with an external `authored-game` project, approved tools and a hardware Vulkan adapter. For a reproducible first run, the [triangle guest](../../tests/fixtures/authored-game/lib.rs) moves the camera with D, changes the occluder with E and returns with A. Run in PowerShell from the project directory. Use a new output name for every recording.
 
 ```powershell
 @'
@@ -218,7 +218,7 @@ This is not a dependency installer or a network sandbox for trusted builds.
 > native code on your computer; component capability restrictions do not sandbox
 > the development tools.
 
-New desktop projects from CLI 0.2.0 pin `loop-host = 0.2.0` exactly. Packaging and user-host builds require that version on crates.io. Use the published crate for portable projects. The optional `--host-source <checkout>` override at project creation is for local testing only. Generated-host runs use the embedded runtime; existing projects retain their saved host versions. User-owned hosts live in `host/`; generated hosts live in `.loop/host/`.
+New desktop projects from CLI 0.3.0 pin `loop-host = 0.3.0` exactly. Packaging and user-host builds require that version on crates.io. Use the published crate for portable projects. The optional `--host-source <checkout>` override at project creation is for local testing only. Generated-host runs use the embedded runtime; existing projects retain their saved host versions. User-owned hosts live in `host/`; generated hosts live in `.loop/host/`.
 
 ## Upgrade and uninstall
 

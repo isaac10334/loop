@@ -8,7 +8,7 @@ export interface SupportEntry {
 }
 export const support: readonly SupportEntry[] = [
   {
-    id: '@loop-kit/host', version: '0.1.2', contract: 'TypeScript Host, Scope and Lease API',
+    id: '@loop-kit/host', version: '0.1.3', contract: 'TypeScript Host, Scope and Lease API',
     provider: '@loop-kit/host', kit: 'Standalone SDK, browser and headless TypeScript',
     platforms: ['Browser', 'Bun', 'Node ESM'], bindings: ['TypeScript'], status: 'supported',
     restrictions: 'JavaScript cancellation is cooperative. The CLI browser and headless starters use Bun, even though the SDK also runs in Node.',

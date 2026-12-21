@@ -1,13 +1,12 @@
 # CLI and configuration reference
 
-The [Windows v0.2.0 CLI](installation.md) ships the host kits, the original `game-app` starter and the separate `authored-game` world. Check `loop --version` and `loop run --help` on the binary you actually invoke. The v0.1.1 ZIP supports host kits and `game-app`, but not authored scenes or custom WIT calls.
+The [Windows v0.3.0 CLI](installation.md) ships the host kits, the original `game-app` starter and the separate `authored-game` world. Check `loop --version` and `loop run --help` on the binary you actually invoke. The v0.1.1 ZIP supports host kits and `game-app`, but not authored scenes or custom WIT calls.
 
-## Linked applications (source candidate only)
+## Linked applications
 
-These commands are **not** in the published v0.2.0 ZIP. Check `loop help compose`
-and the executable SHA-256. The [filter example](../../examples/composed-filter/README.md)
+Use the v0.3.0 ZIP and check `loop help compose`. The [filter example](../../examples/composed-filter/README.md)
 builds a typed application and two interchangeable providers. From its directory,
-with a candidate binary and a hardware Vulkan adapter:
+with a hardware Vulkan adapter:
 
 ```powershell
 python build.py
@@ -246,13 +245,13 @@ installing a package nor approving a build grants application access.
 | Stop one named instance | `loop stop <instance> --root <path> --json` |
 | Scaffold WebView2 desktop starter | `loop create <path> --template desktop --language rust --yes` |
 
-`--template game --language rust` creates a `game-app` project with a built-in renderer. For [authored scenes](https://github.com/isaac10334/loop/blob/v0.2.0/crates/loop-cli/WINDOWS.md#supply-your-own-game-scene), select `loopkit:game/authored-game@0.1.0` and implement both simulation and viewport. Games use the embedded host; omit `--host` and `--host-source`. The native `wgpu` viewport requires hardware Vulkan and never falls back to a web window. Ordinary headless replay checks state, not pixels. Capturing or verifying frames needs a GPU even without a window. Compare timing with and without capture separately.
+`--template game --language rust` creates a `game-app` project with a built-in renderer. For [authored scenes](https://github.com/isaac10334/loop/blob/v0.3.0/crates/loop-cli/WINDOWS.md#supply-your-own-game-scene), select `loopkit:game/authored-game@0.1.0` and implement both simulation and viewport. Games use the embedded host; omit `--host` and `--host-source`. The native `wgpu` viewport requires hardware Vulkan and never falls back to a web window. Ordinary headless replay checks state, not pixels. Capturing or verifying frames needs a GPU even without a window. Compare timing with and without capture separately.
 
 `--template desktop --language rust` uses WebView2 (`wry`). `--kit native` selects the private TypeScript `@loop-kit/host-native` kit.
 
 ## Call your own WIT world without host access
 
-Use the [v0.2.0 CLI](installation.md) and check that `loop run --help` lists `--wit-input`. You need Rust 1.98.0 with `wasm32-wasip2` to build a guest. You don't need a Loop checkout or a JavaScript runtime.
+Use the [v0.3.0 CLI](installation.md) and check that `loop run --help` lists `--wit-input`. You need Rust 1.98.0 with `wasm32-wasip2` to build a guest. You don't need a Loop checkout or a JavaScript runtime.
 
 For example, put a Rust `cdylib` named `batch-check` in `component/`. In `component/wit/contract.wit`, declare the interface and world in one file:
 
@@ -350,7 +349,7 @@ For config-mode `loop dev`, place `.loop-cli-version` directly in the explicit
 project root with one exact numeric version, for example:
 
 ```text
-0.2.0
+0.3.0
 ```
 
 Only `X.Y.Z` is accepted (no leading zeroes, ranges, `v`/`=` prefixes, suffixes,
@@ -365,7 +364,7 @@ reported on stderr, leaving `--json` stdout unchanged. A match still requires
 The file is optional: absence keeps old-project behavior. Only the explicit root
 is checked, never ancestors or dependencies. This guard does not apply to run,
 build, inspect, restart or legacy `loop.toml` operations. Legacy `host_version`
-selects the generated host crate; it does not pin the CLI. The v0.2.0 ZIP includes
+selects the generated host crate; it does not pin the CLI. The v0.3.0 ZIP includes
 this guard; older binaries may ignore the file. Check the actual command path.
 To resolve a mismatch, invoke a compatible binary by explicit path or
 correct PATH; change the project pin only after reviewing compatibility.
@@ -397,4 +396,4 @@ loop run hello --headless --actions refresh,increment
 loop build hello --release
 ```
 
-These are legacy `loop.toml` commands, not arbitrary Component-world execution. Native `loop run hello` without `--headless` opens a WebView2 window. The v0.2.0 desktop starter pins `loop-host` at `0.2.0` for generated host builds. Ordinary generated-host runs use the CLI's embedded runtime. The separate `--kit native` route requires a reviewed private `@loop-kit/host-native` artifact, not a public npm install.
+These are legacy `loop.toml` commands, not arbitrary Component-world execution. Native `loop run hello` without `--headless` opens a WebView2 window. The v0.3.0 desktop starter pins `loop-host` at `0.3.0` for generated host builds. Ordinary generated-host runs use the CLI's embedded runtime. The separate `--kit native` route requires a reviewed private `@loop-kit/host-native` artifact, not a public npm install.

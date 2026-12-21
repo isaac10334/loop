@@ -94,8 +94,8 @@ replace a previously published prerelease: advance its sequence. Use the
 
 ## Published versus prepared
 
-The Windows x64 [v0.2.0 release](https://github.com/isaac10334/loop/releases/tag/v0.2.0)
-ships both `game-app` and `authored-game`. See the [installation guide](docs/public/installation.md)
+The Windows x64 [v0.3.0 release](https://github.com/isaac10334/loop/releases/tag/v0.3.0)
+adds linked applications, named profiles and curated kit downloads. See the [installation guide](docs/public/installation.md)
 for the matching npm and crates.io versions, previous starter pins and rollback.
 Identify development binaries by source revision and SHA-256, not just `loop --version`.
 

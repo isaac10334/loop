@@ -21,7 +21,7 @@ For a **Windows x64** project, [read the PowerShell installer](https://isaac1033
 powershell -c "irm https://isaac10334.github.io/loop/install.ps1 | iex"
 ```
 
-Open a new terminal and run `loop doctor`. To use exactly v0.2.0, [save and review the installer](docs/public/installation.md#save-and-review-the-installer) or [verify the portable ZIP](docs/public/installation.md#portable-zip) instead.
+Open a new terminal and run `loop doctor`. To use exactly v0.3.0, [save and review the installer](docs/public/installation.md#save-and-review-the-installer) or [verify the portable ZIP](docs/public/installation.md#portable-zip) instead.
 
 Choose a [Rust game, browser app or TypeScript service](docs/public/quickstart.md). To add Loop to an existing TypeScript app without the CLI, [try the SDK directly](#a-quick-look-at-the-api).
 
@@ -45,7 +45,7 @@ Loop Kit approaches this from a few narrow, composable primitives:
 Try the published TypeScript SDK in a new directory with [Bun](https://bun.sh/). No CLI, checkout or WebAssembly required:
 
 ```sh
-bun add --exact @loop-kit/host@0.1.2 @loop-kit/capabilities@0.1.2
+bun add --exact @loop-kit/host@0.1.3 @loop-kit/capabilities@0.1.3
 ```
 
 Save this as `hello.ts` and run `bun hello.ts`. It prints `Hello, world`, releases the handle and closes the scope and host.
@@ -88,7 +88,7 @@ bun run typecheck
 bun test
 ```
 
-For a project outside the checkout, use the [Windows v0.2.0 release](https://github.com/isaac10334/loop/releases/tag/v0.2.0) and the [quickstart](docs/public/quickstart.md). The [installation guide](docs/public/installation.md) lists the matching versions on npm and crates.io. See [runnable examples](docs/public/examples.md) for other routes.
+For a project outside the checkout, use the [Windows v0.3.0 release](https://github.com/isaac10334/loop/releases/tag/v0.3.0) and the [quickstart](docs/public/quickstart.md). The [installation guide](docs/public/installation.md) lists the matching versions on npm and crates.io. See [runnable examples](docs/public/examples.md) for other routes.
 
 You can also inspect portable workspace snapshots without executing any project code:
 
