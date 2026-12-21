@@ -34,6 +34,29 @@ test('kit review sends only anonymous reads, verifies exact bytes and rejects st
   expect(calls).toEqual([origin+'/api/v1/featured-kits', origin+'/api/v1/featured-kits/'+entry.packageSha256]);
 });
 
+test('a recipient manifest pin blocks mismatches before fetching and never replaces byte verification', async () => {
+  const {entry,payload} = await fixture();
+  const calls: string[] = [];
+  const catalog = await kitCatalog(origin,signal(),async url => {
+    calls.push(url);
+    return ok(url.endsWith('kits') ? JSON.stringify({schema:1,kits:[entry]}) : payload);
+  });
+  const row = catalog.kits[0]!;
+  for (const invalid of [' ', entry.manifestSha256.slice(1), 'f'.repeat(65), 'z'.repeat(64)]) {
+    await expect(catalog.verify(row,signal(),invalid)).rejects.toThrow('64 hexadecimal');
+  }
+  await expect(catalog.verify(row,signal(),entry.packageSha256)).rejects.toThrow('does not match');
+  expect(calls).toEqual([origin+'/api/v1/featured-kits']);
+  const result = await catalog.verify(row,signal(),entry.manifestSha256.toUpperCase());
+  expect(result.bytes).toEqual(bytes(payload));
+  expect(calls[1]).toBe(`${origin}/api/v1/featured-kits/${entry.packageSha256}`);
+
+  const forged = {...entry,manifestSha256:'0'.repeat(64)};
+  const other = await kitCatalog(origin,signal(),async url =>
+    ok(url.endsWith('kits') ? JSON.stringify({schema:1,kits:[forged]}) : payload));
+  await expect(other.verify(other.kits[0]!,signal(),forged.manifestSha256)).rejects.toThrow('Invalid kit response');
+});
+
 test('kit list and detail fail closed on duplication, oversize, withdrawal, metadata and nested content drift', async () => {
   const {entry,payload} = await fixture();
   const damaged = await fixture('bad');

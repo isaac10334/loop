@@ -65,6 +65,8 @@ async function inspect(bytes: ArrayBuffer, row: Kit, signal: AbortSignal) {
   return {bytes, providers};
 }
 
+export class ManifestPinError extends Error {}
+
 /** Anonymous, bounded and deliberately separate from the operator session. */
 export async function kitCatalog(raw: string, signal: AbortSignal, fetcher: (url: string, init: RequestInit) => Promise<Response> = fetch) {
   const origin = featuredOrigin(raw);
@@ -83,8 +85,14 @@ export async function kitCatalog(raw: string, signal: AbortSignal, fetcher: (url
   check(menu.schema === 1 && Object.keys(menu).length === 2 && Array.isArray(menu.kits) && menu.kits.length <= 16);
   const kits = Object.freeze(menu.kits.map(entry));
   check(new Set(kits.map(k => k.packageSha256)).size === kits.length);
-  return { origin, kits, async verify(row: Kit, selection: AbortSignal) {
+  return { origin, kits, async verify(row: Kit, selection: AbortSignal, expectedManifest = '') {
     check(kits.includes(row));
+    if (expectedManifest !== '') {
+      if (!pin(expectedManifest.toLowerCase())) throw new ManifestPinError('Enter 64 hexadecimal characters for the manifest SHA-256.');
+      if (expectedManifest.toLowerCase() !== row.manifestSha256) {
+        throw new ManifestPinError('This kit does not match your manifest SHA-256. No package was requested.');
+      }
+    }
     const bytes = await get(`/${row.packageSha256}`, row.sizeBytes, selection);
     return inspect(bytes, row, AbortSignal.any([signal, selection]));
   }};

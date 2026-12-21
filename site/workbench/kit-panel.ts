@@ -1,4 +1,4 @@
-import { kitCatalog, type Kit } from './kits.js';
+import { kitCatalog, ManifestPinError, type Kit } from './kits.js';
 
 /** Read-only browser. No stored origin, operator credential or package activation. */
 export function kitPanel(doc: Document, lifetime: AbortSignal) {
@@ -15,6 +15,10 @@ export function kitPanel(doc: Document, lifetime: AbortSignal) {
   const label = node('label', 'Registry origin (HTTPS or HTTP 127.0.0.1)');
   const input = node('input', '', 'origin'); input.type = 'url'; input.autocomplete = 'off';
   input.placeholder = 'https://operator.example'; label.append(input);
+  const pinLabel = node('label', 'Expected manifest SHA-256 (optional)');
+  const pin = node('input', '', 'manifest-pin');
+  pin.autocomplete = 'off'; pin.spellcheck = false; pin.autocapitalize = 'off';
+  pin.placeholder = 'Paste a hash from a trusted source'; pinLabel.append(pin);
   const actions = node('div'); actions.className = 'market-featured-actions';
   const connect = button('Find kits / refresh', 'connect');
   const disconnect = button('Disconnect', 'disconnect');
@@ -24,13 +28,18 @@ export function kitPanel(doc: Document, lifetime: AbortSignal) {
   const detail = node('div', '', 'detail');
   root.append(node('summary', 'Provider kits'),
     node('p', 'Compare complete kits by target and contract. Select a version to check its files before downloading. No sign-in, installation or execution.'),
-    label, actions, status, list, detail);
+    label, pinLabel, actions, status, list, detail);
   let session: AbortController | undefined;
   let selection: AbortController | undefined;
   function reset() {
     session?.abort(); selection?.abort(); session = selection = undefined;
     list.replaceChildren(); detail.replaceChildren(); status.textContent = 'Disconnected.';
   }
+  pin.addEventListener('input', () => {
+    if (!selection) return;
+    selection.abort(); selection = undefined;
+    detail.replaceChildren(); status.textContent = 'Manifest hash changed. Select a kit again.';
+  }, {signal:lifetime});
   input.addEventListener('input', reset, {signal: lifetime});
   disconnect.addEventListener('click', reset, {signal: lifetime});
   lifetime.addEventListener('abort', reset, {once:true});
@@ -53,10 +62,12 @@ export function kitPanel(doc: Document, lifetime: AbortSignal) {
         if (!current()) return;
         selection?.abort(); selection = new AbortController();
         const view = selection.signal;
+        const expected = pin.value;
+        const selected = () => current() && !view.aborted && pin.value === expected;
         detail.replaceChildren(); status.textContent = 'Checking package, manifest and file hashes…';
         try {
-          const result = await catalog.verify(kit, view);
-          if (!current() || view.aborted) return;
+          const result = await catalog.verify(kit, view, expected);
+          if (!selected()) return;
           const info = node('dl');
           for (const [name, value] of [['Target',kit.target], ['Contract',kit.contract], ['Providers',result.providers.join(' / ')],
             ['Package SHA-256',kit.packageSha256], ['Manifest SHA-256',kit.manifestSha256]] as const) {
@@ -64,16 +75,19 @@ export function kitPanel(doc: Document, lifetime: AbortSignal) {
           }
           const download = button(`Download kit · ${kit.sizeBytes.toLocaleString()} bytes`, 'download');
           download.addEventListener('click', () => {
-            if (!current() || view.aborted) return;
+            if (!selected()) return;
             const url = URL.createObjectURL(new Blob([result.bytes], {type:'application/octet-stream'}));
             const link = node('a'); link.href = url; link.download = `${kit.packageSha256}.loopkit`;
             try { link.click(); } finally { setTimeout(() => URL.revokeObjectURL(url), 0); }
           }, {signal:view});
-          status.textContent = 'Hashes match the registry. Publisher identity is not verified.';
+          status.textContent = expected
+            ? 'Manifest matches your SHA-256. Publisher identity is not verified.'
+            : 'Hashes match the registry. Publisher identity is not verified.';
           detail.append(node('h3', `${kit.name} · ${kit.version}`), info, download,
             node('p', 'Confirm the manifest hash through a trusted channel before using loop assembly unpack. Inspect native code and dependencies before running them.'));
-        } catch {
-          if (current() && !view.aborted) status.textContent = 'Kit withdrawn, unavailable or failed verification. Refresh the catalog.';
+        } catch (error) {
+          if (selected()) status.textContent = error instanceof ManifestPinError
+            ? error.message : 'Kit withdrawn, unavailable or failed verification. Refresh the catalog.';
         }
       }
     } catch {
