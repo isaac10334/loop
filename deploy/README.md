@@ -101,6 +101,19 @@ Terminate TLS at a trusted local proxy. Forward only these GET paths, without qu
 
 Limit per-client requests and connection lifetimes. Disable retries and caching. The HTTP/1 listener permits four connections and spaces accepts by 50 ms. The socket and sequential remote storage waits share one 12-second deadline. It bounds waiting, not server-side cancellation. No live origin is implied.
 
+#### Monitor a public kit through the proxy
+
+A healthy local reader does not prove that users can reach it. From a separate host, check a kit approved for public distribution. Use the package SHA-256 from the release review, not a hash fetched from the Registry. Supply only operator-controlled HTTPS origins (lowercase DNS names, no trailing slash, path or credentials). Keep the private menu on the operator host.
+
+```sh
+python3 -I -B deploy/probe-registry.py --https-origin "$REGISTRY_ORIGIN" \
+  --package-sha256 "$REVIEWED_PACKAGE_SHA256" --site-origin "$MARKETPLACE_ORIGIN"
+```
+
+The probe verifies TLS using Python's default trust store. It checks the listing and exact package bytes with two anonymous GETs, without redirects. Both responses must specify `no-store` and allow the exact site origin without credentials. Omit `--site-origin` to check reads without an Origin header. This check does not execute the kit, verify publisher identity or replace the full local probe.
+
+Set an overall timeout in the monitor to cover DNS and both requests. Alert on timeout or nonzero exit. Compare the result with the local probe to distinguish a delivery failure from a reader or storage failure. When withdrawing the monitored kit, switch to another approved pin and separately confirm that the withdrawn URL returns 404.
+
 #### Rehearse reader permissions
 
 Use a **new, disposable PostgreSQL 16 cluster** dedicated to the Registry. The [reader setup](registry-reader.sql) is not an upgrade script. It creates a cluster role, revokes database creation-of-schemas and temporary-table privileges from `PUBLIC` in the selected database, revokes `CREATE` on the `public` schema and enables row security on three tables. Other non-owner roles may lose access. Keep the writer as the table owner. Do not use a shared database or a pool that changes roles.

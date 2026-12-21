@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check a running loop-registry-read on 127.0.0.1 against a trusted local menu."""
+"""Check a loopback Registry against a trusted menu or a public kit over HTTPS."""
 
 import argparse
 import base64
@@ -104,17 +104,25 @@ def expire(sock):
 
 
 def get(port, path, status=200, *, package_size=None):
-    # Direct HTTP: no proxy, redirects, cookie jar or ambient authentication.
-    with closing(http.client.HTTPConnection("127.0.0.1", port, timeout=TIMEOUT)) as conn:
+    return fetch(http.client.HTTPConnection("127.0.0.1", port, timeout=TIMEOUT), path, status, package_size)
+
+
+def fetch(connection, path, status, package_size, site=None):
+    # Direct HTTP(S): no proxy, redirects, cookie jar or ambient authentication.
+    headers = {"Connection": "close"}
+    if site:
+        headers["Origin"] = site
+    with closing(connection) as conn:
         conn.connect()
         timer = threading.Timer(TIMEOUT, expire, (conn.sock,))
         timer.start()
         try:
-            conn.request("GET", path, headers={"Connection": "close"})
+            conn.request("GET", path, headers=headers)
             with conn.getresponse() as res:
                 require(res.status == status, f"expected HTTP {status}, got {res.status}")
                 require(res.getheader("Cache-Control", "").strip().lower() == "no-store", "expected no-store")
-                require("Access-Control-Allow-Origin" not in res.headers, "unexpected ambient CORS")
+                require(res.getheader("Access-Control-Allow-Origin") == site, "unexpected CORS origin")
+                require("Access-Control-Allow-Credentials" not in res.headers, "unexpected credential policy")
                 limit = 4096
                 if status == 200:
                     media = "application/octet-stream" if package_size else "application/json"
@@ -168,22 +176,63 @@ def probe(port, menu, menu_sha256=None):
     return len(expected) + len(kits)
 
 
+def https_origin(value):
+    match = re.fullmatch(r"https://([a-z0-9.-]{1,253})(?::([1-9][0-9]{0,4}))?", value)
+    if not match or int(match[2] or 443) > 65535:
+        raise ValueError
+    labels = match[1].split(".")
+    if (len(labels) < 2 or not labels[-1].isalpha()
+            or not all(re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", label) for label in labels)):
+        raise ValueError
+    return value
+
+
+def public_kit(origin, digest, site):
+    # The only detail path comes from the operator's pin, not the response.
+    def read(path, size=None):
+        conn = http.client.HTTPSConnection(origin.removeprefix("https://"), timeout=TIMEOUT)
+        return fetch(conn, path, 200, size, site)
+
+    listing = document(read(KITS), {"kits"})
+    row = next((r for r in kit_rows(listing["kits"]) if r["packageSha256"] == digest), None)
+    require(row is not None, "pinned package not listed")
+    raw = read(KITS + "/" + digest, row["sizeBytes"])
+    require(len(raw) == row["sizeBytes"] and hashlib.sha256(raw).hexdigest() == digest,
+            "public kit differs from pinned bytes")
+
+
 class Parser(argparse.ArgumentParser):
     def error(self, message):
-        self.exit(2, "usage: probe-registry.py --port 1..65535 --menu FILE [--menu-sha256 HEX]\n")
+        self.exit(2, "usage: probe-registry.py --port 1..65535 --menu FILE [--menu-sha256 HEX]\n"
+                     "   or: probe-registry.py --https-origin URL --package-sha256 HEX [--site-origin URL]\n")
 
 
 def main():
     parser = Parser(description=__doc__, allow_abbrev=False)
-    parser.add_argument("--port", required=True)
-    parser.add_argument("--menu", type=Path, required=True)
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--port")
+    mode.add_argument("--https-origin", type=https_origin, help="approved Registry HTTPS origin")
+    parser.add_argument("--site-origin", type=https_origin, help="check exact HTTPS Marketplace Origin and CORS")
+    parser.add_argument("--package-sha256", help="independently pinned public kit package digest")
+    parser.add_argument("--menu", type=Path)
     parser.add_argument("--menu-sha256", help="independently reviewed SHA-256 of the exact menu bytes (lowercase hex)")
     args = parser.parse_args()
-    if not re.fullmatch(r"[1-9][0-9]{0,4}", args.port) or int(args.port) > 65535:
-        parser.error("invalid port")
-    if args.menu_sha256 is not None and not re.fullmatch(r"[0-9a-f]{64}", args.menu_sha256):
-        parser.error("invalid menu digest")
+    if args.https_origin:
+        if (args.menu is not None or args.menu_sha256 is not None
+                or not re.fullmatch(r"[0-9a-f]{64}", args.package_sha256 or "")):
+            parser.error("expected only a public kit pin")
+    else:
+        if args.menu is None or args.package_sha256 is not None or args.site_origin is not None:
+            parser.error("expected local menu")
+        if not re.fullmatch(r"[1-9][0-9]{0,4}", args.port) or int(args.port) > 65535:
+            parser.error("invalid port")
+        if args.menu_sha256 is not None and not re.fullmatch(r"[0-9a-f]{64}", args.menu_sha256):
+            parser.error("invalid menu digest")
     try:
+        if args.https_origin:
+            public_kit(args.https_origin, args.package_sha256, args.site_origin)
+            print("registry HTTPS probe passed: pinned kit listed and downloaded")
+            return
         count = probe(int(args.port), args.menu, args.menu_sha256)
     except Failure as exc:
         sys.exit(f"registry probe failed: {exc}")
