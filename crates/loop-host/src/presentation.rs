@@ -3,6 +3,8 @@
 //! dimensions stay fixed. No pixel readback or guest access to window handles.
 
 mod input;
+mod live;
+pub use live::{Development, EditEvent};
 mod surface;
 mod timing;
 
@@ -47,6 +49,8 @@ pub struct Options {
     /// Fast, monotonic predicate polled on the UI thread, including when idle
     /// and before guest command commit. Cannot preempt a driver or guest call.
     pub cancelled: Option<Box<dyn Fn() -> bool>>,
+    /// Optional, explicitly authorized development session. Never inferred from the bundle.
+    pub development: Option<Development>,
 }
 
 impl Default for Options {
@@ -61,6 +65,7 @@ impl Default for Options {
             scripted: false,
             checkpoint: None,
             cancelled: None,
+            development: None,
         }
     }
 }
@@ -143,7 +148,7 @@ pub struct Report {
     pub input_to_present_us: Distribution,
     pub startup_us: u64,
     pub teardown_us: u64,
-    /// `closed`, `cancelled` or `frame-limit`.
+    /// `closed`, `cancelled`, `revoked` (development only) or `frame-limit`.
     pub exit: &'static str,
     /// Opaque guest data. Persistence and trust decisions remain with the caller.
     pub last_response: Vec<u8>,
@@ -160,7 +165,7 @@ pub fn run(
     linked: &Linked,
     approved_sha256: &str,
     grants: Grants,
-    options: Options,
+    mut options: Options,
 ) -> Result<Report> {
     let start = Instant::now();
     options.validate()?;
@@ -171,6 +176,11 @@ pub fn run(
     );
     let event_loop = EventLoop::builder().with_any_thread(true).build()?;
     let mut app = App {
+        live: options
+            .development
+            .take()
+            .map(|policy| live::Session::new(linked, policy))
+            .transpose()?,
         linked,
         approved: approved_sha256,
         grants: Some(grants),
@@ -197,6 +207,7 @@ pub fn run(
 }
 
 struct App<'a> {
+    live: Option<live::Session>,
     linked: &'a Linked,
     approved: &'a str,
     grants: Option<Grants>,
@@ -255,6 +266,11 @@ impl App<'_> {
             return Ok(None);
         };
         let acquired = Instant::now();
+        if let Some(live) = &mut self.live
+            && !live.boundary(&mut view.instance)?
+        {
+            return Ok(Some("revoked"));
+        }
         let mut input = view.instance.input();
         input.elapsed_us = (acquired - *self.epoch.get_or_insert(acquired)).as_micros() as u64;
         input.checkpoint = self.options.checkpoint.take();
@@ -311,6 +327,9 @@ impl App<'_> {
         }
         self.report.surface_size = [size.width, size.height];
         self.report.presented += 1;
+        if let Some(live) = &mut self.live {
+            live.presented(self.report.presented, now, &mut view.instance)?;
+        }
         if self.options.scripted && self.report.presented == 1 {
             let width = if size.width > 400 {
                 size.width - 64
@@ -366,6 +385,9 @@ impl ApplicationHandler for App<'_> {
         if self.options.cancelled() {
             return self.stop(event_loop, Ok("cancelled"));
         }
+        if self.live.as_mut().is_some_and(live::Session::revoked) {
+            return self.stop(event_loop, Ok("revoked"));
+        }
         if let Err(error) = view.check() {
             return self.stop(event_loop, Err(error));
         }
@@ -393,6 +415,7 @@ impl ApplicationHandler for App<'_> {
         if let Some(view) = self.view.take() {
             let start = Instant::now();
             view.instance.cancellation().revoke();
+            drop(self.live.take());
             if let Some(graphics) = view.instance.graphics() {
                 self.report.gpu = graphics.stats();
             }

@@ -47,7 +47,7 @@ pub(crate) fn digest(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
 }
 
-fn read(path: &Path, max: u64) -> Result<Vec<u8>> {
+pub(crate) fn read(path: &Path, max: u64) -> Result<Vec<u8>> {
     let metadata = path.symlink_metadata()?;
     ensure!(
         metadata.is_file() && metadata.len() <= max,

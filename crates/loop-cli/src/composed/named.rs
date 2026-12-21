@@ -21,6 +21,13 @@ pub enum Action {
     Inspect { name: String },
     /// Remove future consent, not running instances or saved responses.
     Revoke { name: String },
+    /// Preview or explicitly enable desktop WGSL edits for this session only.
+    #[cfg(windows)]
+    Develop {
+        name: String,
+        #[arg(long)]
+        approve_dev: Option<String>,
+    },
     /// Run the same approved scope with explicit local state transfer.
     Replay {
         name: String,
@@ -174,6 +181,8 @@ impl Action {
                 fs::remove_file(path)?;
                 println!("{}", json!({"revoked":name}));
             }
+            #[cfg(windows)]
+            Self::Develop { name, approve_dev } => return develop(&name, approve_dev),
             Self::Replay {
                 name,
                 save,
@@ -184,7 +193,7 @@ impl Action {
     }
 }
 
-pub fn replay(name: &str, save: bool, restore: Option<PathBuf>) -> Result<()> {
+fn verified(name: &str) -> Result<(Receipt, Linked)> {
     let old = load(name)?;
     let (new, linked) = capture(old.request)
         .context("E_NAMED_STALE: cannot verify pinned inputs; inspect, revoke and review again")?;
@@ -197,6 +206,70 @@ pub fn replay(name: &str, save: bool, restore: Option<PathBuf>) -> Result<()> {
             .collect();
         anyhow::bail!("E_NAMED_STALE: revoke and review again: {}", json!(changed));
     }
+    Ok((new, linked))
+}
+
+#[cfg(windows)]
+fn develop(name: &str, token: Option<String>) -> Result<()> {
+    use loop_host::presentation::{self, Development};
+    let (receipt, linked) = verified(name)?;
+    let request = receipt.request;
+    ensure!(!request.headless, "E_DEV_TARGET: approve a desktop profile");
+    let program = request.profile.with_file_name(
+        &linked
+            .profile()
+            .program
+            .as_ref()
+            .context("E_DEV_PROGRAM")?
+            .file,
+    );
+    let scope = json!({"policy":"desktop-shaders-v1","namedApproval":receipt.approval,"watch":program,"changes":"WGSL sources only; no builds, Component replacement or new grants"});
+    let approval = format!("{:x}", Sha256::digest(serde_json::to_vec(&scope)?));
+    let Some(token) = token else {
+        println!(
+            "{}",
+            json!({"approval":approval,"scope":scope,"executed":false})
+        );
+        return Ok(());
+    };
+    ensure!(
+        token == approval,
+        "E_DEV_APPROVAL: review this live editing scope"
+    );
+    let policy = grants(request.gpu_for, request.lookup)?;
+    let development = Development {
+        program,
+        authorized: Box::new(move || {
+            load(&request.name).is_ok_and(|record| record.approval == receipt.approval)
+        }),
+        report: Box::new(|event| eprintln!("{}", json!(event))),
+    };
+    let host = receipt.pins["hostPlanId"]
+        .as_str()
+        .context("E_NAMED_HOST")?;
+    let (_, report) =
+        crate::native::start(&linked, false, Some(host), policy, |linked, grants| {
+            presentation::run(
+                linked,
+                linked.sha256(),
+                grants,
+                presentation::Options {
+                    development: Some(development),
+                    max_frames: request.frames.map(u64::from),
+                    cancelled: Some(Box::new(crate::dev::cancellation_requested)),
+                    ..Default::default()
+                },
+            )
+        })?;
+    println!(
+        "{}",
+        json!({"initialHostPlanId":host,"presentation":report})
+    );
+    Ok(())
+}
+
+pub fn replay(name: &str, save: bool, restore: Option<PathBuf>) -> Result<()> {
+    let (new, linked) = verified(name)?;
     let request = new.request;
     let output = if save {
         let path = location(name)?.with_file_name(format!(

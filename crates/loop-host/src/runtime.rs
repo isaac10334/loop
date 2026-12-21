@@ -289,6 +289,13 @@ impl Instance {
     pub fn cancellation(&self) -> Cancellation {
         Cancellation(Arc::downgrade(&self.store.data().gate))
     }
+    #[cfg(all(windows, feature = "presentation"))]
+    pub(crate) fn graphics_mut(&mut self) -> Result<&mut Session> {
+        ensure!(!self.cancellation().retired(), "E_FRAME_REVOKED");
+        self.session
+            .as_mut()
+            .ok_or_else(|| anyhow::anyhow!("E_GPU_GRANT"))
+    }
     pub fn graphics(&self) -> Option<&Session> {
         self.session.as_ref()
     }
