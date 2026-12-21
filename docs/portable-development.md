@@ -150,6 +150,36 @@ remove the display. Keep the original file private: object names and revision
 pins can disclose project information. Recheck the live authorities with the CLI
 before acting on a saved result.
 
+### Choose proposals for local review
+
+Put one to three distinct proposals from the current generation in a private
+`preview` operation. Keep that file on the operator's machine. To compare every
+nonempty combination without sharing source, export a choices report:
+
+```sh
+loop workspace decisions --store ./objects.db choices < operation.json > choices.json
+```
+
+Open `choices.json` in **Inspect a workspace report**. Select proposals to see
+the affected objects, byte count and candidate pin computed by the CLI. A
+blocked combination leaves the last valid preview visible but disables the
+download. Deselect a proposal or repair it locally and export a new report.
+
+Choose **Download choice** for a valid combination. Return the small JSON file
+to the operator. Keep the original private operation in the same order. After
+checking the intended sources and evidence, reproduce the selection locally:
+
+```sh
+loop workspace decisions --store ./objects.db review-choice --choice choice.json --evidence "$EVIDENCE" < operation.json
+```
+
+The CLI checks the store, generation, revocation epoch and proposal set, then
+recomputes the selected preview and checks its selection and generation pins.
+It records a normal review for the selected proposals only. The choice file is
+not signed: someone can substitute a different valid combination. Compare the
+returned sources, selection and generation with your intended change before
+[explicit acceptance](#accept-named-objects-locally). No choice accepts itself.
+
 ## Source and Git change requests
 
 A file workspace declares `loop.package.json` with `version: 1`, an `id`, explicit

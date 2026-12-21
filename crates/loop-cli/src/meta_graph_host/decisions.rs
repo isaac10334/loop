@@ -16,6 +16,7 @@ use std::{
     time::Duration,
 };
 
+mod choices;
 pub mod sync;
 #[cfg(test)]
 mod tests;
@@ -44,6 +45,15 @@ enum Action {
         from: String,
         #[arg(long)]
         to: String,
+    },
+    /// Compare every nonempty subset of up to three preview proposals without exporting source.
+    Choices,
+    /// Recheck a Workbench choice against the original private preview on stdin. Never accepts.
+    ReviewChoice {
+        #[arg(long)]
+        choice: PathBuf,
+        #[arg(long)]
+        evidence: String,
     },
     /// Pin a preview, recheck or selective upstream pick against the current head.
     Review {
@@ -296,9 +306,15 @@ fn run(path: &Path, action: Action, input_bytes: &[u8]) -> Result<Value> {
     if matches!(action, Action::Init) {
         return initialize(path, input_bytes);
     }
+    let choice = if let Action::ReviewChoice { choice, .. } = &action {
+        Some(choices::load(choice)?)
+    } else {
+        None
+    };
     let write = !matches!(
         action,
-        Action::Show { .. }
+        Action::Choices
+            | Action::Show { .. }
             | Action::Compare { .. }
             | Action::Receipt { .. }
             | Action::ShowReview { .. }
@@ -321,8 +337,23 @@ fn run(path: &Path, action: Action, input_bytes: &[u8]) -> Result<Value> {
             let current = snapshot_bytes(&tx, &to)?;
             decode_strict_json(&selection::compare_snapshots(&original, &current)?)?
         }
-        Action::Review { evidence } => {
+        Action::Choices => choices::report(&tx, &state, input_bytes)?,
+        Action::Review { evidence } | Action::ReviewChoice { evidence, .. } => {
+            let selected;
+            let input_bytes = if let Some(choice) = &choice {
+                selected = choices::selected(&state, input_bytes, choice)?;
+                &selected[..]
+            } else {
+                input_bytes
+            };
             let (review, candidate) = preview(&tx, &state, input_bytes, &evidence)?;
+            if let Some(choice) = choice {
+                ensure!(
+                    candidate["selection"] == choice.selection
+                        && candidate["generation"] == choice.generation,
+                    "choice does not match the reproduced selection and generation"
+                );
+            }
             tx.execute(
                 "INSERT INTO reviews VALUES(?1,?2,?3,?4,?5) ON CONFLICT(id) DO NOTHING",
                 params![review, state.generation, state.epoch, evidence, input_bytes],
@@ -363,7 +394,10 @@ fn run(path: &Path, action: Action, input_bytes: &[u8]) -> Result<Value> {
 
 pub fn execute(options: Options) -> Result<()> {
     // Never hold a write lock while waiting for stdin or a reviewer's decision.
-    let bytes = if matches!(options.action, Action::Init | Action::Review { .. }) {
+    let bytes = if matches!(
+        options.action,
+        Action::Init | Action::Choices | Action::ReviewChoice { .. } | Action::Review { .. }
+    ) {
         input(std::io::stdin().lock())?
     } else {
         Vec::new()

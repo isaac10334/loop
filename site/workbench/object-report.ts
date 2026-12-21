@@ -1,4 +1,4 @@
-/** Decode the two source-free CLI reports. This checks shape, never provenance or freshness. */
+/** Decode source-free CLI reports. This checks shape, never provenance or freshness. */
 type Row = Record<string, unknown>;
 export const reportLimit = 256 * 1024;
 function check(value: unknown): asserts value {
@@ -18,6 +18,69 @@ function digest(value: unknown): value is string {
 function keys(value: unknown, limit: number): string[] {
   check(Array.isArray(value) && value.length <= limit && value.every(key) && new Set(value).size === value.length);
   return value;
+}
+
+type Preview = { mask: number; selection: string; generation: string; bytes: number; affected: string[] };
+type Proposal = { object: string; id: string };
+function count(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+}
+
+function choiceOption(row: Row, mask: number, selected: Proposal[], limit: number): Preview | string {
+  const objects = new Set(selected.map(p => p.object));
+  const collision = objects.size !== selected.length;
+  if (!Object.hasOwn(row, 'finding')) {
+    record(row, ['mask', 'selection', 'generation', 'bytes', 'affected']);
+    check(!collision && digest(row.selection) && digest(row.generation) && count(row.bytes) && row.bytes <= limit);
+    const affected = keys(row.affected, 256);
+    check(selected.every(p => affected.includes(p.object)));
+    return { mask, selection: row.selection, generation: row.generation, bytes: row.bytes, affected };
+  }
+  record(row, ['mask', 'finding']);
+  const f = record(row.finding);
+  if (f.reason === 'budget') {
+    record(f, ['reason', 'bytes', 'limit']);
+    check(!collision && count(f.bytes) && f.bytes > limit && f.limit === limit);
+    return `Budget exceeded: ${f.bytes} bytes required, limit ${limit}.`;
+  }
+  const writes = (id: unknown) => selected.some(p => p.id === id && p.object === f.object);
+  if (f.reason === 'collision') {
+    record(f, ['reason', 'object', 'first', 'second']);
+    check(f.first !== f.second && writes(f.first) && writes(f.second));
+    return `Collision: ${f.first} and ${f.second} both write ${f.object}.`;
+  }
+  record(f, ['reason', 'object', 'writer', 'reader']);
+  check(!collision && f.reason === 'hazard' && writes(f.writer) && f.writer !== f.reader && selected.some(p => p.id === f.reader));
+  return `Hazard: ${f.writer} writes ${f.object}, which ${f.reader} reads.`;
+}
+
+function choices(data: Row) {
+  record(data, ['status', 'base', 'set', 'limit', 'proposals', 'options']);
+  check(digest(data.base) && digest(data.set) && count(data.limit) && data.limit <= 0xffffffff);
+  check(Array.isArray(data.proposals) && data.proposals.length >= 1 && data.proposals.length <= 3);
+  const proposals = data.proposals.map(raw => {
+    const p = record(raw, ['object', 'id']);
+    check(key(p.object) && digest(p.id));
+    return { object: p.object, id: p.id };
+  });
+  check(new Set(proposals.map(p => p.id)).size === proposals.length);
+  const last = (1 << proposals.length) - 1;
+  check(Array.isArray(data.options) && data.options.length === last);
+  const options = new Map<number, Preview | string>();
+  const selections = new Set<string>();
+  for (const raw of data.options) {
+    const row = record(raw);
+    const mask = row.mask;
+    check(count(mask) && mask >= 1 && mask <= last && !options.has(mask));
+    const selected = proposals.filter((_, index) => mask & (1 << index));
+    const option = choiceOption(row, mask, selected, data.limit);
+    if (typeof option !== 'string') {
+      check(!selections.has(option.selection) && option.generation !== data.base);
+      selections.add(option.selection);
+    }
+    options.set(mask, option);
+  }
+  return { kind: 'choices' as const, base: data.base, set: data.set, limit: data.limit, proposals, options };
 }
 
 function comparison(data: Row) {
@@ -100,8 +163,10 @@ export async function openReport(file: Blob) {
   // CLI strings are plain ASCII identifiers, pins and enum tags. No escapes,
   // braces or spaces inside them. Reject duplicate keys before using JSON.parse.
   const stack: Set<string>[] = [];
-  for (const [token, word] of text.matchAll(/"([^"\\]*)"\s*:?|[{}\\"]/g)) {
-    if (token === '{') { check(stack.length < 4); stack.push(new Set()); }
+  for (const [token, word, number] of text.matchAll(/"([^"\\]*)"\s*:?|[{}\\"]|(-?[0-9][0-9.eE+-]*)/g)) {
+    // Reject fractions and exponents before JSON.parse can round them to integers.
+    if (number) check(/^[0-9]+$/.test(number));
+    else if (token === '{') { check(stack.length < 4); stack.push(new Set()); }
     else if (token === '}') check(stack.pop());
     else {
       check(word && /^[a-zA-Z0-9_:-]+$/.test(word));
@@ -113,5 +178,6 @@ export async function openReport(file: Blob) {
     }
   }
   const data = record(JSON.parse(text));
+  if (data.status === 'choices') return choices(data);
   return data.status === 'comparison' ? comparison(data) : delivery(data);
 }

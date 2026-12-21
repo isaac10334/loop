@@ -14,13 +14,16 @@ fn store() -> (tempfile::TempDir, PathBuf) {
 fn show(path: &Path) -> Value {
     run(path, Action::Show { generation: None }, &[]).unwrap()
 }
-fn review(path: &Path, text: &str, evidence: &[u8]) -> String {
-    let proposal = json!({"format":selection::FORMAT,"snapshot":base(),"operation":{"op":"propose","object":"label","source":text}});
-    let out: Value = serde_json::from_slice(
-        &selection::evaluate(&serde_json::to_vec(&proposal).unwrap()).unwrap(),
+fn proposal(snapshot: &Value, object: &str, text: &str) -> Value {
+    let request = json!({"format":selection::FORMAT,"snapshot":snapshot,"operation":{"op":"propose","object":object,"source":text}});
+    let mut out: Value = serde_json::from_slice(
+        &selection::evaluate(&serde_json::to_vec(&request).unwrap()).unwrap(),
     )
     .unwrap();
-    let op = json!({"op":"preview","proposals":[out["proposal"]]});
+    out["proposal"].take()
+}
+fn review(path: &Path, text: &str, evidence: &[u8]) -> String {
+    let op = json!({"op":"preview","proposals":[proposal(&base(),"label",text)]});
     let result = run(
         path,
         Action::Review {
@@ -44,6 +47,74 @@ fn submit(path: &Path, id: &str, key: &str) -> Result<Value> {
         },
         &[],
     )
+}
+
+#[test]
+fn choice_is_source_free_and_reproduced_before_a_private_review() {
+    let (dir, path) = store();
+    let a = proposal(&base(), "label", "private candidate");
+    let b = proposal(&base(), "label", "competing replacement");
+    let input = json!({"op":"preview","proposals":[a,b]}).to_string();
+    let before = std::fs::read(&path).unwrap();
+    let report = run(&path, Action::Choices, input.as_bytes()).unwrap();
+    assert_eq!(std::fs::read(&path).unwrap(), before);
+    assert!(!report.to_string().contains("private candidate"));
+    assert!(!report.to_string().contains("competing replacement"));
+    assert_eq!(report["options"][2]["finding"]["reason"], "collision");
+    let first = &report["options"][0];
+    let selected = json!({"format":"loop-choice-v1","set":report["set"],"mask":1,"generation":first["generation"],"selection":first["selection"]});
+    let file = dir.path().join("choice.json");
+    let check = |choice: &Value, db: &Path| {
+        std::fs::write(&file, choice.to_string()).unwrap();
+        run(
+            db,
+            Action::ReviewChoice {
+                choice: file.clone(),
+                evidence: bytes_digest(b"checks"),
+            },
+            input.as_bytes(),
+        )
+    };
+    for mask in [0, 2, 3, 4] {
+        let mut bad = selected.clone();
+        bad["mask"] = json!(mask);
+        assert!(check(&bad, &path).is_err());
+    }
+    let (_other, other) = store();
+    assert!(check(&selected, &other).is_err());
+    assert_eq!(std::fs::read(&path).unwrap(), before);
+    let saved = check(&selected, &path).unwrap();
+    assert_eq!(saved["preview"]["selection"], first["selection"]);
+    assert_eq!(
+        saved["preview"]["candidate"]["objects"]["label"]["source"],
+        "private candidate"
+    );
+    assert_eq!(show(&path)["generation"], report["base"]);
+    run(&path, Action::Revoke { epoch: 1 }, &[]).unwrap();
+    assert!(check(&selected, &path).is_err());
+}
+
+#[test]
+fn choices_do_not_estimate_joint_cost_from_passing_pairs() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("budget.db");
+    let mut s = base();
+    for name in ["controls", "render"] {
+        s["objects"][name] = s["objects"]["label"].clone();
+    }
+    run(&path, Action::Init, s.to_string().as_bytes()).unwrap();
+    let proposals: Vec<_> = ["controls", "render", "label"]
+        .map(|key| proposal(&s, key, &"x".repeat(34)))
+        .into();
+    let input = json!({"op":"preview","proposals":proposals}).to_string();
+    let out = run(&path, Action::Choices, input.as_bytes()).unwrap();
+    let options = out["options"].as_array().unwrap();
+    assert_eq!(options.len(), 7);
+    assert!(options[..6].iter().all(|o| o["selection"].is_string()));
+    assert_eq!(
+        options[6]["finding"],
+        json!({"reason":"budget","bytes":102,"limit":100})
+    );
 }
 
 fn compare(path: &Path, from: &str, to: &str) -> Result<Value> {
