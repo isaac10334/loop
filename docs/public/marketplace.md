@@ -8,6 +8,21 @@ If you just want to try a different screen on the [optical press](https://isaac1
 stay with the built-in examples. They run locally. Editing a source sketch in
 Playground doesn't compile Wasm or publish anything.
 
+## Try the public Loop Cloud alpha
+
+Open [Marketplace](https://isaac10334.github.io/loop/marketplace/), expand
+**Provider kits**, then select **Browse Loop Cloud alpha**. No account or token
+is needed. Select `kit-workshop` 1.0.0 or 1.1.0 to check the manifest and files
+before downloading. The site pins both manifests independently of the Registry.
+A download does not install or run the kit.
+
+The [palette workshop](https://github.com/isaac10334/loop/tree/455fe940d2eb7060fa8050a4045bbbfc7b32582e/examples/kit-workshop)
+targets Windows x64. Version 1.1.0 changes the Rust and web palettes and keeps
+the same Wasm provider. Review the native and JavaScript code before running it.
+The hosted alpha serves a read-only snapshot. It does not accept uploads,
+create private projects or run builds. If a request returns HTTP 429, wait
+before trying again. An operator can withdraw a listing, not recall a download.
+
 ## Connect to a registry
 
 The [Marketplace](https://isaac10334.github.io/loop/marketplace/) can browse a
