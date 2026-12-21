@@ -23,6 +23,38 @@ Expect a tint of `17,8,0`, a resource retirement count of one and an exact
 --warmup-frames 60 --target-hz 120`. `--capture-every 1` measures synchronous
 readback overhead; `presented` counts API calls, not physical scanout.
 
+### Run a reviewed profile by name
+
+To reuse a local desktop launch, preview its exact scope first. This example uses
+both grants required by the filter. Omit grants your application doesn't import.
+
+```powershell
+$scope = @('filter', 'out/filter.loop.toml', '--gpu-for', 'app', '--lookup', 'palette:exposure=17')
+$review = loop profile preview @scope | ConvertFrom-Json
+$review | ConvertTo-Json -Depth 20
+# Only after reviewing the paths, pins, desktop host and grants:
+loop profile approve @scope --approve $review.approval
+loop run --named filter
+loop profile inspect filter
+```
+
+Preview and approval don't launch the application. To pin a headless run, include
+`--headless` in the scope before preview. A named run works offline from another
+directory. It accepts no overrides and doesn't consult project configuration.
+Use `loop profile replay filter --save` to write a new response on success. Pass
+its printed path explicitly with `loop profile replay filter --restore PATH`;
+only restore bytes you trust the application to handle. Nothing restores automatically.
+
+The local account controls these records. Keep its data directory private and
+outside repositories. Records under `.loop-user/linked-v1` in `LOCALAPPDATA`
+(Windows) or `HOME` (other platforms) contain paths and lookup values in plain
+text. Checksums detect changes, not forgery by programs running as you. CI may
+not approve or replay. A changed CLI, profile, binding or dependency requires
+review. Use `loop profile revoke filter` before approving a replacement. Revocation
+blocks future launches; it doesn't stop active windows or delete saves.
+
+### Link without launching
+
 `loop compose PROFILE --output linked.wasm` links without executing the guest.
 See the [profile format](../../crates/loop-host/README.md) and [GPU program](../../crates/loop-gpu/README.md).
 `loop task plan NAME --root DIR --json -- OPTIONS` also accepts a literal

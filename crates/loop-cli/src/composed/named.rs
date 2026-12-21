@@ -1,0 +1,232 @@
+//! Local operator consent. The user account and its private data directory are
+//! trusted; checksums detect drift, not forgery by other same-user programs.
+use super::*;
+use crate::trust::{regular, user_dir};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::{fs, io::Read};
+
+#[derive(clap::Subcommand)]
+pub enum Action {
+    /// Show the complete launch scope and approval digest without executing.
+    Preview(Request),
+    /// Save that exact scope under a new name. Never executes the application.
+    Approve {
+        #[command(flatten)]
+        request: Request,
+        #[arg(long)]
+        approve: String,
+    },
+    /// Print the stored scope even when the original application is unavailable.
+    Inspect { name: String },
+    /// Remove future consent, not running instances or saved responses.
+    Revoke { name: String },
+    /// Run the same approved scope with explicit local state transfer.
+    Replay {
+        name: String,
+        /// Create a new, uniquely named response in the operator directory.
+        #[arg(long)]
+        save: bool,
+        /// Read only this explicitly chosen application response.
+        #[arg(long)]
+        restore: Option<PathBuf>,
+    },
+}
+
+#[derive(clap::Args, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Request {
+    name: String,
+    profile: PathBuf,
+    /// Select headless instead of desktop. Cannot be changed during replay.
+    #[arg(long)]
+    headless: bool,
+    #[arg(long)]
+    gpu_for: Option<String>,
+    /// Exact integer lookup grant, NODE:KEY=VALUE. Stored locally in clear text.
+    #[arg(long)]
+    lookup: Vec<String>,
+    /// Limit the approved run to this many frames.
+    #[arg(long,value_parser=clap::value_parser!(u32).range(1..=100000))]
+    frames: Option<u32>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Receipt {
+    request: Request,
+    pins: BTreeMap<String, serde_json::Value>,
+    approval: String,
+}
+const LIMIT: u64 = 2 << 20;
+fn location(name: &str) -> Result<PathBuf> {
+    ensure!(
+        (1..=48).contains(&name.len())
+            && name
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+            && !name.starts_with('-'),
+        "E_NAMED_NAME: use lowercase letters, digits and hyphens"
+    );
+    let dir = user_dir("linked-v1")?;
+    for parent in dir.ancestors() {
+        ensure!(
+            !parent.join(".git").try_exists()?,
+            "E_NAMED_STORE: use a private directory outside repositories"
+        );
+    }
+    Ok(dir.join(format!("profile-{name}.json")))
+}
+fn digest(request: &Request, pins: &BTreeMap<String, serde_json::Value>) -> Result<String> {
+    Ok(format!(
+        "{:x}",
+        Sha256::digest(serde_json::to_vec(&("linked-v1", request, pins))?)
+    ))
+}
+fn capture(mut request: Request) -> Result<(Receipt, Linked)> {
+    ensure!(
+        std::env::var_os("CI").is_none(),
+        "E_NAMED_LOCAL: local operators only"
+    );
+    let path = location(&request.name)?;
+    ensure!(
+        is_profile(&request.profile) && request.profile.symlink_metadata()?.is_file(),
+        "E_PROFILE_PATH"
+    );
+    request.profile = request.profile.canonicalize()?;
+    ensure!(
+        !path.starts_with(request.profile.parent().context("E_PROFILE_PATH")?),
+        "E_NAMED_STORE: inside application directory"
+    );
+    let linked = Linked::load(&request.profile)?;
+    let policy = grants(request.gpu_for.clone(), request.lookup.clone())?;
+    Instance::check_grants(&linked, linked.sha256(), &policy)?;
+    let plans = crate::native::plans(&linked)?;
+    let plan = &plans[usize::from(!request.headless)];
+    let pins = BTreeMap::from([
+        ("operatorFile".into(), json!(path)),
+        ("hostPlanId".into(), json!(plan.plan_id)),
+        ("componentSha256".into(), json!(linked.component_sha256())),
+        ("profileSha256".into(), json!(linked.sha256())),
+        ("selection".into(), json!(linked.profile())),
+        (
+            "target".into(),
+            json!(if request.headless {
+                "headless"
+            } else {
+                "desktop"
+            }),
+        ),
+    ]);
+    let approval = digest(&request, &pins)?;
+    Ok((
+        Receipt {
+            request,
+            pins,
+            approval,
+        },
+        linked,
+    ))
+}
+fn load(name: &str) -> Result<Receipt> {
+    let path = location(name)?;
+    regular(&path).context("E_NAMED_MISSING: preview and approve this name first")?;
+    let mut data = Vec::new();
+    fs::File::open(path)?
+        .take(LIMIT + 1)
+        .read_to_end(&mut data)?;
+    ensure!(data.len() as u64 <= LIMIT, "E_NAMED_SIZE");
+    let receipt: Receipt = serde_json::from_slice(&data)?;
+    ensure!(
+        receipt.request.name == name
+            && serde_json::to_vec(&receipt)? == data
+            && digest(&receipt.request, &receipt.pins)? == receipt.approval,
+        "E_NAMED_CHANGED: revoke and review again"
+    );
+    Ok(receipt)
+}
+impl Action {
+    pub fn run(self) -> Result<()> {
+        match self {
+            Self::Preview(request) => println!("{}", serde_json::to_string(&capture(request)?.0)?),
+            Self::Approve { request, approve } => {
+                let (receipt, _) = capture(request)?;
+                ensure!(
+                    receipt.approval == approve,
+                    "E_NAMED_APPROVAL: scope differs from preview; review again"
+                );
+                let path = location(&receipt.request.name)?;
+                let data = serde_json::to_vec(&receipt)?;
+                ensure!(data.len() as u64 <= LIMIT, "E_NAMED_SIZE");
+                fs::create_dir_all(path.parent().context("E_NAMED_STORE")?)?;
+                ensure!(location(&receipt.request.name)? == path, "E_NAMED_STORE");
+                create(&path, &data)
+                    .context("E_NAMED_CREATE: revoke an existing name before replacing it")?;
+                println!(
+                    "{}",
+                    json!({"approved":receipt.request.name,"executed":false})
+                );
+            }
+            Self::Inspect { name } => println!("{}", serde_json::to_string(&load(&name)?)?),
+            Self::Revoke { name } => {
+                let path = location(&name)?;
+                regular(&path)?;
+                fs::remove_file(path)?;
+                println!("{}", json!({"revoked":name}));
+            }
+            Self::Replay {
+                name,
+                save,
+                restore,
+            } => return replay(&name, save, restore),
+        }
+        Ok(())
+    }
+}
+
+pub fn replay(name: &str, save: bool, restore: Option<PathBuf>) -> Result<()> {
+    let old = load(name)?;
+    let (new, linked) = capture(old.request)
+        .context("E_NAMED_STALE: cannot verify pinned inputs; inspect, revoke and review again")?;
+    if old.approval != new.approval {
+        let changed: Vec<_> = new
+            .pins
+            .iter()
+            .filter(|(key, value)| old.pins.get(*key) != Some(*value))
+            .map(|(key, value)| json!({"field":key,"approved":old.pins.get(key),"current":value}))
+            .collect();
+        anyhow::bail!("E_NAMED_STALE: revoke and review again: {}", json!(changed));
+    }
+    let request = new.request;
+    let output = if save {
+        let path = location(name)?.with_file_name(format!(
+            "state-{name}-{}.bin",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)?
+                .as_nanos()
+        ));
+        Some(path)
+    } else {
+        None
+    };
+    let options = Options {
+        gpu_for: request.gpu_for,
+        lookup: request.lookup,
+        frames: request.frames,
+        write_state: output.clone(),
+        restore_state: restore,
+        ..Default::default()
+    };
+    let approved = linked.sha256().to_owned();
+    launch(
+        linked,
+        approved,
+        options,
+        request.headless,
+        Some(new.pins["hostPlanId"].as_str().context("E_NAMED_HOST")?),
+    )?;
+    if let Some(path) = output {
+        eprintln!("Saved response: {}", path.display());
+    }
+    Ok(())
+}
