@@ -61,7 +61,8 @@ fn read(path: &Path, max: u64) -> Result<Vec<u8>> {
     Ok(bytes)
 }
 
-fn asset(dir: &Path, name: &str, max: u64) -> Result<Vec<u8>> {
+/// Validate a flat bundle member before joining it to a trusted directory.
+pub fn check_filename(name: &str) -> Result<()> {
     let stem = name
         .split('.')
         .next()
@@ -84,6 +85,11 @@ fn asset(dir: &Path, name: &str, max: u64) -> Result<Vec<u8>> {
             && !name.ends_with('.'),
         "E_PROFILE_PATH: expected portable filename, got {name:?}"
     );
+    Ok(())
+}
+
+fn asset(dir: &Path, name: &str, max: u64) -> Result<Vec<u8>> {
+    check_filename(name)?;
     read(&dir.join(name), max).with_context(|| format!("E_PROFILE_FILE: {name}"))
 }
 

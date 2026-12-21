@@ -19,6 +19,29 @@ fn json(root: &Path, args: &[&str]) -> serde_json::Value {
 }
 
 #[test]
+fn component_task_discovers_without_loading_or_authorizing_the_selected_profile() {
+    let work = tempfile::tempdir().unwrap();
+    let root = work.path();
+    for (name, ok) in [
+        ("preview.loop.toml", true),
+        ("../preview.loop.toml", false),
+        ("con.loop.toml", false),
+        ("loop.toml", false),
+    ] {
+        let binding = serde_json::json!({"version":1,"tasks":[{"id":"preview","provider":"local:component@1","profile":name}]});
+        fs::write(root.join("loop.tasks.json"), binding.to_string()).unwrap();
+        let list = cli(root, &["task", "list", "--json"]);
+        assert_eq!(list.status.success(), ok, "{list:?}");
+        if ok {
+            let report: serde_json::Value = serde_json::from_slice(&list.stdout).unwrap();
+            assert_eq!(report["tasks"][1]["grants"], serde_json::json!([]));
+            assert!(report["tasks"][1]["unavailable"].is_string());
+            assert!(!cli(root, &["task", "run", "preview"]).status.success());
+        }
+    }
+}
+
+#[test]
 fn kit_entry_changed_between_task_preview_and_start() {
     let work = tempfile::tempdir().unwrap();
     let root = work.path();

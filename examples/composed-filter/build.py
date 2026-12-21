@@ -105,6 +105,11 @@ def package(out, provider, variant, exposure):
     profile += component("app", app, {PALETTE: "palette", GPU: "$host"})
     profile += component("palette", out / f"filter_{provider}.wasm", {LOOKUP: "$host"})
     (out / "filter.loop.toml").write_bytes(profile.encode())
+    tasks = out / 'loop.tasks.json'
+    if not tasks.exists():
+        with tasks.open('x', encoding='utf-8') as file:
+            json.dump({'version': 1, 'tasks': [{'id': 'filter', 'provider': 'local:component@1',
+                                               'profile': 'filter.loop.toml'}]}, file, indent=2)
 
 
 def main():

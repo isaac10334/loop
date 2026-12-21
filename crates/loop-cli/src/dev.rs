@@ -147,7 +147,13 @@ impl Manifest {
             );
             return profile.validate();
         }
-        if self.item_type == "game" {
+        // Old manifests encode a template name as a type. Validate that tag for
+        // compatibility only; the exact WIT identity selects the runtime.
+        if self.replay_adapter() {
+            ensure!(
+                self.item_type == "game",
+                "E_GAME_HOST: replay bindings require the legacy game manifest"
+            );
             ensure!(
                 matches!(self.language, Language::Rust),
                 "game template requires --language rust (no JS prerequisite)"
@@ -156,11 +162,11 @@ impl Manifest {
                 self.host == "embedded" && self.host_source.is_none(),
                 "E_GAME_HOST: game projects require host = embedded without host_source"
             );
-            ensure!(
-                self.replay_adapter(),
-                "game template requires bindings = loopkit:game/game-app@0.1.0, loopkit:game/authored-game@0.1.0, loopkit:game/resident-game@0.1.0, loopkit:game/field-game@0.1.0, loopkit:game/linked-field@0.1.0 or loopkit:game/spatial-game@0.1.0"
-            );
         } else {
+            ensure!(
+                self.item_type != "game",
+                "E_GAME_BINDINGS: unsupported replay contract; restore the saved version or supply an explicit .loop.toml application profile"
+            );
             ensure!(
                 self.host != "embedded",
                 "E_GAME_HOST: embedded host requires a game project"

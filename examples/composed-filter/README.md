@@ -18,6 +18,22 @@ python build.py --skip-build --provider cool
 python build.py --skip-build --provider cool --shader invert
 ```
 
+With the candidate CLI, use a fresh output path for every capture. From this directory in PowerShell:
+
+```powershell
+$p = loop compose out/filter.loop.toml | ConvertFrom-Json
+$p.profile.component  # review each binding, digest and the pinned program before continuing
+$run = @('--headless','--offline','--gpu-for','app','--lookup','palette:exposure=17','--approve-plan',$p.sha256,'--rgba','readback.rgba')
+$t = loop task plan filter --root out --json -- @run | ConvertFrom-Json
+loop task run filter --root out --expect $t.digest -- @run
+python oracle.py readback.rgba --provider warm --shader normal
+```
+
+`loop run out/filter.loop.toml @run` runs the same profile without a task. The
+build seeds `out/loop.tasks.json` only if absent. A task selects the profile;
+it cannot specify arguments, enable the GPU or approve its own bytes. Changing
+a provider requires reviewing the new profile and obtaining a new task digest.
+
 Each invocation writes `out/filter.loop.toml`, its pinned `program.json` and
 four CPU references. The first command builds all guests with the local Cargo
 lock and validates them. `--skip-build` validates and re-pins the existing

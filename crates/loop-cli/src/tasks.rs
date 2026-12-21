@@ -10,6 +10,7 @@ const INSPECT: &str = "local:manifest@1";
 const WATCH: &str = "local:toml-watch@1";
 const TOML: &str = "local:toml@1";
 const KIT: &str = "local:host-kit@1";
+const COMPONENT: &str = "local:component@1";
 
 #[derive(Subcommand)]
 pub enum Task {
@@ -55,6 +56,7 @@ struct Extension {
 struct Binding {
     id: String,
     provider: String,
+    profile: Option<String>,
 }
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -117,47 +119,51 @@ impl Catalog {
         );
         let target = manifest.as_ref().map_or("unselected", |m| &m.name);
         let mut plans = Vec::new();
-        let mut add =
-            |id: &str, provider: &str, source: &str, unavailable: Option<String>| -> Result<()> {
-                ensure!(
-                    !plans.iter().any(|p: &Plan| p.id == id),
-                    "E_TASK_COLLISION: {id}"
-                );
-                let read = provider == INSPECT;
-                plans.push(Plan {
-                    schema_version: 1,
-                    embedded: manifest.as_ref().is_some_and(|m| m.replay_adapter()),
-                    root: root.clone(),
-                    id: id.into(),
-                    provider: provider.into(),
-                    provenance: source.into(),
-                    target: target.into(),
-                    args: vec![],
-                    cost: if read {
-                        "local read"
-                    } else {
-                        "host execution; may compile or download"
-                    },
-                    requested: if read {
-                        vec!["read:manifest"]
-                    } else {
-                        vec!["execute:host"]
-                    },
-                    grants: vec![],
-                    unavailable,
-                    input_digest: digest.clone(),
-                });
-                Ok(())
-            };
-        add("inspect", INSPECT, "builtin", None)?;
+        let mut add = |id: &str,
+                       provider: &str,
+                       source: &str,
+                       profile: Option<String>,
+                       unavailable: Option<String>|
+         -> Result<()> {
+            ensure!(
+                !plans.iter().any(|p: &Plan| p.id == id),
+                "E_TASK_COLLISION: {id}"
+            );
+            let read = provider == INSPECT;
+            plans.push(Plan {
+                schema_version: 1,
+                embedded: manifest.as_ref().is_some_and(|m| m.replay_adapter()),
+                root: root.clone(),
+                id: id.into(),
+                provider: provider.into(),
+                provenance: source.into(),
+                target: profile.unwrap_or_else(|| target.into()),
+                args: vec![],
+                cost: if read {
+                    "local read"
+                } else {
+                    "host execution; may compile or download"
+                },
+                requested: if read {
+                    vec!["read:manifest"]
+                } else {
+                    vec!["execute:host"]
+                },
+                grants: vec![],
+                unavailable,
+                input_digest: digest.clone(),
+            });
+            Ok(())
+        };
+        add("inspect", INSPECT, "builtin", None, None)?;
         if manifest.is_some() {
             for id in ["build", "run"] {
-                add(id, TOML, "loop.toml", None)?;
+                add(id, TOML, "loop.toml", None, None)?;
             }
-            add("dev", WATCH, "loop.toml", None)?;
+            add("dev", WATCH, "loop.toml", None, None)?;
         } else if config {
             for id in ["dev", "build", "run"] {
-                add(id,KIT,"loop.config.ts",Some("select --config loop.config.ts and a target; trusted host execution required".into()))?;
+                add(id,KIT,"loop.config.ts",None,Some("select --config loop.config.ts and a target; trusted host execution required".into()))?;
             }
         }
         if let Some(bytes) = ext {
@@ -177,11 +183,25 @@ impl Catalog {
                             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-'),
                     "E_TASK_ID: invalid task name"
                 );
-                ensure!(
-                    binding.provider == INSPECT,
-                    "E_TASK_PROVIDER: expected {INSPECT}; no fallback"
-                );
-                add(id, INSPECT, "loop.tasks.json", None)?;
+                match (binding.provider.as_str(), binding.profile) {
+                    (INSPECT, None) => add(id, INSPECT, "loop.tasks.json", None, None)?,
+                    (COMPONENT, Some(name)) if name.ends_with(".loop.toml") => {
+                        loop_host::profile::check_filename(&name)?;
+                        add(
+                            id,
+                            COMPONENT,
+                            "loop.tasks.json",
+                            Some(name),
+                            Some(
+                                "inspect the profile with loop compose and supply --approve-plan"
+                                    .into(),
+                            ),
+                        )?;
+                    }
+                    _ => bail!(
+                        "E_TASK_PROVIDER: expected {INSPECT} or {COMPONENT} with a flat .loop.toml profile; no fallback"
+                    ),
+                }
             }
         }
         Ok(Self { plans, manifest })
@@ -250,6 +270,9 @@ impl Plan {
             );
             return Ok(None);
         }
+        if self.provider == COMPONENT {
+            return self.bind_component().map(Some);
+        }
         let path = self.root.to_str().context("non-UTF-8 root")?;
         let cmd = Cli::try_parse_from(
             ["loop", &self.id, path]
@@ -260,7 +283,7 @@ impl Plan {
         if let Command::Run { composed, .. } = &cmd {
             ensure!(
                 composed.approve_plan.is_none() && !crate::composed::is_profile(&self.root),
-                "E_TASK_PROVIDER: composed profiles require a direct, explicitly approved run"
+                "E_TASK_PROVIDER: select an explicit local:component@1 binding or run a .loop.toml file directly"
             );
         }
         let kit = match &cmd {
@@ -356,6 +379,49 @@ impl Plan {
             }
         }
         Ok(Some(cmd))
+    }
+    // Only the operator supplies arguments. A literal task selects the profile,
+    // never a host executable, write path or capability grant. Reuse direct run.
+    fn bind_component(&mut self) -> Result<Command> {
+        let path = self.root.join(&self.target);
+        let linked = loop_host::profile::Linked::load(&path)?;
+        let mut command = Cli::try_parse_from(
+            ["loop", "run", path.to_str().context("non-UTF-8 profile")?]
+                .into_iter()
+                .chain(self.args.iter().map(String::as_str)),
+        )?
+        .command;
+        let Command::Run {
+            headless,
+            native,
+            composed,
+            ..
+        } = &mut command
+        else {
+            unreachable!()
+        };
+        let plans = crate::native::plans(&linked)?;
+        let host = &plans[usize::from(!*headless)].plan_id;
+        ensure!(
+            native.expect_host.as_ref().is_none_or(|id| id == host),
+            "E_PLAN_CHANGED: host changed; review loop compose"
+        );
+        native.expect_host = Some(host.clone());
+        if let Some(pin) = &composed.approve_plan {
+            ensure!(
+                pin == linked.sha256(),
+                "E_TASK_STALE: profile changed; review loop compose"
+            );
+            self.unavailable = None;
+        }
+        self.cost = "pinned local Component; no build or config execution";
+        self.input_digest = sha256_bytes(&serde_json::to_vec(&(
+            &self.input_digest,
+            linked.sha256(),
+            linked.component_sha256(),
+            host,
+        ))?);
+        Ok(command)
     }
     fn digest(&self) -> Result<String> {
         Ok(format!("{:x}", Sha256::digest(serde_json::to_vec(self)?)))

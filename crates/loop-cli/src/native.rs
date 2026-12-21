@@ -8,8 +8,18 @@ use loop_core::host_plan::{
 };
 use std::path::{Path, PathBuf};
 
+fn coordinator_digest() -> Result<String> {
+    use sha2::{Digest, Sha256};
+    let mut digest = Sha256::new();
+    std::io::copy(
+        &mut std::fs::File::open(std::env::current_exe()?)?,
+        &mut digest,
+    )?;
+    Ok(format!("{:x}", digest.finalize()))
+}
+
 pub(crate) fn plans<K: NativeKit>(kit: &K) -> Result<[ResolvedHostPlan; 2]> {
-    let exe = loop_replay::sha256_file(&std::env::current_exe()?)?;
+    let exe = coordinator_digest()?;
     Ok([
         kit.plan(Platform::Headless, &exe)?,
         kit.plan(Platform::Desktop, &exe)?,
@@ -23,7 +33,7 @@ pub(crate) fn start<K: NativeKit, P, T>(
     policy: P,
     run: impl FnOnce(&K, P) -> Result<T>,
 ) -> Result<(ResolvedHostPlan, T)> {
-    let exe = loop_replay::sha256_file(&std::env::current_exe()?)?;
+    let exe = coordinator_digest()?;
     let platform = if headless {
         Platform::Headless
     } else {

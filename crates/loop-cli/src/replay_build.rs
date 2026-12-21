@@ -473,6 +473,7 @@ pub(crate) fn prepare_game(
     let t3 = Instant::now();
     let component_sha256 = sha256_file(&expected_wasm)?;
     let component = Prepared::open(&expected_wasm, &component_sha256, &manifest.bindings)?;
+    let initial_tick = component.verify()?;
     dag_steps.push(DagStepReceipt {
         id: "verify-component".into(),
         status: "ok".into(),
@@ -480,7 +481,7 @@ pub(crate) fn prepare_game(
         detail: format!(
             "verified {} (tick={}, sha256={})",
             manifest.bindings,
-            component.initial_tick(),
+            initial_tick,
             &component_sha256[..12]
         ),
     });

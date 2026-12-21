@@ -888,23 +888,28 @@ pub struct Prepared {
     world: String,
     component: Component,
     component_sha256: String,
-    tick: u64,
 }
 impl Prepared {
     pub fn sha256(&self) -> &str {
         &self.component_sha256
     }
-    pub fn initial_tick(&self) -> u64 {
-        self.tick
-    }
-    /// Runs initialization and export checks only after verifying the expected content pin.
+    /// Verify the content pin and compile. No guest entry until verification or run.
     pub fn open(path: &Path, expected_sha256: &str, world: &str) -> Result<Self> {
         ensure!(
             supports(world),
             "E_GAME_BINDINGS: unsupported legacy contract {world}"
         );
         let component = GameComponentRuntime::compile(path, expected_sha256)?;
-        let mut rt = GameComponentRuntime::instantiate(&component)?;
+        Ok(Self {
+            component,
+            world: world.to_owned(),
+            component_sha256: expected_sha256.to_ascii_lowercase(),
+        })
+    }
+    /// Probe the declared exports and initial HUD in a disposable store.
+    pub fn verify(&self) -> Result<u64> {
+        let world = self.world.as_str();
+        let mut rt = GameComponentRuntime::instantiate(&self.component)?;
         ensure!(
             rt.is_authored()
                 == matches!(world, AUTHORED | RESIDENT | FIELD | LINKED_FIELD | SPATIAL)
@@ -919,14 +924,10 @@ impl Prepared {
         rt.frame(init_state.tick)?;
         let _ = rt.render_hud_json(true)?;
 
-        Ok(Self {
-            component,
-            world: world.to_owned(),
-            component_sha256: expected_sha256.to_ascii_lowercase(),
-            tick: u64::from(init_state.tick),
-        })
+        Ok(init_state.tick)
     }
     pub fn run(&self, options: RunOptions) -> Result<Value> {
+        self.verify()?;
         let component = self.component.clone();
         #[cfg(not(windows))]
         ensure!(
