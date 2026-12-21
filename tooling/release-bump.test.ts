@@ -24,8 +24,9 @@ test('packed dependency floors must match the selected SDK, not just satisfy sem
 test('coordinating the CLI and host preserves independent crate pins', () => {
   const root = '[workspace.package]\nversion = "0.2.0"\n';
   expect(bumpCargoToml(root, '0.3.0', true)).toBe(root.replace('0.2.0', '0.3.0'));
-  const deps = ['loop-core', 'loop-captp', 'loop-cloud', 'loop-host']
-    .map(name => `${name} = { path = "../${name}", version = "=${name === 'loop-host' ? '0.2.0' : '0.1.1'}" }`)
-    .join('\n');
-  expect(bumpCargoToml(deps, '0.3.0', false)).toBe(deps.replace('=0.2.0', '=0.3.0'));
+  const deps = (version: string) => Object.entries({
+    'loop-core': '0.2.0', 'loop-captp': '0.1.1', 'loop-cloud': '0.1.1',
+    'loop-host': version, 'loop-replay': version,
+  }).map(([name, pin]) => `${name} = { path = "../${name}", version = "=${pin}" }`).join('\n');
+  expect(bumpCargoToml(deps('0.2.0'), '0.3.0', false)).toBe(deps('0.3.0'));
 });

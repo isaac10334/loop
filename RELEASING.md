@@ -72,8 +72,11 @@ replace a previously published prerelease: advance its sequence. Use the
    changes require more. Regenerate `bun.lock` with `bun install`, then run the
    [release preparation](#inspect-a-release) checks with the appropriate npm base
    ref. The initial unpublished release may retain its reviewed initial versions.
-3. For Rust, update `[workspace.package].version` in `Cargo.toml`, the CLI's exact
-   `loop-host` dependency in `crates/loop-cli/Cargo.toml`, and `Cargo.lock` together.
+3. For Rust, update `[workspace.package].version` in `Cargo.toml` together with
+   exact `loop-host` and private `loop-replay` pins. `bun run release:bump VERSION
+   --crates-only` handles these coordinated manifests. Select `loop-core` separately
+   and update its exact pins, including the Windows GPU experiment. Refresh the
+   workspace and affected standalone example and experiment lockfiles.
    Host and CLI currently share a release version because generated legacy hosts
    derive their host version from the CLI. Choose the larger bump required by
    either artifact. Regenerate the lockfile with Cargo, review the diff, and run
@@ -109,8 +112,9 @@ based on a manifest, a successful dry run or another channel's publication.
 1. Freeze the reviewed `main` commit through promotion. Pass its full hash as
    `expected_sha` on **every** dispatch. Use the new, unpublished host and CLI
    version for both workflows. Run [Publish Rust host](.github/workflows/publish-host.yml) with
-   `publish: false`. It requires live, non-yanked `loop-core` and `loop-captp`
-   0.1.1. Review `verified-host` and its archive metadata. The job runs
+   `publish: false`. It requires the exact `loop-core` and `loop-captp` versions
+   in the host manifest to be live and not yanked. The host workflow cannot publish
+   a missing prerequisite. Review `verified-host` and its archive metadata. The job runs
    `cargo package --locked -p loop-host` against published dependencies.
 2. Only after approval, repeat with `publish: true` for **loop-host only**.
    Check the live archive against the registry checksum and the reviewed

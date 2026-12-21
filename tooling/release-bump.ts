@@ -6,9 +6,9 @@ import { join, relative } from 'node:path';
 import { packages, root } from './packages';
 
 const SEMVER_RE = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
-// Only the CLI and host inherit the workspace version. A coordinated bump
-// must not manufacture unavailable core, CapTP or private cloud dependencies.
-const INTERNAL_CRATES = ['loop-host'];
+// The CLI, host and private replay crate inherit the workspace version.
+// Core, CapTP and Cloud have independent pins.
+const INTERNAL_CRATES = ['loop-host', 'loop-replay'];
 
 export function bumpCargoToml(content: string, version: string, isRoot: boolean): string {
   let next = content;
