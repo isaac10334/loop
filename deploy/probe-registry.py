@@ -132,11 +132,13 @@ def get(port, path, status=200, *, package_size=None):
             timer.cancel()
 
 
-def probe(port, menu):
+def probe(port, menu, menu_sha256=None):
     require(not menu.as_posix().startswith("//") and menu.is_file(), "expected local menu file")
     with menu.open("rb") as f:
         data = f.read(MENU_LIMIT + 1)
     require(len(data) <= MENU_LIMIT, "menu too large")
+    if menu_sha256 is not None:
+        require(hashlib.sha256(data).hexdigest() == menu_sha256, "menu differs from reviewed digest")
     selection = document(data, {"entries"}, optional={"kits"})
     expected = catalog(selection["entries"], menu=True)
     kits = kit_rows(selection.get("kits", []))
@@ -168,18 +170,21 @@ def probe(port, menu):
 
 class Parser(argparse.ArgumentParser):
     def error(self, message):
-        self.exit(2, "usage: probe-registry.py --port 1..65535 --menu FILE\n")
+        self.exit(2, "usage: probe-registry.py --port 1..65535 --menu FILE [--menu-sha256 HEX]\n")
 
 
 def main():
     parser = Parser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--port", required=True)
     parser.add_argument("--menu", type=Path, required=True)
+    parser.add_argument("--menu-sha256", help="independently reviewed SHA-256 of the exact menu bytes (lowercase hex)")
     args = parser.parse_args()
     if not re.fullmatch(r"[1-9][0-9]{0,4}", args.port) or int(args.port) > 65535:
         parser.error("invalid port")
+    if args.menu_sha256 is not None and not re.fullmatch(r"[0-9a-f]{64}", args.menu_sha256):
+        parser.error("invalid menu digest")
     try:
-        count = probe(int(args.port), args.menu)
+        count = probe(int(args.port), args.menu, args.menu_sha256)
     except Failure as exc:
         sys.exit(f"registry probe failed: {exc}")
     except (OSError, http.client.HTTPException, ValueError, TypeError, RecursionError):

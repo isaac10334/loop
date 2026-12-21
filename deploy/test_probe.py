@@ -79,18 +79,34 @@ class ProbeTest(unittest.TestCase):
         self.routes[KITS] = (wire(kits=[self.kit]), JSON)
         self.routes[self.detail] = (self.package, RAW)
 
-    def check(self, status, data=None):
+    def check(self, status, data=None, *, pin=None):
         self.server.paths = []
         with tempfile.TemporaryDirectory(dir=ROOT) as tmp:
             path = Path(tmp) / 'menu.json'
             path.write_bytes(data if data is not None else wire(**self.menu))
             result = subprocess.run([sys.executable, '-B', str(ROOT / 'probe-registry.py'),
-                                     '--menu', str(path), '--port', str(self.server.server_port)],
+                                     '--menu', str(path), '--port', str(self.server.server_port),
+                                     *([] if pin is None else ['--menu-sha256', pin])],
                                     capture_output=True, text=True, timeout=10)
         self.assertEqual(result.returncode, status, result.stderr)
         self.assertNotIn('PRIVATE_MARKER', result.stderr + result.stdout)
         self.assertNotIn('Traceback', result.stderr)
         return result.stdout
+
+    def test_reviewed_menu_pin_before_network(self):
+        data = wire(**self.menu)
+        pin = sha(data)
+        self.check(0, data, pin=pin)
+        self.assertEqual(self.server.paths[-1], self.detail)
+        # The reader still serves the same selection, but the reviewed bytes changed.
+        self.check(1, data + b'\n', pin=pin)
+        self.assertEqual(self.server.paths, [])
+        for invalid in ('', 'PRIVATE_MARKER', '0'*63, 'F'*64, pin + '0'):
+            self.check(2, data, pin=invalid)
+            self.assertEqual(self.server.paths, [])
+        self.routes[self.detail] = (b'wrong', RAW)
+        self.check(1, data, pin=pin)
+        self.assertEqual(self.server.paths[-1], self.detail)
 
     def test_kit_only(self):
         self.check(0)
