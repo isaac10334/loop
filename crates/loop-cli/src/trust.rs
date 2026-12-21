@@ -36,7 +36,7 @@ fn file_hash(path: &Path) -> Result<String> {
     std::io::copy(&mut file, &mut digest)?;
     Ok(format!("{:x}", digest.finalize()))
 }
-fn regular(path: &Path) -> Result<()> {
+pub(crate) fn regular(path: &Path) -> Result<()> {
     let m = fs::symlink_metadata(path)?;
     ensure!(
         m.is_file() && path.canonicalize()? == path,
@@ -45,7 +45,7 @@ fn regular(path: &Path) -> Result<()> {
     );
     Ok(())
 }
-fn location(root: &Path) -> Result<PathBuf> {
+pub(crate) fn user_dir(namespace: &str) -> Result<PathBuf> {
     let key = if cfg!(windows) {
         "LOCALAPPDATA"
     } else {
@@ -55,12 +55,16 @@ fn location(root: &Path) -> Result<PathBuf> {
     ensure!(base.is_absolute(), "expected absolute user directory");
     let base = base.canonicalize()?;
     let mut dir = base;
-    for segment in [".loop-user", "consent-v1"] {
+    for segment in [".loop-user", namespace] {
         dir.push(segment);
         if dir.try_exists()? {
             ensure!(dir.canonicalize()? == dir, "linked consent directory");
         }
     }
+    Ok(dir)
+}
+fn location(root: &Path) -> Result<PathBuf> {
+    let dir = user_dir("consent-v1")?;
     ensure!(
         !dir.starts_with(root),
         "consent storage must be outside workspace"

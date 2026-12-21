@@ -11,7 +11,9 @@ use std::{
     path::{Path, PathBuf},
 };
 
-#[derive(clap::Args)]
+pub mod named;
+
+#[derive(clap::Args, Default)]
 pub struct Options {
     /// Approve the exact SHA-256 of a reviewed .loop.toml profile and its pins.
     #[arg(long, conflicts_with_all=["actions","wit_input","writable","config","target","instance","profile","port","remember_here","use_remembered","trust_local_config","approve_tools","scope","brush","brush_sha256","trace","checkpoint","save_checkpoint","smoke","measure","screenshot","hold_ms","offscreen","record_interaction","replay_interaction","replica_stdio","capture_ticks","capture_hud","trace_sha256","record_frames","sample_every","input_script","profile_authored","profile_1080p","pace_120hz","interaction_sha256"])]
@@ -122,10 +124,23 @@ fn grants(gpu: Option<String>, values: Vec<String>) -> Result<Grants> {
 
 pub fn run(path: &Path, options: Options, headless: bool, expected: Option<&str>) -> Result<()> {
     ensure!(is_profile(path), "E_PROFILE_PATH: supply a .loop.toml file");
-    let approved = options.approve_plan.context(
-        "E_PROFILE_APPROVAL: inspect with loop compose, then supply --approve-plan SHA256",
-    )?;
-    let linked = Linked::load(path)?;
+    let approved = options
+        .approve_plan
+        .as_deref()
+        .context(
+            "E_PROFILE_APPROVAL: inspect with loop compose, then supply --approve-plan SHA256",
+        )?
+        .to_owned();
+    launch(Linked::load(path)?, approved, options, headless, expected)
+}
+
+fn launch(
+    linked: Linked,
+    approved: String,
+    options: Options,
+    headless: bool,
+    expected: Option<&str>,
+) -> Result<()> {
     let grants = grants(options.gpu_for, options.lookup)?;
     let mut checkpoint = options.restore_state.map(read_state).transpose()?;
     if !headless {

@@ -78,6 +78,11 @@ struct CreateOptions {
 enum Command {
     /// Review, install or roll back pinned local provider packages.
     Assembly(assembly::Assembly),
+    /// Review, approve, inspect or revoke operator-local linked launches.
+    Profile {
+        #[command(subcommand)]
+        command: composed::named::Action,
+    },
     /// Verify and statically link a pinned Component profile without executing it.
     Compose {
         profile: PathBuf,
@@ -115,6 +120,9 @@ enum Command {
     },
     /// Build sources and run (native wgpu viewport or `--headless` replay for Rust game hosts, or trusted host config).
     Run {
+        /// Replay an approved local linked profile, without overrides or project config.
+        #[arg(long, exclusive = true)]
+        named: Option<String>,
         #[arg(default_value = ".")]
         path: PathBuf,
         #[arg(long)]
@@ -381,6 +389,7 @@ fn execute() -> Result<()> {
 fn dispatch(command: Command) -> Result<()> {
     match command {
         Command::Assembly(command) => command.run(),
+        Command::Profile { command } => command.run(),
         Command::Compose { profile, output } => composed::inspect(&profile, output.as_deref()),
         Command::Task { command } => tasks::execute(command),
         Command::Trust { command } => trust::manage(command),
@@ -481,6 +490,10 @@ fn dispatch(command: Command) -> Result<()> {
             }
         },
         Command::Run {
+            named: Some(name), ..
+        } => composed::named::replay(&name, false, None),
+        Command::Run {
+            named: None,
             path,
             headless,
             invocation,
