@@ -1,17 +1,24 @@
 # syntax=docker/dockerfile:1.7
 
-# Private service image. Never route public requests to this management API.
-# Uses rust:1.98-bookworm to match workspace rust-version = "1.98" and rust-toolchain.toml.
-FROM rust:1.98-bookworm AS builder
-
+# Share sources, not binaries: BuildKit skips the unselected service build.
+FROM rust:1.98-bookworm AS source
 WORKDIR /src
-
-# The service uses neither CLI host kits nor their generated JavaScript worker.
 COPY Cargo.toml Cargo.lock rust-toolchain.toml ./
 COPY crates/ crates/
+
+FROM source AS reader-builder
+RUN cargo build --release --locked -p loop-cloud --bin loop-registry-read
+
+# Opt in with --target registry-reader. The trusted proxy shares its loopback.
+FROM gcr.io/distroless/cc-debian12:nonroot AS registry-reader
+COPY --from=reader-builder /src/target/release/loop-registry-read /usr/local/bin/loop-registry-read
+USER 65532:65532
+ENTRYPOINT ["/usr/local/bin/loop-registry-read"]
+
+FROM source AS builder
 RUN cargo build --release --locked -p loop-cloud --bin loop-cloud-serve
 
-# Minimal runtime image.
+# Keep private management last (default). Never route public requests here.
 FROM debian:bookworm-slim AS runtime
 
 RUN apt-get update \

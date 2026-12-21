@@ -125,7 +125,17 @@ impl Pg {
                     .await?;
             }
             let tx = db.transaction().await?;
-            if !reader {
+            if reader {
+                let restricted = tx
+                    .query_one(include_str!("pg/reader.sql"), &[])
+                    .await?
+                    .try_get::<_, bool>(0)?;
+                if !restricted {
+                    return Err(CloudError::BadRequest(
+                        "expected a restricted PostgreSQL reader with active row security".into(),
+                    ));
+                }
+            } else {
                 tx.batch_execute(
                     "CREATE TABLE IF NOT EXISTS loop_registry_schema(singleton boolean PRIMARY
                     KEY CHECK(singleton), version integer NOT NULL, cas text NOT NULL)",

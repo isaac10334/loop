@@ -151,6 +151,36 @@ class Backends:
             assert not list(Path(home).rglob('*')), 'managed mode wrote local state'
 
 
+def check_reader_role(pg):
+    # Disposable cluster only. Use the production policy and startup query verbatim.
+    deploy = Path(__file__).resolve().parent
+    setup = (deploy / 'registry-reader.sql').read_text(encoding='utf-8')
+    guard = (deploy.parent / 'crates/loop-cloud/src/db/pg/reader.sql').read_text(encoding='utf-8')
+
+    def sql(text):
+        return docker('exec', '-i', pg, 'psql', '-XqAt', '-v', 'ON_ERROR_STOP=1',
+                      '-U', 'postgres', '-d', 'postgres', data=text)
+
+    sql("SET loop.reader_database='postgres';\n" + setup)
+    assert sql('BEGIN READ ONLY;\n' + guard) == 'f'
+    probe = 'SET SESSION AUTHORIZATION loop_reader; BEGIN READ ONLY;\n' + guard
+    assert sql(probe) == 't'
+    for drift, restore in [
+        ('GRANT SELECT (token_hash) ON api_tokens TO loop_reader',
+         'REVOKE SELECT (token_hash) ON api_tokens FROM loop_reader'),
+        ('GRANT SELECT ON truth_events TO PUBLIC', 'REVOKE SELECT ON truth_events FROM PUBLIC'),
+        ('GRANT UPDATE (name) ON components TO loop_reader', 'REVOKE UPDATE (name) ON components FROM loop_reader'),
+        ('ALTER TABLE projects DISABLE ROW LEVEL SECURITY', 'ALTER TABLE projects ENABLE ROW LEVEL SECURITY'),
+        ('GRANT TEMPORARY ON DATABASE postgres TO loop_reader', 'REVOKE TEMPORARY ON DATABASE postgres FROM loop_reader'),
+    ]:
+        sql(drift)
+        try:
+            assert sql(probe) == 'f'
+        finally:
+            sql(restore)
+        assert sql(probe) == 't'
+
+
 def proof():
     data = b'\0asm\x01\0\0\0\0\x02\x01x'
     digest = hashlib.sha256(data).hexdigest()
@@ -249,7 +279,8 @@ def proof():
             api(b, '/healthz', 500)
             api(b, releases, 500, owner, publish)
             assert stores.sql('SELECT COUNT(*) FROM components') == '2'
-        print('A -> empty B: two releases, one verified blob; corruption and outage rejected', flush=True)
+        check_reader_role(stores.pg)
+        print('A -> empty B: two releases, one verified blob; corruption, outage and unsafe reader roles rejected', flush=True)
     with ExitStack() as stack:
         fresh = Backends(stack)
         with fresh.service() as c:
