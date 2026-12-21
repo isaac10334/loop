@@ -127,7 +127,8 @@ If the host pins an unpublished `loop-core`, first rehearse [Publish Rust core](
    rehearsal only. When authorized to request promotion, dispatch **once** with
    `publish: true` on the reviewed `main` SHA. This is not approval. Ensure the
    `release` environment requires an independent reviewer and prevents self-review
-   before using that path. Review this run's ZIP, checksum, notes and tests. `bun tooling/host-kit-verification/registry-starters.ts <extracted-loop.exe>`
+   before using that path, except under the [0.3.0 solo review](#windows-030-solo-review)
+   below. Review this run's ZIP, checksum, notes and tests. `bun tooling/host-kit-verification/registry-starters.ts <extracted-loop.exe>`
    installs the untouched headless and browser manifests from public npm, then
    evaluates the starters. `scripts/test-release.ps1` builds a desktop bundle
    against the published host. The protected job checks the same attempt's archive
@@ -140,6 +141,21 @@ If the host pins an unpublished `loop-core`, first rehearse [Publish Rust core](
 A local `--host-source` override is not registry proof. The binary ships via
 GitHub, not `cargo publish`: [the crate named loop-cli](https://crates.io/crates/loop-cli)
 is unrelated. See [workflow setup](.github/WORKFLOWS.md) for account requirements.
+
+### Windows 0.3.0 solo review
+
+For one Windows `v0.3.0` promotion only, the sole maintainer may manually
+approve their own dispatch. This exception cannot protect against compromise
+of that account. Keep `release` restricted to `main` with a required human
+reviewer. Do not bypass the environment or automate approval.
+
+Before approving, download the promotion attempt's `verified-cli-<attempt>`.
+Compare the source SHA with frozen `main` and the ZIP and notes SHA-256 values
+with the run summary. Read the notes and test the ZIP in a clean directory.
+Record the run, attempt, source, both digests and installation result in the
+review. Reject a mismatch, rebuild, changed revision or expired review. No
+approval carries forward. This exception ends on promotion or abandonment;
+require independent review and prevent self-review before the next release.
 
 ## CLI bootstrap and development channel
 

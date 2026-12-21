@@ -135,8 +135,10 @@ dry run: check Cargo, build embedded tools, package the ZIP, test the installer
 and bootstrap, verify the published host checksum and source revision, then
 build a checkout-free app. A later unrelated commit will not match the host.
 A dry-only artifact cannot be promoted. For a separately authorized promotion
-request, verify required reviewers and prevention of self-review on `release`,
-then dispatch once on the frozen main revision with `publish: true`. The build
+request, verify required reviewers and prevention of self-review on `release`.
+Only [Windows 0.3.0 solo review](../RELEASING.md#windows-030-solo-review)
+permits the sole maintainer to approve their own request. Keep the required
+review and main-only rule. Dispatch once on the frozen revision with `publish: true`. The build
 still has read-only access. Review the `verified-cli-<attempt>` download, source,
 notes and ZIP digests in that run's summary before approving its protected job.
 Only this final job can write a release. Without checking out source, it checks
