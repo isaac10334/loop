@@ -64,6 +64,41 @@ Database time governs a nine-second renewable lease, a 45-second attempt and a t
 
 Independently set `LOOP_CLOUD_FEATURED_FILE` to an absolute operator-owned JSON file on the same loopback storage profile. Start with `{"schema":1,"entries":[]}`. Select at most 16 public releases. Each entry contains `release_id`, `digest`, UTF-8 `source` (up to 64 KiB), `source_sha256`, `target`, `license` and a 40-digit lowercase hex `revision`. The last four fields must also match the release's `provenance`. Use source cleared for public distribution. Source and artifact hashes are lowercase SHA-256. The operator file is limited to 2 MiB; components to 192 KiB. Replace the file atomically to withdraw a selection. The [anonymous clients](../crates/loop-cloud/README.md#read-a-curated-release-without-a-token) use fresh reads only. Omit the setting to disable the route.
 
+### Kit-only snapshot on Workers Free
+
+For an alpha without a public database, export a reviewed kit selection to a
+[Worker](edge/reader.mjs). This is a snapshot, not a mirror: no accounts,
+writes, compiler or private project data. The Component listing is empty.
+Only the exact `https://isaac10334.github.io` browser origin and anonymous
+clients without an Origin header can read the kits. CORS does not make them
+private. Use public, licensed inputs only.
+
+Start with `entries: []` and the `kits` rows returned by the private
+[kit upload](../crates/loop-cloud/README.md). Review each package, source,
+license and digest. Save the package files under their lowercase SHA-256 names
+in `PACKAGES`. Keep the menu hash separately from these files. From the repo root:
+
+```sh
+node --test deploy/edge/reader.test.mjs
+python -B deploy/edge/stage.py MENU.json REVIEWED_MENU_SHA256 PACKAGES NEW_DIRECTORY
+```
+
+Use an empty parent outside the checkout. The output directory must not exist.
+The [stager](edge/stage.py) checks package, manifest and file hashes; it does
+not establish rights, validate executable behavior or grant trust. Review the
+output, including the destination name `registry`, before using Wrangler 4
+from that directory. Check `wrangler deploy --dry-run` and `wrangler dev --local`
+with the [probe](probe-registry.py) and both clients. Never point Wrangler at
+the private input directory. Keep `run_worker_first` enabled: all requests count
+toward the [free Worker limit](https://developers.cloudflare.com/workers/static-assets/billing-and-limitations/)
+and exhaustion returns 429. Do not enable paid overflow.
+
+Deployment requires separate operator approval and an unused or explicitly owned
+Worker name. Keep preview URLs disabled. After deployment, run the HTTPS probe
+below. Withdraw a kit by staging and deploying a new reviewed selection without
+it, then check the old URL returns 404. Keep a known-good snapshot for rollback;
+never restore a withdrawn entry. Old downloads cannot be recalled.
+
 ### Read-only Registry process
 
 Use `cargo build --locked --release -p loop-cloud --bin loop-registry-read` for the curated reader. It needs neither Bun nor the desktop CLI. The Compose image runs **`loop-cloud-serve`**, the private management service. Never forward a public origin to that image or to `loop cloud serve`.
