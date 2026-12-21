@@ -86,8 +86,11 @@ The [reader target](Dockerfile) copies only the reader executable into a nonroot
 Before switching traffic, run the [probe](probe-registry.py) with Python 3.11+ from the same network namespace. Use an independently retained, reviewed menu, **not** the file the service is watching. The reader image does not include Python.
 
 ```sh
-python3 -I -B deploy/probe-registry.py --port 8788 --menu /review/expected.json
+python3 -I -B deploy/probe-registry.py --port 8788 --menu /review/expected.json \
+  --menu-sha256 "$REVIEWED_MENU_SHA256"
 ```
+
+Record the menu SHA-256 at review time and keep it with the release decision, separate from the deployed files. Set `REVIEWED_MENU_SHA256` to those 64 lowercase hex digits. Do not compute it from the current menu during the check. The optional pin covers the exact bytes, including line endings. A mismatch stops the probe before any request. Without the flag, the probe trusts the supplied file.
 
 Require exit 0. The probe requires at least one Component or kit and checks **both** listings, even if one is empty. It checks Component source and artifact hashes, kit order and metadata, package length and hash, the embedded manifest hash, `no-store` and denial of unrelated GETs. It does not verify publisher identity, execute kits or test writes, TLS, a real withdrawn ID or policy isolation. A reader without the kit endpoint fails this probe. For rollback, restore the previous reader, its compatible menu and its matching probe, then repeat verification against the prior pins before restoring traffic.
 
