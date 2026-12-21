@@ -21,12 +21,18 @@ pub enum Action {
     Inspect { name: String },
     /// Remove future consent, not running instances or saved responses.
     Revoke { name: String },
-    /// Preview or explicitly enable desktop WGSL edits for this session only.
+    /// Preview or authorize WGSL edits or a staged root Component for this session.
     #[cfg(windows)]
     Develop {
         name: String,
         #[arg(long)]
         approve_dev: Option<String>,
+        /// Watch a staged profile instead of WGSL. Only the root hash may vary.
+        #[arg(long, requires = "state_tag")]
+        staged_profile: Option<PathBuf>,
+        /// Explicit eight-byte alphanumeric development checkpoint protocol.
+        #[arg(long, requires = "staged_profile")]
+        state_tag: Option<String>,
     },
     /// Run the same approved scope with explicit local state transfer.
     Replay {
@@ -182,7 +188,12 @@ impl Action {
                 println!("{}", json!({"revoked":name}));
             }
             #[cfg(windows)]
-            Self::Develop { name, approve_dev } => return develop(&name, approve_dev),
+            Self::Develop {
+                name,
+                approve_dev,
+                staged_profile,
+                state_tag,
+            } => return develop(&name, approve_dev, staged_profile.zip(state_tag)),
             Self::Replay {
                 name,
                 save,
@@ -210,7 +221,7 @@ fn verified(name: &str) -> Result<(Receipt, Linked)> {
 }
 
 #[cfg(windows)]
-fn develop(name: &str, token: Option<String>) -> Result<()> {
+fn develop(name: &str, token: Option<String>, staged: Option<(PathBuf, String)>) -> Result<()> {
     use loop_host::presentation::{self, Development};
     let (receipt, linked) = verified(name)?;
     let request = receipt.request;
@@ -223,7 +234,13 @@ fn develop(name: &str, token: Option<String>) -> Result<()> {
             .context("E_DEV_PROGRAM")?
             .file,
     );
-    let scope = json!({"policy":"desktop-shaders-v1","namedApproval":receipt.approval,"watch":program,"changes":"WGSL sources only; no builds, Component replacement or new grants"});
+    let mut scope = json!({"policy":"desktop-shaders-v1","namedApproval":receipt.approval,"watch":program,"changes":"WGSL sources only; no builds, Component replacement or new grants"});
+    let staged=staged.map(|(path,tag)|->Result<_>{
+        let manifest=path.canonicalize()?;
+        ensure!(manifest!=request.profile && tag.len()==8 && tag.bytes().all(|c|c.is_ascii_alphanumeric()),"E_DEV_PROTOCOL");
+        scope=json!({"policy":"desktop-root-v1","namedApproval":receipt.approval,"watch":manifest,"checkpointPrefix":tag,"changes":"trust new root code with the same bindings, grants and tagged response state; no builds"});
+        Ok((manifest,<[u8;8]>::try_from(tag.as_bytes())?))
+    }).transpose()?;
     let approval = format!("{:x}", Sha256::digest(serde_json::to_vec(&scope)?));
     let Some(token) = token else {
         println!(
@@ -237,12 +254,28 @@ fn develop(name: &str, token: Option<String>) -> Result<()> {
         "E_DEV_APPROVAL: review this live editing scope"
     );
     let policy = grants(request.gpu_for, request.lookup)?;
-    let development = Development {
-        program,
-        authorized: Box::new(move || {
-            load(&request.name).is_ok_and(|record| record.approval == receipt.approval)
-        }),
-        report: Box::new(|event| eprintln!("{}", json!(event))),
+    let authorized = Box::new(move || {
+        load(&request.name).is_ok_and(|record| record.approval == receipt.approval)
+    });
+    let (development, replacement) = if let Some((manifest, tag)) = staged {
+        (
+            None,
+            Some(presentation::Replacement {
+                manifest,
+                tag,
+                authorized,
+                report: Box::new(|event| eprintln!("{}", json!(event))),
+            }),
+        )
+    } else {
+        (
+            Some(Development {
+                program,
+                authorized,
+                report: Box::new(|event| eprintln!("{}", json!(event))),
+            }),
+            None,
+        )
     };
     let host = receipt.pins["hostPlanId"]
         .as_str()
@@ -254,7 +287,8 @@ fn develop(name: &str, token: Option<String>) -> Result<()> {
                 linked.sha256(),
                 grants,
                 presentation::Options {
-                    development: Some(development),
+                    development,
+                    replacement,
                     max_frames: request.frames.map(u64::from),
                     cancelled: Some(Box::new(crate::dev::cancellation_requested)),
                     ..Default::default()

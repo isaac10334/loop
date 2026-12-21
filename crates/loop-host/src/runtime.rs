@@ -37,7 +37,7 @@ const FUEL: u64 = 100_000_000;
 /// Issued by the embedder, never deserialized from the application. Each port
 /// names the *importing* node, not a transitively privileged root. Explicitly
 /// granting an empty lookup allows calls but discloses no entries.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Grants {
     pub gpu: Option<String>,
     pub lookup: Option<(String, BTreeMap<String, u32>)>,

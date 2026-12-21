@@ -4,7 +4,9 @@
 
 mod input;
 mod live;
+mod replacement;
 pub use live::{Development, EditEvent};
+pub use replacement::{Replacement, Transition};
 mod surface;
 mod timing;
 
@@ -51,6 +53,8 @@ pub struct Options {
     pub cancelled: Option<Box<dyn Fn() -> bool>>,
     /// Optional, explicitly authorized development session. Never inferred from the bundle.
     pub development: Option<Development>,
+    /// Separate root Component development mode. Never accepts production saves.
+    pub replacement: Option<Replacement>,
 }
 
 impl Default for Options {
@@ -66,12 +70,17 @@ impl Default for Options {
             checkpoint: None,
             cancelled: None,
             development: None,
+            replacement: None,
         }
     }
 }
 
 impl Options {
     fn validate(&self) -> Result<()> {
+        ensure!(
+            self.replacement.is_none() || (self.development.is_none() && self.checkpoint.is_none()),
+            "E_DEV_EXCLUSIVE"
+        );
         ensure!(
             self.size.iter().all(|side| (1..=16384).contains(side)),
             "invalid initial size"
@@ -176,6 +185,11 @@ pub fn run(
     );
     let event_loop = EventLoop::builder().with_any_thread(true).build()?;
     let mut app = App {
+        replacement: options
+            .replacement
+            .take()
+            .map(|policy| replacement::Session::new(linked, grants.clone(), policy))
+            .transpose()?,
         live: options
             .development
             .take()
@@ -208,6 +222,7 @@ pub fn run(
 
 struct App<'a> {
     live: Option<live::Session>,
+    replacement: Option<replacement::Session>,
     linked: &'a Linked,
     approved: &'a str,
     grants: Option<Grants>,
@@ -286,10 +301,19 @@ impl App<'_> {
         // Distinguish cancellation actually observed by the runtime from a
         // concurrent signal arriving after an unrelated guest or GPU failure.
         let cancelled = std::cell::Cell::new(false);
-        self.report.last_response = match view.instance.frame_with_cancel(&input, || {
+        let stopping = || {
             cancelled.set(self.options.cancelled());
             cancelled.get()
-        }) {
+        };
+        let result = if let Some(session) = &mut self.replacement {
+            if !session.authorized() {
+                return Ok(Some("revoked"));
+            }
+            session.frame(view, &input, &self.report.last_response, stopping)
+        } else {
+            view.instance.frame_with_cancel(&input, stopping)
+        };
+        self.report.last_response = match result {
             Ok(response) => response,
             Err(_) if cancelled.get() => return Ok(Some("cancelled")),
             Err(error) => return Err(error),
@@ -327,6 +351,9 @@ impl App<'_> {
         }
         self.report.surface_size = [size.width, size.height];
         self.report.presented += 1;
+        if let Some(session) = &mut self.replacement {
+            session.presented(view, self.report.presented, now)?;
+        }
         if let Some(live) = &mut self.live {
             live.presented(self.report.presented, now, &mut view.instance)?;
         }
@@ -385,7 +412,9 @@ impl ApplicationHandler for App<'_> {
         if self.options.cancelled() {
             return self.stop(event_loop, Ok("cancelled"));
         }
-        if self.live.as_mut().is_some_and(live::Session::revoked) {
+        if self.live.as_mut().is_some_and(live::Session::revoked)
+            || self.replacement.as_mut().is_some_and(|r| !r.authorized())
+        {
             return self.stop(event_loop, Ok("revoked"));
         }
         if let Err(error) = view.check() {
@@ -416,6 +445,7 @@ impl ApplicationHandler for App<'_> {
             let start = Instant::now();
             view.instance.cancellation().revoke();
             drop(self.live.take());
+            drop(self.replacement.take());
             if let Some(graphics) = view.instance.graphics() {
                 self.report.gpu = graphics.stats();
             }
