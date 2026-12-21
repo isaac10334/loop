@@ -28,6 +28,13 @@
 #cloud-workbench.loop-market {width:min(1180px,91%);margin:clamp(34px,5vw,72px) auto 90px}
 .loop-market *, .loop-market *::before,.loop-market *::after {min-width:0;box-sizing:border-box}
 .loop-market [hidden] {display:none!important}
+.loop-market [data-kits=panel] {overflow-wrap:anywhere}
+.loop-market [data-kits=list] {display:grid;gap:8px}
+.loop-market [data-kits=list] button {text-align:left;white-space:normal;overflow-wrap:anywhere}
+.loop-market [data-kits=detail] dl {display:grid;grid-template-columns:minmax(8rem,auto) minmax(0,1fr);gap:6px 14px;font:13px/1.5 var(--m-mono)}
+.loop-market [data-kits=detail] dd {margin:0}
+.loop-market [data-kits=detail] dt {font-weight:600}
+@media(max-width:540px) { .loop-market [data-kits=detail] dl {grid-template-columns:1fr;gap:2px} .loop-market [data-kits=detail] dd {margin-bottom:8px} }
 .loop-market .market-head {display:flex;flex-wrap:wrap;justify-content:space-between;align-items:end;gap:18px;margin:0 0 32px}
 .loop-market .market-head h1 {margin:0;font:650 clamp(38px,6.1vw,86px)/1 var(--m-display);letter-spacing:-.065em;color:inherit}
 .loop-market .market-head h1::after {content:'.';color:var(--m-spot)}
