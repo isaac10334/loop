@@ -109,6 +109,8 @@ based on a manifest, a successful dry run or another channel's publication.
 
 ### Host-first Windows release
 
+If the host pins an unpublished `loop-core`, first rehearse [Publish Rust core](.github/workflows/publish-core.yml) on `main` with its own exact `version`, full `expected_sha` and `publish: false`. Review the crate contents and SHA-256. Only with separate authorization request `publish: true` at the same revision. Compare that attempt's archive with the rehearsal before approving `crates`. Cargo repackages on publish: verify the downloaded crate against both the reviewed digest and the registry checksum before proceeding. Stop on a mismatch or uncertain write; inspect the registry before any retry.
+
 1. Freeze the reviewed `main` commit through promotion. Pass its full hash as
    `expected_sha` on **every** dispatch. Use the new, unpublished host and CLI
    version for both workflows. Run [Publish Rust host](.github/workflows/publish-host.yml) with

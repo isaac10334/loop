@@ -3,11 +3,12 @@
 param([switch]$Apply, [ValidateSet('both','npm','crates')][string]$Registry = 'both')
 $ErrorActionPreference = 'Stop'
 $packages = 'capabilities','host','ui','host-browser','component-polyengine'
-$crates = 'loop-core','loop-captp','loop-host'
+$workflows = [ordered]@{'loop-core'='publish-core.yml'; 'loop-host'='publish-host.yml'}
+$crates = @($workflows.Keys)
 $repo = 'isaac10334/loop'
 Write-Host "GitHub Actions: $repo (main). This configures trust only; it never publishes."
 Write-Host "npm-publish.yml / npm / direct publish: $packages"
-Write-Host "publish-host.yml / crates: $crates"
+foreach ($name in $crates) { Write-Host "$($workflows[$name]) / crates: $name" }
 if (!$Apply) { Write-Host 'Preview only. Run with -Apply in an interactive PowerShell terminal.'; return }
 
 function Connect-Crates {
@@ -20,7 +21,7 @@ function Connect-Crates {
         $api = 'https://crates.io/api/v1/trusted_publishing/github_configs'
         $request = @{ Authentication='Bearer'; Token=$token; MaximumRedirection=0; UserAgent='loop-publisher-setup (https://github.com/isaac10334/loop)'; TimeoutSec=30 }
         foreach ($name in $crates) {
-            $expected = @{crate=$name;repository_owner='isaac10334';repository_name='loop';workflow_filename='publish-host.yml';environment='crates'}
+            $expected = @{crate=$name;repository_owner='isaac10334';repository_name='loop';workflow_filename=$workflows[$name];environment='crates'}
             $result = Invoke-RestMethod @request -Uri "${api}?crate=$name"
             if ($null -eq $result.github_configs -or $result.meta.next_page) { throw 'Unexpected publisher list; inspect on crates.io.' }
             if ($result.github_configs.Count -eq 0) {
