@@ -8,6 +8,7 @@ import { cleared, gallery, listing, local, type Listing } from './gallery.js';
 import { RegistryError, releaseKey, type Release } from './registry.js';
 import { button, panel, row, text } from './surface.js';
 import { featuredPanel } from './featured-panel.js';
+import { kitPanel } from './kit-panel.js';
 
 export interface WorkbenchHandle { dispose(): Promise<void> }
 
@@ -34,6 +35,11 @@ function mountMarketplace(container: HTMLElement, signal: AbortSignal) {
   const doc = container.ownerDocument;
   const win = doc.defaultView!;
   const curated = featuredPanel(doc, signal);
+  const kits = kitPanel(doc, signal);
+  function resetCatalogs() {
+    curated.reset('Marketplace source changed. Disconnected; freshness unknown.');
+    kits.reset();
+  }
   const root = container.dataset.root ?? '../';
   const source = panel(doc, signal, chooseSource);
   const operator = panel(doc, signal, onCommand);
@@ -121,7 +127,7 @@ function mountMarketplace(container: HTMLElement, signal: AbortSignal) {
       closeDesks();
       savedBrowse = { page, filters };
     }
-    curated.reset('Marketplace source changed. Disconnected; freshness unknown.');
+    resetCatalogs();
     live = registry;
     disconnect();
     if (!live) {
@@ -161,7 +167,7 @@ function mountMarketplace(container: HTMLElement, signal: AbortSignal) {
     const from = live ? undefined : selected?.key;
     const wasEditing = editing;
     if (live) {
-      curated.reset('Marketplace source changed. Disconnected; freshness unknown.');
+      resetCatalogs();
       live = false;
       disconnect();
       ({ page, filters } = savedBrowse);
@@ -414,7 +420,7 @@ function mountMarketplace(container: HTMLElement, signal: AbortSignal) {
     }
   }
   render();
-  container.replaceChildren(source.root, curated.root, controls.root, operator.root, stage, author);
+  container.replaceChildren(source.root, curated.root, kits.root, controls.root, operator.root, stage, author);
 }
 
 if (typeof document !== 'undefined') {

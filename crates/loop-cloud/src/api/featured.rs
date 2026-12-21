@@ -25,6 +25,8 @@ struct Selection(PathBuf);
 struct Menu {
     schema: u32,
     entries: Vec<Choice>,
+    #[serde(default)]
+    kits: Vec<crate::kits::KitEntry>,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -56,7 +58,7 @@ fn label(s: &str) -> bool {
 impl Selection {
     // Read a single bounded, operator-controlled file per request. Replacing it
     // with an empty catalog immediately withdraws the selection. No stale copy.
-    async fn read(&self) -> Result<Vec<Choice>> {
+    async fn read(&self) -> Result<Menu> {
         let file = self.0.clone();
         tokio::task::spawn_blocking(move || {
             let handle = std::fs::File::open(file).map_err(|_| unavailable())?;
@@ -77,13 +79,14 @@ impl Selection {
         .map_err(|_| unavailable())?
     }
 }
-fn parse(bytes: &[u8]) -> Result<Vec<Choice>> {
+fn parse(bytes: &[u8]) -> Result<Menu> {
     if bytes.len() as u64 > MAX_FILE {
         return Err(unavailable());
     }
     let menu: Menu = serde_json::from_slice(bytes).map_err(|_| unavailable())?;
     let mut seen = HashSet::new();
     if menu.schema != 1
+        || !crate::kits::valid(&menu.kits)
         || menu.entries.len() > 16
         || menu
             .entries
@@ -92,7 +95,7 @@ fn parse(bytes: &[u8]) -> Result<Vec<Choice>> {
     {
         return Err(unavailable());
     }
-    Ok(menu.entries)
+    Ok(menu)
 }
 
 impl Choice {
@@ -148,7 +151,7 @@ async fn list(
     Extension(menu): Extension<Selection>,
 ) -> Result<Json<Value>> {
     let mut entries = Vec::new();
-    for choice in menu.read().await? {
+    for choice in menu.read().await?.entries {
         match choice.entry(&host) {
             Ok(row) => entries.push(row),
             Err(CloudError::NotFound(_)) => continue,
@@ -165,6 +168,7 @@ async fn get_one(
     let choice = menu
         .read()
         .await?
+        .entries
         .into_iter()
         .find(|c| c.release_id == id)
         .ok_or_else(missing)?;
@@ -182,6 +186,7 @@ async fn get_one(
     let current = menu
         .read()
         .await?
+        .entries
         .into_iter()
         .find(|c| c.release_id == id)
         .ok_or_else(missing)?;
@@ -191,6 +196,35 @@ async fn get_one(
     Ok(Json(
         json!({"schema":1,"entry":entry,"source":choice.source,"wasm_base64":STANDARD.encode(bytes)}),
     ))
+}
+
+async fn kits(Extension(menu): Extension<Selection>) -> Result<Json<crate::kits::KitList>> {
+    Ok(Json(crate::kits::KitList {
+        schema: 1,
+        kits: menu.read().await?.kits,
+    }))
+}
+
+async fn kit(
+    State(host): State<Arc<CloudState>>,
+    Extension(menu): Extension<Selection>,
+    Path(digest): Path<String>,
+) -> Result<Vec<u8>> {
+    let selected = menu
+        .read()
+        .await?
+        .kits
+        .into_iter()
+        .find(|entry| entry.package_sha256 == digest)
+        .ok_or_else(missing)?;
+    let bytes = host.blobs.get(&digest).map_err(|_| unavailable())?;
+    if crate::kits::KitEntry::inspect(&bytes).map_err(|_| unavailable())? != selected {
+        return Err(unavailable());
+    }
+    if !menu.read().await?.kits.contains(&selected) {
+        return Err(missing());
+    }
+    Ok(bytes)
 }
 
 pub(crate) fn routes(file: PathBuf) -> Result<Router<Arc<CloudState>>> {
@@ -205,6 +239,8 @@ pub(crate) fn read_routes(file: PathBuf) -> Result<Router<Arc<CloudState>>> {
         ));
     }
     Ok(Router::new()
+        .route("/api/v1/featured-kits", get(kits))
+        .route("/api/v1/featured-kits/{digest}", get(kit))
         .route("/api/v1/featured", get(list))
         .route("/api/v1/featured/{id}", get(get_one))
         .layer(Extension(Selection(file)))
@@ -221,6 +257,66 @@ pub(crate) fn read_routes(file: PathBuf) -> Result<Router<Arc<CloudState>>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[tokio::test]
+    async fn uploading_is_not_curation_and_a_menu_cannot_serve_arbitrary_blobs()
+    -> anyhow::Result<()> {
+        use crate::{CloudService, types::CloudConfig};
+        use axum::{body::Bytes, http::HeaderMap};
+        use std::fs;
+        let dir = tempfile::tempdir()?;
+        let mut config = CloudConfig::local_default(dir.path().join("db"));
+        config.admin_token = Some("test-only".into());
+        let state = CloudService::open(config)?.state;
+        let menu = Selection(dir.path().join("menu.json"));
+        let select = |kits: Value| {
+            fs::write(
+                &menu.0,
+                json!({"schema":1,"entries":[],"kits":kits}).to_string(),
+            )
+        };
+        select(json!([]))?;
+        let source = dir.path().join("kit.json");
+        let hash = sha256_hex(b"example");
+        fs::write(dir.path().join("file"), "example")?;
+        fs::write(&source,json!({"schema":1,"name":"test","version":"1.0.0","target":"portable","contract":"test:sample/entry@1.0.0","toolchain":"fixture","sourceSha256":hash,"lockSha256":hash,"providers":[{"id":"provider","kind":"cargo","files":{"file":hash}}]}).to_string())?;
+        let (receipt, bytes) = loop_host::assembly::transport::pack(&source)?;
+        let digest = receipt.package_sha256;
+        let store = |headers, body: Bytes| {
+            super::super::store_kit(State(state.clone()), Path(digest.clone()), headers, body)
+        };
+        let fetch = |id: String| kit(State(state.clone()), Extension(menu.clone()), Path(id));
+        let mut headers = HeaderMap::new();
+        assert!(matches!(
+            store(headers.clone(), bytes.clone().into()).await,
+            Err(CloudError::Forbidden(_))
+        ));
+        headers.insert("x-loop-admin-token", HeaderValue::from_static("test-only"));
+        assert!(matches!(
+            store(headers.clone(), Bytes::from_static(b"bad")).await,
+            Err(CloudError::Integrity(_))
+        ));
+        let (_, Json(entry)) = store(headers, bytes.clone().into()).await?;
+        assert!(matches!(
+            fetch(digest.clone()).await,
+            Err(CloudError::NotFound(_))
+        ));
+        select(json!([entry]))?;
+        assert_eq!(fetch(digest.clone()).await?, bytes);
+        let mut drift = entry.clone();
+        drift.version = "2.0.0".into();
+        select(json!([drift]))?;
+        assert!(fetch(digest.clone()).await.is_err());
+        select(json!([entry, entry]))?;
+        assert!(menu.read().await.is_err());
+        let mut other = entry;
+        other.package_sha256 = state.blobs.put(b"unrelated private object")?;
+        select(json!([other]))?;
+        assert!(fetch(other.package_sha256).await.is_err());
+        select(json!([]))?;
+        assert!(matches!(fetch(digest).await, Err(CloudError::NotFound(_))));
+        Ok(())
+    }
+
     #[test]
     fn bounded_unambiguous_operator_selection() {
         let item = json!({"release_id":"0".repeat(32),"digest":"a".repeat(64),"source":"text","source_sha256":sha256_hex(b"text"),
@@ -230,7 +326,8 @@ mod tests {
         };
         assert!(parse(&menu(vec![item.clone()])).is_ok());
         assert!(parse(&menu(vec![item.clone(), item])).is_err());
-        assert!(parse(&menu(vec![])).unwrap().is_empty());
+        let empty = parse(&menu(vec![])).unwrap();
+        assert!(empty.entries.is_empty() && empty.kits.is_empty());
         assert!(parse(br#"{"schema":2,"entries":[]}"#).is_err());
         assert!(parse(&vec![b' '; MAX_FILE as usize + 1]).is_err());
     }

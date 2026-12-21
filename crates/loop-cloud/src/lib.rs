@@ -10,6 +10,9 @@ mod remote;
 pub use registry::serve_registry;
 pub mod types;
 
+/// Shared wire contract for operator-curated package reads.
+pub mod kits;
+
 use crate::api::{CloudState, build_router};
 use crate::blob::{BlobStore, LocalCasStore, S3BlobStore};
 use crate::db::MetadataDb;
@@ -112,7 +115,15 @@ impl CloudService {
 pub async fn serve(config: CloudConfig) -> Result<(), CloudError> {
     let compiler = std::env::var_os("LOOP_CLOUD_REHEARSAL_WORKERS");
     let featured = std::env::var_os("LOOP_CLOUD_FEATURED_FILE");
-    if compiler.is_some() || featured.is_some() {
+    // A local-only catalog rehearsal needs no compiler or external storage.
+    // Keep the stricter storage check for workers and managed rehearsals.
+    let local_catalog = matches!(config.db_backend, DbBackendConfig::Sqlite { .. })
+        && matches!(config.blob_backend, BlobBackendConfig::LocalCas { .. })
+        && config
+            .bind_addr
+            .parse::<SocketAddr>()
+            .is_ok_and(|a| a.ip().is_loopback());
+    if compiler.is_some() || (featured.is_some() && !local_catalog) {
         api::compiler::local_storage(&config)?;
     }
     let svc = CloudService::open(config)?;

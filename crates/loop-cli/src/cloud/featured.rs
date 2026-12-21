@@ -89,15 +89,15 @@ fn origin(input: &str) -> Result<reqwest::Url> {
     Ok(url)
 }
 
-fn append_bounded(body: &mut Vec<u8>, chunk: &[u8]) -> Result<()> {
-    if chunk.len() > MAX_BODY.saturating_sub(body.len()) {
+fn append_bounded(body: &mut Vec<u8>, chunk: &[u8], limit: usize) -> Result<()> {
+    if chunk.len() > limit.saturating_sub(body.len()) {
         bail!("featured response exceeds size limit");
     }
     body.extend_from_slice(chunk);
     Ok(())
 }
 
-async fn get(client: &reqwest::Client, url: reqwest::Url) -> Result<Vec<u8>> {
+async fn get(client: &reqwest::Client, url: reqwest::Url, limit: usize) -> Result<Vec<u8>> {
     let mut response = client
         .get(url)
         .header(reqwest::header::CACHE_CONTROL, "no-store")
@@ -117,10 +117,7 @@ async fn get(client: &reqwest::Client, url: reqwest::Url) -> Result<Vec<u8>> {
     if !no_store {
         bail!("featured response missing no-store");
     }
-    if response
-        .content_length()
-        .is_some_and(|n| n > MAX_BODY as u64)
-    {
+    if response.content_length().is_some_and(|n| n > limit as u64) {
         bail!("featured response exceeds size limit");
     }
     let mut body = Vec::new();
@@ -129,7 +126,7 @@ async fn get(client: &reqwest::Client, url: reqwest::Url) -> Result<Vec<u8>> {
         .await
         .map_err(|_| anyhow::anyhow!("featured response failed"))?
     {
-        append_bounded(&mut body, &chunk)?;
+        append_bounded(&mut body, &chunk, limit)?;
     }
     Ok(body)
 }
@@ -230,6 +227,51 @@ fn save_verified(dir: &Path, entry: &Entry, source: &str, wasm: &[u8]) -> Result
     Ok(())
 }
 
+fn client() -> Result<reqwest::Client> {
+    reqwest::Client::builder()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(Duration::from_secs(30))
+        .build()
+        .map_err(|_| anyhow::anyhow!("could not create featured client"))
+}
+
+pub(super) async fn kits(url: &str, digest: Option<&str>, out: Option<&Path>) -> Result<()> {
+    use loop_cloud::kits::{KitEntry, KitList, valid};
+    let base = origin(url)?;
+    if digest.is_some() != out.is_some() || digest.is_some_and(|d| !lower_hex(d, 64)) {
+        bail!("expected a lowercase package digest and a new file");
+    }
+    let client = client()?;
+    let list: KitList =
+        serde_json::from_slice(&get(&client, base.join("/api/v1/featured-kits")?, MAX_BODY).await?)
+            .map_err(|_| anyhow::anyhow!("invalid kit list"))?;
+    if list.schema != 1 || !valid(&list.kits) {
+        bail!("invalid kit list");
+    }
+    if let (Some(digest), Some(out)) = (digest, out) {
+        let entry = list
+            .kits
+            .iter()
+            .find(|e| e.package_sha256 == digest)
+            .ok_or_else(|| anyhow::anyhow!("kit not selected"))?;
+        let bytes = get(
+            &client,
+            base.join(&format!("/api/v1/featured-kits/{digest}"))?,
+            entry.size_bytes,
+        )
+        .await?;
+        if KitEntry::inspect(&bytes)? != *entry {
+            bail!("kit digest or metadata drift");
+        }
+        write_new(out, &bytes)?;
+        println!("{}", terminal_json(entry)?);
+    } else {
+        println!("{}", terminal_json(&list)?);
+    }
+    Ok(())
+}
+
 pub(super) async fn run(url: &str, release_id: Option<&str>, out: Option<&Path>) -> Result<()> {
     let base = origin(url)?;
     if release_id.is_some() != out.is_some() {
@@ -238,16 +280,11 @@ pub(super) async fn run(url: &str, release_id: Option<&str>, out: Option<&Path>)
     if release_id.is_some_and(|id| !lower_hex(id, 32)) {
         bail!("invalid release ID");
     }
-    let client = reqwest::Client::builder()
-        .no_proxy()
-        .redirect(reqwest::redirect::Policy::none())
-        .timeout(Duration::from_secs(30))
-        .build()
-        .map_err(|_| anyhow::anyhow!("could not create featured client"))?;
+    let client = client()?;
     let list_url = base
         .join("/api/v1/featured")
         .map_err(|_| anyhow::anyhow!("invalid origin"))?;
-    let list = parse_list(&get(&client, list_url).await?)?;
+    let list = parse_list(&get(&client, list_url, MAX_BODY).await?)?;
     let (id, dir) = match (release_id, out) {
         (None, None) => {
             println!("{}", terminal_json(&list)?);
@@ -264,7 +301,7 @@ pub(super) async fn run(url: &str, release_id: Option<&str>, out: Option<&Path>)
     let detail_url = base
         .join(&format!("/api/v1/featured/{id}"))
         .map_err(|_| anyhow::anyhow!("invalid featured URL"))?;
-    let (source, wasm) = verify_detail(&get(&client, detail_url).await?, entry)?;
+    let (source, wasm) = verify_detail(&get(&client, detail_url, MAX_BODY).await?, entry)?;
     save_verified(dir, entry, &source, &wasm)?;
     println!(
         "{}",
@@ -367,8 +404,8 @@ mod tests {
     #[test]
     fn size_boundaries_and_chunk_accounting() {
         let mut body = vec![0; MAX_BODY - 1];
-        assert!(append_bounded(&mut body, &[1]).is_ok());
-        assert!(append_bounded(&mut body, &[1]).is_err());
+        assert!(append_bounded(&mut body, &[1], MAX_BODY).is_ok());
+        assert!(append_bounded(&mut body, &[1], MAX_BODY).is_err());
         let source = "s".repeat(MAX_SOURCE);
         let mut wasm = WASM.to_vec();
         wasm.resize(MAX_WASM, 0);

@@ -14,6 +14,7 @@ include = ["src/**", "wit/**", "examples/**", "README.md", "LICENSE-MIT", "LICEN
 
 [dependencies]
 anyhow = "1"
+base64 = "0.22"
 tempfile = "3"
 cap-std = "4"
 cap-fs-ext = "4"

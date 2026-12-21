@@ -13,6 +13,15 @@ mod featured;
 
 #[derive(Subcommand)]
 pub enum CloudCommand {
+    /// List curated kits or verify a pinned package into a new file. Never installs.
+    Kits {
+        #[arg(long)]
+        url: String,
+        #[arg(long, requires = "out")]
+        package_sha256: Option<String>,
+        #[arg(long, requires = "package_sha256")]
+        out: Option<PathBuf>,
+    },
     /// List public featured releases, or download a verified release to a new directory.
     Featured {
         /// Explicit registry origin; no stored credentials are consulted.
@@ -197,6 +206,11 @@ pub fn run(command: CloudCommand) -> Result<()> {
 
 async fn run_async(command: CloudCommand) -> Result<()> {
     match command {
+        CloudCommand::Kits {
+            url,
+            package_sha256,
+            out,
+        } => featured::kits(&url, package_sha256.as_deref(), out.as_deref()).await,
         CloudCommand::Featured {
             url,
             release_id,
