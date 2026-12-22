@@ -4,10 +4,15 @@
 .press-stage { container-type:inline-size; position:relative; aspect-ratio:10/9; isolation:isolate; user-select:none; -webkit-user-select:none }
 .press-model,.press-poster,.press-model img,.press-model > div:not(.pass-plane),.pass-tray > div,.press-tools { width:100%; height:100%; position:absolute; inset:0; pointer-events:none }
 
-.press-model { visibility:hidden; transition:transform .38s cubic-bezier(.16,1,.3,1) }
+/* Animated passes occupy the full camera frame, including transparent pixels.
+   Clip their horizontal travel here, never the controls or page content. */
+.press-model { overflow-x:clip; visibility:hidden; transition:transform .38s cubic-bezier(.16,1,.3,1) }
 [data-live] .press-poster { visibility:hidden }
 [data-live] .press-model { visibility:visible }
-.pass-palm,.pass-throw,.pass-latch,.pass-tray { will-change:transform }
+.pass-tray { filter:drop-shadow(0 4px 4px #23191165) }
+/* Project the X/Z face at the atelier camera's 26° azimuth and 34° elevation. */
+.latch-face { position:absolute; width:3.1%; aspect-ratio:1; translate:-50% -50%; transform:matrix(.899,.245,0,.829,0,0); border-radius:50%; background:#123332 }
+.latch-face div { position:absolute; inset:-8% 44% 46%; transform-origin:50% 93%; background:#d6bf91; border-radius:1px }
 .pass-optics { filter:drop-shadow(0 7px 5px #211c1659) }
 .pass-plane { position:absolute; width:100%; aspect-ratio:5/4; overflow:hidden; transform-origin:0 0; filter:drop-shadow(5px 7px 6px #241e1360) }
 .pass-plane canvas { display:block; width:100% }
@@ -47,9 +52,9 @@
 .press-dock { position:absolute; inset:0; display:flex; justify-content:center; align-items:flex-end; gap:16px; pointer-events:none }
 .press-dock .press-tools { position:static; width:auto; height:auto; margin-bottom:-40px }
 .press-dock .press-tools [data-layout=row] { display:flex; gap:8px }
-.press-dock a { display:flex; align-items:center; min-height:44px; margin-bottom:-40px; font-size:14px; font-weight:600; pointer-events:auto }
+.press-dock a { width:7em; justify-content:center; display:flex; align-items:center; min-height:44px; margin-bottom:-40px; font-size:14px; font-weight:600; pointer-events:auto }
 .press-preview:not([data-live]) .press-dock { display:none }
-.press-preview [data-message] { display:block; font-size:14px; line-height:1.45; color:var(--muted); min-height:1.45em }
+.press-preview [data-message] { display:block; font-size:14px; line-height:1.45; color:var(--muted); min-height:2.9em }
 .press-dock .press-tools button[data-loop-key] { position:static; translate:none; transform:none; box-shadow:none; min-height:44px; padding:8px 16px }
 .press-dock .press-tools button[data-loop-key]::before { display:none }
 .press-dock .press-tools button[data-loop-key]::after { border-color:transparent; box-shadow:none }

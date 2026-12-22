@@ -23,7 +23,10 @@
 .first-links .start:hover { color:var(--paper); background:var(--accent) }
 .product-intro { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:3%; align-items:center; padding:clamp(36px,4vw,66px) 0 }
 .product-intro .intro-copy { padding:0 }
-.product-intro h1 { margin:.3em 0; font-size:clamp(44px,5.25vw,74px); letter-spacing:-.073em }
+.product-page .product-intro h1 { margin:.42em 0; font-size:clamp(32px,4.15vw,58px); line-height:1.06; letter-spacing:-.05em }
+.product-intro .release { font:550 15px/1.45 'Loop Sans',sans-serif; text-transform:none; letter-spacing:0; color:var(--accent) }
+#browser-app { border-top:1px solid var(--line); padding-block:18px 40px }
+.product-page .lab-intro h2 { font-size:clamp(28px,3vw,40px) }
 .product-intro .intro-copy>p { max-width:50ch; font-size:clamp(17px,1.38vw,20px); margin-bottom:1.3em }
 #install { scroll-margin:24px; font-size:15px }
 #install .install-routes { display:flex; justify-content:space-between; flex-wrap:wrap; gap:4px 12px; align-items:center; font-size:14px; font-weight:600; margin-bottom:8px }
@@ -33,8 +36,6 @@
 @media(max-width:400px) {
   #install .code-toolbar a { margin-left:0; font-size:13px }
   #install .install-routes { font-size:13px; gap:0 8px; margin-bottom:4px }
-  .product-intro .release { gap:8px; font-size:12px }
-  .product-intro .release span { padding-left:8px; font-size:13px }
 }
 @media(min-width:1160px) {
   .product-page .product-intro { padding-block:clamp(20px,2.6vw,44px) }
@@ -47,7 +48,7 @@
 @media(pointer:coarse) { .product-page .install-options a,.product-page .install-routes a { min-height:44px } }
 #install .code-block { padding:5px 18px 16px; margin:0; background:#103c3b; color:#fffaf0; border-radius:9px; box-shadow:none; border-color:#285857 }
 #install .code-toolbar { display:flex; justify-content:space-between; align-items:center; color:#a1d8c6; background:none; padding:0; font:500 13px/1.4 var(--mono); text-transform:none; letter-spacing:0; border:none; gap:8px }
-.product-page .copy-code { font:600 14px/1.3 'Loop Sans',sans-serif; min-height:44px; padding:5px 10px; border:none }
+.product-page .copy-code { min-width:5em; font:600 14px/1.3 'Loop Sans',sans-serif; min-height:44px; padding:5px 10px; border:none }
 #install .copy-code { color:white; margin-right:-8px; text-transform:none; letter-spacing:0 }
 #install .copy-code:hover { background:#21524e }
 #install .copy-code:focus-visible { outline-color:white; outline-offset:-3px }
@@ -59,17 +60,9 @@
 .product-page .first-links { margin-top:24px; flex-wrap:wrap; gap:12px 24px }
 .product-page .first-links .start { min-height:46px; padding:12px 18px; gap:16px }
 .product-page .field-note { grid-template-columns:.94fr 1.06fr; gap:6%; align-items:center; padding-block:clamp(42px,5vw,78px) }
-.product-page .field-note h2 { font-size:clamp(34px,3.6vw,54px); letter-spacing:-.055em; text-wrap:balance }
+.product-page .field-note h2 { font-size:clamp(28px,3vw,40px); letter-spacing:-.055em; text-wrap:balance }
 .product-page .field-note p:not(.folio) { max-width:54ch }
-.product-page .app-window { text-align:right; font-size:14px }
-.product-page .app-window iframe { min-height:410px; margin-bottom:8px; border-radius:8px; background:var(--canvas) }
-.product-page .source-sample { font-size:15px; border-left:3px solid var(--accent); padding:4px 0 4px 18px; margin:24px 0 }
-.product-page .source-sample span { color:var(--accent) }
-.product-page [data-film] { margin:0; min-width:0 }
-.product-page [data-film] figcaption { margin-top:12px; font-size:14px; color:var(--muted) }
 .product-page .operations { align-items:start }
-.operation-list>div+div { border-top:1px solid var(--line); padding-top:30px; margin-top:32px }
-.operation-list a,.operation-list p { font-size:16px }
 .more-tools { border-top:1px solid var(--line); padding:24px 0; justify-content:space-between }
 @media(max-width:1020px) {
   .product-page .first-links { gap:12px 18px; font-size:15px }
@@ -78,14 +71,12 @@
 @media(max-width:760px) {
   .product-page .product-intro,.product-page .field-note { grid-template-columns:100%; gap:28px; padding-block:30px }
   .product-intro .intro-copy>p { font-size:16px; margin-bottom:18px }
-  .product-page .product-intro h1 { font-size:clamp(34px,10.8vw,60px) }
+  .product-page .product-intro h1 { font-size:clamp(27px,8.6vw,48px) }
   #install .code-block { padding-inline:12px }
   #install p { font-size:14px }
   .product-page .first-links { margin-top:18px; gap:12px }
   .product-page .first-links .start { padding-inline:14px; gap:10px }
-  .product-page .app-window iframe { min-height:465px }
   .product-page .press-preview { max-width:435px }
-  .product-page .press-preview [data-message] { min-height:2.9em }
 }
 .field-note { display:grid; grid-template-columns:1fr 1.2fr; gap:7%; align-items:start; border-top:1px solid var(--line); padding-block:55px }
 .field-note>div { min-width:0 }

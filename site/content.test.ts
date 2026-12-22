@@ -38,9 +38,12 @@ test('application-first navigation keeps source release status explicit', () => 
   for (const text of [landing, router]) {
     expect(text).toContain(distribution.windows.tag);
     expect(text).not.toContain('v0.1.1');
-    expect(text).toContain('authored-game');
+    expect(text).toContain('cloud/');
+    expect(text).toContain('blog/loop-kit-0-3-0/');
     expect(text).not.toContain('v0.1.0');
   }
+  expect(router).toContain('authored-game');
+  expect(landing).toContain('data-lab="relay"');
   const guide = page('quickstart').markdown;
   for (const command of ['loop create ticker --kit headless --yes', 'loop inspect ticker --json',
     'loop create my-game --template game --language rust --yes', 'loop build my-game --approve-tools']) {

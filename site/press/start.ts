@@ -1,5 +1,5 @@
 import { startPress } from './app';
-import { mountFilm } from '../film/app';
+import { mountLab } from '../labs/app';
 
 // Bookmarked before the gallery and labs got their own pages. The anchors
 // themselves still point to the corresponding destinations with scripting off.
@@ -16,10 +16,10 @@ function followBookmark() {
 window.addEventListener('hashchange', followBookmark);
 if (!followBookmark()) {
   // Don't boot an application on a page we're immediately leaving.
-  const counter = document.querySelector<HTMLTemplateElement>('[data-counter]');
-  if (counter) counter.replaceWith(counter.content);
-  for (const root of document.querySelectorAll<HTMLElement>('[data-press],[data-film]')) {
-    const stop = root.hasAttribute('data-film') ? mountFilm(root) : startPress(root);
+  const relay = document.querySelector<HTMLElement>('#browser-app');
+  if (relay) mountLab(relay, 'relay');
+  for (const root of document.querySelectorAll<HTMLElement>('[data-press]')) {
+    const stop = startPress(root);
     window.addEventListener('pagehide', event => { if (!event.persisted) stop(); });
   }
 }

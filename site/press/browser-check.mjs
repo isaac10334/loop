@@ -162,12 +162,24 @@ async function cover() {
   const sheet = page.locator('.pass-plane canvas');
   const a = await pixels(sheet);
   await page.context().setOffline(true);
+  await page.evaluate(() => {
+    window.pressOverflow = 0;
+    function sample() {
+      window.pressOverflow = Math.max(window.pressOverflow, document.documentElement.scrollWidth - innerWidth);
+      window.pressFrame = requestAnimationFrame(sample);
+    }
+    sample();
+  });
   await pull(page,true,true);
   check(await page.locator('[data-try]').innerText() === 'Playground →', 'cancel on home leaves no saved print');
   await pull(page,true);
   await pull(page,false);
   await button(page,/Print proof/i).press('Enter');
   await atRest(page);
+  check(await page.evaluate(() => {
+    cancelAnimationFrame(window.pressFrame);
+    return window.pressOverflow === 0;
+  }), 'camera layers stay inside the viewport throughout printing and swapping');
   const b = await pixels(sheet);
   check(a !== b && !await sheets(page).count(), 'offline home changes the actual print without mounting the editor');
   await page.context().setOffline(false);

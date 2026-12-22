@@ -23,4 +23,4 @@ export function crank(n: number) {
 /** Accelerate into the stop, hold through the change of hands, return on the spring. */
 export const ease = (n: number) => { const t = clamp(n); return t*t*(3-2*t); };
 export const pull = (n: number) => n < .46 ? ease(n/.46) : 1-ease((n-.59)/.41);
-export const feedSheet = (n: number) => n < .51 ? .19*ease(n/.38) : .19+.81*ease((n-.51)/.49);
+export const feedSheet = (n: number) => n < .51 ? .12*ease(n/.38) : .12+.88*ease((n-.51)/.49);

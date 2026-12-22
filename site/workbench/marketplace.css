@@ -19,7 +19,9 @@
 .loop-market .market-featured p,.loop-market .market-featured h3 {overflow-wrap:anywhere}
 .loop-market .market-featured-actions button {white-space:normal;max-width:100%}
 .loop-market .market-featured-actions,.loop-market [data-featured=list] {display:flex;gap:8px;flex-wrap:wrap;margin:10px 0}
-.loop-market [data-featured=list] button {text-align:left;max-width:100%;white-space:normal;overflow-wrap:anywhere}
+.loop-market [data-kits=list] {display:grid;gap:8px}
+.loop-market [data-kits=detail] dd {margin:0 0 8px;font:13px/1.5 var(--m-mono);overflow-wrap:anywhere}
+.loop-market [data-kits=list] button,.loop-market [data-featured=list] button {text-align:left;max-width:100%;white-space:normal;overflow-wrap:anywhere}
 .loop-market [data-featured=detail] dl {display:grid;grid-template-columns:minmax(7rem,auto) minmax(0,1fr);gap:3px 12px;font:13px/1.5 var(--m-mono)}
 .loop-market [data-featured=detail] dd {margin:0;overflow-wrap:anywhere}
 .loop-market [data-featured=detail] pre {max-height:20rem;overflow:auto;margin-bottom:12px}
