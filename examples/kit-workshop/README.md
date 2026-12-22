@@ -81,3 +81,34 @@ stays warm. `WORK/evidence.json` records actual selections, refused operations,
 rebuilds and responses. Use a new work directory to repeat. This is a local
 snapshot exercise, not a remote registry, cryptographic provenance service or
 way to stop already running native code.
+
+## Upgrade only the portable provider
+
+Use a fresh `WORK` and the [filter build tools](../composed-filter/README.md#build-and-swap).
+Keep the warm build in `out`. Copy it to a new directory and let the filter
+builder generate the cool profile from the same guests, without recompiling.
+From the workshop in PowerShell:
+
+```powershell
+$f = '../composed-filter'
+Copy-Item "$f/out" "$f/cool-out" -Recurse
+python -B "$f/build.py" --skip-build --out "$f/cool-out" --provider cool
+python -B prepare.py WORK "$f/wit" "$f/out/filter.loop.toml" --cool-profile "$f/cool-out/filter.loop.toml"
+```
+
+Compare 1.1.0 with the new local 1.2.0. Only the portable profile and palette
+Component should change among the pinned files. Review both profiles, guests,
+program and the CLI before supplying **those two** manifest hashes. This grants
+GPU access to `app` and `exposure = 17` to `palette` for six offline runs.
+
+```sh
+python -B portable.py WORK --loop CLI --trust-kits V2_SHA256 V3_SHA256
+```
+
+The exercise resolves and stages exact pins in two private stores. It rejects
+an old activation approval, then runs A warm → cool → warm using fresh activation
+and rollback approvals. B stays warm at its original generation. Each run
+composes the active snapshot, checks one retirement and compares all 209 pixels
+with the independent CPU oracle. See `WORK/portable-runs/evidence.json` and the
+adjacent readbacks. A GPU is required. If running outside the checkout, pass
+`--oracle` with the path to the trusted [oracle](../composed-filter/oracle.py).

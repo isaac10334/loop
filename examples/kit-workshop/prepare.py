@@ -1,4 +1,4 @@
-"""Create two offline kit candidates; never install or run either here."""
+"""Create offline kit candidates; never install or run them here."""
 
 import argparse
 import difflib
@@ -13,7 +13,7 @@ import tomllib
 ROOT = Path(__file__).resolve().parent
 LOCKS = ('native/Cargo.lock', 'web/package-lock.json')
 GROUPS = {'native': 'cargo', 'web': 'npm', 'portable': 'component'}
-V1, V2 = '1.0.0', '1.1.0'
+V1, V2, V3 = '1.0.0', '1.1.0', '1.2.0'
 
 
 def sha(path):
@@ -68,10 +68,14 @@ def seed(source, wit, profile):
         path = source / 'native/wit' / name
         path.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(wit / name, path)
+    copy_profile(source, profile, 'warm')
+
+
+def copy_profile(source, profile, provider):
     plan = tomllib.loads(profile.read_text(encoding='utf-8'))
     files = [plan['program'], *plan['component']]
-    check([p['file'] for p in files] == ['program.json', 'filter_app.wasm', 'filter_warm.wasm'],
-          'use the default warm filter profile')
+    check([p['file'] for p in files] == ['program.json', 'filter_app.wasm', f'filter_{provider}.wasm'],
+          f'use the {provider} filter profile')
     portable = source / 'portable'
     portable.mkdir()
     shutil.copyfile(profile, portable / 'filter.loop.toml')
@@ -108,6 +112,10 @@ def package(source, version, toolchain):
     run(native, 'cargo', 'metadata', '--locked', '--format-version=1', '--no-deps')
     npm(web / 'palette', 'pack', '--pack-destination', '..')
     npm(web, 'install', '--package-lock-only')
+    return manifest(source, version, toolchain)
+
+
+def manifest(source, version, toolchain):
     providers = []
     files = {}
     for folder, kind in GROUPS.items():
@@ -129,7 +137,7 @@ def package(source, version, toolchain):
     return files
 
 
-def prepare(work, wit, profile):
+def prepare(work, wit, profile, cool_profile=None):
     work.mkdir(parents=True)
     isolate(work)
     a, b = work / V1, work / V2
@@ -149,6 +157,12 @@ def prepare(work, wit, profile):
             lines = [path.read_text(encoding='utf-8').splitlines(True) for path in (a / name, b / name)]
             diff.extend(difflib.unified_diff(*lines, 'before/' + name, 'after/' + name))
     (work / 'fork.diff').write_bytes(''.join(diff).encode())
+    if cool_profile:
+        # Keep both trusted packages (including tarball, locks and WIT) byte-identical.
+        for folder in ('native', 'web'):
+            shutil.copytree(b / folder, work / V3 / folder)
+        copy_profile(work / V3, cool_profile, 'cool')
+        manifest(work / V3, V3, tools)
 
 
 if __name__ == '__main__':
@@ -156,5 +170,6 @@ if __name__ == '__main__':
     parser.add_argument('work', type=Path, help='new private working directory')
     parser.add_argument('wit', type=Path, help='public filter WIT directory including runtime dependency')
     parser.add_argument('profile', type=Path, help='reviewed default warm filter.loop.toml')
+    parser.add_argument('--cool-profile', type=Path, help='also package the local portable upgrade')
     args = parser.parse_args()
-    prepare(args.work.resolve(), args.wit.resolve(), args.profile.resolve())
+    prepare(args.work.resolve(), args.wit.resolve(), args.profile.resolve(), args.cool_profile)
