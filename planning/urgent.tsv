@@ -1,6 +1,0 @@
-ID	Status	Priority	Title	Labels	BlockedBy
-LK-71	todo	urgent	Rebuild official Loop Kit website on Loop UI with showcase app, Cloud Marketplace/Explorer & Dev Playground	Website, Application SDK, Cloud, Dogfooding	
-LK-86	todo	urgent	Resolve dev, build, run and user tasks through one safe workspace plan	Development Platform, Host-Kit, Verification	
-LK-135	todo	urgent	Build Loop with a released CLI and reject false-green task cache hits	Dogfooding, Development Platform, Verification	
-LK-152	todo	urgent	Execute a bounded application-defined GPU pass graph over resident buffers and textures	Host-Kit, Runtime, Architecture, Verification	
-LK-153	todo	urgent	Decouple sample terrain from the runtime and compose graphics capabilities without new game worlds	Architecture, Host-Kit, Verification	
