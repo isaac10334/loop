@@ -6,8 +6,8 @@ Use existing public contracts before proposing an API. Preserve wire identities;
 explain identity matching and authorization apart from structural type checks.
 
 Mark proposed/implemented/verified status with scope and evidence. Keep design
-questions in root `QUESTIONS.md`; keep execution progress in existing engineering
-ledgers and lean, actionable taskboard cards that link back here. Prefer dense,
+questions in root `QUESTIONS.md`. Track execution in concise, actionable rows
+in [TASKS.tsv](../TASKS.tsv) that link to the relevant spec. Prefer dense,
 well-sliced domain specs (grouped into domain subdirectories as `specs/` grows
 and indexed in `specs/README.md`) over scattering thousands of tiny fragmented
 notes—sharpen specs iteratively through active architectural interrogation.
