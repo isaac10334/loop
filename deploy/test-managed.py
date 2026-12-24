@@ -290,6 +290,10 @@ def proof():
             assert not api(c, '/api/v1/import', body=restore, admin=fresh.operator).get('token')
             api(c, '/api/v1/import', 409, body=restore, admin=fresh.operator)
             api(c, blob, 401, owner)
+            # A valid destination tenant must not inherit access to restored bytes.
+            unrelated = api(c, '/api/v1/orgs', 201, body={**org, 'slug':'unrelated'}, admin=fresh.operator)['token']
+            assert len(api(c, '/api/v1/orgs', token=unrelated)['projects']) == 1
+            api(c, blob, 403, unrelated)
             assert api(c, releases, token=restored)['components'] == [fork, original]
             assert api(c, blob, token=restored) == data == fresh.signed(key, 'GET').stdout
             assert api(c, '/api/v1/export', token=restored, body={'org_slug':'studio'})['truth_events'] == bundle['truth_events']
