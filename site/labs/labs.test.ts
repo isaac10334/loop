@@ -183,7 +183,7 @@ for (const example of ["relay", "transform"] as const) {
   test(`${example}: static fallback contains runnable source, local limits and a prefixed destination`, async () => {
     const page = labMarkup(example);
     expect(page).toContain(`href="../marketplace/?example=${example}"`);
-    expect(page).toContain("bun add @loop-kit/host@0.1.2");
+    expect(page).toContain("bun add @loop-kit/host@0.1.3");
     expect(page).toContain(`bun ${example}.ts`);
     expect(page).toContain("no Wasm build");
     expect(page).not.toContain("<script");

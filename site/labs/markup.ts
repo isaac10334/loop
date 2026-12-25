@@ -58,7 +58,7 @@ export function labMarkup(example: Example, root = '../'): string {
     <details class="lab-source"><summary>TypeScript source &amp; local run</summary>
       <p>${boundary}</p>
       <p>The page uses Loop UI and its browser renderer. This is local TypeScript, with no Wasm build or registry call. To run the same logic without graphics, save the source as <code>${example}.ts</code> in an empty folder. With Bun installed, run:</p>
-      <pre><code>bun add @loop-kit/host@0.1.2\nbun ${example}.ts</code></pre>
+      <pre><code>bun add @loop-kit/host@0.1.3\nbun ${example}.ts</code></pre>
       <p>${expected}</p>
       <a hidden data-lab-file download="${example}.ts">Download ${example}.ts</a>
       <pre tabindex="0" aria-label="${title} source"><code>${escapeCode(programs[example])}</code></pre>
