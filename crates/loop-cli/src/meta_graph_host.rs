@@ -275,109 +275,70 @@ pub fn ingest_workspace_repo(
     let mut store = LocalTruthStore::open(store_dir.to_path_buf())?;
     let mut nodes = BTreeMap::new();
 
-    // 1. Root workspace config node.
+    let mut add_node = |id: &str, kind, deps: &[&str], files| {
+        nodes.insert(
+            id.to_owned(),
+            WorkspaceNode {
+                id: id.to_owned(),
+                kind,
+                deps: deps.iter().map(|dep| (*dep).to_owned()).collect(),
+                files,
+            },
+        );
+    };
+
     let mut root_files = BTreeMap::new();
     for rel in ["Cargo.toml", "Cargo.lock", "package.json"] {
         ingest_file_if_present(repo_root, rel, &store, &mut root_files)?;
     }
-    nodes.insert(
-        "root-config".to_string(),
-        WorkspaceNode {
-            id: "root-config".to_string(),
-            kind: NodeKind::RootConfig,
-            deps: vec![],
-            files: root_files,
-        },
-    );
+    add_node("root-config", NodeKind::RootConfig, &[], root_files);
 
-    // 2. Contract slices.
-    let mut tc_files = BTreeMap::new();
-    collect_relative_files(
-        repo_root,
-        "contracts/workspace-toolchain/wit",
-        &store,
-        &mut tc_files,
-    )?;
-    nodes.insert(
-        "contract:workspace-toolchain".to_string(),
-        WorkspaceNode {
-            id: "contract:workspace-toolchain".to_string(),
-            kind: NodeKind::Contract,
-            deps: vec![],
-            files: tc_files,
-        },
-    );
-
-    let mut dag_files = BTreeMap::new();
-    collect_relative_files(
-        repo_root,
-        "contracts/workspace-dag/wit",
-        &store,
-        &mut dag_files,
-    )?;
-    nodes.insert(
-        "contract:workspace-dag".to_string(),
-        WorkspaceNode {
-            id: "contract:workspace-dag".to_string(),
-            kind: NodeKind::Contract,
-            deps: vec![],
-            files: dag_files,
-        },
-    );
-
-    // 3. Portable `crates/loop-core` slice.
-    let mut core_files = BTreeMap::new();
-    collect_relative_files(repo_root, "crates/loop-core", &store, &mut core_files)?;
-    nodes.insert(
-        "crate:loop-core".to_string(),
-        WorkspaceNode {
-            id: "crate:loop-core".to_string(),
-            kind: NodeKind::Crate,
-            deps: vec![
-                "root-config".to_string(),
-                "contract:workspace-toolchain".to_string(),
-                "contract:workspace-dag".to_string(),
+    for (id, path, kind, deps) in [
+        (
+            "contract:workspace-toolchain",
+            "contracts/workspace-toolchain/wit",
+            NodeKind::Contract,
+            &[][..],
+        ),
+        (
+            "contract:workspace-dag",
+            "contracts/workspace-dag/wit",
+            NodeKind::Contract,
+            &[],
+        ),
+        (
+            "crate:loop-core",
+            "crates/loop-core",
+            NodeKind::Crate,
+            &[
+                "root-config",
+                "contract:workspace-toolchain",
+                "contract:workspace-dag",
             ],
-            files: core_files,
-        },
-    );
+        ),
+        (
+            "package:workspace",
+            "packages/workspace",
+            NodeKind::Package,
+            &["root-config"],
+        ),
+    ] {
+        let mut files = BTreeMap::new();
+        collect_relative_files(repo_root, path, &store, &mut files)?;
+        add_node(id, kind, deps, files);
+    }
 
-    // 4. `packages/workspace` slice.
-    let mut ws_pkg_files = BTreeMap::new();
-    collect_relative_files(repo_root, "packages/workspace", &store, &mut ws_pkg_files)?;
-    nodes.insert(
-        "package:workspace".to_string(),
-        WorkspaceNode {
-            id: "package:workspace".to_string(),
-            kind: NodeKind::Package,
-            deps: vec!["root-config".to_string()],
-            files: ws_pkg_files,
-        },
-    );
-
-    // 5. `crates/loop-host` slice (intentionally separate so partial views of `loop-core` exclude it!).
+    // Portable views must not pull in the native host.
     let mut host_files = BTreeMap::new();
-    ingest_file_if_present(
-        repo_root,
-        "crates/loop-host/Cargo.toml",
-        &store,
-        &mut host_files,
-    )?;
-    ingest_file_if_present(
-        repo_root,
-        "crates/loop-host/src/lib.rs",
-        &store,
-        &mut host_files,
-    )?;
+    for path in ["crates/loop-host/Cargo.toml", "crates/loop-host/src/lib.rs"] {
+        ingest_file_if_present(repo_root, path, &store, &mut host_files)?;
+    }
     if !host_files.is_empty() {
-        nodes.insert(
-            "crate:loop-host".to_string(),
-            WorkspaceNode {
-                id: "crate:loop-host".to_string(),
-                kind: NodeKind::Crate,
-                deps: vec!["root-config".to_string(), "crate:loop-core".to_string()],
-                files: host_files,
-            },
+        add_node(
+            "crate:loop-host",
+            NodeKind::Crate,
+            &["root-config", "crate:loop-core"],
+            host_files,
         );
     }
 
@@ -464,7 +425,6 @@ pub fn reconcile_view(
     })?;
     let manifest: DerivedViewManifest = serde_json::from_str(&raw_manifest)?;
 
-    // Scan observed files in derived view (skipping hidden metadata, target/, out/, node_modules/).
     let mut observed = BTreeMap::new();
     let mut stack = vec![view_dir.to_path_buf()];
     while let Some(current) = stack.pop() {
@@ -511,7 +471,6 @@ pub fn reconcile_view(
     store.append(event.clone())?;
     store.save_graph(&graph)?;
 
-    // Advance derived view manifest to the new reconciled base event.
     let updated_manifest = plan_derived_view(&graph, &event, manifest.selected_nodes.clone())?;
     fs::write(
         &manifest_path,
@@ -521,7 +480,6 @@ pub fn reconcile_view(
     Ok((event, receipt))
 }
 
-/// Execute `loop workspace ...`.
 pub fn execute(options: Options) -> Result<()> {
     match options.command {
         WorkspaceCommand::Development(command) => command.run(),
@@ -689,13 +647,11 @@ mod tests {
         let cache_dir = tmp.path().join("cache");
         let fixture_dir = tmp.path().join("fixtures");
 
-        // 1. Ingest the real Loop repo into the append-only Truth Store (distinct from .git).
         let (graph, genesis) =
             ingest_workspace_repo(repo_root, &store_dir, "loop", "git-ingress").unwrap();
         assert_eq!(genesis.seq, 1);
         assert!(graph.nodes.contains_key("crate:loop-host"));
 
-        // 2. Materialize ONLY `crate:loop-core` + `package:workspace` (excluding `crate:loop-host`!).
         let view_manifest = materialize_partial_view(
             &store_dir,
             vec!["crate:loop-core".into(), "package:workspace".into()],
@@ -718,7 +674,6 @@ mod tests {
             "derived view must not require .git"
         );
 
-        // 3. Run PR 2's code-defined Wasm Component Task DAG directly inside the derived view!
         let platform = current_platform();
         let root_digest = compute_workspace_root_digest(&view_dir).unwrap();
         let ctx = WorkspaceContext {
@@ -808,7 +763,6 @@ mod tests {
         .unwrap();
         verify_dag_outputs(&rcpt1, &plan, &view_dir).unwrap();
 
-        // 4. Edit one file inside the derived view -> invalidates DAG cache & receipt!
         let target_file = view_dir.join("crates/loop-core/src/lib.rs");
         let original = fs::read_to_string(&target_file).unwrap();
         fs::write(
@@ -837,7 +791,6 @@ mod tests {
         );
         assert_ne!(rcpt2.receipt_digest, rcpt1.receipt_digest);
 
-        // 5. Reconcile the edit back into the append-only Truth Store!
         let (ev2, reconcile_rcpt) =
             reconcile_view(&store_dir, &view_dir, "derived-author").unwrap();
         assert_eq!(ev2.seq, 2);
@@ -853,7 +806,6 @@ mod tests {
             "crates/loop-core/src/lib.rs"
         );
 
-        // Verify full append-only chain integrity.
         let store = LocalTruthStore::open(store_dir).unwrap();
         let all_events = store.events().unwrap();
         assert_eq!(all_events.len(), 2);

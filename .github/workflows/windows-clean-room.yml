@@ -26,6 +26,7 @@ on:
       - 'skills/**'
       - 'tooling/host-kit-assets.ts'
       - 'tooling/workbench/**'
+      - 'loop.tasks.json'
       - 'packages/workspace/**'
       - 'examples/workbench/**'
   workflow_dispatch:
@@ -91,6 +92,9 @@ jobs:
           New-Item -ItemType Directory -Force -Path target/clean-room-receipts | Out-Null
           @{ binary = $cli; version = $ver; sha256 = $hash; runner = 'windows-latest' } | ConvertTo-Json | Set-Content -LiteralPath target/clean-room-receipts/cli.json -Encoding UTF8
           Write-Host "Built $ver ($hash)"
+      - name: Run the root workspace check with the candidate CLI
+        run: |
+          ./scripts/test-repo-dogfood.ps1 -Binary target/release/loop.exe -Check workspace > target/clean-room-receipts/workspace-task.json
       - name: Check a partial workspace with the published CLI and independent tools
         run: |
           $PSNativeCommandUseErrorActionPreference = $true

@@ -138,6 +138,59 @@ impl Default for PeerSession {
     }
 }
 
+impl PeerSession {
+    fn open_question(&mut self, forward_return_to: Option<(EndpointId, AnswerId)>) -> QuestionId {
+        let question_id = QuestionId(self.next_question_id);
+        self.next_question_id += 1;
+        self.tables.questions.insert(
+            question_id,
+            QuestionEntry {
+                state: QuestionState::Pending,
+                pipelined_calls_sent: 0,
+                finished: false,
+                forward_return_to,
+            },
+        );
+        question_id
+    }
+
+    fn answer(
+        &mut self,
+        answer_id: AnswerId,
+        target: AnswerTarget,
+        result_exports: Vec<ExportId>,
+        body: ReturnBody,
+    ) {
+        self.tables.answers.insert(
+            answer_id,
+            AnswerEntry {
+                target,
+                result_exports,
+            },
+        );
+        self.outbound.push_back(Frame::Return { answer_id, body });
+    }
+
+    // The caller supplies either a checked live key or the key bound to an accepted ticket.
+    fn answer_local(&mut self, answer_id: AnswerId, local_id: LocalCapId, key: CapabilityKey) {
+        let export_id = self
+            .tables
+            .record_export(local_id, key.clone(), &mut self.next_export_id);
+        self.answer(
+            answer_id,
+            AnswerTarget::LocalCap {
+                local_id,
+                key: key.clone(),
+            },
+            vec![export_id],
+            ReturnBody::Results(WireValue::Capability(CapDescriptor::SenderHosted {
+                export_id,
+                key,
+            })),
+        );
+    }
+}
+
 /// A CapTP Vat owning local capabilities, per-peer 4-table routers, embargo
 /// barriers, and one-time 3rd-party handoff tokens.
 pub struct Vat {
@@ -267,17 +320,7 @@ impl Vat {
     /// Send a `Bootstrap` request to `peer`.
     pub fn bootstrap(&mut self, peer: EndpointId) -> QuestionId {
         let session = self.peers.entry(peer).or_default();
-        let question_id = QuestionId(session.next_question_id);
-        session.next_question_id += 1;
-        session.tables.questions.insert(
-            question_id,
-            QuestionEntry {
-                state: QuestionState::Pending,
-                pipelined_calls_sent: 0,
-                finished: false,
-                forward_return_to: None,
-            },
-        );
+        let question_id = session.open_question(None);
         session.outbound.push_back(Frame::Bootstrap { question_id });
         question_id
     }
@@ -293,17 +336,7 @@ impl Vat {
     ) -> Result<QuestionId, RpcError> {
         let cap_descriptor = self.encode_cap_arg(peer, cap_arg)?;
         let session = self.peers.entry(peer).or_default();
-        let question_id = QuestionId(session.next_question_id);
-        session.next_question_id += 1;
-        session.tables.questions.insert(
-            question_id,
-            QuestionEntry {
-                state: QuestionState::Pending,
-                pipelined_calls_sent: 0,
-                finished: false,
-                forward_return_to: None,
-            },
-        );
+        let question_id = session.open_question(None);
         session.outbound.push_back(Frame::Call {
             question_id,
             target: MessageTarget::ImportedCap(import_id),
@@ -334,17 +367,7 @@ impl Vat {
         };
         target_entry.pipelined_calls_sent = target_entry.pipelined_calls_sent.saturating_add(1);
 
-        let question_id = QuestionId(session.next_question_id);
-        session.next_question_id += 1;
-        session.tables.questions.insert(
-            question_id,
-            QuestionEntry {
-                state: QuestionState::Pending,
-                pipelined_calls_sent: 0,
-                finished: false,
-                forward_return_to: None,
-            },
-        );
+        let question_id = session.open_question(None);
         session.outbound.push_back(Frame::Call {
             question_id,
             target: MessageTarget::PromisedAnswer {
@@ -431,17 +454,7 @@ impl Vat {
         recipient: EndpointId,
     ) -> QuestionId {
         let session = self.peers.entry(peer).or_default();
-        let question_id = QuestionId(session.next_question_id);
-        session.next_question_id += 1;
-        session.tables.questions.insert(
-            question_id,
-            QuestionEntry {
-                state: QuestionState::Pending,
-                pipelined_calls_sent: 0,
-                finished: false,
-                forward_return_to: None,
-            },
-        );
+        let question_id = session.open_question(None);
         session.outbound.push_back(Frame::Provide {
             question_id,
             target,
@@ -469,17 +482,7 @@ impl Vat {
     /// Redeem a 3rd-party handoff nonce directly with `target_peer` (Carol).
     pub fn accept_handoff(&mut self, target_peer: EndpointId, nonce: HandoffNonce) -> QuestionId {
         let session = self.peers.entry(target_peer).or_default();
-        let question_id = QuestionId(session.next_question_id);
-        session.next_question_id += 1;
-        session.tables.questions.insert(
-            question_id,
-            QuestionEntry {
-                state: QuestionState::Pending,
-                pipelined_calls_sent: 0,
-                finished: false,
-                forward_return_to: None,
-            },
-        );
+        let question_id = session.open_question(None);
         session
             .outbound
             .push_back(Frame::Accept { question_id, nonce });
@@ -691,37 +694,11 @@ impl Vat {
             self.send_answer_exception(from_peer, answer_id, RpcError::Denied);
             return;
         };
-        let Some(record) = self.local_caps.get(&local_id) else {
-            self.send_answer_exception(from_peer, answer_id, RpcError::Unavailable);
-            return;
-        };
-        if record.revoked {
-            self.send_answer_exception(from_peer, answer_id, RpcError::Revoked);
-            return;
-        }
-        let key = record.handler.key();
-        let session = self.peers.entry(from_peer).or_default();
-        let export_id =
-            session
-                .tables
-                .record_export(local_id, key.clone(), &mut session.next_export_id);
-        session.tables.answers.insert(
+        self.complete_answer_with_result(
+            from_peer,
             answer_id,
-            AnswerEntry {
-                target: AnswerTarget::LocalCap {
-                    local_id,
-                    key: key.clone(),
-                },
-                result_exports: vec![export_id],
-            },
+            Ok(CallResult::Capability(CapRef::Local(local_id))),
         );
-        session.outbound.push_back(Frame::Return {
-            answer_id,
-            body: ReturnBody::Results(WireValue::Capability(CapDescriptor::SenderHosted {
-                export_id,
-                key,
-            })),
-        });
     }
 
     fn handle_call(
@@ -762,17 +739,7 @@ impl Vat {
                     }
                 };
                 let fwd_session = self.peers.entry(target_peer).or_default();
-                let fwd_question_id = QuestionId(fwd_session.next_question_id);
-                fwd_session.next_question_id += 1;
-                fwd_session.tables.questions.insert(
-                    fwd_question_id,
-                    QuestionEntry {
-                        state: QuestionState::Pending,
-                        pipelined_calls_sent: 0,
-                        finished: false,
-                        forward_return_to: Some((from_peer, answer_id)),
-                    },
-                );
+                let fwd_question_id = fwd_session.open_question(Some((from_peer, answer_id)));
                 fwd_session.outbound.push_back(Frame::Call {
                     question_id: fwd_question_id,
                     target: MessageTarget::ImportedCap(import_id),
@@ -845,32 +812,20 @@ impl Vat {
     ) {
         match result {
             Ok(CallResult::Empty) => {
-                let session = self.peers.entry(from_peer).or_default();
-                session.tables.answers.insert(
+                self.peers.entry(from_peer).or_default().answer(
                     answer_id,
-                    AnswerEntry {
-                        target: AnswerTarget::Empty,
-                        result_exports: vec![],
-                    },
+                    AnswerTarget::Empty,
+                    vec![],
+                    ReturnBody::Results(WireValue::Empty),
                 );
-                session.outbound.push_back(Frame::Return {
-                    answer_id,
-                    body: ReturnBody::Results(WireValue::Empty),
-                });
             }
             Ok(CallResult::Bytes(bytes)) => {
-                let session = self.peers.entry(from_peer).or_default();
-                session.tables.answers.insert(
+                self.peers.entry(from_peer).or_default().answer(
                     answer_id,
-                    AnswerEntry {
-                        target: AnswerTarget::Bytes(bytes.clone()),
-                        result_exports: vec![],
-                    },
+                    AnswerTarget::Bytes(bytes.clone()),
+                    vec![],
+                    ReturnBody::Results(WireValue::Bytes(bytes)),
                 );
-                session.outbound.push_back(Frame::Return {
-                    answer_id,
-                    body: ReturnBody::Results(WireValue::Bytes(bytes)),
-                });
             }
             Ok(CallResult::Capability(CapRef::Local(local_id))) => {
                 let Some(record) = self.local_caps.get(&local_id) else {
@@ -882,29 +837,10 @@ impl Vat {
                     return;
                 }
                 let key = record.handler.key();
-                let session = self.peers.entry(from_peer).or_default();
-                let export_id = session.tables.record_export(
-                    local_id,
-                    key.clone(),
-                    &mut session.next_export_id,
-                );
-                session.tables.answers.insert(
-                    answer_id,
-                    AnswerEntry {
-                        target: AnswerTarget::LocalCap {
-                            local_id,
-                            key: key.clone(),
-                        },
-                        result_exports: vec![export_id],
-                    },
-                );
-                session.outbound.push_back(Frame::Return {
-                    answer_id,
-                    body: ReturnBody::Results(WireValue::Capability(CapDescriptor::SenderHosted {
-                        export_id,
-                        key,
-                    })),
-                });
+                self.peers
+                    .entry(from_peer)
+                    .or_default()
+                    .answer_local(answer_id, local_id, key);
             }
             Ok(CallResult::Capability(CapRef::Remote {
                 peer: cap_peer,
@@ -923,24 +859,18 @@ impl Vat {
                         self.send_answer_exception(from_peer, answer_id, RpcError::Unavailable);
                         return;
                     };
-                    let session = self.peers.entry(from_peer).or_default();
-                    session.tables.answers.insert(
+                    self.peers.entry(from_peer).or_default().answer(
                         answer_id,
-                        AnswerEntry {
-                            target: AnswerTarget::RemoteCap {
-                                peer: cap_peer,
-                                import_id,
-                                key,
-                            },
-                            result_exports: vec![],
+                        AnswerTarget::RemoteCap {
+                            peer: cap_peer,
+                            import_id,
+                            key,
                         },
+                        vec![],
+                        ReturnBody::Results(WireValue::Capability(CapDescriptor::ReceiverHosted {
+                            import_id,
+                        })),
                     );
-                    session.outbound.push_back(Frame::Return {
-                        answer_id,
-                        body: ReturnBody::Results(WireValue::Capability(
-                            CapDescriptor::ReceiverHosted { import_id },
-                        )),
-                    });
                 } else {
                     self.send_answer_exception(from_peer, answer_id, RpcError::Denied);
                 }
@@ -950,18 +880,12 @@ impl Vat {
     }
 
     fn send_answer_exception(&mut self, from_peer: EndpointId, answer_id: AnswerId, err: RpcError) {
-        let session = self.peers.entry(from_peer).or_default();
-        session.tables.answers.insert(
+        self.peers.entry(from_peer).or_default().answer(
             answer_id,
-            AnswerEntry {
-                target: AnswerTarget::Failed(err.clone()),
-                result_exports: vec![],
-            },
+            AnswerTarget::Failed(err.clone()),
+            vec![],
+            ReturnBody::Exception(err),
         );
-        session.outbound.push_back(Frame::Return {
-            answer_id,
-            body: ReturnBody::Exception(err),
-        });
     }
 
     fn handle_return(&mut self, from_peer: EndpointId, answer_id: AnswerId, body: ReturnBody) {
@@ -1237,20 +1161,14 @@ impl Vat {
             nonce,
             capability: key,
         };
-        let session = self.peers.entry(from_peer).or_default();
-        session.tables.answers.insert(
+        self.peers.entry(from_peer).or_default().answer(
             answer_id,
-            AnswerEntry {
-                target: AnswerTarget::Empty,
-                result_exports: vec![],
-            },
-        );
-        session.outbound.push_back(Frame::Return {
-            answer_id,
-            body: ReturnBody::Results(WireValue::Capability(CapDescriptor::ThirdPartyHosted(
+            AnswerTarget::Empty,
+            vec![],
+            ReturnBody::Results(WireValue::Capability(CapDescriptor::ThirdPartyHosted(
                 ticket,
             ))),
-        });
+        );
     }
 
     fn handle_accept(
@@ -1278,29 +1196,11 @@ impl Vat {
             self.send_answer_exception(from_peer, answer_id, RpcError::Revoked);
             return;
         }
-        let session = self.peers.entry(from_peer).or_default();
-        let export_id = session.tables.record_export(
+        self.peers.entry(from_peer).or_default().answer_local(
+            answer_id,
             pending.local_cap_id,
-            pending.key.clone(),
-            &mut session.next_export_id,
+            pending.key,
         );
-        session.tables.answers.insert(
-            answer_id,
-            AnswerEntry {
-                target: AnswerTarget::LocalCap {
-                    local_id: pending.local_cap_id,
-                    key: pending.key.clone(),
-                },
-                result_exports: vec![export_id],
-            },
-        );
-        session.outbound.push_back(Frame::Return {
-            answer_id,
-            body: ReturnBody::Results(WireValue::Capability(CapDescriptor::SenderHosted {
-                export_id,
-                key: pending.key,
-            })),
-        });
     }
 
     fn mint_handoff_nonce(&mut self, local_id: LocalCapId, recipient: EndpointId) -> HandoffNonce {

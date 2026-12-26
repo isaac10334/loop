@@ -1,6 +1,18 @@
 # Direct wgpu workload for Windows
 
-Run this experiment to establish the GPU cost of a fixed workload before comparing a native Loop host. It has no Loop, window, or guest dependencies and is not part of the Loop workspace or release artifacts.
+Use this experiment to measure a fixed workload before comparing a native Loop host.
+Run it from a checkout. The default binary has no Loop crate, window or guest
+dependency. It compiles the replay host's [grid passes](../../crates/loop-replay/src/game_host/workload.rs)
+and [buffer readback](../../crates/loop-replay/src/game_host/gpu_buffer.rs) directly.
+The window modes also share HUD rendering and timestamp collection. The experiment
+has its own Cargo workspace and lockfile and is not a release artifact.
+
+The [synthetic shader](src/workload.wgsl) keeps its black background and fixed
+marker with no marker uniform. The fixture owns its pixel checks, unrounded timing
+reports, input handling, window lifecycle and replay state. The results compare
+execution paths, not independently implemented graphics drivers. Offscreen timing
+requires strictly increasing pairs. Window timing accepts equal nonzero stamps
+for intervals below clock resolution and rejects unwritten or reversed pairs.
 
 On Windows x64 with Rust 1.98.0, MSVC and a Vulkan-capable hardware driver:
 

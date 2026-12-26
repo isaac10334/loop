@@ -16,6 +16,15 @@ const COMPONENT: &str = "local:component@1";
 
 #[derive(Subcommand)]
 pub enum Task {
+    /// Serve a pinned diagnostic Component. Send [tasks,unavailable,requested] per line.
+    Panel {
+        component: PathBuf,
+        #[arg(long)]
+        sha256: String,
+        /// Delegate one child slot of exactly this capacity to a parent Component.
+        #[arg(long, value_parser = clap::value_parser!(u32).range(1..=4))]
+        children: Option<u32>,
+    },
     /// Browse local tasks with keyboard commands. Default for bare interactive loop.
     Browse {
         #[arg(long, default_value = ".")]
@@ -416,6 +425,19 @@ impl Plan {
             self.cost = watch::cost(*once, *offline);
             self.input_digest = watch::fingerprint(&self.root, &self.input_digest)?;
         } else if self.provider == TOML {
+            if matches!(
+                cmd,
+                Command::Build {
+                    check_cases: true,
+                    ..
+                }
+            ) {
+                reject_unselected_kit_flags(kit)?;
+                self.input_digest = dev::moonbit::checked_inputs(&self.root, &self.input_digest)?;
+                self.cost =
+                    "trusted offline MoonBit build; run cases.json before replacing the Component";
+                return Ok(Some(cmd));
+            }
             self.input_digest = watch::fingerprint(&self.root, &self.input_digest)?;
             if let Command::Run { invocation, .. } = &cmd
                 && let Some(path) = &invocation.wit_input
@@ -439,7 +461,7 @@ impl Plan {
                 cmd,
                 Command::Build { offline: true, .. } | Command::Run { offline: true, .. }
             ) {
-                self.cost = "trusted host execution; frozen Cargo build";
+                self.cost = "trusted host execution; offline source build";
             }
         }
         Ok(Some(cmd))
@@ -498,6 +520,13 @@ impl Plan {
 pub fn execute(task: Task) -> Result<()> {
     let (selection, run) = match task {
         Task::Browse { root } => return browse(&root),
+        Task::Panel {
+            component,
+            sha256,
+            children,
+        } => {
+            return crate::typed_world::serve_panel(&component, &sha256, children);
+        }
         Task::Supervised(s) => {
             // Do not start the task until the parent has attached process supervision.
             let mut ready = [0];

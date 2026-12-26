@@ -8,8 +8,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::profile::digest;
 use anyhow::{Context, Result, anyhow, ensure};
-use sha2::{Digest, Sha256};
 use wac_graph::{
     CompositionGraph, EncodeOptions, NodeId,
     types::{ItemKind, Package, SubtypeChecker},
@@ -83,7 +83,7 @@ pub fn compose(root: &str, nodes: Vec<Node>) -> Result<Vec<u8>> {
         }
         ensure!(!remaining.contains_key(id), "duplicate node {id}");
         ensure!(
-            node.sha256 == format!("{:x}", Sha256::digest(&node.bytes)),
+            node.sha256 == digest(&node.bytes),
             "SHA-256 mismatch for {id}"
         );
         remaining.insert(id.clone(), node);

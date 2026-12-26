@@ -20,10 +20,10 @@ use std::{
     path::{Path, PathBuf, absolute},
 };
 
+use crate::profile::digest;
 use anyhow::{Context, Result, ensure};
 use loop_core::json::decode_strict_json;
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 
 pub use manifest::{Changes, Kind, Manifest, Provider};
 
@@ -66,10 +66,6 @@ pub struct Resolved {
     pub manifest_sha256: String,
     pub manifest: Manifest,
     pub directory: PathBuf,
-}
-
-fn digest(bytes: &[u8]) -> String {
-    format!("{:x}", Sha256::digest(bytes))
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]

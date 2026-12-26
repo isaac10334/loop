@@ -78,9 +78,6 @@ pub fn load_and_plan(
     Ok((planner_sha256, plan))
 }
 
-/// Core DAG runner taking an explicit `ExecutionContext`, `ExecutionGrant`,
-/// `ApprovalPolicy`, and `CancellationToken` (reused by CLI, tests, and PR 3
-/// derived workspace views).
 #[allow(clippy::too_many_arguments)]
 pub fn execute_dag_plan(
     plan: &TaskPlan,
@@ -161,7 +158,6 @@ pub(crate) fn execute_checked(
         };
         let pin_digest = pin.pin_digest()?;
 
-        // Cooperative cancellation with joined cleanup: stop before starting next task.
         if cancel.is_cancelled() {
             let empty_sha = bytes_digest(b"");
             task_receipts.push(TaskReceipt {
@@ -179,10 +175,8 @@ pub(crate) fn execute_checked(
             continue;
         }
 
-        // 1. Lease tool via ExecutionContext (enforces approval, grant, offline, SHA-256).
         let lease = exec_ctx.lease_tool(pin, grant, approvals)?;
 
-        // 2. Hash declared inputs + dependency outputs to compute content-addressed cache key.
         let input_digests = &initial[task_id];
         ensure!(
             &hash_task_inputs(workspace, &node.inputs)? == input_digests,
@@ -196,7 +190,6 @@ pub(crate) fn execute_checked(
         }
         // Native execution is not hermetic. A prior receipt proves neither a
         // complete read set nor a fresh test run. Reuse tools, not outcomes.
-        // 4. Execute leased tool directly (no shell, no ambient PATH).
         let task_work_dir = if node.working_dir == "." {
             workspace.to_path_buf()
         } else {
@@ -279,7 +272,6 @@ pub(crate) fn execute_checked(
             &hash_task_inputs(workspace, &node.inputs)? == input_digests,
             "E_DAG_STALE_INPUT: inputs changed during task '{task_id}'; run again"
         );
-        // 5. Materialize/verify declared output artifacts and compute exact SHA-256 digests.
         let mut output_digests = BTreeMap::new();
         for rel_out in &node.outputs {
             let out_path = snapshot::checked_output(workspace, rel_out)?;
@@ -466,7 +458,6 @@ mod tests {
 
     #[test]
     fn wasm_component_planner_dag_execution_cache_invalidation_cancellation_and_tamper() {
-        // Locate compiled real Rust Wasm Component planner from repo.
         let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
         let repo_root = manifest_dir.parent().unwrap().parent().unwrap();
         let planner_wasm = repo_root.join(
@@ -486,7 +477,6 @@ mod tests {
         let cache_dir = tmp.path().join("cache");
         let fixture_dir = tmp.path().join("fixtures");
 
-        // Populate minimal declared input files in workspace.
         for rel in [
             "Cargo.toml",
             "Cargo.lock",
@@ -507,7 +497,6 @@ mod tests {
         let platform = current_platform();
         let root_digest = compute_workspace_root_digest(&workspace).unwrap();
 
-        // 1. Prove runtime/PM-agnostic planning across `bun` and `node-pnpm` via Wasm Component!
         let ctx_bun = WorkspaceContext {
             workspace_name: "loop".into(),
             root_digest: root_digest.clone(),
@@ -530,7 +519,6 @@ mod tests {
         assert_eq!(plan_pnpm.tasks["ts-workspace-conformance"].tool_id, "pnpm");
         assert_ne!(plan_bun.graph_digest, plan_pnpm.graph_digest);
 
-        // 2. Prepare hermetic pinned tools (`cargo` + `bun`) behind local-fixture provider.
         let cargo_body = if cfg!(windows) {
             "@echo off\r\necho cargo-check-ok\r\n"
         } else {
@@ -595,7 +583,6 @@ mod tests {
             .unwrap();
         let exec_ctx = HostExecutionContext::new(registry);
 
-        // 3. Cold run executes both targets and produces verifiable receipt + outputs.
         let online_grant = ExecutionGrant::for_approved_policy("g-on", ExecutionMode::Online);
         let cancel = CancellationToken::new();
         let rcpt1 = execute_dag_plan(
@@ -616,7 +603,7 @@ mod tests {
         assert!(!rcpt1.tasks[1].cache_hit);
         verify_dag_outputs(&rcpt1, &plan_bun, &workspace).unwrap();
 
-        // 4. Offline uses cached tools but must rerun both checks.
+        // Offline mode may reuse tools, not check results.
         fs::remove_dir_all(&fixture_dir).unwrap();
         let offline_grant = ExecutionGrant::for_approved_policy("g-off", ExecutionMode::Offline);
         assert!(check_current_inputs(&rcpt1, &plan_bun, &workspace, &[]).is_err());
@@ -668,7 +655,6 @@ mod tests {
         fs::remove_file(added).unwrap();
         check_current_inputs(&rcpt2, &plan_bun, &workspace, &[]).unwrap();
 
-        // 5. Mutating a declared input invalidates cache key & forces re-execution!
         fs::write(
             workspace.join("crates/loop-core/src/lib.rs"),
             "mutated-source",
@@ -697,11 +683,9 @@ mod tests {
         assert_ne!(rcpt3.tasks[0].cache_key, rcpt1.tasks[0].cache_key);
         assert_ne!(rcpt3.receipt_digest, rcpt1.receipt_digest);
 
-        // 6. Tampering with an emitted artifact on disk fails verification closed!
         fs::write(workspace.join("out/rust-core-wasm-check.json"), "tampered").unwrap();
         assert!(verify_dag_outputs(&rcpt3, &plan_bun, &workspace).is_err());
 
-        // 7. Cancellation stops tasks cleanly and marks them cancelled!
         let cancelled_token = CancellationToken::new();
         cancelled_token.cancel();
         let rcpt_cancel = execute_dag_plan(

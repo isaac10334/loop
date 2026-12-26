@@ -1,12 +1,12 @@
 //! Direct-wgpu, offscreen reference for a later same-workload host comparison.
+#[path = "../../../crates/loop-replay/src/game_host/gpu_buffer.rs"]
+mod gpu_buffer;
 mod workload;
+use workload::summary;
 
 use anyhow::{Context, Result, ensure};
 use serde_json::json;
-use std::{
-    sync::mpsc,
-    time::{Duration, Instant},
-};
+use std::time::{Duration, Instant};
 use wgpu as gpu;
 
 const WIDTH: u32 = 1920;
@@ -55,7 +55,7 @@ async fn run() -> Result<()> {
             ..Default::default()
         })
         .await?;
-    let workload = workload::Workload::new(&device, COLOR);
+    let workload = workload::new(&device, COLOR);
     let extent = gpu::Extent3d {
         width: WIDTH,
         height: HEIGHT,
@@ -89,7 +89,7 @@ async fn run() -> Result<()> {
     let mut batch = Instant::now();
     for step in 0..WARMUP + FRAMES {
         let start = Instant::now();
-        workload.update_time(&queue, step as f32 * 0.05);
+        workload.update_scene(&queue, step as f32 * 0.05, 0., 0., false);
         let mut commands = device.create_command_encoder(&Default::default());
         workload.encode(
             &mut commands,
@@ -112,44 +112,26 @@ async fn run() -> Result<()> {
     }
 
     let gpu = if let Some(queries) = queries {
-        let bytes = u64::from(FRAMES * 2) * 8;
-        let resolve = buffer(
-            &device,
-            bytes,
-            gpu::BufferUsages::QUERY_RESOLVE | gpu::BufferUsages::COPY_SRC,
-        );
-        let readback = buffer(
-            &device,
-            bytes,
-            gpu::BufferUsages::MAP_READ | gpu::BufferUsages::COPY_DST,
-        );
-        let mut commands = device.create_command_encoder(&Default::default());
-        commands.resolve_query_set(&queries, 0..FRAMES * 2, &resolve, 0);
-        commands.copy_buffer_to_buffer(&resolve, 0, &readback, 0, Some(bytes));
-        queue.submit([commands.finish()]);
-        let period_ms = f64::from(queue.get_timestamp_period()) / 1_000_000.0;
-        let values = read(&device, &readback, |mapped| {
-            mapped
-                .as_chunks::<16>()
-                .0
-                .iter()
-                .map(|pair| {
-                    let start = u64::from_le_bytes(pair[..8].try_into().unwrap());
-                    let end = u64::from_le_bytes(pair[8..].try_into().unwrap());
-                    end.checked_sub(start)
-                        .filter(|&ticks| ticks > 0)
-                        .map(|ticks| ticks as f64 * period_ms)
-                })
-                .collect::<Option<Vec<_>>>()
-        })?
-        .context("non-increasing or missing GPU timestamps")?;
+        let (ticks, period_ms) = gpu_buffer::resolve(&device, &queue, &queries, FRAMES * 2)?;
+        // The offscreen reference requires strictly increasing timestamp pairs.
+        let values = ticks
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|[start, end]| {
+                end.checked_sub(*start)
+                    .filter(|&ticks| ticks > 0)
+                    .map(|ticks| ticks as f64 * period_ms)
+            })
+            .collect::<Option<Vec<_>>>()
+            .context("non-increasing or missing GPU timestamps")?;
         Some(summary(values))
     } else {
         None
     };
 
     // Exercise presentation output after measuring; do not map a render target each frame.
-    let readback = buffer(
+    let readback = gpu_buffer::buffer(
         &device,
         u64::from(COPY_ROW) * u64::from(HEIGHT),
         gpu::BufferUsages::COPY_DST | gpu::BufferUsages::MAP_READ,
@@ -168,21 +150,22 @@ async fn run() -> Result<()> {
         extent,
     );
     queue.submit([commands.finish()]);
-    let [background, terrain, marker] = read(&device, &readback, |mapped| {
-        let mut colors = [0u32; 3];
-        for row in mapped.as_chunks::<{ COPY_ROW as usize }>().0 {
-            for px in row[..(WIDTH * 4) as usize].as_chunks::<4>().0 {
-                if px[..3] == [0, 0, 0] {
-                    colors[0] += 1;
-                } else if px[1] > 100 && px[0] < 150 {
-                    colors[1] += 1;
-                } else if px[..3] == [255, 64, 20] {
-                    colors[2] += 1;
+    let [background, terrain, marker] =
+        gpu_buffer::read(&device, &readback, "offscreen", |mapped| {
+            let mut colors = [0u32; 3];
+            for row in mapped.as_chunks::<{ COPY_ROW as usize }>().0 {
+                for px in row[..(WIDTH * 4) as usize].as_chunks::<4>().0 {
+                    if px[..3] == [0, 0, 0] {
+                        colors[0] += 1;
+                    } else if px[1] > 100 && px[0] < 150 {
+                        colors[1] += 1;
+                    } else if px[..3] == [255, 64, 20] {
+                        colors[2] += 1;
+                    }
                 }
             }
-        }
-        colors
-    })?;
+            colors
+        })?;
     // The marker projects to about 32,660 pixels without depth rejection.
     // Require it to be both visible and materially occluded.
     ensure!(
@@ -214,42 +197,8 @@ fn wait(device: &gpu::Device, submission_index: Option<gpu::SubmissionIndex>) ->
     Ok(())
 }
 
-fn buffer(device: &gpu::Device, size: u64, usage: gpu::BufferUsages) -> gpu::Buffer {
-    device.create_buffer(&gpu::BufferDescriptor {
-        label: None,
-        size,
-        usage,
-        mapped_at_creation: false,
-    })
-}
-
-fn read<T>(
-    device: &gpu::Device,
-    buffer: &gpu::Buffer,
-    inspect: impl FnOnce(&[u8]) -> T,
-) -> Result<T> {
-    let slice = buffer.slice(..);
-    let (sender, receiver) = mpsc::sync_channel(1);
-    slice.map_async(gpu::MapMode::Read, move |result| {
-        let _ = sender.send(result);
-    });
-    wait(device, None)?;
-    receiver.recv_timeout(TIMEOUT)??;
-    let mapped = slice.get_mapped_range()?;
-    let value = inspect(&mapped);
-    drop(mapped);
-    buffer.unmap();
-    Ok(value)
-}
-
 fn milliseconds(duration: Duration) -> f64 {
     duration.as_secs_f64() * 1000.0
-}
-
-fn summary(mut samples: Vec<f64>) -> serde_json::Value {
-    samples.sort_unstable_by(f64::total_cmp);
-    let percentile = |pct| samples[(samples.len() * pct as usize).div_ceil(100) - 1];
-    json!({"p50": percentile(50), "p95": percentile(95), "p99": percentile(99), "worst": samples.last()})
 }
 
 #[test]

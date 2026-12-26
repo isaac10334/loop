@@ -1,5 +1,77 @@
 # Engineering plan
 
+## Local provider and workspace evidence — 2026-12-25
+
+On Windows x64 the [inspector](tooling/task-inspector/README.md) switched from
+host to ready to requests and back to ready without replacing the catalog. In
+Chrome 159 and Wasmtime the parent displayed `Review 3 tasks · Ready: 3 of 3
+tasks · Requested operations: 10 across 3 tasks`. Wrong worlds, a stalled guest,
+excess capacity, recursion and a child with imports failed staging. Cancelling
+pending work disposed children before the parent. Chrome ended with zero guest
+workers. A separate replay of the same access check produced matching request
+`019c03e5ffdf68925826abcb656829c3cebab9e5b0066251e17bde2c2d552cfa` and output
+`205201411c1957340304d36bc6f73abe8509fd18d0313ee31ebe52066a5b0178` SHA-256s
+with distinct placement plans. Neither engine compiled source for that replay.
+
+The [HK1 adapter](specs/host-kits.md#resolved-plan-data-only-boundary) measured
+317,133 bytes (112,746 gzip). An unminified browser entry importing the resolver
+measured 156,243 bytes gzip; a host-only entry measured 5,786 without Wasm.
+On two Chrome origins the first extraction and resolution after page load took
+22.3/23.0 ms, warm resolutions averaged 246/205 µs over 100 calls and scalar
+calls 2.3/2.2 µs over 1,000. These times exclude network transfer. Both 0.3.0
+and the candidate verified the resulting plan and refused a modified option.
+
+For the [candidate validator](crates/loop-cli/WINDOWS.md#headless-component-candidate-cli-windows-x64),
+set `LOOP_BUILD_TIMINGS=1` and time `loop build . --offline` in a new external
+project. These are single debug CLI observations in milliseconds with a prepared
+SDK, not install times. Every build generates fresh bindings. The edit changed
+`+ 1U` to `+ 2U`; the result changed from 42 to 43.
+
+| Build | Check pins | Bindings | Compile | Componentize, verify, replace | Wall |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| First | 1522 | 102 | 2737 | 12 | 4449 |
+| Repeat | 1095 | 93 | 327 | 10 | 1571 |
+| One edit | 1076 | 92 | 328 | 9 | 1550 |
+
+### Tool ownership and maintenance cost
+
+Bun owns workspace installation, TS tests, SDK and browser bundling, site builds,
+CI checks and release preparation. Trusted config evaluation, development workers,
+the inspector launcher, TS guest preparation and offline skills still need it.
+Keep Node as an independent SDK and browser control. Literal inspection, native
+MoonBit builds and the standalone oracle need neither JS runtime. The [root task](specs/code-defined-task-dag.md)
+now drives the candidate CI workspace check and the full offline reruns. Local
+0.3.0 and candidate runs caught changed inputs, a newly failing test, the wrong
+MoonBit result and a missing pin. The separate 0.2 workbench uses a per-attempt
+inventory for partial views; its pin and trust prompt remain independent.
+
+Disposition of the 28 PowerShell files at `82d619b` (names under `scripts/`
+unless noted):
+
+- Keep `bootstrap-loop`, `manage`, `install`, `install-dev`, `build-cli` and
+  `package-release` for Windows bootstrap, recovery and archives. The CLI asset
+  copy of `manage` is generated. Edit only the source.
+- Keep `claim-github-issue`, `setup-publishers`, `prepare-workbench` and the
+  scripting package's `build-engine` for operator or compiler-specific steps.
+  `publish-v01` now refuses publication and points to the release owner.
+- Keep the five `test-` installation controls (`bootstrap`, `pinned-bootstrap`,
+  `install`, `dev-install`, `release`) and five CLI controls (`cli`, `cli-version`,
+  `offline-rust-starter`, `task-routing`, `windows-game-host`) for OS behavior.
+- `test-repo-dogfood` and `test-derived-view` share locked planner and tool
+  preparation. Retain `test-workbench`, `test-github-claim`, the composed-host
+  smoke and the Windows GPU replay for independent checks. The two new MoonBit
+  scripts prepare native pins and independently qualify the released oracle.
+
+Tracked archives `82d619b` → `6831d4e`, Tokei 15 defaults: 1,107 → 1,144 files,
+151,161 → 153,061 lines, 126,960 → 128,463 code. Git counted +3,827/−1,649.
+By changed path: cleanup −790 (publication −201, graphics −489, CapTP −100),
+features and tooling +1,513, tests/controls/CI +814, derived assets +62, lock
++221, prose +341 and board/attributes +17. Tokei excludes formats Git tracks.
+These are implementation snapshots before this ledger update. The stack grew.
+Sharing the example mesh builders is a smaller remaining opportunity, conditional
+on preserving standalone builds. Similar-looking capture logic has different
+held-key semantics; independent oracles must not reuse production answers.
+
 ## Host-kit implementation in progress — current checkout
 
 Substantial implementation and real runtime evidence exist, but the mission is **not
@@ -442,8 +514,8 @@ HK-06/G1/G2 completion from package builds or a passing ordinary run.
 
 The latest user decision supersedes the November 4 required Electrobun exemplar:
 only our Rust desktop host and browser host are official implementation/release
-requirements. [Prompt 2](C:/Users/ijhar/Desktop/station/docs/explorations/loop-host-kits-dsh-prompts.md#prompt-2-implement-the-integrated-host-kit-system),
-[HK1](specs/host-kits.md), active cards and website guidance now agree. Keep the
+requirements. [HK1](specs/host-kits.md), the revised assignment, active cards
+and website guidance agreed on this scope. Keep the
 substantial end-to-end implementation bar; remove Electrobun from its critical
 path, required worker split, official package graph and default config/CLI presets.
 
@@ -457,8 +529,7 @@ a prompt/spec/docs scope revision, not host-kit implementation or deployment.
 
 ## Integrated implementation mission and docs site, 2026-11-04
 
-The revised [Prompt 2](C:/Users/ijhar/Desktop/station/docs/explorations/loop-host-kits-dsh-prompts.md#prompt-2-implement-the-integrated-host-kit-system)
-requires the usable config→CLI→plugin→browser/native Component spine, a working
+The November 4 proposal required a usable config→CLI→plugin→browser/native Component path, a working
 Electrobun provider exemplar, skill manager, packed/boundary checks and the docs
 website. HK-01 is the first task, not the mission's finish line. The existing
 [execution lane](docs/development-alpha/execution-plan.md#host-kit-implementation-lane)
@@ -520,7 +591,7 @@ Station ledger/source/profile was modified by this design run.
 
 ## Proposed development alpha, 2026-10-30
 
-[Specifications, execution gates and agent prompts](docs/development-alpha/README.md)
+[Specifications and historical execution gates](docs/development-alpha/README.md)
 define the next candidate mission: one async document Component across native and
 browser hosts, followed by foreground tooling, safe generation replacement and
 bounded cloud/docs/Station adoption. This turn produced documentation only; no

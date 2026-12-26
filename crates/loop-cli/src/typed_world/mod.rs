@@ -1,5 +1,7 @@
 //! Headless, grant-free project-owned WIT. Cargo is still trusted local execution.
+mod panel;
 mod values;
+pub(crate) use panel::serve_panel;
 
 use crate::{
     dev::{self, Manifest},
@@ -55,6 +57,19 @@ enum Wasi {
 }
 
 impl Profile {
+    pub(crate) fn moonbit(world: &str) -> Self {
+        Self {
+            wit: "component/wit/contract.wit".into(),
+            world: world.into(),
+            max_fuel: 30_000_000,
+            wasi: Wasi::Deny,
+        }
+    }
+
+    pub(crate) fn denies_wasi(&self, world: &str) -> bool {
+        self.world == world && matches!(self.wasi, Wasi::Deny)
+    }
+
     pub fn validate(&self) -> Result<()> {
         ensure!(
             (1..=MAX_FUEL).contains(&self.max_fuel),
@@ -110,6 +125,10 @@ struct Contract {
 
 impl Contract {
     fn read(root: &Path, m: &Manifest) -> Result<Self> {
+        Self::parse(root, m, false)
+    }
+
+    fn parse(root: &Path, m: &Manifest, building: bool) -> Result<Self> {
         let profile = m
             .runtime
             .as_ref()
@@ -136,7 +155,10 @@ impl Contract {
         );
         let declared = &resolve.worlds[world];
         ensure!(
-            declared.imports.is_empty(),
+            declared.imports.is_empty()
+                || (building
+                    && identity == dev::moonbit::PARENT
+                    && bytes == panel::contract("parent")?.as_bytes()),
             "E_WIT_GRANTS: custom worlds must not declare imports"
         );
         let mut exports = BTreeSet::new();
@@ -277,6 +299,48 @@ fn mixed_library_still_requires_a_root_wasm_artifact() -> Result<()> {
     Ok(())
 }
 
+pub(crate) fn moonbit_contract(root: &Path, manifest: &Manifest) -> Result<Vec<u8>> {
+    let contract = Contract::parse(root, manifest, true)?;
+    let bytes = read(
+        &root.join(&manifest.runtime.as_ref().unwrap().wit),
+        JSON_BYTES,
+    )?;
+    ensure!(
+        sha256_bytes(&bytes) == contract.digest,
+        "E_STALE_INPUT: contract changed"
+    );
+    Ok(bytes)
+}
+
+pub(crate) fn moonbit_component(
+    root: &Path,
+    manifest: &Manifest,
+    wit: &[u8],
+    mut core: Vec<u8>,
+) -> Result<Vec<u8>> {
+    let mut contract = Contract::parse(root, manifest, true)?;
+    ensure!(
+        sha256_bytes(wit) == contract.digest,
+        "E_STALE_INPUT: contract changed during build"
+    );
+    wit_component::embed_component_metadata(
+        &mut core,
+        &contract.resolve,
+        contract.world,
+        wit_component::StringEncoding::UTF16,
+    )?;
+    let component = wit_component::ComponentEncoder::default()
+        .module(&core)?
+        .validate(true)
+        .encode()?;
+    if contract.identity == dev::moonbit::PARENT {
+        panel::verify(&component, true)?;
+    } else {
+        contract.verify(&component)?;
+    }
+    Ok(component)
+}
+
 pub fn verify(root: &Path, manifest: &Manifest, component: &Path) -> Result<()> {
     Contract::read(root, manifest)?.verify(&read(component, COMPONENT_BYTES)?)?;
     Ok(())
@@ -345,6 +409,37 @@ impl Drop for Interrupt {
         }
     }
 }
+fn compile(bytes: &[u8]) -> Result<(Engine, Component)> {
+    let mut config = Config::new();
+    config
+        .wasm_component_model(true)
+        .consume_fuel(true)
+        .epoch_interruption(true)
+        .relaxed_simd_deterministic(true)
+        .cranelift_nan_canonicalization(true);
+    let engine = Engine::new(&config)?;
+    let component = Component::from_binary(&engine, bytes)
+        .map_err(|err| anyhow::anyhow!("E_WIT_COMPONENT: compilation failed: {err:#}"))?;
+    Ok((engine, component))
+}
+
+fn limited_store(engine: &Engine, fuel: u64) -> Result<Store<StoreLimits>> {
+    let limits = StoreLimitsBuilder::new()
+        .memory_size(32 * 1024 * 1024)
+        .memories(2)
+        .instances(32)
+        .tables(8)
+        .table_elements(65536)
+        .build();
+    let mut store = Store::new(engine, limits);
+    store.limiter(|limits| limits);
+    store.set_hostcall_fuel(values::TRANSFER_BYTES);
+    store.set_fuel(fuel)?;
+    store.set_epoch_deadline(1);
+    active()?;
+    Ok(store)
+}
+
 impl Program {
     fn load(mut contract: Contract, path: &Path, fuel: u64) -> Result<Self> {
         let bytes = read(path, COMPONENT_BYTES)?;
@@ -353,16 +448,7 @@ impl Program {
             "world":contract.identity,"witSha256":contract.digest,"componentSha256":sha256_bytes(&bytes),
             "grants":"none","wasi":contract.wasi,"trappedImports":imports,"maxFuel":fuel,
         });
-        let mut config = Config::new();
-        config
-            .wasm_component_model(true)
-            .consume_fuel(true)
-            .epoch_interruption(true)
-            .relaxed_simd_deterministic(true)
-            .cranelift_nan_canonicalization(true);
-        let engine = Engine::new(&config)?;
-        let component = Component::from_binary(&engine, &bytes)
-            .map_err(|err| anyhow::anyhow!("E_WIT_COMPONENT: compilation failed: {err:#}"))?;
+        let (engine, component) = compile(&bytes)?;
         let mut linker = Linker::new(&engine);
         if matches!(contract.wasi, Wasi::Trap) {
             // Dynamic trap stubs lift parameters before denying the call. Check
@@ -393,19 +479,7 @@ impl Program {
         );
         // No ambient context or host handles. Each case starts from scratch,
         // with a single fuel account for initialization, call and cleanup.
-        let limits = StoreLimitsBuilder::new()
-            .memory_size(32 * 1024 * 1024)
-            .memories(2)
-            .instances(32)
-            .tables(8)
-            .table_elements(65536)
-            .build();
-        let mut store = Store::new(self.component.engine(), limits);
-        store.limiter(|limits| limits);
-        store.set_hostcall_fuel(values::TRANSFER_BYTES);
-        store.set_fuel(self.fuel)?;
-        store.set_epoch_deadline(1);
-        active()?;
+        let mut store = limited_store(self.component.engine(), self.fuel)?;
         let instance = self
             .linker
             .instantiate(&mut store, &self.component)
@@ -462,26 +536,31 @@ fn trap(error: wasmtime::Error) -> anyhow::Error {
     }
 }
 
-fn emit(report: Value, out: Option<&Path>) -> Result<()> {
+pub(crate) fn receipt(report: Value) -> Result<String> {
     let digest = sha256_bytes(&serde_json::to_vec(&report)?);
-    let bytes = serde_json::to_vec(&json!({"receipt":report,"sha256":digest}))?;
+    let text = serde_json::to_string(&json!({"receipt":report,"sha256":digest}))?;
     ensure!(
-        bytes.len() <= 1024 * 1024,
+        text.len() <= 1024 * 1024,
         "E_WIT_BUDGET: receipt exceeds 1 MiB"
     );
     active()?;
+    Ok(text)
+}
+
+fn emit(report: Value, out: Option<&Path>) -> Result<()> {
+    let text = receipt(report)?;
     if let Some(path) = out {
         let mut file = tempfile::NamedTempFile::new_in(
             path.parent()
                 .filter(|p| !p.as_os_str().is_empty())
                 .unwrap_or(Path::new(".")),
         )?;
-        file.write_all(&bytes)?;
+        file.write_all(text.as_bytes())?;
         active()?;
         file.persist_noclobber(path)
             .context("E_WIT_OUTPUT: expected a new receipt path")?;
     }
-    println!("{}", std::str::from_utf8(&bytes)?);
+    println!("{text}");
     Ok(())
 }
 
@@ -516,6 +595,22 @@ pub fn oracle(
     limit: Option<u64>,
     out: Option<&Path>,
 ) -> Result<()> {
+    let report = judge(root, candidate, cases, limit)?;
+    let passed = report["passed"] == true;
+    emit(report, out)?;
+    ensure!(
+        passed,
+        "E_WIT_MISMATCH: custom output differed from reference"
+    );
+    Ok(())
+}
+
+pub(crate) fn judge(
+    root: &Path,
+    candidate: &Path,
+    cases: &Path,
+    limit: Option<u64>,
+) -> Result<Value> {
     let manifest = Manifest::parse(
         &crate::tasks::literal(root, "loop.toml")?.context("E_WIT_PROFILE: missing loop.toml")?,
     )?;
@@ -553,14 +648,8 @@ pub fn oracle(
         );
         observations.push(row);
     }
-    emit(
+    Ok(
         json!({"schemaVersion":1,"profile":"wit-cases","source":program.source,
         "casesSha256":sha256_bytes(&bytes),"passed":passed,"cases":observations}),
-        out,
-    )?;
-    ensure!(
-        passed,
-        "E_WIT_MISMATCH: custom output differed from reference"
-    );
-    Ok(())
+    )
 }

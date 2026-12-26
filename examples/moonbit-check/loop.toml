@@ -1,0 +1,15 @@
+version = 1
+name = "batch-check"
+type = "component"
+source = "component"
+# Oracle only: 0.3.0 requires rust or typescript here. Build with build.ps1, not loop build.
+language = "rust"
+host = "embedded"
+bindings = "example:checks/validator@1.0.0"
+grants = "none"
+
+[runtime]
+wit = "component/wit/contract.wit"
+world = "validator"
+max_fuel = 30000000
+wasi = "deny"

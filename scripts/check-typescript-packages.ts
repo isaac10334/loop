@@ -3,6 +3,7 @@ import { mkdtemp,mkdir,writeFile,readdir,rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join,resolve,posix,dirname } from 'node:path';
 import { ordered } from '../tooling/packages';
+import { forbiddenResolutions } from '../tooling/architecture';
 const names=ordered().map(pkg=>pkg.directory);
 const root=resolve(import.meta.dir,'..'),output=join(root,'target/npm-pack');await mkdir(output,{recursive:true});
 for(const file of await readdir(output)) if(file.endsWith('.tgz')) {const target=resolve(output,file);if(dirname(target)!==output)throw new Error('Pack cleanup target escaped artifact directory');await rm(target);}
@@ -21,9 +22,17 @@ await writeFile(join(consumer,'consumer.ts'),`import {defineCapability} from '@l
 const capability=defineCapability<{value():number}>({id:'loop:test/counter',version:'1.0.0',methods:[{name:'value',input:{type:'object'},output:{type:'number'},effects:[]}]});const host=createHost();const registration=host.provide(capability,{create:()=>({value:()=>42})},{serviceId:'selected'});const scope=host.scope();const handle=await scope.acquire(capability,{serviceId:'selected'});if(handle.value.value()!==42)throw new Error('Named service failed');
 const surface=new RecordingSurface();surface.render({revision:0,root:h('column',{key:'root'},h('text',{key:'answer',text:'42'}))});if(surface.frame?.root.children?.[0]?.text!=='42')throw new Error('Portable UI surface failed');surface.dispose();await scope.revoke();await registration.unregister();await host.dispose();for(const name of ${JSON.stringify(names)}){let rejected=false;try{await import('@loop-kit/'+name+'/src/index.ts')}catch{rejected=true}if(!rejected)throw new Error('Private source export is accessible: '+name)}console.log('External ESM consumer passed; private source entrypoints rejected');`);
 await writeFile(join(consumer,'tsconfig.json'),JSON.stringify({compilerOptions:{target:'ES2022',module:'NodeNext',moduleResolution:'NodeNext',strict:true,noEmit:true,skipLibCheck:false,types:[],lib:['ES2022','DOM']},files:['consumer.ts']}));
-await run(['bun','install'],consumer);await run(['bun',join(root,'node_modules/typescript/bin/tsc'),'-p','tsconfig.json'],consumer);console.log((await run(['bun','consumer.ts'],consumer)).trim());console.log(JSON.stringify({consumer,packages:Object.keys(dependencies)}));
-await run(['bun','build','consumer.ts','--target=node','--packages=external','--outfile=consumer.mjs'],consumer);
-console.log((await run(['node','consumer.mjs'],consumer)).trim());
+async function installAndCheck(directory: string) {
+  await run(['bun','install'], directory);
+  const forbidden = forbiddenResolutions(await Bun.file(join(directory, 'bun.lock')).text());
+  if (forbidden.length) throw new Error(`Forbidden dependency in packed consumer: ${forbidden.join(', ')}`);
+  await run(['bun',join(root,'node_modules/typescript/bin/tsc'),'-p','tsconfig.json'], directory);
+  console.log((await run(['bun','consumer.ts'],directory)).trim());
+  await run(['bun','build','consumer.ts','--target=node','--packages=external','--outfile=consumer.mjs'],directory);
+  console.log((await run(['node','consumer.mjs'],directory)).trim());
+}
+await installAndCheck(consumer);
+console.log(JSON.stringify({consumer,packages:Object.keys(dependencies)}));
 for(const name of names) {
  const path=dependencies[`@loop-kit/${name}`]!.slice(5);
  const packed=await new Bun.Archive(await Bun.file(path).bytes()).files();
@@ -41,9 +50,7 @@ for(const name of names) {
  await writeFile(join(single,'package.json'),JSON.stringify({private:true,type:'module',dependencies:{['@loop-kit/'+name]:dependencies['@loop-kit/'+name]},overrides:dependencies}));
  await writeFile(join(single,'consumer.ts'),`import * as api from '@loop-kit/${name}';if(!Object.keys(api).length)throw new Error('Empty public API');console.log('Individual ${name} consumer passed');`);
  await writeFile(join(single,'tsconfig.json'),await Bun.file(join(consumer,'tsconfig.json')).text());
- await run(['bun','install'],single);await run(['bun',join(root,'node_modules/typescript/bin/tsc'),'-p','tsconfig.json'],single);
- console.log((await run(['bun','consumer.ts'],single)).trim());
- await run(['bun','build','consumer.ts','--target=node','--packages=external','--outfile=consumer.mjs'],single);console.log((await run(['node','consumer.mjs'],single)).trim());
+ await installAndCheck(single);
  const readme=await Bun.file(join(root,'packages',name,'README.md')).text();
  const example=[...readme.matchAll(/```ts\r?\n([\s\S]*?)```/g)].map(match=>match[1]).join('\n');
  await writeFile(join(single,'example.ts'),example);

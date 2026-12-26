@@ -25,7 +25,7 @@ Contributors use workspaces or explicit temporary links to built public roots. E
 
 - Public: curated application guides under `docs/public/`, selected concise package references.
 - Contributor: architecture, releasing, package development, repository instructions and writing checks.
-- Internal: engineering ledgers, development-alpha plans/prompts, design proposals and agent task procedures.
+- Internal: engineering ledgers, historical development-alpha plans and evidence, design proposals and agent task procedures.
 
 Preserve the latter two in place. Do not publish them by recursively discovering Markdown. New public pages require an explicit catalog entry and public-audience review.
 

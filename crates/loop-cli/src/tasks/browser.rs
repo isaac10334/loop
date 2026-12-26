@@ -208,10 +208,14 @@ pub fn browse(root: &Path) -> Result<()> {
                     continue;
                 };
                 if matches!(p.provider.as_str(), TOML | WATCH) {
-                    if fresh
-                        .manifest
-                        .is_some_and(|m| matches!(m.language, dev::Language::Rust))
+                    if let Some(manifest) = fresh.manifest.filter(|m| m.language.supports_offline())
                     {
+                        if p.id == "run" && manifest.runtime.is_some() {
+                            println!(
+                                "Use loop run --offline --headless --wit-input <call.json> for a custom world"
+                            );
+                            continue;
+                        }
                         p.args.push("--offline".into());
                         if p.id == "run" {
                             p.args.push("--headless".into());

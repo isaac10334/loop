@@ -1,7 +1,7 @@
-//! Synchronous RGBA8 readback of a single owned texture. Never captures the desktop.
+//! Synchronous GPU readback. Captures only the supplied texture, never the desktop.
+pub(super) use super::gpu_buffer::read;
 use super::workload::DEPTH;
-use anyhow::{Context, Result, ensure};
-use std::{sync::mpsc, time::Duration};
+use anyhow::{Result, bail};
 use wgpu as gpu;
 
 pub(super) fn depth(device: &gpu::Device, [width, height]: [u32; 2]) -> gpu::TextureView {
@@ -29,21 +29,14 @@ pub(super) fn rgba(
     target: &gpu::Texture,
 ) -> Result<Vec<u8>> {
     let (format, width, height) = (target.format(), target.width(), target.height());
-    ensure!(
-        matches!(
-            format,
-            gpu::TextureFormat::Rgba8Unorm
-                | gpu::TextureFormat::Rgba8UnormSrgb
-                | gpu::TextureFormat::Bgra8Unorm
-                | gpu::TextureFormat::Bgra8UnormSrgb
-        ),
-        "E_CAPTURE_FORMAT: expected RGBA8/BGRA8, got {format:?}"
-    );
+    let (red, blue) = match format {
+        gpu::TextureFormat::Rgba8Unorm | gpu::TextureFormat::Rgba8UnormSrgb => (0, 2),
+        gpu::TextureFormat::Bgra8Unorm | gpu::TextureFormat::Bgra8UnormSrgb => (2, 0),
+        _ => bail!("E_CAPTURE_FORMAT: expected RGBA8/BGRA8, got {format:?}"),
+    };
     let mut encoder = device.create_command_encoder(&Default::default());
-    let bytes_per_pixel = 4u32;
-    let unpadded = width * bytes_per_pixel;
-    let align = gpu::COPY_BYTES_PER_ROW_ALIGNMENT;
-    let padded = unpadded.div_ceil(align) * align;
+    let unpadded = width * 4;
+    let padded = unpadded.next_multiple_of(gpu::COPY_BYTES_PER_ROW_ALIGNMENT);
     let readback = device.create_buffer(&gpu::BufferDescriptor {
         label: Some("screenshot readback"),
         size: u64::from(padded) * u64::from(height),
@@ -72,42 +65,13 @@ pub(super) fn rgba(
         },
     );
     queue.submit([encoder.finish()]);
-    let slice = readback.slice(..);
-    let (tx, rx) = mpsc::channel();
-    slice.map_async(gpu::MapMode::Read, move |res| {
-        let _ = tx.send(res);
-    });
-    device
-        .poll(gpu::PollType::Wait {
-            submission_index: None,
-            timeout: Some(Duration::from_secs(10)),
-        })
-        .context("wait for screenshot readback")?;
-    rx.recv_timeout(Duration::from_secs(10))
-        .context("screenshot readback channel closed")?
-        .context("map screenshot buffer")?;
-    let mapped = slice
-        .get_mapped_range()
-        .context("get mapped screenshot range")?;
-    let is_bgra = matches!(
-        format,
-        gpu::TextureFormat::Bgra8Unorm | gpu::TextureFormat::Bgra8UnormSrgb
-    );
-    let mut rgba = Vec::with_capacity((width * height * 4) as usize);
-    for row in 0..height as usize {
-        let start = row * padded as usize;
-        let row_bytes = &mapped[start..start + unpadded as usize];
-        if is_bgra {
-            for px in row_bytes.as_chunks::<4>().0 {
-                rgba.extend_from_slice(&[px[2], px[1], px[0], 255]);
-            }
-        } else {
-            for px in row_bytes.as_chunks::<4>().0 {
-                rgba.extend_from_slice(&[px[0], px[1], px[2], 255]);
+    read(device, &readback, "screenshot", |mapped| {
+        let mut rgba = Vec::with_capacity(unpadded as usize * height as usize);
+        for row in mapped.chunks_exact(padded as usize) {
+            for px in row[..unpadded as usize].as_chunks::<4>().0 {
+                rgba.extend_from_slice(&[px[red], px[1], px[blue], 255]);
             }
         }
-    }
-    drop(mapped);
-    readback.unmap();
-    Ok(rgba)
+        rgba
+    })
 }

@@ -1,0 +1,13 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+<title>Loop · Task inspector</title><link rel="icon" href="data:,">
+<style>
+body{max-width:62rem;margin:5vh auto;padding:0 1rem;background:#111923;color:#ecf1f9;font:16px/1.6 system-ui}
+section{background:#192637;border:1px solid #2a405a;border-radius:12px;padding:1.5rem}#meta{color:#83e7cd}#error{color:#ffac9f}
+button{font:inherit;padding:.3rem 1rem;margin:.5rem .5rem .5rem 0;border:1px solid #5086a9;border-radius:6px;background:#233955;color:inherit;cursor:pointer}
+button:hover{background:#345270}pre,li{overflow-wrap:anywhere;white-space:pre-wrap}li{margin-bottom:1rem}
+</style>
+<main><h1>Task inspector</h1><section><div id="meta"></div><h2 id="line" aria-live="polite"></h2><div id="controls"></div><div id="error" role="alert"></div></section>
+<h2>Catalog · requested access</h2><ol id="catalog"></ol>
+<details><summary>Provider history</summary><pre id="events"></pre></details></main>
+<script type="module" src="./browser.js"></script></html>

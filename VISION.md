@@ -39,6 +39,10 @@ layers today, not a mandate for premature package renames):
    logic talks exclusively to typed WIT contracts and explicit object-capabilities
    (`own<T>` / `borrow<T>`) with bounded lifetimes and deterministic disposal—never
    ambient filesystem, network or credential authority.
+   MoonBit is the default for new Component guests as each WIT world qualifies.
+   Rust remains the kernel and native host default. Explicit Rust and TypeScript
+   guests keep their own supported worlds. A guest build does not imply that its
+   compiler runs in a browser.
 2. **Sharp boundary between Host Kits and Guest Components:**
    - **Host Kits / Host Providers** are trusted host-language code (e.g., Rust or
      TypeScript in the host, sourced from npm, crates.io or Loop Registry) that
@@ -453,3 +457,5 @@ problem. These guardrails keep the codebase from decaying into spaghetti:
 - **2026-12-20:** Added personal interaction profiles, shared operations and
   independent input and command replay. Separated endpoint routing from
   authority and made durable, observable compilation a priority before sales.
+- **2026-12-25:** Selected MoonBit for new guests by qualified WIT world,
+  retaining Rust for hosts and the kernel and explicit guest language choices.

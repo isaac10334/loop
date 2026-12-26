@@ -67,6 +67,13 @@ cancellation can delay shutdown. No renderer, guest imports or network grants ar
 provided. Source-built CLI run/dev/stop/restart support this profile; headless dev
 currently has no source watching and standalone build fails explicitly.
 
+HK1 planning lazily instantiates the bundled Rust Wasm module. `createHost`
+needs no Wasm instance. `resolveHostPlan(config, inputs)` computes SHA-256;
+an optional legacy third argument checks the digest and cannot override it.
+`verifyHostPlan` returns a detached, schema- and digest-checked copy. It does
+not verify module contents or grant authority. Allow Wasm compilation for
+these calls. Unavailable Wasm fails closed; there is no JS fallback.
+
 Compatibility: IDs, exact versions, default/named resolution, lazy independent
 creation and explicit `Provider.dispose` precedence remain. `value` now checks the
 lease before returning the raw service. Extracted JavaScript references still

@@ -4,16 +4,16 @@ use std::time::Duration;
 
 pub(super) fn cost(once: bool, offline: bool) -> &'static str {
     match (once, offline) {
-        (true, true) => "one frozen Cargo preview; trusted build scripts",
+        (true, true) => "one offline preview; trusted local tools",
         (true, false) => "one trusted preview; may install dependencies",
-        (false, true) => "watch source edits; repeat trusted frozen Cargo previews until cancelled",
+        (false, true) => "watch source edits; repeat trusted offline previews until cancelled",
         (false, false) => {
             "watch source edits; repeat trusted previews and dependency installs until cancelled"
         }
     }
 }
 
-pub(super) fn fingerprint(root: &Path, seed: &str) -> Result<String> {
+pub(crate) fn fingerprint(root: &Path, seed: &str) -> Result<String> {
     let mut inputs = Vec::new();
     for name in [
         "loop.toml",
@@ -84,8 +84,8 @@ pub(crate) fn run(root: &Path, once: bool, offline: bool) -> Result<()> {
     let root = root.canonicalize()?;
     let manifest = dev::Manifest::read(&root)?;
     ensure!(
-        !offline || matches!(manifest.language, dev::Language::Rust),
-        "E_TASK_OFFLINE: TOML --offline requires Rust sources"
+        !offline || manifest.language.supports_offline(),
+        "E_TASK_OFFLINE: TOML --offline requires Rust or MoonBit sources"
     );
     let selected = literal(&root, "loop.toml")?;
     let mut previous = None;

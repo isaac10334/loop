@@ -166,6 +166,36 @@ You do not need an installed `loop` binary to develop the Rust side. After `bun 
 - `scripts/install-dev.ps1` installs or updates a separate `loop-dev` command without touching any stable `loop.exe`.
 - `scripts/test-cli.ps1 -Binary <path-to-built-cli>` runs relocated smoke checks.
 
+After bootstrap on Windows x64, run the same workspace check as CI with PowerShell 7:
+
+```powershell
+$cli = ./scripts/build-cli.ps1
+& $cli task list --root .
+./scripts/test-repo-dogfood.ps1 -Binary $cli -Check workspace
+```
+
+Run this only in a trusted checkout. The [launcher](scripts/test-repo-dogfood.ps1)
+builds the locked planner, pins and approves the local Bun 1.3.14 executable in a
+fresh private cache, then runs the root `check` task against its preview digest.
+It needs a vacant `out/` directory. Offline tool selection is not a sandbox.
+For the [prepared MoonBit guest](examples/moonbit-check/README.md), use
+`-Check moonbit -Verbose` instead. Prepare both `good.wasm` and `broken.wasm`
+with the example build before running. The launcher checks the good bytes with
+the selected CLI, then replaces them in a temporary workspace. It requires a
+stale-preview refusal, a wrong-result failure after replanning and a missing-tool
+refusal. Rebuild the fixture after source edits.
+`verify` reads a saved `plan.json` and `receipt.json`, not the launcher output.
+
+For the [two-step Rust and SDK check](specs/code-defined-task-dag.md), omit
+`-Check`. This compares direct execution with a fresh, offline root task after
+removing the tool fixtures. Add `-NodeVersion 24.14.1` to also check the built
+SDK with that local Node version. Review the first executable on PATH for each
+tool before running. The launcher copies and approves those binaries locally.
+
+Inspect the same catalog with [live MoonBit diagnostic panels](tooling/task-inspector/README.md).
+The terminal and Chrome views can switch between reviewed Components and roll
+back without restarting the inspector. Neither grants permission to run a task.
+
 Validate Rust changes with:
 
 ```powershell
@@ -204,10 +234,9 @@ lookup, implicit activation, or automatic download.
 
 Packaging, version-bump policy, dry-run checks, and publishing workflows live in [RELEASING.md](RELEASING.md) and [`.github/WORKFLOWS.md`](.github/WORKFLOWS.md).
 
-## Community and draft prompts
+## Community
 
-- **Discord:** Join the [Loop Kit Discord](https://discord.gg/pbrqMSXbWM) to ask questions, poke at the architecture, or share feedback.
-- **Draft agent prompts:** We are currently keeping a working scratchpad of Loop Kit agent prompts in [this Affine doc](https://app.affine.pro/workspace/1ceec593-ccac-4ed8-8e28-0e1a3d6b68f9/ZRps4ivnXuQSmVI8y9iaK) while a better prompt-drafting workflow takes shape. Since Affine doesn't easily let outside readers leave comments, drop any suggestions or edits in the Discord.
+Join the [Loop Kit Discord](https://discord.gg/pbrqMSXbWM) to ask questions, discuss the architecture or share feedback.
 
 ## License
 

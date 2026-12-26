@@ -10,6 +10,38 @@ pub fn plan(ctx: WorkspaceContext) -> Result<TaskGraph, String> {
         graph_id: format!("{}-dogfood", ctx.workspace_name),
         tasks,
     };
+    if ctx.js_runtime == "wit-oracle" {
+        let project = "examples/moonbit-check";
+        let binary = format!("{project}/target/good.wasm");
+        let cases = format!("{project}/cases.json");
+        return Ok(graph(vec![TaskNode {
+            id: "wit-oracle".into(),
+            description: "Check the prepared MoonBit Component against independent cases".into(),
+            tool_id: "loop".into(),
+            args: [
+                "oracle",
+                &binary,
+                "--project",
+                project,
+                "--cases",
+                &cases,
+                "--json",
+            ]
+            .into_iter()
+            .map(String::from)
+            .collect(),
+            working_dir: ".".into(),
+            deps: vec![],
+            inputs: vec![
+                binary,
+                cases,
+                format!("{project}/loop.toml"),
+                format!("{project}/component/wit/contract.wit"),
+            ],
+            outputs: vec!["out/wit-oracle.json".into()],
+            network_allowed: false,
+        }]));
+    }
     let (tool, args) = match ctx.js_runtime.as_str() {
         "bun-workbench" => {
             let test = "site/workbench/object-report.test.ts";
@@ -34,12 +66,12 @@ pub fn plan(ctx: WorkspaceContext) -> Result<TaskGraph, String> {
                 network_allowed: false,
             }]));
         }
-        "bun" | "bun-legacy" => ("bun", vec!["test", "packages/workspace"]),
+        "bun" | "bun-legacy" | "bun-workspace" => ("bun", vec!["test", "packages/workspace"]),
         "node-pnpm" => ("pnpm", vec!["--filter", "@loop-kit/workspace", "test"]),
         "node" => ("node", vec!["scripts/check-workspace-snapshot.mjs"]),
         other => {
             return Err(format!(
-                "unsupported js-runtime '{other}' (expected 'bun', 'bun-workbench', 'node' or 'node-pnpm')"
+                "unsupported js-runtime '{other}' (expected bun, bun-workspace, bun-workbench, bun-legacy, wit-oracle, node or node-pnpm)"
             ));
         }
     };
@@ -89,6 +121,10 @@ pub fn plan(ctx: WorkspaceContext) -> Result<TaskGraph, String> {
         outputs: vec!["out/ts-workspace-conformance.json".into()],
         network_allowed: false,
     };
+    if ctx.js_runtime == "bun-workspace" {
+        js.deps.clear();
+        return Ok(graph(vec![js]));
+    }
     if ctx.js_runtime == "bun-legacy" {
         // 0.2.0 accepts regular files only. The trusted launcher writes a
         // per-attempt inventory in the isolated build view, never in source.

@@ -75,8 +75,8 @@ impl Presentation {
             .get_default_config(&adapter, size.width.max(1), size.height.max(1))
             .context("adapter does not support this surface")?;
         config.present_mode = gpu::PresentMode::Fifo;
-        let workload = Workload::new(&device, config.format);
-        let hud = with_hud.then(|| HudGpu::new(&window, &device, config.format));
+        let workload = crate::workload::new(&device, config.format);
+        let hud = with_hud.then(|| HudGpu::new(Some(&window), &device, config.format));
         let samples = measure.then(|| crate::window_metrics::Samples::new(&device, with_hud));
         let mut state = Self {
             surface,
@@ -148,7 +148,11 @@ impl Presentation {
         let Some(samples) = self.samples.as_ref().filter(|s| s.finished()) else {
             return Ok(None);
         };
-        Ok(Some(samples.report(&self.device, &self.queue)?))
+        Ok(Some(samples.report(
+            &self.device,
+            &self.queue,
+            crate::workload::summary,
+        )?))
     }
 
     pub(crate) fn draw(
@@ -178,14 +182,14 @@ impl Presentation {
         };
         let encode_start = Instant::now();
         let timing = self.samples.as_ref().and_then(|samples| samples.stamp());
-        self.workload.update_time(&self.queue, time);
+        self.workload.update_scene(&self.queue, time, 0., 0., false);
         let color = frame.texture.create_view(&Default::default());
         let mut encoder = self.device.create_command_encoder(&Default::default());
         self.workload.encode(&mut encoder, &color, depth, timing);
         let callbacks = self.hud.as_mut().map_or_else(Vec::new, |hud| {
             hud.encode(
                 HudTarget {
-                    window: &self.window,
+                    window: Some(&self.window),
                     device: &self.device,
                     queue: &self.queue,
                     color: &color,

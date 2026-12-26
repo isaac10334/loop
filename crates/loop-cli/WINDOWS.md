@@ -183,6 +183,49 @@ loop build hello
 Keep the packaged executable and `component.wasm` together. `loop build --release`
 requests optimized builds. Move the old bundle before building another one.
 
+### Headless Component (candidate CLI, Windows x64)
+
+Check `loop create --help` for `moonbit` first. The released 0.3.0 CLI can
+judge a prepared Component but cannot build this language. With the candidate,
+`--template component` and `add component` default to MoonBit. The interactive
+Component picker uses the same default. Desktop and game selection is unchanged.
+Use `--language rust` or `--language typescript` for the application ABI.
+
+```powershell
+loop create validator --template component --yes
+Set-Location validator
+loop inspect . --json
+# Review prepare.ps1 and pins.json before the one-time native SDK download.
+./prepare.ps1
+$env:LOOP_MOONBIT_TOOLS = (Resolve-Path target/tools).Path
+$plan = loop task plan build --json -- --offline --check-cases | ConvertFrom-Json
+loop task run build --expect $plan.digest -- --offline --check-cases
+loop run . --offline --headless --wit-input call.json --json
+loop oracle target/component.wasm --project . --cases cases.json --json
+```
+
+Expect `42` and four passing cases for `example:checks/validator@1.0.0`.
+`--check-cases` requires `--offline` and a regular project `cases.json` (64 KiB
+maximum). The preview includes the cases. The build checks the staged Component
+and rechecks its inputs before replacing `target/component.wasm`. On mismatch,
+fix the source or review changed expectations, then plan again. The prior
+artifact stays in place. The standalone oracle never builds. A plain build or
+single-call `run` rebuilds without this gate.
+For a task diagnostic, use `--template panel` instead and edit
+`component/src/panel.mbt`. The [panel world](../../contracts/task-panel/wit/panel.wit)
+receives three counts and returns a single line. Both worlds are synchronous
+and import-free. Each invocation stages fresh bindings and
+builds optimized non-GC Wasm; Rust embeds UTF-16 metadata and validates the
+Component before replacing the output. Set `LOOP_BUILD_TIMINGS=1` for timings.
+No Cargo, JS runtime, PATH change or browser compiler is required for this build.
+The host checks compiler and binding generator identities against embedded pins.
+Use a private cache: the SDK, its helpers and prebuilt library are trusted local
+inputs. `--offline` does not sandbox them. These guests run with no grants.
+
+Use `--template panel-group` for the [task inspector](../../tooling/task-inspector/README.md#delegate-a-child-slot).
+Build offline as above. Only the inspector's dedicated parent adapter supplies
+the extension resource. The grant-free headless runner and oracle reject this world.
+
 ### Rust builds without dependency downloads
 
 Use `--template desktop --language rust` for the Rust Component desktop starter

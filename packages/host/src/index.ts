@@ -13,6 +13,6 @@ export { createHost, createResourceOwner, toLegacyHandle } from "./runtime.js";
 export type * from "./kits/contracts.js";
 export { headless, bootstrapHeadless } from "./kits/headless.js";
 export type { HeadlessApplicationContext, HeadlessPluginContext, HeadlessStart, HeadlessSetup } from "./kits/headless.js";
-export { HostPlanError, hostPlanData, canonicalHostJson, defineConfig, defineHostKit, defineHostPlugin, extractHostConfig, resolveHostPlan } from "./kits/resolve.js";
+export { HostPlanError, hostPlanData, canonicalHostJson, defineConfig, defineHostKit, defineHostPlugin, extractHostConfig, resolveHostPlan, verifyHostPlan } from "./kits/resolve.js";
 export { createAttenuatedGrant, createCheckpointStore, createProviderSubstitutionMap, revokeAndJoin } from "./attenuation.js";
 export type { AttenuatedGrant, DraftCheckpoint, CheckpointStore, ProviderSubstitutionMap } from "./attenuation.js";

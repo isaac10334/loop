@@ -1,8 +1,12 @@
 //! Real-window lifecycle fixture. `--smoke` does not inject OS input.
+#[path = "../../../crates/loop-replay/src/game_host/gpu_buffer.rs"]
+mod gpu_buffer;
+#[path = "../../../crates/loop-replay/src/game_host/hud_gpu.rs"]
 mod hud_gpu;
 mod input;
 mod presentation;
 mod semantic_hud;
+#[path = "../../../crates/loop-replay/src/game_host/window_metrics.rs"]
 mod window_metrics;
 mod workload;
 

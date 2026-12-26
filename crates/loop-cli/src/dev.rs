@@ -1,4 +1,5 @@
 //! Trusted-local development tasks. Cargo and JS tools own their dependencies.
+pub(crate) mod moonbit;
 use anyhow::{Context, Result, bail, ensure};
 use clap::{Args, ValueEnum};
 use serde::{Deserialize, Serialize};
@@ -24,12 +25,29 @@ pub fn install_cancellation() -> Result<()> {
 #[derive(Clone, Copy, Debug, ValueEnum, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Language {
+    Moonbit,
     Rust,
     Typescript,
+}
+impl Language {
+    pub fn supports_offline(self) -> bool {
+        !matches!(self, Self::Typescript)
+    }
+    fn bindings(self) -> &'static str {
+        match self {
+            Self::Moonbit => moonbit::BINDINGS,
+            Self::Rust => "loopkit:app/application@0.1.0",
+            Self::Typescript => "loopkit:app/application-sync@0.1.0",
+        }
+    }
 }
 #[derive(Clone, Copy, Debug, ValueEnum)]
 pub enum Template {
     Component,
+    /// MoonBit task inspector contribution (no host imports).
+    Panel,
+    /// MoonBit task inspector panel with one borrowed extension slot.
+    PanelGroup,
     Desktop,
     /// Native wgpu viewport + keyboard-accessible semantic Loop UI + fixed-step Rust Component + headless replay.
     Game,
@@ -44,6 +62,7 @@ pub struct Create {
     pub path: PathBuf,
     #[arg(long, value_enum)]
     pub template: Option<Template>,
+    /// Default: moonbit for headless components; rust for desktop and game.
     #[arg(long, value_enum)]
     pub language: Option<Language>,
     /// Defaults to generated for legacy templates. Games always use the embedded host.
@@ -138,15 +157,25 @@ impl Manifest {
                 self.item_type == "component"
                     && self.host == "embedded"
                     && self.host_source.is_none()
-                    && matches!(self.language, Language::Rust),
-                "E_WIT_PROFILE: runtime requires a Rust component, embedded host and no host_source"
+                    && self.language.supports_offline(),
+                "E_WIT_PROFILE: runtime requires a Rust or MoonBit component, embedded host and no host_source"
             );
             ensure!(
                 matches!(&self.grants, Grants::Mode(mode) if mode == "none"),
                 "E_WIT_GRANTS: expected grants = \"none\""
             );
+            if matches!(self.language, Language::Moonbit) {
+                ensure!(
+                    moonbit::world(&self.bindings).is_some_and(|world| profile.denies_wasi(world)),
+                    "E_MOONBIT_WORLD: expected validator, panel or parent with WASI denied"
+                );
+            }
             return profile.validate();
         }
+        ensure!(
+            !matches!(self.language, Language::Moonbit),
+            "E_MOONBIT_WORLD: expected a custom [runtime] profile"
+        );
         // Old manifests encode a template name as a type. Validate that tag for
         // compatibility only; the exact WIT identity selects the runtime.
         if self.replay_adapter() {
@@ -171,10 +200,7 @@ impl Manifest {
                 self.host != "embedded",
                 "E_GAME_HOST: embedded host requires a game project"
             );
-            let expected = match self.language {
-                Language::Rust => "loopkit:app/application@0.1.0",
-                Language::Typescript => "loopkit:app/application-sync@0.1.0",
-            };
+            let expected = self.language.bindings();
             ensure!(
                 self.bindings == expected,
                 "language requires bindings = {expected}"
@@ -213,6 +239,15 @@ fn write(path: impl AsRef<Path>, content: impl AsRef<[u8]>) -> Result<()> {
     fs::write(path, content)?;
     Ok(())
 }
+fn languages(template: Template) -> &'static [Language] {
+    match template {
+        Template::Component => &[Language::Moonbit, Language::Rust, Language::Typescript],
+        Template::Panel | Template::PanelGroup => &[Language::Moonbit],
+        Template::Desktop => &[Language::Rust, Language::Typescript],
+        Template::Game => &[Language::Rust],
+    }
+}
+
 pub fn create(mut options: Create) -> Result<PathBuf> {
     if !options.yes && std::io::stdin().is_terminal() {
         if options.template.is_none() {
@@ -223,34 +258,59 @@ pub fn create(mut options: Create) -> Result<PathBuf> {
                         "Game host (native wgpu viewport + semantic Loop UI + fixed-step Rust Component)",
                         "Desktop application (WebView2)",
                         "Component (headless)",
+                        "Task inspector panel (MoonBit)",
+                        "Task inspector parent panel (MoonBit)",
                     ])
                     .default(0)
                     .interact()?
                 {
                     0 => Template::Game,
                     1 => Template::Desktop,
-                    _ => Template::Component,
+                    2 => Template::Component,
+                    3 => Template::Panel,
+                    _ => Template::PanelGroup,
                 },
             );
         }
-        if options.language.is_none() {
-            options.language = Some(
-                if dialoguer::Select::new()
-                    .with_prompt("Language")
-                    .items(["Rust (P3 async)", "TypeScript (sync component ABI)"])
-                    .default(0)
-                    .interact()?
-                    == 0
-                {
-                    Language::Rust
-                } else {
-                    Language::Typescript
-                },
-            );
+        if options.language.is_none()
+            && !matches!(
+                options.template,
+                Some(Template::Game | Template::Panel | Template::PanelGroup)
+            )
+        {
+            let choices = languages(options.template.unwrap());
+            let labels: Vec<_> = choices
+                .iter()
+                .map(|language| match language {
+                    Language::Moonbit => "MoonBit (headless WIT validator)",
+                    Language::Rust => "Rust (P3 async)",
+                    Language::Typescript => "TypeScript (sync component ABI)",
+                })
+                .collect();
+            let choice = dialoguer::Select::new()
+                .with_prompt("Language")
+                .items(&labels)
+                .default(0)
+                .interact()?;
+            options.language = Some(choices[choice]);
         }
     }
     let template = options.template.unwrap_or(Template::Desktop);
-    let language = options.language.unwrap_or(Language::Rust);
+    let language = options.language.unwrap_or(languages(template)[0]);
+    let moonbit = matches!(language, Language::Moonbit);
+    let panel = matches!(template, Template::Panel | Template::PanelGroup);
+    ensure!(
+        !panel || moonbit,
+        "E_CONFIG_FLAGS: --template panel requires MoonBit"
+    );
+    if moonbit {
+        ensure!(
+            (matches!(template, Template::Component) || panel)
+                && options.host.is_none()
+                && options.host_source.is_none(),
+            "E_CONFIG_FLAGS: MoonBit requires --template component or panel with its embedded host; omit --host and --host-source"
+        );
+    }
     let name = options
         .path
         .file_name()
@@ -271,7 +331,13 @@ pub fn create(mut options: Create) -> Result<PathBuf> {
     fs::create_dir_all(parent)?;
     let host_source = options
         .host_source
-        .or_else(|| std::env::var_os("LOOP_HOST_SOURCE").map(PathBuf::from))
+        .or_else(|| {
+            if moonbit {
+                None
+            } else {
+                std::env::var_os("LOOP_HOST_SOURCE").map(PathBuf::from)
+            }
+        })
         .map(|path| path.canonicalize())
         .transpose()
         .context("host source checkout missing")?;
@@ -295,18 +361,24 @@ pub fn create(mut options: Create) -> Result<PathBuf> {
             "E_CONFIG_FLAGS: --template game uses Loop's embedded native wgpu + headless host; do not pass --host-source"
         );
     }
+    let bindings = match template {
+        Template::Panel => moonbit::PANEL,
+        Template::PanelGroup => moonbit::PARENT,
+        Template::Game => "loopkit:game/game-app@0.1.0",
+        _ => language.bindings(),
+    };
     let m = Manifest {
         version: 1,
         name: name.clone(),
         item_type: match template {
             Template::Game => "game",
             Template::Desktop => "application",
-            Template::Component => "component",
+            Template::Component | Template::Panel | Template::PanelGroup => "component",
         }
         .into(),
         source: "component".into(),
         language,
-        host: if matches!(template, Template::Game) {
+        host: if moonbit || matches!(template, Template::Game) {
             "embedded"
         } else if matches!(options.host, Some(Host::User)) {
             "user"
@@ -314,19 +386,15 @@ pub fn create(mut options: Create) -> Result<PathBuf> {
             "generated"
         }
         .into(),
-        bindings: if matches!(template, Template::Game) {
-            "loopkit:game/game-app@0.1.0"
-        } else {
-            match language {
-                Language::Rust => "loopkit:app/application@0.1.0",
-                Language::Typescript => "loopkit:app/application-sync@0.1.0",
-            }
-        }
-        .into(),
+        bindings: bindings.into(),
         host_source,
-        runtime: None,
-        grants: Grants::Notes {
-            notes: "read-only".into(),
+        runtime: moonbit::world(bindings).map(crate::typed_world::Profile::moonbit),
+        grants: if moonbit {
+            Grants::Mode("none".into())
+        } else {
+            Grants::Notes {
+                notes: "read-only".into(),
+            }
         },
         host_version: env!("CARGO_PKG_VERSION").into(),
     };
@@ -346,10 +414,12 @@ pub fn create(mut options: Create) -> Result<PathBuf> {
 }
 fn scaffold(dir: &Path, m: &Manifest) -> Result<()> {
     write(dir.join("loop.toml"), toml::to_string_pretty(m)?)?;
-    write(
-        dir.join("rust-toolchain.toml"),
-        include_str!("../assets/rust-toolchain.toml"),
-    )?;
+    if !matches!(m.language, Language::Moonbit) {
+        write(
+            dir.join("rust-toolchain.toml"),
+            include_str!("../assets/rust-toolchain.toml"),
+        )?;
+    }
     write(
         dir.join(".gitignore"),
         "**/target/\n**/node_modules/\n**/dist/\n.loop/\n",
@@ -403,11 +473,15 @@ fn scaffold(dir: &Path, m: &Manifest) -> Result<()> {
         )?;
         return Ok(());
     }
+    if matches!(m.language, Language::Moonbit) {
+        return moonbit::scaffold(dir, &m.bindings);
+    }
     write(
         dir.join("component/wit/application.wit"),
         include_str!("../assets/application.wit"),
     )?;
     match m.language {
+        Language::Moonbit => unreachable!(),
         Language::Rust => {
             write(
                 dir.join("component/Cargo.toml"),
@@ -432,7 +506,7 @@ fn scaffold(dir: &Path, m: &Manifest) -> Result<()> {
         Language::Typescript => {
             write(
                 dir.join("component/package.json"),
-                r#"{"private":true,"type":"module","dependencies":{"@bytecodealliance/componentize-js":"0.22.0","@bytecodealliance/jco":"1.32.1","typescript":"6.0.2"}}"#,
+                include_str!("../templates/typescript/package.json").trim_end(),
             )?;
             write(
                 dir.join("component/app.ts"),
@@ -472,13 +546,18 @@ fn overlay_files(source: &Path, target: &Path, name: &str, language: Language) -
             overlay_files(&entry.path(), &dest, name, language)?;
         } else {
             let text = fs::read_to_string(entry.path()).context("template files must be UTF-8")?;
-            write(dest, env.render_str(&text, minijinja::context! { name => name, language => match language { Language::Rust => "rust", Language::Typescript => "typescript" } })?)?;
+            write(
+                dest,
+                env.render_str(
+                    &text,
+                    minijinja::context! { name => name, language => language },
+                )?,
+            )?;
         }
     }
     Ok(())
 }
 pub fn add(workspace: &Path, name: String, language: Language) -> Result<()> {
-    Manifest::read(workspace)?;
     validate_name(&name)?;
     let destination = workspace.join("components").join(&name);
     let m = Manifest::read(workspace)?;
@@ -486,13 +565,27 @@ pub fn add(workspace: &Path, name: String, language: Language) -> Result<()> {
         path: destination.clone(),
         template: Some(Template::Component),
         language: Some(language),
-        host: Some(Host::Generated),
+        host: (!matches!(language, Language::Moonbit)).then_some(Host::Generated),
         yes: true,
-        host_source: m.host_source,
+        host_source: m
+            .host_source
+            .filter(|_| !matches!(language, Language::Moonbit)),
         template_dir: None,
     })?;
     // Directory discovery avoids rewriting user-owned manifest text transactionally.
-    println!("Added {}. Run: loop run {}", name, destination.display());
+    println!("Added {name}");
+    next_steps(&destination)
+}
+
+pub fn next_steps(path: &Path) -> Result<()> {
+    if matches!(Manifest::read(path)?.language, Language::Moonbit) {
+        println!(
+            "Next: review {} and prepare the pinned MoonBit SDK before running.",
+            path.join("README.md").display()
+        );
+    } else {
+        println!("Next: loop run {}", path.display());
+    }
     Ok(())
 }
 
@@ -557,34 +650,38 @@ fn process(
             .stdout(file.try_clone()?);
         messages = Some(file);
     }
+    let status = wait_for_tool(&mut command, program)?;
+    if !status.success() && offline {
+        let target = if matches!(task, Task::RustComponent { .. }) {
+            " --target wasm32-wasip2"
+        } else {
+            ""
+        };
+        bail!(
+            "{label} offline Cargo command failed with {status} (see Cargo diagnostics above). For missing tools or dependencies, prepare on a connected machine: `rustup toolchain install {RUST_TOOLCHAIN}{target}` and `cargo +{RUST_TOOLCHAIN} fetch --locked{target} --manifest-path \"{}\"`, or supply the locked dependencies with Cargo vendoring.",
+            dir.join("Cargo.toml").display(),
+        );
+    }
+    ensure!(status.success(), "{program} failed with {status}");
+    if let (
+        Task::RustComponent {
+            artifact: Some(wasm),
+            ..
+        },
+        Some(file),
+    ) = (task, messages)
+    {
+        crate::typed_world::check_artifact(file, dir, &wasm)?;
+    }
+    Ok(())
+}
+fn wait_for_tool(command: &mut Command, program: &str) -> Result<std::process::ExitStatus> {
     let mut child = command
         .spawn()
         .with_context(|| format!("start {program}; run loop doctor"))?;
     loop {
         if let Some(status) = child.try_wait()? {
-            if !status.success() && offline {
-                let target = if matches!(task, Task::RustComponent { .. }) {
-                    " --target wasm32-wasip2"
-                } else {
-                    ""
-                };
-                bail!(
-                    "{label} offline Cargo command failed with {status} (see Cargo diagnostics above). For missing tools or dependencies, prepare on a connected machine: `rustup toolchain install {RUST_TOOLCHAIN}{target}` and `cargo +{RUST_TOOLCHAIN} fetch --locked{target} --manifest-path \"{}\"`, or supply the locked dependencies with Cargo vendoring.",
-                    dir.join("Cargo.toml").display(),
-                );
-            }
-            ensure!(status.success(), "{program} failed with {status}");
-            if let (
-                Task::RustComponent {
-                    artifact: Some(wasm),
-                    ..
-                },
-                Some(file),
-            ) = (task, messages)
-            {
-                crate::typed_world::check_artifact(file, dir, &wasm)?;
-            }
-            return Ok(());
+            return Ok(status);
         }
         if CANCELLED.load(Ordering::SeqCst) {
             #[cfg(windows)]
@@ -604,12 +701,13 @@ pub fn build(path: &Path, release: bool, package: bool, offline: bool) -> Result
     let dir = path.canonicalize()?;
     let m = Manifest::read(&dir)?;
     ensure!(
-        !offline || matches!(m.language, Language::Rust),
-        "--offline is only supported for Rust source builds"
+        !offline || m.language.supports_offline(),
+        "--offline is only supported for Rust and MoonBit source builds"
     );
     let source = dir.join(&m.source);
     let profile = if release { "release" } else { "debug" };
     let wasm = match m.language {
+        Language::Moonbit => return moonbit::build(&dir, &m, false),
         Language::Rust => {
             let mut args = vec!["build", "--target", "wasm32-wasip2"];
             if offline {

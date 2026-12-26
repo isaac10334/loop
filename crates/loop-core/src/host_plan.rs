@@ -433,7 +433,8 @@ fn is_hex64(s: &str) -> bool {
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
-fn validate_config(config: &InertConfig) -> Result<(), HostPlanError> {
+/// Check an inert declaration before resolving any executable module pins.
+pub fn validate_config(config: &InertConfig) -> Result<(), HostPlanError> {
     if config.schema_version != 1 {
         return Err(HostPlanError::new("E_SCHEMA_VERSION", "Expected schema 1"));
     }

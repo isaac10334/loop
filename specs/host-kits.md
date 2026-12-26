@@ -80,6 +80,28 @@ A preview must be able to use substitute providers and discard its local changes
 Restoring a generation and its compatible local state does not undo committed
 external effects. Remote references and durable transactions are later design work.
 
+### Implemented: local task diagnostics
+
+The [task inspector](../tooling/task-inspector/README.md) implements a narrower
+runtime profile than the general proposals below. Its host owns the catalog and
+one named diagnostics slot. A local kit lists installed contributions, each with
+an artifact digest. Rust resolves the HK1 plan; the adapter verifies the exact
+placement, pins and ordered child list before activation. Neither the catalog
+nor the plan conveys a grant.
+
+A selected [parent](../contracts/task-panel/wit/parent.wit) may borrow one
+extension resource during mount. The host accepts one request for exactly the
+reviewed capacity, then starts the named [leaves](../contracts/task-panel/wit/panel.wit)
+in order. The parent's live scope owns these instances, not the installed entries.
+No child receives the resource. This supports one level, not recursive delegation.
+
+Selection stages a complete first result before advancing the generation. Failed
+or cancelled staging leaves the old binding intact. Successful selection revokes
+old handles and joins child cleanup before parent disposal. Rollback creates new
+instances from the prior selection; it does not rewind memory or external effects.
+The catalog stays live. Both placements require reviewed artifacts; the guest
+never receives a DOM reference or executes a workspace task.
+
 ## 1. Vocabulary and selected initial integrations
 
 | Term | Contract |
@@ -379,9 +401,32 @@ module references resolved to pinned content, registration keys/dependency edges
 application entry, build recipe references, engine/renderer descriptors and budgets.
 Include per-field origin locations and diagnostics; keep origins and timestamps
 outside the canonical content-digest projection. Reuse workspace build identities
-rather than inventing a second source snapshot. Canonical JSON uses sorted object
-keys, preserved array order, UTF-8 and finite numbers; reject prototype-bearing
-objects, accessors, functions, cycles, undefined, bigint and duplicate wire keys.
+rather than inventing a second source snapshot.
+
+**Implemented HK1 wire identity.** Hash compact UTF-8 JSON excluding `planId` and
+`provenance`. Compare keys by Unicode scalar value (UTF-8 byte order), without
+normalization, not by UTF-16 code units or locale. Preserve array order. Reject
+unpaired surrogates. The reference is the released Rust verifier reading the
+serialized plan: integral tokens fitting i64 or u64 use decimal integers; other
+numbers use finite binary64 with the verifier's shortest rendering. For JS
+producers, `-0` travels as `0`, `0.000001` hashes as `1e-6`, and `1e20` hashes
+as `1e+20`. See the [release vectors](../packages/host/test/kits.test.ts).
+Do not retry a rejected digest with another encoding. Regenerate the plan from
+reviewed inputs and obtain fresh approval if its identity changes.
+
+TypeScript copies inert data from descriptors before serialization. It rejects
+custom prototypes, accessors, unexpected functions, cycles, undefined and bigint.
+Only declared plugin lifecycle callbacks become hook names. Proxies and trusted
+JS modules are not sandboxed. Rust owns config validation, ordering, canonical
+bytes, digest and replay checks in native code and in an import-free Wasm build.
+The strict decoder rejects duplicate wire keys. The Wasm adapter limits request
+and response to 1 MiB each, memory to 64 MiB, and each target to 128 plugins,
+128 runtime contributions and 256 ordering references. These are adapter limits,
+not alternate identity rules. Rebuild with `bun tooling/host-plan-wasm/build.ts`
+using the pinned Rust toolchain with `wasm32-unknown-unknown` prepared. Append
+`--check` to verify byte equality. Replay Chrome plans from the browser acceptance
+receipt with `loop inspect --plan FILE --json` after saving one `browser-hk1`
+test's `plan` object. Its synthetic module hashes test composition only.
 
 ```ts
 // Proposed data-only type; runtime schemas, not TS erasure, enforce this boundary.

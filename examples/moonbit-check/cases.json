@@ -1,0 +1,6 @@
+[
+  {"call":{"export":"check","args":{"count":0}},"expect":1},
+  {"call":{"export":"check","args":{"count":41}},"expect":42},
+  {"call":{"export":"check","args":{"count":2147483647}},"expect":2147483648},
+  {"call":{"export":"check","args":{"count":4294967295}},"expect":0}
+]

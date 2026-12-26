@@ -1,7 +1,7 @@
 //! Join CPU phases and authored GPU pass pairs by the recording's frame index.
 //! Only the setup frame is excluded. No per-frame GPU synchronization here.
 use super::{Row, Timeline};
-use crate::game_host::{scene_gpu::Upload, sha256_bytes, window_metrics::summary};
+use crate::game_host::{scene_gpu::Upload, sha256_bytes};
 use anyhow::{Result, ensure};
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -10,6 +10,27 @@ use windows_sys::Win32::System::{
     ProcessStatus::{K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS},
     Threading::GetCurrentProcess,
 };
+
+pub(crate) fn summary(mut values: Vec<f64>) -> Value {
+    if values.is_empty() {
+        return Value::Null;
+    }
+    values.sort_by(f64::total_cmp);
+    let at = |numerator: usize, denominator: usize| {
+        let rank = (values.len() * numerator).div_ceil(denominator);
+        round(values[rank.saturating_sub(1).min(values.len() - 1)])
+    };
+    json!({
+        "p50": at(50, 100),
+        "p95": at(95, 100),
+        "p99": at(99, 100),
+        "worst": round(*values.last().unwrap()),
+    })
+}
+
+fn round(value: f64) -> f64 {
+    (value * 1000.0).round() / 1000.0
+}
 
 #[derive(Default, Serialize)]
 #[serde(rename_all = "camelCase")]

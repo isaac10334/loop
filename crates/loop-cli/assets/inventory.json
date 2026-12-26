@@ -15,6 +15,10 @@
       "bytes": 11210,
       "sha256": "8df41831420b8d9524754f18bc070203dbb52283b8d13162d39465b7657e6044"
     },
+    "assets/moonbit.json": {
+      "bytes": 4159,
+      "sha256": "025116b47ad138b50ac11b2d17273b5b55939cf2504eb19ae84a136fdb75c5ab"
+    },
     "assets/protocol-golden.json": {
       "bytes": 1147,
       "sha256": "e21161b431c9f25d8614cfbecdbee207bae5a3dba956abf333cd80cec137c359"
@@ -28,8 +32,8 @@
       "sha256": "10b2a7a20ecc0bfbb7e8860565332fe7e1a7b60abb4a15730c13985ae67d2be0"
     },
     "host-tools/dist/worker.js": {
-      "bytes": 172531,
-      "sha256": "3a73cc5aebeb3be1ff971673573b69cbbea98afb6ec5edf272eed5527c694b20"
+      "bytes": 1012379,
+      "sha256": "730f2eb695e96880254f9d7e0fa0c4f7b31dc895079ed86fa27c2e51306fd356"
     },
     "templates/kits/app.ts": {
       "bytes": 1098,
@@ -46,6 +50,22 @@
     "templates/kits/status.ts": {
       "bytes": 703,
       "sha256": "7e9b0bb94aec69c3cd5d2cbda2aa48359428faeb762043ad9bc5cb8138ad0349"
+    },
+    "templates/moonbit/README.md": {
+      "bytes": 1361,
+      "sha256": "1f391a0ae277284f172647224576952219fe3e17c50ca69676e0afcd0abef4a0"
+    },
+    "templates/moonbit/panel-cases.json": {
+      "bytes": 231,
+      "sha256": "dfc9798f741afc34fdb3d4efe88f5251cd1416ce47a29ae499e55637f1412f7c"
+    },
+    "templates/moonbit/panel.mbt": {
+      "bytes": 163,
+      "sha256": "51dd25e410bdd328fdaf841f2dd550ba4b708233b17a67c301cf00833ccae644"
+    },
+    "templates/moonbit/parent.mbt": {
+      "bytes": 200,
+      "sha256": "7ba8897bcbfa8013ff9d7f97901fe2d9524bfce73ad816d9c7411db95dbaf1f0"
     },
     "templates/rust-game/Cargo.lock": {
       "bytes": 8372,
@@ -86,18 +106,24 @@
     "templates/typescript/build.mjs": {
       "bytes": 400,
       "sha256": "2db578ebdd951a4bcfcfb5e3fab0fcbec55eccad0202c30cc75aef5cc5779af6"
+    },
+    "templates/typescript/package.json": {
+      "bytes": 149,
+      "sha256": "e10ac6f019281dbf1b967e8282a5fbb73482338b548b0902ae1f98adc288a253"
     }
   },
   "sources": {
     "contracts/application/wit/application.wit": "bd183ce1377c0920c469744131895440c926303b2a8d53e9cc5c2a9fbf10ee39",
     "contracts/game/wit/game.wit": "04e83a9be941e2b7510d4a8f080f242916bed004a3e369aca5ffa0d262025c5c",
     "contracts/host-kit-protocol-golden.json": "e21161b431c9f25d8614cfbecdbee207bae5a3dba956abf333cd80cec137c359",
+    "contracts/task-panel/wit/panel.wit": "2486a743dff436641f6807d47a67aa9c79856b26324e9a554d734b72959e872a",
+    "contracts/task-panel/wit/parent.wit": "202b872c2a5cbefd55e1e27410c43c01704810672bb9ee69bf0eaaea92d601ef",
     "crates/loop-cli/host-tools/browser-assets.ts": "0ba57afe347bb3348e957c840790bff91a950a5e8df7512a38b3593c67a6af2f",
     "crates/loop-cli/host-tools/browser-live.ts": "1175e8434d8df497dfca755366b3a7461636a684cd12375f76d6c5cdaba18c95",
     "crates/loop-cli/host-tools/build.ts": "bd409691309421691e4c49bcf667117c4bdb961f1a0d6c80db46f77e2ef2c6d5",
-    "crates/loop-cli/host-tools/development.ts": "89cb160880bd1d1ed44b2bbc26dc86bd5bcc96c4f791f7dbf14c772d0771a3c9",
+    "crates/loop-cli/host-tools/development.ts": "40788bc86aa5a9412468a5ecb81363af8ed98b4eac7d94ced94577abc5abf8bc",
     "crates/loop-cli/host-tools/diagnostic.ts": "d71c2c3ecfe15f8a3588fef3172cce26edc991b9442dfa82e80fe4c5b058e9f8",
-    "crates/loop-cli/host-tools/evaluate.ts": "0c2e7c10c132384de78a99380c1fd3e412cb06e5cd5ee97b88e53d1baa16cd45",
+    "crates/loop-cli/host-tools/evaluate.ts": "3eda63ac66a8b1ede633c8f0cda4fbb50a4ab0da23ffad29731335fbfaac7dbe",
     "crates/loop-cli/host-tools/launch-record.ts": "e475630c058c46bb9e01a73e9765f7675d59bea5a2da4f1e6611122a30e8bfcd",
     "crates/loop-cli/host-tools/native-process.ts": "be104fe451b39cb6433996812cb6fb171b4587a07329f843e960601c6d4c48db",
     "crates/loop-cli/host-tools/native.ts": "68261f622246098fd86e03b796e76de29ab8f7c6b146a3966c8568e325588703",
@@ -112,6 +138,10 @@
     "crates/loop-cli/templates/kits/headless-app.ts": "bb0fce3f665bbd9b1bc65932b2c84c4b7f164bd45c2f00e745d43190d1bbbe51",
     "crates/loop-cli/templates/kits/status-provider.ts": "0c5c2753417e845451c35bf40d15040ebbfe57d218a77fa47feb4afeb85211d0",
     "crates/loop-cli/templates/kits/status.ts": "7e9b0bb94aec69c3cd5d2cbda2aa48359428faeb762043ad9bc5cb8138ad0349",
+    "crates/loop-cli/templates/moonbit/README.md": "1f391a0ae277284f172647224576952219fe3e17c50ca69676e0afcd0abef4a0",
+    "crates/loop-cli/templates/moonbit/panel-cases.json": "dfc9798f741afc34fdb3d4efe88f5251cd1416ce47a29ae499e55637f1412f7c",
+    "crates/loop-cli/templates/moonbit/panel.mbt": "51dd25e410bdd328fdaf841f2dd550ba4b708233b17a67c301cf00833ccae644",
+    "crates/loop-cli/templates/moonbit/parent.mbt": "7ba8897bcbfa8013ff9d7f97901fe2d9524bfce73ad816d9c7411db95dbaf1f0",
     "crates/loop-cli/templates/rust-game/Cargo.lock": "716576733dabcc8eb32d46ad22bd8e3f0cdd9e9e22d1e767f63aa632c8fa47bb",
     "crates/loop-cli/templates/rust-game/brush.json": "63ac183eff4707b85e71e2738f37d206a691088bb50bcb764dde300c01b27f25",
     "crates/loop-cli/templates/rust-game/lib.rs": "a9f4022d0d72ef75a4a3bde9d1aab734633672088410ed88ac341462bcfed32e",
@@ -122,6 +152,12 @@
     "crates/loop-cli/templates/rust/lib.rs": "bfe3b657a4bd0d552cb10205d8612bfebd32d42eb1ca805d9f1058cf65ecafb9",
     "crates/loop-cli/templates/typescript/app.ts": "b8c957fd58dcd18be38b906eb46c00bdba7dded0b910fa5b43acd3e276f33011",
     "crates/loop-cli/templates/typescript/build.mjs": "2db578ebdd951a4bcfcfb5e3fab0fcbec55eccad0202c30cc75aef5cc5779af6",
+    "crates/loop-cli/templates/typescript/package.json": "e10ac6f019281dbf1b967e8282a5fbb73482338b548b0902ae1f98adc288a253",
+    "examples/moonbit-check/cases.json": "d2acaadc3713c5f3114e46b575fa97eb11b3f6bad4e56d13de55402258bdb804",
+    "examples/moonbit-check/check.mbt": "15f01cd3c23223ae6a71f59980446f08a2d24b6067c1509f100ae86609160df9",
+    "examples/moonbit-check/component/wit/contract.wit": "953df55737e0b179e6653d32265c9653039b28c45f24d7944535f91edbbc119f",
+    "examples/moonbit-check/pins.json": "d8df11ffbf3251740badb280f4c41142a1e0c7ad8ca03ffe21bd6562dada8e36",
+    "examples/moonbit-check/prepare.ps1": "bec06923c2172861dd195f5538d56a49ac0cd56d0599ebc93aa7b196a6566e1d",
     "packages/capabilities/dist/index.d.ts": "21f52b10591c9cfdd268e851bb3ba550e81b679087a8abc024f70481c0c85e44",
     "packages/capabilities/dist/index.d.ts.map": "0e8614316e0caaad3045c13e0de4ff75785859316968f6653bec949b7934d425",
     "packages/capabilities/dist/index.js": "26c479a3bc740b1fc765df51ccb1c4994dd1618a9c9181b2735f75e4ca472e59",
@@ -167,9 +203,9 @@
     "packages/host-browser/dist/gpu.js": "52a4d0ba9ab104ebdead3804dfcd47e6f6ae27d751407f27e798091de2b6f49b",
     "packages/host-browser/dist/gpu.js.map": "8f24170546f4a7969b3dc6476cf3665474d9022aa86f5a10f1d7cfeb87b5cc41",
     "packages/host-browser/dist/index.d.ts": "4fd6bc2af8567b8dd4b879bde7fe43fd92938e62d4f561d16061e1ea1acde13e",
-    "packages/host-browser/dist/index.d.ts.map": "4f91c933dfbdda3420902bdb62941c966c13efb8cf731847f54f28be8da611ef",
-    "packages/host-browser/dist/index.js": "462142ba0406cf88ae4f13e5303e06f8d67ea6c102f3f1ca4387357f7250a98f",
-    "packages/host-browser/dist/index.js.map": "a2a4f7b2a4ad471ba1c2262c4c2e9a3e038f36ddce635c0fea872547a257f05d",
+    "packages/host-browser/dist/index.d.ts.map": "954a7b9a3bd2928f6e5884843bd13e317ae83fe0235c4dc73d0ac6827f078485",
+    "packages/host-browser/dist/index.js": "ba169f01ed767b1fa23a0e95731de35f1fb78e0fc6893bfa804d10b64b4e9963",
+    "packages/host-browser/dist/index.js.map": "c03783e54f1a992a8384c549595582858a386c28ddc4ebe00488fa214cdc42a5",
     "packages/host-browser/dist/retained.d.ts": "37defd223a6ef598cf38e47e3d036b41c55dead0d784137505c88ccc2ed1dfb0",
     "packages/host-browser/dist/retained.d.ts.map": "f19bf3ddeb0ac43c52b741a3396224bf614dd5ff4e9c0168260bd2d87ccc125d",
     "packages/host-browser/dist/retained.js": "903900f9ab966acff8d99a75dc8d1b52dc45164f090a91f8c3b30acdf64afa15",
@@ -187,9 +223,9 @@
     "packages/host-browser/dist/runtime/webgpu.js": "de7b9b4a890a607ba481dfc01e6a179571bfa0d2f6d1a5f874b4f52745a3d8bb",
     "packages/host-browser/dist/runtime/webgpu.js.map": "edba92407553fafb64c7e2c0872eb8f8f44fc18d3acc1ec14f1e73d96d01013b",
     "packages/host-browser/dist/viewport-input.d.ts": "79aecc5c601d12a774cbeb9c2126e57b59eb09e795e7a6b961d48a06c81d6fb1",
-    "packages/host-browser/dist/viewport-input.d.ts.map": "b542facc487aa4ac894b465ab58274afaf58133536d49ff0c8617ea306e8a73c",
-    "packages/host-browser/dist/viewport-input.js": "3120a0914396707be0813b828fd80cc1138899785e4d318b113f61362ea8e695",
-    "packages/host-browser/dist/viewport-input.js.map": "da3405e3f896efdd2ab5fb5bb378b47fdc25078e4af05963c3e4b0871e2dba57",
+    "packages/host-browser/dist/viewport-input.d.ts.map": "8f775636bbe24882798f29f065a14f914bdb129961c7c8e6ed3dd04c37b2c2b2",
+    "packages/host-browser/dist/viewport-input.js": "e8284201d054b0db8178a9a021c0eed6d40322269d241ff9764bac221ed36fff",
+    "packages/host-browser/dist/viewport-input.js.map": "f38a3ab0ae2944687256575aadbb42b7f9b9a2d223f2fe51d0a3ded11116973a",
     "packages/host-browser/dist/windowed-list.d.ts": "13fcd73303f7dc3e8e371ec1a2bba0820f0d0e985bd63f6312a22fc7fd17154f",
     "packages/host-browser/dist/windowed-list.d.ts.map": "76adfba7e7214e4f93c97b0a79623a0754db63db6ab7ef5c7d62f9b77bf2766c",
     "packages/host-browser/dist/windowed-list.js": "0e9a4977090db9c8dca5536608123c57687cd5876c3a261398048a9e8530e266",
@@ -206,10 +242,10 @@
     "packages/host/dist/contracts.d.ts.map": "6e47823e3c3f69f9c7df25d57e1fdfabf98806c262df42d6f81554b49fa2bab6",
     "packages/host/dist/contracts.js": "427a6852d1b4fbc59c12b396120836e73895fb11bee3ec3841f58f9c9f32499d",
     "packages/host/dist/contracts.js.map": "4fcc757fb487479db32d5b2e7264542757309c43b177791ecfe6dd761150de26",
-    "packages/host/dist/index.d.ts": "2e7e75b4958c6ca4f17be7973bcd9ba7e05df1a0efe5358df2128e5440f314d6",
-    "packages/host/dist/index.d.ts.map": "e63cfbbb371c49873b319f6567eee701db31fb20bc3173d1462921d8fa036a27",
-    "packages/host/dist/index.js": "4f36f7c3c2721bf62dbedf65af4149f428c6b5932aaeb025bd970b02d49ee61a",
-    "packages/host/dist/index.js.map": "35475d4a54db16ac1e912880ed6f09f5aa7de383f4f05e8eb08af1d080b05990",
+    "packages/host/dist/index.d.ts": "b17a116cee9e5765b20588c18f81cb1869b34a36c4bb0bcbb19713a721cbce6d",
+    "packages/host/dist/index.d.ts.map": "1bcddf5d3196baf5e1197e65b31bdc4d29a56e506727e71e59504881c30973f3",
+    "packages/host/dist/index.js": "8218a739df125cacc2d4cc567be59ae12119a84dd506cc2028c3347e99de5767",
+    "packages/host/dist/index.js.map": "1899fb061a609a61d4c671cb9e0fa21f70ff9a7be2f8444a054fe62748e4b305",
     "packages/host/dist/kits/contracts.d.ts": "20bedc4c013ed561a7ac6d7f562bb393484947c46ec418b4c262b22d1b7c77d0",
     "packages/host/dist/kits/contracts.d.ts.map": "57abfa0960ed40e91ad3d9c2b6261ece5ce4fad5d5a2b07f462b379e5f7bdda1",
     "packages/host/dist/kits/contracts.js": "427a6852d1b4fbc59c12b396120836e73895fb11bee3ec3841f58f9c9f32499d",
@@ -218,10 +254,14 @@
     "packages/host/dist/kits/headless.d.ts.map": "b507d0cd7a0e6f93081e6ca72537730b30241742b7f30a789cd5fd953b67bb50",
     "packages/host/dist/kits/headless.js": "3005a2adaf4ab2036b5ac484588a58f3384bceea75e68ce40d775f1fba9b362f",
     "packages/host/dist/kits/headless.js.map": "bc7ba32d82f71b5fda1e205a84cdcc9b81627c98c8c0d664811b4a327e5cadf1",
-    "packages/host/dist/kits/resolve.d.ts": "d7ab2dbe0f9b0b83167df4656a025d706473afc3fc2b4b937ed81ed0e82d7215",
-    "packages/host/dist/kits/resolve.d.ts.map": "be03d1305a0354788fe0e0984641ae169c73ef762f751abe2dfb50aaa312a5be",
-    "packages/host/dist/kits/resolve.js": "b99634fec9940c419e01a3f8c086f55e6adb1e75b81f168eb0a03a16d523de08",
-    "packages/host/dist/kits/resolve.js.map": "c63b54e5ad83d3552f93ddc182e2686a7dc1f3654e7af5ed28b38208167efe2b",
+    "packages/host/dist/kits/plan.generated.d.ts": "488956cb3c3554bd0550da06ee40f8cd0d34e332f5cc58eaea496d91bf3d3e3c",
+    "packages/host/dist/kits/plan.generated.d.ts.map": "4042e7791617ee655fe6f1931dd465ae09e31e610fe1e81fee56e0568606616f",
+    "packages/host/dist/kits/plan.generated.js": "74d53da0dda1a257b4723eb58d5e42799fe09473d72bf4314a5898290684a63d",
+    "packages/host/dist/kits/plan.generated.js.map": "a65c5056c8237a6ef1fc970323a1077f45cfb89aa461edd8a6118be852393208",
+    "packages/host/dist/kits/resolve.d.ts": "ea4c5398719137f1d6a49fff63acb2768cb53b6589f73809c854044505dfd72e",
+    "packages/host/dist/kits/resolve.d.ts.map": "19026ed5165f2a96e8d7f5e7ae8987ea7775fa27d4a060fd4c27b16c18ffe5ea",
+    "packages/host/dist/kits/resolve.js": "fe30e3207589252185423ef8210b8e1629fe54100ba0a0bd03be1c3a9ae40011",
+    "packages/host/dist/kits/resolve.js.map": "5860edb41825e57b682efb7b2452d04928080a22bdc173d2d8d34826428c4cc9",
     "packages/host/dist/runtime.d.ts": "00e99523f3373f824cd412bc3b95741baca998b2202619f2bd3d4b3488dbfa42",
     "packages/host/dist/runtime.d.ts.map": "e55f6a015ffed804a91b48a1cacd0e9d8d3eb974f4b82fb54cf6761bd0540a84",
     "packages/host/dist/runtime.js": "90ae35f1451b015da8dda907873aa34da4d566edfc626e065af637feb34c6f5e",

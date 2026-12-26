@@ -1,0 +1,14 @@
+package loop:task-inspector@1.0.0;
+
+interface grants {
+    resource extensions {
+        /// Request one ordered slot for the host's preselected child contributions.
+        open: func(capacity: u32) -> bool;
+    }
+}
+
+world parent {
+    import grants;
+    use grants.{extensions};
+    export mount: func(slot: borrow<extensions>, tasks: u32) -> string;
+}

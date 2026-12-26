@@ -20,7 +20,7 @@ loop-core = { path = "../loop-core", version = "=0.2.0" }
 loop-host = { path = "../loop-host", version = "=0.3.0", features = ["desktop", "presentation"] }
 loop-cloud = { path = "../loop-cloud", version = "=0.1.1" }
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
-tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }
 sha2 = "0.10"

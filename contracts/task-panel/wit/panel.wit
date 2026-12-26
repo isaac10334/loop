@@ -1,0 +1,6 @@
+package loop:task-inspector@1.0.0;
+
+/// Read-only summary of a task catalog. The host owns layout and activation.
+world panel {
+    export diagnose: func(tasks: u32, unavailable: u32, requested: u32) -> string;
+}

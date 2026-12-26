@@ -350,43 +350,25 @@ export function createViewportInputOwner(
         });
       };
 
-      const onKeyDown: EventListener = (raw) => {
-        if (closed || (!keyboardCaptured && !pointerLocked)) return;
+      const onKey = (kind: "key-down" | "key-up"): EventListener => (raw) => {
+        const down = kind === "key-down";
+        const canReleaseLock = down && pointerLocked;
+        if (closed || !(keyboardCaptured || canReleaseLock)) return;
         const e = raw as KeyboardEvent;
         const code = typeof e.code === "string" ? e.code : "";
         const key = typeof e.key === "string" ? e.key : "";
-        if (key === "Escape" || code === "Escape") {
+        if (down && (key === "Escape" || code === "Escape")) {
           release("escape");
           return;
         }
-        if (!keyboardCaptured) return;
-        if (record.spec.allowedCodes && !record.spec.allowedCodes.has(code)) return;
-        heldKeys.add(code);
+        if (!keyboardCaptured || (record.spec.allowedCodes && !record.spec.allowedCodes.has(code))) return;
+        if (down) heldKeys.add(code);
+        else heldKeys.delete(code);
         emit({
-          kind: "key-down",
+          kind,
           code,
           key,
-          repeat: !!e.repeat,
-          shiftKey: !!e.shiftKey,
-          ctrlKey: !!e.ctrlKey,
-          altKey: !!e.altKey,
-          metaKey: !!e.metaKey,
-          timeStamp: typeof e.timeStamp === "number" ? e.timeStamp : 0,
-        });
-      };
-
-      const onKeyUp: EventListener = (raw) => {
-        if (closed || !keyboardCaptured) return;
-        const e = raw as KeyboardEvent;
-        const code = typeof e.code === "string" ? e.code : "";
-        const key = typeof e.key === "string" ? e.key : "";
-        if (record.spec.allowedCodes && !record.spec.allowedCodes.has(code)) return;
-        heldKeys.delete(code);
-        emit({
-          kind: "key-up",
-          code,
-          key,
-          repeat: false,
+          repeat: down && !!e.repeat,
           shiftKey: !!e.shiftKey,
           ctrlKey: !!e.ctrlKey,
           altKey: !!e.altKey,
@@ -436,8 +418,8 @@ export function createViewportInputOwner(
         addScopedListener(doc, "pointerlockchange", onPointerLockChange);
         addScopedListener(doc, "pointerlockerror", onPointerLockError);
         addScopedListener(doc, "mousemove", onPointerMove);
-        addScopedListener(win, "keydown", onKeyDown);
-        addScopedListener(win, "keyup", onKeyUp);
+        addScopedListener(win, "keydown", onKey("key-down"));
+        addScopedListener(win, "keyup", onKey("key-up"));
         addScopedListener(win, "blur", onBlur);
         addScopedListener(doc, "visibilitychange", onVisibilityChange);
       };
