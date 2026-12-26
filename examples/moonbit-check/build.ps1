@@ -48,20 +48,8 @@ try {
     $moon = "$env:MOON_HOME/bin/moon.exe"
     $bind = "$Cache/wit-bindgen-0.64.1-x86_64-windows/wit-bindgen.exe"
     $wasm = "$Cache/wasm-tools-1.263.0-x86_64-windows/wasm-tools.exe"
-    if ($Fetch) {
-        New-Item -ItemType Directory $Cache | Out-Null
-        foreach ($id in 'moon','core','bindings','tools') {
-            $pin = $pins.archives[$id]
-            $zip = "$Cache/$id.zip"
-            Invoke-WebRequest $pin.url -OutFile $zip
-            Assert-Pin $zip $pin.sha256
-            $dest = switch ($id) { moon { $env:MOON_HOME } core { "$env:MOON_HOME/lib" } default { $Cache } }
-            New-Item -ItemType Directory $dest -Force | Out-Null
-            Invoke-Checked tar.exe -xf $zip -C $dest
-        }
-    }
+    if ($Fetch) { & "$PSScriptRoot/prepare.ps1" -Cache $Cache }
     foreach ($file in $pins.executables.Keys) { Assert-Pin "$Cache/$file" $pins.executables[$file] }
-    if ($Fetch) { Invoke-Checked $moon -C "$env:MOON_HOME/lib/core" bundle --warn-list -a --target wasm }
     Invoke-Checked $moon version --all
     Invoke-Checked $bind --version
     Invoke-Checked $wasm --version

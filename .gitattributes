@@ -9,6 +9,8 @@
 /crates/loop-host/src/**/*.html text eol=lf
 /crates/loop-replay/src/game_host/*.wgsl text eol=lf
 /examples/**/shaders/*.wgsl text eol=lf
+/examples/moonbit-check/*.json text eol=lf
+/examples/moonbit-check/*.mbt text eol=lf
 /examples/kit-workshop/native/Cargo.lock text eol=lf
 /examples/kit-workshop/web/** text=auto eol=lf
 /contracts/host-kit-protocol-golden.json text eol=lf

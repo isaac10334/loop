@@ -1,0 +1,24 @@
+# MoonBit validator
+
+Edit `component/src/check.mbt`. The CLI generates bindings for the synchronous,
+import-free `example:checks/validator@1.0.0` world. It does not run Moonrepo.
+
+Review `prepare.ps1` and `pins.json` before downloading native tools. On Windows
+x64 with PowerShell 7.2+ and tar.exe, prepare a private SDK once. For a cache
+prepared elsewhere, set the variable to its absolute path and skip preparation.
+
+```powershell
+./prepare.ps1
+$env:LOOP_MOONBIT_TOOLS = (Resolve-Path target/tools).Path
+loop inspect . --json
+loop build . --offline
+loop run . --headless --offline --wit-input call.json --json
+loop oracle target/component.wasm --project . --cases cases.json --json
+```
+
+The cache contains trusted native tools and a compiled standard library. Never
+use an untrusted cache. On a missing file or pin mismatch, prepare a fresh
+cache with `./prepare.ps1 -Cache <new-directory>` and select it explicitly.
+Builds check the compiler and generator pins embedded in the CLI, never install
+tools, and do not search PATH. Offline is not process isolation. The guest
+itself has no imports, filesystem, network or WASI grants.

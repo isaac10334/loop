@@ -439,7 +439,7 @@ impl Plan {
                 cmd,
                 Command::Build { offline: true, .. } | Command::Run { offline: true, .. }
             ) {
-                self.cost = "trusted host execution; frozen Cargo build";
+                self.cost = "trusted host execution; offline source build";
             }
         }
         Ok(Some(cmd))

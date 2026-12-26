@@ -19,6 +19,135 @@ fn json(root: &Path, args: &[&str]) -> serde_json::Value {
 }
 
 #[test]
+fn moonbit_default_is_inspectable_without_tools_and_pins_the_source() {
+    let work = tempfile::tempdir().unwrap();
+    let create = cli(
+        work.path(),
+        &["create", "sample", "--template", "component", "--yes"],
+    );
+    assert!(create.status.success(), "{create:?}");
+    let root = work.path().join("sample");
+    let report = json(&root, &["inspect", ".", "--json"]);
+    assert_eq!(report["result"]["guest"]["language"], "moonbit");
+    assert_eq!(report["result"]["guest"]["grants"], "none");
+    assert_eq!(report["executedConfig"], false);
+    assert!(!root.join("rust-toolchain.toml").exists());
+    let args = ["task", "plan", "build", "--json", "--", "--offline"];
+    let before = json(&root, &args);
+    fs::write(root.join("component/src/check.mbt"), "invalid").unwrap();
+    assert_ne!(before["digest"], json(&root, &args)["digest"]);
+    let cache = work.path().join("cache");
+    for error in ["E_MOONBIT_TOOL", "E_MOONBIT_PIN"] {
+        let out = Command::new(env!("CARGO_BIN_EXE_loop"))
+            .current_dir(&root)
+            .env("LOOP_MOONBIT_TOOLS", &cache)
+            .args(["build", ".", "--offline"])
+            .output()
+            .unwrap();
+        assert!(
+            !out.status.success() && String::from_utf8_lossy(&out.stderr).contains(error),
+            "{out:?}"
+        );
+        fs::create_dir_all(cache.join("moon/bin")).unwrap();
+        fs::write(cache.join("moon/bin/moon.exe"), "wrong").unwrap();
+    }
+    let add = cli(&root, &["add", "component", "other"]);
+    assert!(add.status.success(), "{add:?}");
+    assert!(
+        root.join("components/other/component/src/check.mbt")
+            .is_file()
+    );
+    for template in ["desktop", "game"] {
+        let out = cli(
+            &root,
+            &[
+                "create",
+                template,
+                "--template",
+                template,
+                "--language",
+                "moonbit",
+                "--yes",
+            ],
+        );
+        assert!(!out.status.success() && !root.join(template).exists());
+    }
+}
+
+#[test]
+#[ignore = "requires a prepared Windows x64 LOOP_MOONBIT_TOOLS cache"]
+fn moonbit_workspace_rebuild_and_oracle() {
+    let work = tempfile::tempdir().unwrap();
+    let create = cli(
+        work.path(),
+        &[
+            "create",
+            "sample",
+            "--template",
+            "component",
+            "--language",
+            "moonbit",
+            "--yes",
+        ],
+    );
+    assert!(create.status.success(), "{create:?}");
+    let root = work.path().join("sample");
+    let plan = json(
+        &root,
+        &["task", "plan", "build", "--json", "--", "--offline"],
+    );
+    let build = cli(
+        &root,
+        &[
+            "task",
+            "run",
+            "build",
+            "--expect",
+            plan["digest"].as_str().unwrap(),
+            "--",
+            "--offline",
+        ],
+    );
+    assert!(build.status.success(), "{build:?}");
+    let wasm = root.join("target/component.wasm");
+    let original = fs::read(&wasm).unwrap();
+    let call = [
+        "run",
+        ".",
+        "--offline",
+        "--headless",
+        "--wit-input",
+        "call.json",
+        "--json",
+    ];
+    let oracle = [
+        "oracle",
+        "target/component.wasm",
+        "--project",
+        ".",
+        "--cases",
+        "cases.json",
+        "--json",
+    ];
+    assert_eq!(json(&root, &call)["receipt"]["observation"]["result"], 42);
+    assert_eq!(fs::read(&wasm).unwrap(), original);
+    assert_eq!(json(&root, &oracle)["receipt"]["passed"], true);
+    let src = root.join("component/src/check.mbt");
+    let source = fs::read_to_string(&src).unwrap();
+    fs::write(&src, "invalid").unwrap();
+    assert!(!cli(&root, &call).status.success());
+    assert_eq!(fs::read(&wasm).unwrap(), original);
+    fs::write(&src, source.replace("+ 1U", "+ 2U")).unwrap();
+    assert_eq!(json(&root, &call)["receipt"]["observation"]["result"], 43);
+    let broken = cli(&root, &oracle);
+    assert!(
+        !broken.status.success()
+            && String::from_utf8_lossy(&broken.stderr).contains("E_WIT_MISMATCH"),
+        "{broken:?}"
+    );
+}
+
+#[test]
 fn component_task_discovers_without_loading_or_authorizing_the_selected_profile() {
     let work = tempfile::tempdir().unwrap();
     let root = work.path();

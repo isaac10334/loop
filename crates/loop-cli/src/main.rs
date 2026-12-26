@@ -133,7 +133,7 @@ enum Command {
         composed: Box<composed::Options>,
         #[arg(long)]
         writable: bool,
-        /// Build Rust project sources with a prepared Cargo cache or vendor directory, without downloads.
+        /// Use prepared dependencies for Rust or the pinned LOOP_MOONBIT_TOOLS cache without downloads.
         #[arg(long, conflicts_with = "config")]
         offline: bool,
         /// Record explicit operator consent for pinned Rust build tools (cargo/rustc SHA-256).
@@ -150,7 +150,7 @@ enum Command {
         path: PathBuf,
         #[arg(long)]
         release: bool,
-        /// Build Rust sources using their lockfiles and local Cargo dependencies only.
+        /// Use frozen Cargo dependencies or the prepared LOOP_MOONBIT_TOOLS cache.
         #[arg(long, conflicts_with = "config")]
         offline: bool,
         /// Record explicit operator consent for pinned Rust build tools (cargo/rustc SHA-256).
@@ -166,7 +166,7 @@ enum Command {
         /// Build and preview once without starting a watcher (TOML only).
         #[arg(long, conflicts_with = "config")]
         once: bool,
-        /// Use the frozen Rust dependency cache (TOML only).
+        /// Use frozen Cargo dependencies or prepared MoonBit tools (TOML only).
         #[arg(long, conflicts_with = "config")]
         offline: bool,
         #[command(flatten)]
@@ -262,7 +262,7 @@ enum Command {
 enum Add {
     Component {
         name: String,
-        #[arg(long, value_enum, default_value = "rust")]
+        #[arg(long, value_enum, default_value = "moonbit")]
         language: dev::Language,
         #[arg(long, default_value = ".")]
         workspace: PathBuf,
@@ -450,11 +450,8 @@ fn dispatch(command: Command) -> Result<()> {
                 execute_kit(req)
             } else {
                 let path = dev::create(options.legacy)?;
-                println!(
-                    "Created {}\nNext: loop run {}",
-                    path.display(),
-                    path.display()
-                );
+                println!("Created {}", path.display());
+                dev::next_steps(&path)?;
                 Ok(())
             }
         }

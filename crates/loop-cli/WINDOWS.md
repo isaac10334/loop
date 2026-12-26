@@ -183,6 +183,37 @@ loop build hello
 Keep the packaged executable and `component.wasm` together. `loop build --release`
 requests optimized builds. Move the old bundle before building another one.
 
+### Headless Component (candidate CLI, Windows x64)
+
+Check `loop create --help` for `moonbit` first. The released 0.3.0 CLI can
+judge a prepared Component but cannot build this language. With the candidate,
+`--template component` and `add component` default to MoonBit. The interactive
+Component picker uses the same default. Desktop and game selection is unchanged.
+Use `--language rust` or `--language typescript` for the application ABI.
+
+```powershell
+loop create validator --template component --yes
+Set-Location validator
+loop inspect . --json
+# Review prepare.ps1 and pins.json before the one-time native SDK download.
+./prepare.ps1
+$env:LOOP_MOONBIT_TOOLS = (Resolve-Path target/tools).Path
+$plan = loop task plan build --json -- --offline | ConvertFrom-Json
+loop task run build --expect $plan.digest -- --offline
+loop run . --offline --headless --wit-input call.json --json
+loop oracle target/component.wasm --project . --cases cases.json --json
+```
+
+Expect `42` and four passing cases. Only the synchronous, import-free
+`example:checks/validator@1.0.0` starter is qualified here. Edit
+`component/src/check.mbt` and rerun. Each invocation stages fresh bindings and
+builds optimized non-GC Wasm; Rust embeds UTF-16 metadata and validates the
+Component before replacing the output. Set `LOOP_BUILD_TIMINGS=1` for timings.
+No Cargo, JS runtime, PATH change or browser compiler is required for this build.
+The host checks compiler and binding generator identities against embedded pins.
+Use a private cache: the SDK, its helpers and prebuilt library are trusted local
+inputs. `--offline` does not sandbox them. The guest runs with no grants.
+
 ### Rust builds without dependency downloads
 
 Use `--template desktop --language rust` for the Rust Component desktop starter

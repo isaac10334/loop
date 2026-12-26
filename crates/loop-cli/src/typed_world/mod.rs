@@ -55,6 +55,19 @@ enum Wasi {
 }
 
 impl Profile {
+    pub(crate) fn validator() -> Self {
+        Self {
+            wit: "component/wit/contract.wit".into(),
+            world: "validator".into(),
+            max_fuel: 30_000_000,
+            wasi: Wasi::Deny,
+        }
+    }
+
+    pub(crate) fn is_validator(&self) -> bool {
+        self.world == "validator" && matches!(self.wasi, Wasi::Deny)
+    }
+
     pub fn validate(&self) -> Result<()> {
         ensure!(
             (1..=MAX_FUEL).contains(&self.max_fuel),
@@ -275,6 +288,44 @@ fn mixed_library_still_requires_a_root_wasm_artifact() -> Result<()> {
         assert!(rejected.unwrap_err().to_string().contains("E_WIT_ARTIFACT"));
     }
     Ok(())
+}
+
+pub(crate) fn moonbit_contract(root: &Path, manifest: &Manifest) -> Result<Vec<u8>> {
+    let contract = Contract::read(root, manifest)?;
+    let bytes = read(
+        &root.join(&manifest.runtime.as_ref().unwrap().wit),
+        JSON_BYTES,
+    )?;
+    ensure!(
+        sha256_bytes(&bytes) == contract.digest,
+        "E_STALE_INPUT: contract changed"
+    );
+    Ok(bytes)
+}
+
+pub(crate) fn moonbit_component(
+    root: &Path,
+    manifest: &Manifest,
+    wit: &[u8],
+    mut core: Vec<u8>,
+) -> Result<Vec<u8>> {
+    let mut contract = Contract::read(root, manifest)?;
+    ensure!(
+        sha256_bytes(wit) == contract.digest,
+        "E_STALE_INPUT: contract changed during build"
+    );
+    wit_component::embed_component_metadata(
+        &mut core,
+        &contract.resolve,
+        contract.world,
+        wit_component::StringEncoding::UTF16,
+    )?;
+    let component = wit_component::ComponentEncoder::default()
+        .module(&core)?
+        .validate(true)
+        .encode()?;
+    contract.verify(&component)?;
+    Ok(component)
 }
 
 pub fn verify(root: &Path, manifest: &Manifest, component: &Path) -> Result<()> {

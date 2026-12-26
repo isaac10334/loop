@@ -1,6 +1,7 @@
 {
   "schemaVersion": 1,
   "derived": [
+    { "source": "contracts/checks/wit/contract.wit", "copy": "examples/moonbit-check/component/wit/contract.wit", "reason": "Standalone oracle project and embedded MoonBit starter" },
     { "source": "contracts/composed-volume/wit/volume.wit", "copy": "examples/composed-volume/wit/volume.wit", "reason": "Self-contained volume guest" },
     { "source": "contracts/runtime/wit/runtime.wit", "copy": "examples/composed-volume/wit/deps/runtime/runtime.wit", "reason": "Volume guest bindgen input" },
     { "source": "contracts/composed-filter/wit/tones.wit", "copy": "examples/composed-filter/wit/tones.wit", "reason": "Self-contained external Component example" },

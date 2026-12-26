@@ -19,8 +19,17 @@ for(const [source,target] of [['contracts/host-kit-protocol-golden.json','protoc
  sources[source!]=sha(bytes);
  await Bun.write(resolve(root,'crates/loop-cli/assets',target!),bytes);
 }
+const starter = 'examples/moonbit-check';
+const moonbit: Record<string,string> = {};
+for (const path of ['pins.json','prepare.ps1','cases.json','check.mbt','component/wit/contract.wit']) {
+  const source = `${starter}/${path}`;
+  const bytes = await Bun.file(resolve(root,source)).bytes();
+  sources[source] = sha(bytes);
+  moonbit[path] = new TextDecoder().decode(bytes).replaceAll('\r\n','\n');
+}
+await Bun.write(resolve(root,'crates/loop-cli/assets/moonbit.json'), JSON.stringify(moonbit,null,2)+'\n');
 const artifacts:Record<string,{bytes:number;sha256:string}>={};
-for(const path of ['host-tools/dist/worker.js','assets/skills.mjs','assets/protocol-golden.json','assets/manage.ps1','assets/rust-toolchain.toml','assets/application.wit','assets/game.wit']) {const bytes=new Uint8Array(await Bun.file(resolve(root,'crates/loop-cli',path)).arrayBuffer());artifacts[path]={bytes:bytes.length,sha256:sha(bytes)};}
+for(const path of ['host-tools/dist/worker.js','assets/skills.mjs','assets/protocol-golden.json','assets/manage.ps1','assets/rust-toolchain.toml','assets/application.wit','assets/game.wit','assets/moonbit.json']) {const bytes=new Uint8Array(await Bun.file(resolve(root,'crates/loop-cli',path)).arrayBuffer());artifacts[path]={bytes:bytes.length,sha256:sha(bytes)};}
 for await(const path of new Bun.Glob('templates/**/*').scan({cwd:resolve(root,'crates/loop-cli'),onlyFiles:true})) {
  const portable=path.replaceAll('\\','/');
  const bytes=await Bun.file(resolve(root,'crates/loop-cli',path)).bytes();
