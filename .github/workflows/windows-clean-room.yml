@@ -29,6 +29,17 @@ on:
       - 'loop.tasks.json'
       - 'packages/workspace/**'
       - 'examples/workbench/**'
+      # Exclude only known non-inputs. Some Markdown is embedded in Rust or
+      # projected into the workbench; new docs and scripts stay covered.
+      - '!contracts/README.md'
+      - '!crates/loop-captp/README.md'
+      - '!crates/loop-cli/WINDOWS.md'
+      - '!crates/loop-cloud/README.md'
+      - '!crates/loop-host/README.md'
+      - '!scripts/check-typescript-packages.ts'
+      - '!scripts/claim-github-issue.ps1'
+      - '!scripts/test-github-claim.ps1'
+      - '!scripts/setup-publishers.ps1'
   workflow_dispatch:
 
 permissions:
