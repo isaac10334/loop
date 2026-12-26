@@ -7,11 +7,13 @@ const STARTER: &str = include_str!("../../assets/moonbit.json");
 pub(super) const BINDINGS: &str = "example:checks/validator@1.0.0";
 
 pub(crate) const PANEL: &str = "loop:task-inspector/panel@1.0.0";
+pub(crate) const PARENT: &str = "loop:task-inspector/parent@1.0.0";
 
 pub(super) fn world(bindings: &str) -> Option<&'static str> {
     match bindings {
         BINDINGS => Some("validator"),
         PANEL => Some("panel"),
+        PARENT => Some("parent"),
         _ => None,
     }
 }
@@ -22,6 +24,17 @@ pub(super) fn scaffold(dir: &Path, bindings: &str) -> Result<()> {
         write(dir.join(name), &files[name])?;
     }
     let wit = "component/wit/contract.wit";
+    if bindings == PARENT {
+        write(dir.join(wit), &files["parent.wit"])?;
+        write(
+            dir.join("component/src/parent.mbt"),
+            include_str!("../../templates/moonbit/parent.mbt"),
+        )?;
+        return write(
+            dir.join("README.md"),
+            "# Task panel group\n\nReview prepare.ps1 and pins.json. Use a prepared LOOP_MOONBIT_TOOLS cache and `loop build . --offline`. The inspector must explicitly delegate a slot; grant-free run and oracle do not link this world. The starter requests two children, not named implementations.\n",
+        );
+    }
     let call = if bindings == PANEL {
         write(dir.join(wit), &files["panel.wit"])?;
         write(
@@ -118,10 +131,10 @@ pub(super) fn build(dir: &Path, manifest: &Manifest) -> Result<PathBuf> {
             ".",
         ],
     )?;
-    let file = if world == "panel" {
-        "panel.mbt"
-    } else {
-        "check.mbt"
+    let file = match world {
+        "parent" => "parent.mbt",
+        "panel" => "panel.mbt",
+        _ => "check.mbt",
     };
     fs::copy(
         dir.join("component/src").join(file),

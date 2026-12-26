@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
+import { bindPlan } from './plan';
 import { inspect } from './inspector';
 import { catalog, native, readKit, type Pin } from './kit';
 import { serve } from './main';
@@ -17,8 +18,8 @@ function cli(...args: string[]) {
   return result.stdout.toString();
 }
 const pins: Pin[] = [];
-for (const name of ['ready', 'requests', 'wrong', 'stuck']) {
-  cli('create', name, '--template', name === 'wrong' ? 'component' : 'panel', '--yes');
+for (const name of ['ready', 'requests', 'wrong', 'stuck', 'once', 'review']) {
+  cli('create', name, '--template', name === 'wrong' ? 'component' : name === 'review' ? 'panel-group' : 'panel', '--yes');
   const path = `${name}/target/component.wasm`;
   const source = join(work, name, 'component/src/panel.mbt');
   if (name === 'requests') {
@@ -26,17 +27,41 @@ for (const name of ['ready', 'requests', 'wrong', 'stuck']) {
     await Bun.write(join(work, name, 'cases.json'), Bun.file(join(import.meta.dir, 'requests.json')));
   }
   if (name === 'stuck') await Bun.write(source, 'pub fn diagnose(_a : UInt, _b : UInt, _c : UInt) -> String { loop 0 { n => continue n + 1 } }\n');
+  if (name === 'once') await Bun.write(source, `let seen : Ref[Bool] = Ref::new(false)
+pub fn diagnose(_a : UInt, _b : UInt, _c : UInt) -> String {
+  if seen.val { loop 0 { n => continue n + 1 } }
+  seen.val = true
+  "First call"
+}
+`);
   const plan = JSON.parse(cli('task', 'plan', 'build', '--root', name, '--json', '--', '--offline'));
   cli('task', 'run', 'build', '--root', name, '--expect', plan.digest, '--', '--offline');
-  if (name !== 'stuck') assert(JSON.parse(cli('oracle', path, '--project', name, '--cases', `${name}/cases.json`, '--json')).receipt.passed);
+  if (!['once','stuck','review'].includes(name)) assert(JSON.parse(cli('oracle', path, '--project', name, '--cases', `${name}/cases.json`, '--json')).receipt.passed);
   const sha256 = new Bun.CryptoHasher('sha256').update(await Bun.file(join(work, path)).bytes()).digest('hex');
-  pins.push({name, path, sha256});
+  if (name === 'review') {
+    pins.push({name, path, sha256, children:['ready','requests']},
+      {name:'excess', path, sha256, children:['ready']},
+      {name:'recursive', path, sha256, children:['review','ready']},
+      {name:'wider', path, sha256, children:['ready','ungranted']},
+      {name:'pending', path, sha256, children:['once','ready']},
+      {name:'cancel', path, sha256, children:['stuck','ready']},
+      {name:'ungranted', path, sha256});
+  } else pins.push({name, path, sha256});
 }
 const manifest = join(work,'kit.json');
 await Bun.write(manifest, JSON.stringify(pins,null,2));
-const entries = await readKit(manifest, work);
+const kit = await readKit(manifest, work);
+for (const plan of [kit.headless,kit.browser]) {
+  const path = join(work, `${plan.kind}.json`);
+  await Bun.write(path, JSON.stringify(plan,null,2));
+  assert.equal(JSON.parse(cli('inspect','--plan',path,'--json')).result.plan.planId, plan.planId);
+}
+assert.throws(() => cli('oracle','review/target/component.wasm','--project','review','--cases','ready/cases.json','--json'), /E_WIT_GRANTS/);
 const tasks = await catalog(loop, '.');
-const app = await inspect(tasks, entries.map(pin => native(loop, pin)));
+const staged = Promise.withResolvers<void>();
+const app = await inspect(tasks, bindPlan(kit.headless, kit.entries.map(pin => native(loop, pin)), 'headless'), pending => {
+  if (pending === 'cancel/stuck') staged.resolve();
+});
 const lines: string[] = [];
 try {
   const sibling = app.snapshot().catalog;
@@ -55,10 +80,29 @@ try {
   assert.deepEqual(app.snapshot().catalog, sibling);
   assert.equal(app.snapshot().generation, 4);
   assert.deepEqual(lines, [`${unavailable} unavailable / ${n} tasks`, `Ready: ${n-unavailable} of ${n} tasks`, `Requested operations: ${requested} across ${n} tasks`, lines[1]]);
-  await Bun.write(join(work, 'native.json'), JSON.stringify({lines, ...app.snapshot()},null,2));
+  for (const name of ['excess','recursive','ungranted','wider']) await assert.rejects(app.select(name), /E_PANEL_GRANTS/);
+  lines.push(await app.select('review'));
+  assert.equal(lines[4], `Review ${n} tasks · ${lines[1]} · ${lines[2]}`);
+  assert.equal(await app.handle()(), lines[4]);
+  const cancel = assert.rejects(app.select('cancel'));
+  await Promise.race([staged.promise, cancel.then(() => {throw Error('child never started');})]);
+  await app.cancel();
+  await cancel;
+  assert.equal(await app.handle()(), lines[4]);
+  lines.push(await app.select('pending'));
+  const previous = app.handle();
+  const pending = assert.rejects(previous(), /E_PANEL_REPLACED|E_PANEL_STOPPED/);
+  await app.select('host');
+  await pending;
+  await assert.rejects(previous(), /E_PANEL_REPLACED/);
+  assert.deepEqual(app.snapshot().catalog, sibling);
+  const snapshot = app.snapshot();
+  assert(snapshot.events.indexOf('disposed child pending/once') >= 0);
+  assert(snapshot.events.indexOf('disposed child pending/once') < snapshot.events.indexOf('disposed 6 pending'));
+  await Bun.write(join(work, 'native.json'), JSON.stringify({lines, ...snapshot},null,2));
 } finally { await app.dispose(); }
 assert(app.snapshot().catalog.closed);
-const server = await serve(tasks, entries);
+const server = await serve(tasks, kit);
 try {
   const child = Bun.spawn(['node', join(import.meta.dir,'chrome.mjs'), server.url, work], {stdout:'inherit', stderr:'inherit'});
   if (await child.exited) throw Error('Chrome inspector failed');

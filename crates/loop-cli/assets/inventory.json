@@ -16,8 +16,8 @@
       "sha256": "8df41831420b8d9524754f18bc070203dbb52283b8d13162d39465b7657e6044"
     },
     "assets/moonbit.json": {
-      "bytes": 3770,
-      "sha256": "415d3fc2545cb16401f00ce5ecc339ce5ab1b7153adfa3184d5af5162485e60d"
+      "bytes": 4159,
+      "sha256": "025116b47ad138b50ac11b2d17273b5b55939cf2504eb19ae84a136fdb75c5ab"
     },
     "assets/protocol-golden.json": {
       "bytes": 1147,
@@ -62,6 +62,10 @@
     "templates/moonbit/panel.mbt": {
       "bytes": 163,
       "sha256": "51dd25e410bdd328fdaf841f2dd550ba4b708233b17a67c301cf00833ccae644"
+    },
+    "templates/moonbit/parent.mbt": {
+      "bytes": 200,
+      "sha256": "7ba8897bcbfa8013ff9d7f97901fe2d9524bfce73ad816d9c7411db95dbaf1f0"
     },
     "templates/rust-game/Cargo.lock": {
       "bytes": 8372,
@@ -109,6 +113,7 @@
     "contracts/game/wit/game.wit": "04e83a9be941e2b7510d4a8f080f242916bed004a3e369aca5ffa0d262025c5c",
     "contracts/host-kit-protocol-golden.json": "e21161b431c9f25d8614cfbecdbee207bae5a3dba956abf333cd80cec137c359",
     "contracts/task-panel/wit/panel.wit": "2486a743dff436641f6807d47a67aa9c79856b26324e9a554d734b72959e872a",
+    "contracts/task-panel/wit/parent.wit": "202b872c2a5cbefd55e1e27410c43c01704810672bb9ee69bf0eaaea92d601ef",
     "crates/loop-cli/host-tools/browser-assets.ts": "0ba57afe347bb3348e957c840790bff91a950a5e8df7512a38b3593c67a6af2f",
     "crates/loop-cli/host-tools/browser-live.ts": "1175e8434d8df497dfca755366b3a7461636a684cd12375f76d6c5cdaba18c95",
     "crates/loop-cli/host-tools/build.ts": "bd409691309421691e4c49bcf667117c4bdb961f1a0d6c80db46f77e2ef2c6d5",
@@ -132,6 +137,7 @@
     "crates/loop-cli/templates/moonbit/README.md": "7f6f3ef4bd6a21135cc0a55bca92b0f12ba94bb13beafc8d45553a27bf398afa",
     "crates/loop-cli/templates/moonbit/panel-cases.json": "dfc9798f741afc34fdb3d4efe88f5251cd1416ce47a29ae499e55637f1412f7c",
     "crates/loop-cli/templates/moonbit/panel.mbt": "51dd25e410bdd328fdaf841f2dd550ba4b708233b17a67c301cf00833ccae644",
+    "crates/loop-cli/templates/moonbit/parent.mbt": "7ba8897bcbfa8013ff9d7f97901fe2d9524bfce73ad816d9c7411db95dbaf1f0",
     "crates/loop-cli/templates/rust-game/Cargo.lock": "716576733dabcc8eb32d46ad22bd8e3f0cdd9e9e22d1e767f63aa632c8fa47bb",
     "crates/loop-cli/templates/rust-game/brush.json": "63ac183eff4707b85e71e2738f37d206a691088bb50bcb764dde300c01b27f25",
     "crates/loop-cli/templates/rust-game/lib.rs": "a9f4022d0d72ef75a4a3bde9d1aab734633672088410ed88ac341462bcfed32e",

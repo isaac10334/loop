@@ -214,7 +214,11 @@ Component before replacing the output. Set `LOOP_BUILD_TIMINGS=1` for timings.
 No Cargo, JS runtime, PATH change or browser compiler is required for this build.
 The host checks compiler and binding generator identities against embedded pins.
 Use a private cache: the SDK, its helpers and prebuilt library are trusted local
-inputs. `--offline` does not sandbox them. The guest runs with no grants.
+inputs. `--offline` does not sandbox them. These guests run with no grants.
+
+Use `--template panel-group` for the [task inspector](../../tooling/task-inspector/README.md#delegate-a-child-slot).
+Build offline as above. Only the inspector's dedicated parent adapter supplies
+the extension resource. The grant-free headless runner and oracle reject this world.
 
 ### Rust builds without dependency downloads
 

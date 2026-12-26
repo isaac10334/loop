@@ -125,6 +125,10 @@ struct Contract {
 
 impl Contract {
     fn read(root: &Path, m: &Manifest) -> Result<Self> {
+        Self::parse(root, m, false)
+    }
+
+    fn parse(root: &Path, m: &Manifest, building: bool) -> Result<Self> {
         let profile = m
             .runtime
             .as_ref()
@@ -151,7 +155,10 @@ impl Contract {
         );
         let declared = &resolve.worlds[world];
         ensure!(
-            declared.imports.is_empty(),
+            declared.imports.is_empty()
+                || (building
+                    && identity == dev::moonbit::PARENT
+                    && bytes == panel::contract("parent")?.as_bytes()),
             "E_WIT_GRANTS: custom worlds must not declare imports"
         );
         let mut exports = BTreeSet::new();
@@ -293,7 +300,7 @@ fn mixed_library_still_requires_a_root_wasm_artifact() -> Result<()> {
 }
 
 pub(crate) fn moonbit_contract(root: &Path, manifest: &Manifest) -> Result<Vec<u8>> {
-    let contract = Contract::read(root, manifest)?;
+    let contract = Contract::parse(root, manifest, true)?;
     let bytes = read(
         &root.join(&manifest.runtime.as_ref().unwrap().wit),
         JSON_BYTES,
@@ -311,7 +318,7 @@ pub(crate) fn moonbit_component(
     wit: &[u8],
     mut core: Vec<u8>,
 ) -> Result<Vec<u8>> {
-    let mut contract = Contract::read(root, manifest)?;
+    let mut contract = Contract::parse(root, manifest, true)?;
     ensure!(
         sha256_bytes(wit) == contract.digest,
         "E_STALE_INPUT: contract changed during build"
@@ -326,7 +333,11 @@ pub(crate) fn moonbit_component(
         .module(&core)?
         .validate(true)
         .encode()?;
-    contract.verify(&component)?;
+    if contract.identity == dev::moonbit::PARENT {
+        panel::verify(&component, true)?;
+    } else {
+        contract.verify(&component)?;
+    }
     Ok(component)
 }
 

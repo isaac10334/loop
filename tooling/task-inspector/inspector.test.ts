@@ -1,5 +1,16 @@
 import { expect, test } from 'bun:test';
 import { inspect, type Contribution } from './inspector';
+import { bindPlan, resolvePanels } from './plan';
+
+test('a verified plan binds the exact child collection and artifact before opening', () => {
+  const pin = 'b'.repeat(64);
+  const entry = {...panel(pin), children:['left','right']};
+  const plan = resolvePanels([entry], 'browser', {inspector:pin, kit:pin, config:pin});
+  expect(bindPlan(plan, [entry], 'browser')[0]).toBe(entry);
+  expect(() => bindPlan(plan, [{...entry, children:['right','left']}], 'browser')).toThrow('E_PANEL_PLAN');
+  expect(() => bindPlan(plan, [{...entry, sha256:'c'.repeat(64)}], 'browser')).toThrow('E_PANEL_PLAN');
+  expect(() => bindPlan(plan, [entry], 'headless')).toThrow('E_PANEL_PLAN');
+});
 
 function panel(sha256: string): Contribution {
   return {name: 'review', sha256, open: async () => async () => sha256};

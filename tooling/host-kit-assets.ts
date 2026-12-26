@@ -27,10 +27,12 @@ for (const path of ['pins.json','prepare.ps1','cases.json','check.mbt','componen
   sources[source] = sha(bytes);
   moonbit[path] = new TextDecoder().decode(bytes).replaceAll('\r\n','\n');
 }
-const panel = 'contracts/task-panel/wit/panel.wit';
-const contract = await Bun.file(resolve(root, panel)).bytes();
-sources[panel] = sha(contract);
-moonbit['panel.wit'] = new TextDecoder().decode(contract);
+for (const world of ['panel', 'parent']) {
+  const source = `contracts/task-panel/wit/${world}.wit`;
+  const contract = await Bun.file(resolve(root, source)).bytes();
+  sources[source] = sha(contract);
+  moonbit[`${world}.wit`] = new TextDecoder().decode(contract);
+}
 await Bun.write(resolve(root,'crates/loop-cli/assets/moonbit.json'), JSON.stringify(moonbit,null,2)+'\n');
 const artifacts:Record<string,{bytes:number;sha256:string}>={};
 for(const path of ['host-tools/dist/worker.js','assets/skills.mjs','assets/protocol-golden.json','assets/manage.ps1','assets/rust-toolchain.toml','assets/application.wit','assets/game.wit','assets/moonbit.json']) {const bytes=new Uint8Array(await Bun.file(resolve(root,'crates/loop-cli',path)).arrayBuffer());artifacts[path]={bytes:bytes.length,sha256:sha(bytes)};}

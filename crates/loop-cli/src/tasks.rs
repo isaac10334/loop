@@ -16,11 +16,14 @@ const COMPONENT: &str = "local:component@1";
 
 #[derive(Subcommand)]
 pub enum Task {
-    /// Serve a pinned, import-free diagnostic Component. Send [tasks,unavailable,requested] per line.
+    /// Serve a pinned diagnostic Component. Send [tasks,unavailable,requested] per line.
     Panel {
         component: PathBuf,
         #[arg(long)]
         sha256: String,
+        /// Delegate one child slot of exactly this capacity to a parent Component.
+        #[arg(long, value_parser = clap::value_parser!(u32).range(1..=4))]
+        children: Option<u32>,
     },
     /// Browse local tasks with keyboard commands. Default for bare interactive loop.
     Browse {
@@ -504,8 +507,12 @@ impl Plan {
 pub fn execute(task: Task) -> Result<()> {
     let (selection, run) = match task {
         Task::Browse { root } => return browse(&root),
-        Task::Panel { component, sha256 } => {
-            return crate::typed_world::serve_panel(&component, &sha256);
+        Task::Panel {
+            component,
+            sha256,
+            children,
+        } => {
+            return crate::typed_world::serve_panel(&component, &sha256, children);
         }
         Task::Supervised(s) => {
             // Do not start the task until the parent has attached process supervision.

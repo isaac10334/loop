@@ -4,5 +4,6 @@
   "cases.json": "[\n  {\"call\":{\"export\":\"check\",\"args\":{\"count\":0}},\"expect\":1},\n  {\"call\":{\"export\":\"check\",\"args\":{\"count\":41}},\"expect\":42},\n  {\"call\":{\"export\":\"check\",\"args\":{\"count\":2147483647}},\"expect\":2147483648},\n  {\"call\":{\"export\":\"check\",\"args\":{\"count\":4294967295}},\"expect\":0}\n]\n",
   "check.mbt": "///|\npub fn check(count : UInt) -> UInt {\n  count + 1U\n}\n",
   "component/wit/contract.wit": "package example:checks@1.0.0;\n\nworld validator {\n  export check: func(count: u32) -> u32;\n}\n",
-  "panel.wit": "package loop:task-inspector@1.0.0;\n\n/// Read-only summary of a task catalog. The host owns layout and activation.\nworld panel {\n    export diagnose: func(tasks: u32, unavailable: u32, requested: u32) -> string;\n}\n"
+  "panel.wit": "package loop:task-inspector@1.0.0;\n\n/// Read-only summary of a task catalog. The host owns layout and activation.\nworld panel {\n    export diagnose: func(tasks: u32, unavailable: u32, requested: u32) -> string;\n}\n",
+  "parent.wit": "package loop:task-inspector@1.0.0;\n\ninterface grants {\n    resource extensions {\n        /// Request one ordered slot for the host's preselected child contributions.\n        open: func(capacity: u32) -> bool;\n    }\n}\n\nworld parent {\n    import grants;\n    use grants.{extensions};\n    export mount: func(slot: borrow<extensions>, tasks: u32) -> string;\n}\n"
 }

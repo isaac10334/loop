@@ -1,4 +1,5 @@
 /** Trusted local preparation. Only the operator names files; browsers receive immutable data. */
+import { resolvePanels } from './plan';
 import { dirname, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { spawn } from 'node:child_process';
@@ -6,7 +7,7 @@ import { defaultTranslator } from '@polyengine/translator';
 import { translationSha256 } from '@loop-kit/component-polyengine';
 import type { Contribution, Task } from './inspector';
 
-export type Pin = { name: string; path: string; sha256: string };
+export type Pin = { name: string; path: string; sha256: string; children?: string[] };
 export async function catalog(loop: string, root: string): Promise<Task[]> {
   const result = Bun.spawnSync([loop, 'task', 'list', '--root', root, '--json']);
   if (result.exitCode) throw Error(result.stderr.toString());
@@ -15,7 +16,8 @@ export async function catalog(loop: string, root: string): Promise<Task[]> {
 }
 
 export async function readKit(path: string, cache: string) {
-  const entries: Pin[] = await Bun.file(path).json();
+  const json = await Bun.file(path).text();
+  const entries: Pin[] = JSON.parse(json);
   if (!Array.isArray(entries) || entries.length > 16) throw Error('E_PANEL_KIT');
   for (const entry of entries) {
     if (typeof entry.name !== 'string' || typeof entry.path !== 'string' || !/^[a-f0-9]{64}$/.test(entry.sha256))
@@ -27,12 +29,16 @@ export async function readKit(path: string, cache: string) {
     entry.path = resolve(cache, entry.sha256 + '.wasm');
     await Bun.write(entry.path, bytes);
   }
-  return entries;
+  const hash = (data: string | Uint8Array) => new Bun.CryptoHasher('sha256').update(data).digest('hex');
+  const sources = {config:hash(json), inspector:hash(await Bun.file(resolve(import.meta.dir,'inspector.ts')).bytes()),
+    kit:hash(await Bun.file(resolve(import.meta.dir,'kit.ts')).bytes())};
+  return {entries, headless:resolvePanels(entries,'headless',sources), browser:resolvePanels(entries,'browser',sources)};
 }
 
-export function native(loop: string, {name, path, sha256}: Pin): Contribution {
-  return {name, sha256, async open(scope) {
-    const child = spawn(loop, ['task', 'panel', path, '--sha256', sha256], {stdio: ['pipe','pipe','pipe']});
+export function native(loop: string, {name, path, sha256, children}: Pin): Contribution {
+  return {name, sha256, children, async open(scope) {
+    const grant = children ? ['--children', String(children.length)] : [];
+    const child = spawn(loop, ['task', 'panel', path, '--sha256', sha256, ...grant], {stdio: ['pipe','pipe','pipe']});
     const lines = createInterface({input: child.stdout})[Symbol.asyncIterator]();
     let error = '';
     child.stderr.on('data', chunk => { error = (error + chunk).slice(-1024); });
@@ -61,11 +67,11 @@ export function native(loop: string, {name, path, sha256}: Pin): Contribution {
 
 export async function prepare(entries: Pin[]) {
   const translator = await defaultTranslator();
-  return Promise.all(entries.map(async ({name, path, sha256}) => {
+  return Promise.all(entries.map(async ({name, path, sha256, children}) => {
     const bytes = await Bun.file(path).bytes();
     const translation = translator.translate(bytes);
     const {plan, adapters} = translation;
-    return { name, bytes: Buffer.from(bytes).toString('base64'), plan,
+    return { name, children, bytes: Buffer.from(bytes).toString('base64'), plan,
       adapters: [...adapters].map(([key, bytes]) => [key, [...bytes]] as const),
       artifact: { sha256, worldDigest: plan.worldDigest, translationSha256: await translationSha256(translation) } };
   }));

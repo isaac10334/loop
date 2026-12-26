@@ -20,7 +20,12 @@ try {
   const click = name => page.getByRole('button',{name,exact:true}).click();
   await read(0);
   const sibling = await page.locator('#catalog').elementHandle();
+  const stale = await page.getByRole('button',{name:'requests', exact:true}).elementHandle();
   await click('ready'); await read(1);
+  await stale.evaluate(el => el.click());
+  await page.waitForFunction(() => document.querySelector('#error').textContent.includes('E_PANEL_STALE'));
+  await click('Refresh');
+  await page.waitForFunction(() => !document.querySelector('#error').textContent);
   for (const name of ['wrong','stuck']) {
     await click(name);
     await page.waitForFunction(() => document.querySelector('#error').textContent, null, {timeout:8000});
@@ -39,11 +44,30 @@ try {
   await replace('Rollback'); await read(3);
   assert.equal(await sibling.evaluate(el => el === document.querySelector('#catalog')), true);
   assert.equal(page.workers().length,1);
+  for (const name of ['excess','recursive','ungranted','wider']) {
+    await click(name);
+    await page.waitForFunction(() => document.querySelector('#error').textContent, null, {timeout:8000});
+    assert.match(await page.locator('#error').innerText(), /E_PANEL_GRANTS|E_PANEL_WORLD/);
+    await click('Refresh');
+    await page.waitForFunction(() => !document.querySelector('#error').textContent);
+  }
+  await replace('review'); await read(4);
+  assert.equal(page.workers().length, 3);
+  await page.screenshot({path:join(work,'inspector.png')});
+  const inFlight = name => page.waitForFunction(key => document.querySelector('#meta').dataset.pending === key, name, {timeout:5000});
+  await click('cancel');
+  await inFlight('cancel/stuck');
+  await click('Cancel staging');
+  await page.waitForFunction(() => document.querySelector('#error').textContent.includes('E_PANEL_CANCELLED'));
+  assert.equal(await page.locator('#line').innerText(), lines[4]);
+  await replace('pending'); await read(5);
+  await click('Refresh');
+  await inFlight('pending/once');
+  await replace('host');
+  await page.waitForFunction(() => document.querySelector('#meta').textContent.includes('generation 7'));
+  assert.equal(await sibling.evaluate(el => el === document.querySelector('#catalog')),true);
   const events = await page.locator('#events').textContent();
   for (const event of native.events.filter(e => !e.startsWith('refused'))) assert(events.includes(event),event);
-  await page.screenshot({path:join(work,'inspector.png')});
-  await replace('host');
-  await page.waitForFunction(() => document.querySelector('#meta').textContent.includes('generation 5'));
   assert.equal(page.workers().length,0);
   assert.deepEqual(errors,[]);
   const receipt = {chrome:browser.version(),lines,events,workers:page.workers().length};

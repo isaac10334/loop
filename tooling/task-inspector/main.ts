@@ -1,16 +1,17 @@
 /** Offline task catalog inspector. The operator selects a trusted candidate and reviewed kit. */
+import { bindPlan } from './plan';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { inspect, type Task } from './inspector';
-import { catalog, native, prepare, readKit, type Pin } from './kit';
+import { catalog, native, prepare, readKit } from './kit';
 
-export async function serve(tasks: Task[], pins: Pin[]) {
+export async function serve(tasks: Task[], pins: Awaited<ReturnType<typeof readKit>>) {
   const dir = import.meta.dir;
-  const build = await Bun.build({ entrypoints: ['browser', 'worker'].map(k => join(dir, k + '.ts')), target: 'browser', format: 'esm' });
+  const build = await Bun.build({ entrypoints: ['browser', 'worker', 'parent-worker'].map(k => join(dir, k + '.ts')), target: 'browser', format: 'esm' });
   if (!build.success) throw new AggregateError(build.logs);
-  const kit = JSON.stringify({ tasks, panels: await prepare(pins) });
+  const kit = JSON.stringify({ tasks, plan:pins.browser, panels: await prepare(pins.entries) });
   const files = new Map<string, Blob>([['/', Bun.file(join(dir, 'index.html'))], ['/kit.json', new Blob([kit], {type:'application/json'})]]);
   for (const file of build.outputs) files.set('/' + file.path.split(/[\\/]/).at(-1), file);
   const token = '/' + crypto.randomUUID();
@@ -36,8 +37,9 @@ if (import.meta.main) {
       await new Promise<void>(done => process.once('SIGINT', () => done()));
       await server.close();
     } else {
-      const inspector = await inspect(tasks, pins.map(pin => native(loop, pin)));
+      const inspector = await inspect(tasks, bindPlan(pins.headless, pins.entries.map(pin => native(loop, pin)), 'headless'));
       try {
+        console.log('Plan:', pins.headless.planId);
         console.table(tasks);
         console.log('select <name> · rollback · refresh · status · quit', inspector.snapshot());
         for await (const line of createInterface({ input: process.stdin })) {

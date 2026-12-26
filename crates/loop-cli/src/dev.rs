@@ -1,5 +1,5 @@
 //! Trusted-local development tasks. Cargo and JS tools own their dependencies.
-mod moonbit;
+pub(crate) mod moonbit;
 use anyhow::{Context, Result, bail, ensure};
 use clap::{Args, ValueEnum};
 use serde::{Deserialize, Serialize};
@@ -46,6 +46,8 @@ pub enum Template {
     Component,
     /// MoonBit task inspector contribution (no host imports).
     Panel,
+    /// MoonBit task inspector panel with one borrowed extension slot.
+    PanelGroup,
     Desktop,
     /// Native wgpu viewport + keyboard-accessible semantic Loop UI + fixed-step Rust Component + headless replay.
     Game,
@@ -165,7 +167,7 @@ impl Manifest {
             if matches!(self.language, Language::Moonbit) {
                 ensure!(
                     moonbit::world(&self.bindings).is_some_and(|world| profile.denies_wasi(world)),
-                    "E_MOONBIT_WORLD: expected validator or panel with WASI denied"
+                    "E_MOONBIT_WORLD: expected validator, panel or parent with WASI denied"
                 );
             }
             return profile.validate();
@@ -240,7 +242,7 @@ fn write(path: impl AsRef<Path>, content: impl AsRef<[u8]>) -> Result<()> {
 fn languages(template: Template) -> &'static [Language] {
     match template {
         Template::Component => &[Language::Moonbit, Language::Rust, Language::Typescript],
-        Template::Panel => &[Language::Moonbit],
+        Template::Panel | Template::PanelGroup => &[Language::Moonbit],
         Template::Desktop => &[Language::Rust, Language::Typescript],
         Template::Game => &[Language::Rust],
     }
@@ -257,6 +259,7 @@ pub fn create(mut options: Create) -> Result<PathBuf> {
                         "Desktop application (WebView2)",
                         "Component (headless)",
                         "Task inspector panel (MoonBit)",
+                        "Task inspector parent panel (MoonBit)",
                     ])
                     .default(0)
                     .interact()?
@@ -264,12 +267,16 @@ pub fn create(mut options: Create) -> Result<PathBuf> {
                     0 => Template::Game,
                     1 => Template::Desktop,
                     2 => Template::Component,
-                    _ => Template::Panel,
+                    3 => Template::Panel,
+                    _ => Template::PanelGroup,
                 },
             );
         }
         if options.language.is_none()
-            && !matches!(options.template, Some(Template::Game | Template::Panel))
+            && !matches!(
+                options.template,
+                Some(Template::Game | Template::Panel | Template::PanelGroup)
+            )
         {
             let choices = languages(options.template.unwrap());
             let labels: Vec<_> = choices
@@ -291,14 +298,14 @@ pub fn create(mut options: Create) -> Result<PathBuf> {
     let template = options.template.unwrap_or(Template::Desktop);
     let language = options.language.unwrap_or(languages(template)[0]);
     let moonbit = matches!(language, Language::Moonbit);
-    let panel = matches!(template, Template::Panel);
+    let panel = matches!(template, Template::Panel | Template::PanelGroup);
     ensure!(
         !panel || moonbit,
         "E_CONFIG_FLAGS: --template panel requires MoonBit"
     );
     if moonbit {
         ensure!(
-            matches!(template, Template::Component | Template::Panel)
+            (matches!(template, Template::Component) || panel)
                 && options.host.is_none()
                 && options.host_source.is_none(),
             "E_CONFIG_FLAGS: MoonBit requires --template component or panel with its embedded host; omit --host and --host-source"
@@ -354,13 +361,19 @@ pub fn create(mut options: Create) -> Result<PathBuf> {
             "E_CONFIG_FLAGS: --template game uses Loop's embedded native wgpu + headless host; do not pass --host-source"
         );
     }
+    let bindings = match template {
+        Template::Panel => moonbit::PANEL,
+        Template::PanelGroup => moonbit::PARENT,
+        Template::Game => "loopkit:game/game-app@0.1.0",
+        _ => language.bindings(),
+    };
     let m = Manifest {
         version: 1,
         name: name.clone(),
         item_type: match template {
             Template::Game => "game",
             Template::Desktop => "application",
-            Template::Component | Template::Panel => "component",
+            Template::Component | Template::Panel | Template::PanelGroup => "component",
         }
         .into(),
         source: "component".into(),
@@ -373,18 +386,9 @@ pub fn create(mut options: Create) -> Result<PathBuf> {
             "generated"
         }
         .into(),
-        bindings: if panel {
-            moonbit::PANEL
-        } else if matches!(template, Template::Game) {
-            "loopkit:game/game-app@0.1.0"
-        } else {
-            language.bindings()
-        }
-        .into(),
+        bindings: bindings.into(),
         host_source,
-        runtime: moonbit.then(|| {
-            crate::typed_world::Profile::moonbit(if panel { "panel" } else { "validator" })
-        }),
+        runtime: moonbit::world(bindings).map(crate::typed_world::Profile::moonbit),
         grants: if moonbit {
             Grants::Mode("none".into())
         } else {
