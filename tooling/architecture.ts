@@ -399,7 +399,31 @@ export function inspect(root: string, policy: Policy) {
             );
         }
       };
+      const portable = ["contracts", "domain", "application"].includes(layer(file, pkg));
+      const browserGlobals = ["window", "document", "navigator", "localStorage"];
       const visit = (node: ts.Node) => {
+        if (ts.isCallExpression(node) || ts.isNewExpression(node)) {
+          const callee = node.expression;
+          let name: string | undefined;
+          if (ts.isIdentifier(callee)) {
+            const binding = checker.getSymbolAtLocation(callee)?.declarations?.find(ts.isImportSpecifier);
+            name = binding?.propertyName?.text ?? callee.text;
+          } else if (ts.isPropertyAccessExpression(callee)) {
+            name = callee.name.text;
+          } else if (ts.isElementAccessExpression(callee) && ts.isStringLiteralLike(callee.argumentExpression)) {
+            name = callee.argumentExpression.text;
+          }
+          if (ts.isCallExpression(node) && name && ["useEffect", "useLayoutEffect", "useInsertionEffect"].includes(name))
+            add(file, name, "effect-hook", "Derive values directly or bind external work to an explicit host scope with disposal");
+          const callback = node.arguments?.[0];
+          if (callback && (ts.isArrowFunction(callback) || ts.isFunctionExpression(callback)) &&
+              callback.modifiers?.some((m) => m.kind === ts.SyntaxKind.AsyncKeyword)) {
+            if (ts.isNewExpression(node) && name === "Promise")
+              add(file, name, "async-executor", "Return an async function's promise; a Promise executor ignores its return value");
+            if (ts.isCallExpression(node) && !ts.isIdentifier(callee) && name === "forEach")
+              add(file, name, "async-for-each", "Await each item in a for...of loop or await Promise.all over independent work");
+          }
+        }
         if (
           (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) &&
           node.moduleSpecifier &&
@@ -429,7 +453,7 @@ export function inspect(root: string, policy: Policy) {
             );
         }
         if (
-          ts.isIdentifier(node) &&
+          portable && ts.isIdentifier(node) && browserGlobals.includes(node.text) &&
           !checker
             .getSymbolAtLocation(node)
             ?.declarations?.some(
@@ -443,14 +467,7 @@ export function inspect(root: string, policy: Policy) {
               ts.isMethodSignature(node.parent)) &&
             node.parent.name === node
           ) &&
-          ["window", "document", "navigator", "localStorage"].includes(
-            node.text,
-          ) &&
-          !(
-            ts.isPropertyAccessExpression(node.parent) &&
-            node.parent.name === node
-          ) &&
-          ["contracts", "domain", "application"].includes(layer(file, pkg))
+          !(ts.isPropertyAccessExpression(node.parent) && node.parent.name === node)
         )
           add(
             file,
@@ -462,10 +479,7 @@ export function inspect(root: string, policy: Policy) {
           ts.isPropertyAccessExpression(node) &&
           ts.isIdentifier(node.expression) &&
           node.expression.text === "globalThis" &&
-          ["window", "document", "navigator", "localStorage"].includes(
-            node.name.text,
-          ) &&
-          ["contracts", "domain", "application"].includes(layer(file, pkg))
+          portable && browserGlobals.includes(node.name.text)
         )
           add(
             file,

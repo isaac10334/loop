@@ -4,7 +4,7 @@ Managed and self-hostable **Loop Cloud v1** platform:
 
 - **Single-writer registry**: SQLite and local CAS by default, or PostgreSQL and signed S3-compatible object storage together. Both verify SHA-256. See the [managed storage proof and recovery guide](../../deploy/README.md). No managed build workers, webhooks or replicas.
 - **Tenant Isolation**: org/project accounts, SHA-256-hashed scoped API tokens, strict per-tenant authorization *even for known digests*, and HMAC-SHA256-verified GitHub App webhook ingress.
-- **Meta-Graph Truth Ledger & Export/Import**: appends `loop-core::meta_graph::TruthEvent` records on publish/fork and supports full portable `export` / `import` bundles between independent Loop Cloud instances.
+- **Meta-Graph Truth Ledger & Export/Import**: appends JSON truth events on publish/fork and supports full portable `export` / `import` bundles between independent Loop Cloud instances.
 - **Local artifact jobs**: the [SQLite worker](#retry-an-artifact-job) checks submitted bytes and publishes a release. It does not compile source or execute the artifact. Sandbox preview is a separate request.
 - **Embedded Loop UI Web Dashboard**: served at `/` and `/dashboard`, built with `@loop-kit/host`, `@loop-kit/ui`, and `@loop-kit/host-browser`.
 

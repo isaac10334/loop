@@ -1,15 +1,11 @@
-//! Zero-friction component runner (`loop ez <ref>`).
-//!
-//! Resolves a Wasm Component from a local `.wasm` path or Loop Cloud digest,
-//! verifies SHA-256 integrity, enforces deny-by-default capability approval,
-//! and executes in `tui` or `native` mode.
+//! `loop ez` verifies cloud digests and requires deny-by-default capability approval.
 
 use anyhow::{Context, Result, anyhow, bail};
 use clap::Args;
+pub use loop_cloud::blob::sha256_hex;
 use loop_host::pure_component::PureComponent;
 use serde::Deserialize;
 use serde_json::json;
-use sha2::{Digest, Sha256};
 use std::io::{BufRead, IsTerminal, Write};
 use std::path::{Path, PathBuf};
 
@@ -197,18 +193,6 @@ pub fn parse_component_ref(reference: &str) -> Result<ComponentSource> {
     Ok(ComponentSource::LocalPath(PathBuf::from(reference)))
 }
 
-pub fn sha256_hex(bytes: &[u8]) -> String {
-    let mut hasher = Sha256::new();
-    hasher.update(bytes);
-    let digest = hasher.finalize();
-    let mut out = String::with_capacity(64);
-    for byte in digest {
-        use std::fmt::Write as _;
-        let _ = write!(out, "{byte:02x}");
-    }
-    out
-}
-
 fn credentials_path() -> PathBuf {
     let base = std::env::var_os("USERPROFILE")
         .or_else(|| std::env::var_os("HOME"))
@@ -269,38 +253,29 @@ pub async fn resolve_component(opts: &EzOptions) -> Result<ResolvedComponent> {
                 .redirect(reqwest::redirect::Policy::none())
                 .build()?;
 
-            let mut meta_req = client.get(format!("{base}/api/v1/components/{digest}"));
-            if let Some(ref t) = tok {
-                meta_req = meta_req.bearer_auth(t);
-            }
-            let meta_resp = meta_req
-                .send()
-                .await
-                .with_context(|| format!("failed to fetch component metadata from {base}"))?;
-            let meta_status = meta_resp.status();
-            if !meta_status.is_success() {
-                let body = meta_resp.text().await.unwrap_or_default();
-                bail!("component metadata fetch failed ({meta_status}): {body}");
-            }
-            let meta: CloudComponentResponse = meta_resp
+            let fetch = async |endpoint: &str, part: &str| -> Result<reqwest::Response> {
+                let mut req = client.get(format!("{base}/api/v1/{endpoint}/{digest}"));
+                if let Some(t) = &tok {
+                    req = req.bearer_auth(t);
+                }
+                let resp = req
+                    .send()
+                    .await
+                    .with_context(|| format!("failed to fetch component {part} from {base}"))?;
+                let status = resp.status();
+                if !status.is_success() {
+                    let body = resp.text().await.unwrap_or_default();
+                    bail!("component {part} fetch failed ({status}): {body}");
+                }
+                Ok(resp)
+            };
+            let meta: CloudComponentResponse = fetch("components", "metadata")
+                .await?
                 .json()
                 .await
                 .context("invalid component metadata JSON from Loop Cloud")?;
 
-            let mut blob_req = client.get(format!("{base}/api/v1/blobs/{digest}"));
-            if let Some(ref t) = tok {
-                blob_req = blob_req.bearer_auth(t);
-            }
-            let blob_resp = blob_req
-                .send()
-                .await
-                .with_context(|| format!("failed to fetch component blob from {base}"))?;
-            let blob_status = blob_resp.status();
-            if !blob_status.is_success() {
-                let body = blob_resp.text().await.unwrap_or_default();
-                bail!("component blob fetch failed ({blob_status}): {body}");
-            }
-            let bytes = blob_resp.bytes().await?.to_vec();
+            let bytes = fetch("blobs", "blob").await?.bytes().await?.to_vec();
             let actual_digest = sha256_hex(&bytes);
             if actual_digest != digest {
                 bail!(

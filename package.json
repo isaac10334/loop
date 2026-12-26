@@ -42,7 +42,6 @@
     "@loop-kit/host": "workspace:*",
     "@loop-kit/host-browser": "workspace:*",
     "@loop-kit/host-native": "workspace:*",
-    "@loop-kit/scripting": "workspace:*",
     "@loop-kit/ui": "workspace:*",
     "@loop-kit/workspace": "workspace:*",
     "@polyengine/protocol": "0.3.1",

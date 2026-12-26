@@ -1,14 +1,10 @@
-use anyhow::{Context, Result};
+use anyhow::Result;
 use serde_json::{Value, json};
-use std::{
-    sync::mpsc,
-    time::{Duration, Instant},
-};
+use std::time::{Duration, Instant};
 use wgpu as gpu;
 
 pub(crate) const WARMUP: u32 = 60;
 pub(crate) const FRAMES: u32 = 600;
-const TIMEOUT: Duration = Duration::from_secs(10);
 
 pub(crate) struct Samples {
     queries: Option<gpu::QuerySet>,
@@ -143,7 +139,7 @@ pub(super) fn resolve(
     commands.copy_buffer_to_buffer(&resolve, 0, &readback, 0, Some(bytes));
     queue.submit([commands.finish()]);
     let period_ms = f64::from(queue.get_timestamp_period()) / 1_000_000.0;
-    let timestamps = read(device, &readback, |mapped| {
+    let timestamps = super::readback::read(device, &readback, "timestamp", |mapped| {
         mapped
             .as_chunks::<8>()
             .0
@@ -193,32 +189,4 @@ pub(crate) fn summary(mut values: Vec<f64>) -> Value {
 
 fn round(value: f64) -> f64 {
     (value * 1000.0).round() / 1000.0
-}
-
-pub(super) fn read<T>(
-    device: &gpu::Device,
-    buffer: &gpu::Buffer,
-    f: impl FnOnce(&[u8]) -> T,
-) -> Result<T> {
-    let slice = buffer.slice(..);
-    let (tx, rx) = mpsc::channel();
-    slice.map_async(gpu::MapMode::Read, move |result| {
-        let _ = tx.send(result);
-    });
-    device
-        .poll(gpu::PollType::Wait {
-            submission_index: None,
-            timeout: Some(TIMEOUT),
-        })
-        .context("wait for timestamp readback")?;
-    rx.recv_timeout(TIMEOUT)
-        .context("timestamp readback channel closed")?
-        .context("map timestamp readback buffer")?;
-    let mapped = slice
-        .get_mapped_range()
-        .context("get mapped timestamp range")?;
-    let result = f(&mapped);
-    drop(mapped);
-    buffer.unmap();
-    Ok(result)
 }

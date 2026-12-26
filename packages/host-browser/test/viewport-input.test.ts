@@ -120,6 +120,10 @@ describe("scope-bound viewport input capability (LK-59)", () => {
     const s1 = ownerA.openSession({ grant: lockOnly });
     expect(() => s1.startKeyboardCapture()).toThrow(ViewportInputError);
     expect(await s1.requestPointerLock()).toBe(true);
+    envA.winEmitter.dispatch("keyup", { key: "Escape" });
+    expect(s1.pointerLocked).toBe(true);
+    envA.winEmitter.dispatch("keydown", { key: "Escape" });
+    expect(s1.pointerLocked).toBe(false);
     s1.dispose();
 
     const keysOnly = ownerA.grant({ pointerLock: false, keyboardCapture: true });
@@ -158,18 +162,21 @@ describe("scope-bound viewport input capability (LK-59)", () => {
     const events: ViewportInputEvent[] = [];
     session.subscribe((e) => events.push(e));
 
-    // 1. Mode switch releases pointer lock and keyboard capture cleanly.
     expect(await session.requestPointerLock()).toBe(true);
     session.startKeyboardCapture();
     env.docEmitter.dispatch("mousemove", { movementX: 12, movementY: -4, buttons: 1, timeStamp: 1 });
-    env.winEmitter.dispatch("keydown", { code: "KeyW", key: "w", timeStamp: 2 });
-    env.winEmitter.dispatch("keydown", { code: "KeyZ", key: "z", timeStamp: 3 }); // filtered out by allowedCodes
+    const key = { code: "KeyW", key: "W", shiftKey: true, repeat: true, timeStamp: 2 };
+    env.winEmitter.dispatch("keydown", key);
+    env.winEmitter.dispatch("keydown", { code: "KeyZ", key: "z" });
+    expect(session.inspect().heldKeys).toBe(1);
+    env.winEmitter.dispatch("keyup", { code: "KeyZ", key: "z" });
+    env.winEmitter.dispatch("keyup", key);
+    expect(session.inspect().heldKeys).toBe(0);
     expect(events.some((e) => e.kind === "pointer-move" && e.movementX === 12)).toBe(true);
-    expect(
-      events
-        .filter((e): e is Extract<ViewportInputEvent, { kind: "key-down" | "key-up" }> => e.kind === "key-down")
-        .map((e) => e.code),
-    ).toEqual(["KeyW"]);
+    expect(events.filter((e) => e.kind === "key-down" || e.kind === "key-up")).toMatchObject([
+      { ...key, kind: "key-down" },
+      { ...key, kind: "key-up", repeat: false },
+    ]);
 
     session.setMode("idle");
     expect(session.pointerLocked).toBe(false);
@@ -177,7 +184,6 @@ describe("scope-bound viewport input capability (LK-59)", () => {
     expect(env.doc.pointerLockElement).toBeNull();
     expect(env.totalListeners()).toBe(0);
 
-    // 2. Escape key deterministically releases capture & pointer lock.
     await session.requestPointerLock();
     session.startKeyboardCapture();
     env.winEmitter.dispatch("keydown", { code: "Escape", key: "Escape", timeStamp: 4 });
@@ -185,7 +191,6 @@ describe("scope-bound viewport input capability (LK-59)", () => {
     expect(session.keyboardCaptured).toBe(false);
     expect(env.totalListeners()).toBe(0);
 
-    // 3. Window blur releases capture & pointer lock.
     await session.requestPointerLock();
     session.startKeyboardCapture();
     env.winEmitter.dispatch("blur");
@@ -193,7 +198,6 @@ describe("scope-bound viewport input capability (LK-59)", () => {
     expect(session.keyboardCaptured).toBe(false);
     expect(env.totalListeners()).toBe(0);
 
-    // 4. Document visibility hidden releases capture & pointer lock.
     await session.requestPointerLock();
     session.startKeyboardCapture();
     env.setVisibilityState("hidden");
@@ -203,14 +207,12 @@ describe("scope-bound viewport input capability (LK-59)", () => {
     expect(env.totalListeners()).toBe(0);
     env.setVisibilityState("visible");
 
-    // 5. External browser pointerlockchange loss updates state.
     await session.requestPointerLock();
     env.setPointerLockElement(null);
     env.docEmitter.dispatch("pointerlockchange");
     expect(session.pointerLocked).toBe(false);
     expect(env.totalListeners()).toBe(0);
 
-    // 6. Scope abort disposes session and releases pointer lock.
     await session.requestPointerLock();
     session.startKeyboardCapture();
     scopeAbort.abort(new Error("scope disposed"));
@@ -245,7 +247,6 @@ describe("scope-bound viewport input capability (LK-59)", () => {
     ownerB.dispose();
     expect(envB.totalListeners()).toBe(0);
 
-    // Host plugin contract validation and setup wiring.
     const plugin = viewportInput({ key: "vp", target: "#canvas", serviceId: "main" });
     expect(plugin.runtime[0]?.entry).toEqual({ specifier: "@loop-kit/host-browser", export: "setupViewportInput" });
     expect(() => viewportInput({ key: "bad", target: "canvas > script" })).toThrow();

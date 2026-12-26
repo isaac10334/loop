@@ -3321,7 +3321,6 @@ dependencies = [
  "hmac 0.12.1",
  "hyper",
  "hyper-util",
- "loop-core",
  "loop-host",
  "object_store",
  "rusqlite",

@@ -1,5 +1,3 @@
-//! CLI commands for Loop Cloud v1 (`loop cloud {featured, serve, login, publish, fetch, search, fork, export, import}`).
-
 use anyhow::{Context, Result, bail};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
@@ -204,6 +202,15 @@ fn registry_client() -> Result<reqwest::Client> {
         .build()?)
 }
 
+async fn registry_json(resp: reqwest::Response, operation: &str) -> Result<serde_json::Value> {
+    let status = resp.status();
+    let val: serde_json::Value = resp.json().await?;
+    if !status.is_success() {
+        bail!("{operation} failed ({status}): {val}");
+    }
+    Ok(val)
+}
+
 pub fn run(command: CloudCommand) -> Result<()> {
     let rt = tokio::runtime::Runtime::new()?;
     rt.block_on(run_async(command))
@@ -264,11 +271,7 @@ async fn run_async(command: CloudCommand) -> Result<()> {
                     .send()
                     .await
                     .context("failed to reach Loop Cloud")?;
-                let status = resp.status();
-                let val: serde_json::Value = resp.json().await?;
-                if !status.is_success() {
-                    bail!("org bootstrap failed ({status}): {val}");
-                }
+                let val = registry_json(resp, "org bootstrap").await?;
                 val["token"]
                     .as_str()
                     .context("missing token in response")?
@@ -327,11 +330,7 @@ async fn run_async(command: CloudCommand) -> Result<()> {
                 }))
                 .send()
                 .await?;
-            let status = resp.status();
-            let val: serde_json::Value = resp.json().await?;
-            if !status.is_success() {
-                bail!("publish failed ({status}): {val}");
-            }
+            let val = registry_json(resp, "publish").await?;
             println!("{}", serde_json::to_string_pretty(&val)?);
             Ok(())
         }
@@ -390,11 +389,7 @@ async fn run_async(command: CloudCommand) -> Result<()> {
                 req = req.bearer_auth(t);
             }
             let resp = req.send().await?;
-            let status = resp.status();
-            let val: serde_json::Value = resp.json().await?;
-            if !status.is_success() {
-                bail!("search failed ({status}): {val}");
-            }
+            let val = registry_json(resp, "search").await?;
             println!("{}", serde_json::to_string_pretty(&val)?);
             Ok(())
         }
@@ -425,11 +420,7 @@ async fn run_async(command: CloudCommand) -> Result<()> {
                 }))
                 .send()
                 .await?;
-            let status = resp.status();
-            let val: serde_json::Value = resp.json().await?;
-            if !status.is_success() {
-                bail!("fork failed ({status}): {val}");
-            }
+            let val = registry_json(resp, "fork").await?;
             println!("{}", serde_json::to_string_pretty(&val)?);
             Ok(())
         }
@@ -448,11 +439,7 @@ async fn run_async(command: CloudCommand) -> Result<()> {
                 .json(&serde_json::json!({ "org_slug": org }))
                 .send()
                 .await?;
-            let status = resp.status();
-            let val: serde_json::Value = resp.json().await?;
-            if !status.is_success() {
-                bail!("export failed ({status}): {val}");
-            }
+            let val = registry_json(resp, "export").await?;
             std::fs::write(&out, serde_json::to_string_pretty(&val)?)?;
             println!("Exported org '{org}' bundle -> {}", out.display());
             Ok(())

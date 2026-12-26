@@ -143,6 +143,8 @@ Open investigations include richer property evaluation, remote machines/provider
 
 ## Enforced package ownership
 
+In package sources, `bun run repo check` rejects calls named `useEffect`, `useLayoutEffect` or `useInsertionEffect`. Derive values during rendering, handle user actions in event handlers and register external cleanup with the owning scope. The check also rejects inline async `forEach` callbacks and async `Promise` executors: neither API joins the returned promise. Use an awaited `for...of` loop for ordered work or `await Promise.all(items.map(...))` for independent work. Return a promise directly from an async function.
+
 `tooling/architecture-policy.json` is the versioned owner and dependency policy. `bun run repo check` resolves imports and re-exports, literal dynamic imports, import types, TypeScript aliases and real filesystem paths using the TypeScript compiler resolver. Both runtime and type-only imports count toward cycles. Computed module specifiers fail until reviewed as an exact exception. `bun test tooling` supplies deliberate rejection fixtures. CI runs these checks and consumes packed packages outside the workspace.
 
 | Package | Owner | Role and allowed package dependencies |

@@ -4,7 +4,7 @@ fn node(id: &str, source: &str, bindings: &[(&str, &str)]) -> Node {
     let bytes = wat::parse_str(source).unwrap();
     Node {
         id: id.into(),
-        sha256: format!("{:x}", Sha256::digest(&bytes)),
+        sha256: digest(&bytes),
         bytes,
         bindings: bindings
             .iter()

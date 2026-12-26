@@ -80,6 +80,12 @@ describe("architecture rejection fixtures", () => {
     ["deep import", `import '@fixture/b/src/index';`, ["private-import"]],
     ["dynamic import", `const path='x'; import(path);`, ["unresolved-dynamic"]],
     ["browser singleton", `document.title='bad';`, ["browser-global"]],
+    ["effect", `useEffect(sync, []);`, ["effect-hook"]],
+    ["aliased effect", `import { useEffect as sync } from 'react'; sync(load);`, ["effect-hook"]],
+    ["layout effect", `React.useLayoutEffect(sync);`, ["effect-hook"]],
+    ["insertion effect", `hooks['useInsertionEffect'](sync);`, ["effect-hook"]],
+    ["ignored rejection", `new Promise(async resolve => resolve(await work()));`, ["async-executor"]],
+    ["unjoined work", `items.forEach(async function(item) { await work(item); });`, ["async-for-each"]],
     ["platform dependency", `import fs from 'node:fs';`, ["portable-layer"]],
   ] as const)
     test(name, () => {
@@ -91,6 +97,21 @@ describe("architecture rejection fixtures", () => {
         f.dispose();
       }
     });
+  test("permits joined work, synchronous executors and hook names in data", () => {
+    const f = fixture(`
+      const labels = ["useEffect", "useLayoutEffect"];
+      labels.forEach(label => log(label));
+      async function load() {
+        await Promise.all(labels.map(async label => read(label)));
+        await new Promise(resolve => subscribe(resolve));
+      }
+    `);
+    try {
+      expect(f.check()).toEqual([]);
+    } finally {
+      f.dispose();
+    }
+  });
   test("type-only cycles", () => {
     const f = fixture(
       `import type {B} from '../../b/src/index'; export type A=B;`,

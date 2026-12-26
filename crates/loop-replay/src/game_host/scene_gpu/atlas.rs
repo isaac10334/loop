@@ -1,7 +1,7 @@
 //! The atlas retains only GPU-produced geometry. The compact, sorted input
 //! table in the validated frame is authoritative even after a skipped capture.
 use super::{Upload, scene};
-use crate::game_host::window_metrics;
+use crate::game_host::readback;
 use anyhow::{Result, ensure};
 use pages::{MAX_SLOTS, Page, Pages, VERTEX_STRIDE, VERTICES_PER_SLOT};
 use serde_json::{Value, json};
@@ -132,7 +132,7 @@ impl Atlas {
                     .copy_center(&mut encoder, p, &buffer, i as u64 * VERTEX_STRIDE);
             }
             queue.submit([encoder.finish()]);
-            window_metrics::read(device, &buffer, |bytes| -> Result<()> {
+            readback::read(device, &buffer, "field summary", |bytes| -> Result<()> {
                 for (row, p) in bytes.as_chunks::<36>().0.iter().zip(&self.active) {
                     let reference = pages::oracle(p, p.cells / 2, p.cells / 2);
                     let mut got = [0f32; 9];
