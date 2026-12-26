@@ -53,5 +53,6 @@ if (import.meta.main) {
     : undefined;
   const host = await serve(await Bun.file(file).json(), Number(Bun.argv[3] ?? 0), access);
   console.log(`Open privately: ${host.url}`);
-  process.once('SIGINT',()=>void host.dispose());
+  await new Promise<void>(resolve => process.once('SIGINT', () => resolve()));
+  await host.dispose();
 }

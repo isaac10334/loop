@@ -7,7 +7,7 @@ import {
   symlinkSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { inspect, affectedPackages, type Policy } from "./architecture";
 function fixture(a: string, b = "", dependencies: Record<string, string> = {}) {
   const root = mkdtempSync(join(tmpdir(), "loop-architecture-"));
@@ -65,6 +65,122 @@ function fixture(a: string, b = "", dependencies: Record<string, string> = {}) {
     dispose: () => rmSync(root, { recursive: true, force: true }),
   };
 }
+function repository(files: Record<string, string>) {
+  const f = fixture("");
+  f.policy.packages["@fixture/a"]!.role = "composition";
+  try {
+    for (const [path, source] of Object.entries(files)) {
+      const file = join(f.root, path);
+      mkdirSync(dirname(file), { recursive: true });
+      writeFileSync(file, source);
+    }
+    return f.check();
+  } finally {
+    f.dispose();
+  }
+}
+
+test("rejects React module edges in outer packages, JS, tooling, starters and examples", () => {
+  const findings = repository({
+    "packages/a/src/index.ts": `export type { Node } from 'react';`,
+    "packages/b/adapter.cjs": `require('react-dom/server');`,
+    "examples/demo/main.mts": "import(`react/jsx-runtime`);",
+    "crates/loop-cli/templates/typescript/build.mjs": `export * from 'react-dom/client';`,
+    "tooling/build.cts": `import dom = require('react-dom'); type T = import('react/test').T;`,
+    "site/index.js": `import 'npm:react@19';`,
+  });
+  expect(findings.filter(v => v.rule === "no-react").map(v => v.target).sort()).toEqual([
+    "npm:react@19", "react", "react-dom", "react-dom/client", "react-dom/server", "react/jsx-runtime", "react/test",
+  ]);
+});
+
+test("resolves TS path aliases by package identity under the importing config", () => {
+  const findings = repository({
+    "examples/demo/tsconfig.json": JSON.stringify({ compilerOptions: { paths: { "ui/*": ["./engine/*"] } } }),
+    "examples/demo/engine/package.json": JSON.stringify({ name: "react-dom" }),
+    "examples/demo/engine/client.ts": "export {};",
+    "examples/demo/src/app.ts": `import 'ui/client';`,
+  });
+  expect(findings).toMatchObject([{ rule: "no-react", target: "ui/client" }]);
+});
+
+test("does not require installed modules to detect React path aliases", () => {
+  expect(repository({
+    "tsconfig.json": JSON.stringify({ compilerOptions: { paths: { "view/*": ["./node_modules/react/*"] } } }),
+    "tooling/demo.ts": `import 'view/jsx-runtime';`,
+  })).toMatchObject([{ rule: "no-react", target: "view/jsx-runtime" }]);
+});
+
+test("checks automatic JSX runtime and honors non-React import sources", () => {
+  const findings = repository({
+    "examples/tsconfig.json": JSON.stringify({ compilerOptions: { jsx: "react-jsxdev" } }),
+    "examples/app.tsx": "export default <div/>;",
+    "examples/other.jsx": "/** @jsxImportSource preact */\nexport default <div/>;",
+    "tooling/page.tsx": "/** @jsxImportSource react */\nexport default <>hello</>;",
+  });
+  expect(findings.map(v => v.target).sort()).toEqual(["react/jsx-dev-runtime", "react/jsx-runtime"]);
+});
+
+test("checks dependency fields independently, including npm aliases without installs", () => {
+  const findings = repository({
+    "package.json": JSON.stringify({ devDependencies: { ui: "npm:react@19" } }),
+    "packages/a/package.json": JSON.stringify({ name: "@fixture/a", dependencies: { react: "*" },
+      optionalDependencies: { dom: "npm:react-dom@^19" }, peerDependencies: { "react-dom": "*" } }),
+    "starters/basic/package.json": JSON.stringify({ bundledDependencies: ["react"] }),
+  });
+  expect(findings.map(v => v.target).sort()).toEqual([
+    "bundledDependencies.react", "dependencies.react", "devDependencies.ui", "optionalDependencies.dom", "peerDependencies.react-dom",
+  ]);
+});
+
+test("locked indirect resolutions are checked by package identity, not alias key or optional peer metadata", () => {
+  const findings = repository({
+    "bun.lock": `{"packages": {
+      "adapter/ui": ["react-dom@19.0.0", "", {}],
+      "other": ["other@1.0.0", "", {"peerDependencies":{"react":"*"}}],
+    }}`,
+  });
+  expect(findings).toMatchObject([{file:"bun.lock", rule:"no-react", target:"react-dom@19.0.0"}]);
+});
+
+test("ignores prose, fixtures, outputs, downstream code and similarly named dependencies", () => {
+  expect(repository({
+    "docs/snippet.ts": `import 'react';`,
+    "examples/fixtures/package.json": `{"dependencies":{"react":"*"}}`,
+    "downstream/app.js": `require('react-dom');`,
+    "site/dist/app.js": `import 'react';`,
+    "target/app.ts": `import 'react';`,
+    "tooling/check.test.ts": `import 'react';`,
+    "tooling/check.ts": `// import 'react';\nconst sample = "require('react')"; import 'preact'; import 'reactive';`,
+    "package.json": JSON.stringify({ dependencies: { ui: "npm:react-dom-server@1", "react-router": "*" } }),
+  })).toEqual([]);
+});
+
+test("tool shutdown observes failure; synchronous cleanup and handled promises are allowed", () => {
+  const findings = repository({
+    "tooling/server.ts": `process.once('SIGINT', () => void server.dispose());`,
+    "tooling/browser.ts": `void handle.cancel(); void handle.revoke().catch(report); handle.dispose();`,
+    "tooling/check.ts": `async function close() { await handle.dispose(); }`,
+  });
+  expect(findings.map(v => [v.rule, v.target]).sort()).toEqual([
+    ["discarded-cleanup", "cancel"], ["discarded-cleanup", "dispose"],
+  ]);
+});
+
+test("resolve constant and conditional dynamic imports without running user code", () => {
+  const findings = repository({
+    "examples/demo/app.ts": `const lib = 'react-dom/client'; void import(lib);`,
+    "tooling/dev.ts": `import(dev ? 'react/jsx-dev-runtime' : 'preact');`,
+    "tooling/chrome.mjs": `import(process.env.RUNTIME);`,
+  });
+  expect(findings.map(v => v.target).sort()).toEqual(["react-dom/client", "react/jsx-dev-runtime"]);
+});
+
+test("unjoined async work is also rejected outside workspace graph roots", () => {
+  expect(repository({ "scripts/run.js": `items.forEach(async item => work(item));` }))
+    .toMatchObject([{ rule: "async-for-each" }]);
+});
+
 describe("architecture rejection fixtures", () => {
   for (const [name, source, rules] of [
     [

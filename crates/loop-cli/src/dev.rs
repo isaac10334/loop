@@ -506,7 +506,7 @@ fn scaffold(dir: &Path, m: &Manifest) -> Result<()> {
         Language::Typescript => {
             write(
                 dir.join("component/package.json"),
-                r#"{"private":true,"type":"module","dependencies":{"@bytecodealliance/componentize-js":"0.22.0","@bytecodealliance/jco":"1.32.1","typescript":"6.0.2"}}"#,
+                include_str!("../templates/typescript/package.json").trim_end(),
             )?;
             write(
                 dir.join("component/app.ts"),

@@ -106,6 +106,10 @@
     "templates/typescript/build.mjs": {
       "bytes": 400,
       "sha256": "2db578ebdd951a4bcfcfb5e3fab0fcbec55eccad0202c30cc75aef5cc5779af6"
+    },
+    "templates/typescript/package.json": {
+      "bytes": 149,
+      "sha256": "e10ac6f019281dbf1b967e8282a5fbb73482338b548b0902ae1f98adc288a253"
     }
   },
   "sources": {
@@ -148,6 +152,7 @@
     "crates/loop-cli/templates/rust/lib.rs": "bfe3b657a4bd0d552cb10205d8612bfebd32d42eb1ca805d9f1058cf65ecafb9",
     "crates/loop-cli/templates/typescript/app.ts": "b8c957fd58dcd18be38b906eb46c00bdba7dded0b910fa5b43acd3e276f33011",
     "crates/loop-cli/templates/typescript/build.mjs": "2db578ebdd951a4bcfcfb5e3fab0fcbec55eccad0202c30cc75aef5cc5779af6",
+    "crates/loop-cli/templates/typescript/package.json": "e10ac6f019281dbf1b967e8282a5fbb73482338b548b0902ae1f98adc288a253",
     "examples/moonbit-check/cases.json": "d2acaadc3713c5f3114e46b575fa97eb11b3f6bad4e56d13de55402258bdb804",
     "examples/moonbit-check/check.mbt": "15f01cd3c23223ae6a71f59980446f08a2d24b6067c1509f100ae86609160df9",
     "examples/moonbit-check/component/wit/contract.wit": "953df55737e0b179e6653d32265c9653039b28c45f24d7944535f91edbbc119f",

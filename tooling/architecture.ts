@@ -46,29 +46,26 @@ export interface Edge {
   to: string;
 }
 const slash = (value: string) => value.split(sep).join("/");
-export function filesUnder(path: string): string[] {
-  if (existsSync(path) && statSync(path).isFile())
-    return /\.[cm]?tsx?$/.test(path) ? [path] : [];
-  return existsSync(path)
-    ? readdirSync(path, { withFileTypes: true }).flatMap((item) =>
-        item.isDirectory()
-          ? ![
-              "node_modules",
-              "dist",
-              "generated",
-              "target",
-              "test",
-              "tests",
-              "fixtures",
-              ".git",
-            ].includes(item.name)
-            ? filesUnder(resolve(path, item.name))
-            : []
-          : /\.[cm]?tsx?$/.test(item.name)
-            ? [resolve(path, item.name)]
-            : [],
-      )
-    : [];
+const react = /^(?:npm:)?react(?:-dom)?(?:@|\/|$)/;
+/** Inspect actual resolutions, not lock keys (which can be aliases or parent-qualified). */
+export function forbiddenResolutions(lock: string): string[] {
+  const { packages } = Bun.JSONC.parse(lock) as { packages: Record<string, [string, ...unknown[]]> };
+  return Object.values(packages).map(([id]) => id).filter(id => react.test(id));
+}
+const excluded = new Set(["node_modules", "dist", "generated", "target", "test", "tests", "fixtures", ".git"]);
+const nonImplementation = new Set([
+  "build", "out", "coverage", "docs", "specs", "knowledge", "downstream", "vendor", "__fixtures__",
+]);
+export function filesUnder(path: string, repository = false): string[] {
+  if (!existsSync(path)) return [];
+  const include = repository ? /(?:\.[cm]?[jt]sx?$|^package\.json$)/ : /\.[cm]?tsx?$/;
+  if (statSync(path).isFile()) return include.test(path) ? [path] : [];
+  return readdirSync(path, { withFileTypes: true }).flatMap((item) => {
+    const file = resolve(path, item.name);
+    if (!item.isDirectory()) return item.isFile() && include.test(item.name) ? [file] : [];
+    if (excluded.has(item.name) || (repository && (item.name.startsWith(".") || nonImplementation.has(item.name)))) return [];
+    return filesUnder(file, repository);
+  });
 }
 export function inspect(root: string, policy: Policy) {
   root = realpathSync(root);
@@ -80,6 +77,16 @@ export function inspect(root: string, policy: Policy) {
       readFileSync(resolve(root, rule.path, "package.json"), "utf8"),
     ),
   }));
+  const names = new Map<string, string>();
+  function packageName(path: string): string {
+    const directory = dirname(path);
+    if (!names.has(directory)) {
+      const manifest = resolve(directory, "package.json");
+      const name = existsSync(manifest) ? JSON.parse(readFileSync(manifest, "utf8")).name : undefined;
+      names.set(directory, name ?? (dirname(directory) === directory ? "" : packageName(directory)));
+    }
+    return names.get(directory)!;
+  }
   const owner = (path: string) => {
     const configured = packages.find(
       (pkg) => path === pkg.absolute || path.startsWith(pkg.absolute + sep),
@@ -87,17 +94,8 @@ export function inspect(root: string, policy: Policy) {
     if (configured) return configured;
     // Optional installed links can resolve outside this checkout. Attribute the
     // real target by its owning manifest, including relative/alias imports.
-    for (
-      let directory = dirname(path);
-      dirname(directory) !== directory;
-      directory = dirname(directory)
-    ) {
-      const manifestPath = resolve(directory, "package.json");
-      if (!existsSync(manifestPath)) continue;
-      const name = JSON.parse(readFileSync(manifestPath, "utf8")).name;
-      if (name) return packages.find((pkg) => pkg.name === name);
-    }
-    return undefined;
+    const name = packageName(path);
+    return packages.find((pkg) => pkg.name === name);
   };
   const violations: Violation[] = [],
     edges: Edge[] = [];
@@ -195,35 +193,81 @@ export function inspect(root: string, policy: Policy) {
           "local-manifest",
           "Publishable manifests cannot depend on developer machine paths",
         );
-    const configPath = ts.findConfigFile(
-      pkg.absolute,
-      ts.sys.fileExists,
-      "tsconfig.json",
-    );
-    const config = configPath
-      ? ts.readConfigFile(configPath, ts.sys.readFile).config
-      : {};
-    const options = ts.parseJsonConfigFileContent(
-      config,
-      ts.sys,
-      pkg.absolute,
-    ).options;
-    const sourceFiles = [
-      ...new Set(
-        (pkg.sourceRoots ?? ["src"]).flatMap((sourceRoot) =>
-          filesUnder(resolve(pkg.absolute, sourceRoot)),
-        ),
-      ),
-    ];
+  }
+  const forbidReact = (file: string, target: string) =>
+    add(file, target, "no-react", "Keep React and React DOM in downstream hosts, not first-party code or dependencies");
+  const lock = resolve(root, "bun.lock");
+  if (existsSync(lock))
+    for (const id of forbiddenResolutions(readFileSync(lock, "utf8"))) forbidReact(lock, id);
+  const remaining = new Set<string>();
+  for (const file of filesUnder(root, true)) {
+    const path = slash(relative(root, file));
+    if (path === "crates/loop-cli/assets/skills.mjs" || /\.(test|spec|generated)\.[cm]?[jt]sx?$/.test(path)) continue;
+    if (!path.endsWith(".json")) {
+      remaining.add(file);
+      continue;
+    }
+    const manifest = JSON.parse(readFileSync(file, "utf8"));
+    for (const field of ["dependencies", "devDependencies", "peerDependencies", "optionalDependencies", "bundledDependencies", "bundleDependencies"]) {
+      const deps = manifest[field];
+      for (const [key, value] of Object.entries(deps ?? {})) {
+        const name = Array.isArray(deps) ? String(value) : key;
+        if (react.test(name) || (typeof value === "string" && value.startsWith("npm:") && react.test(value)))
+          forbidReact(file, `${field}.${name}`);
+      }
+    }
+  }
+  const configs = new Map<string, ts.CompilerOptions>();
+  function optionsFor(directory: string) {
+    const path = ts.findConfigFile(directory, ts.sys.fileExists);
+    if (!path) return {} as ts.CompilerOptions;
+    if (!configs.has(path)) {
+      const config = ts.readConfigFile(path, ts.sys.readFile).config ?? {};
+      // Files are already enumerated; don't glob build output again for each config.
+      configs.set(path, ts.parseJsonConfigFileContent(config, { ...ts.sys, readDirectory: () => [] }, dirname(path)).options);
+    }
+    return configs.get(path)!;
+  }
+  // Reuse the same compiler visitor for non-graph code (examples, starters,
+  // tooling, JS). Never turn those consumers into workspace graph edges.
+  for (const pkg of [...packages, undefined]) {
+    const sourceFiles = pkg ? [...new Set((pkg.sourceRoots ?? ["src"]).flatMap(
+      (sourceRoot) => filesUnder(resolve(pkg.absolute, sourceRoot)),
+    ))] : [...remaining];
+    if (!sourceFiles.length) continue;
     const program = ts.createProgram(sourceFiles, {
-      ...options,
+      ...(pkg ? optionsFor(pkg.absolute) : { allowJs: true }),
       noResolve: true,
       noLib: true,
     });
     const checker = program.getTypeChecker();
     for (const file of sourceFiles) {
+      const firstParty = remaining.delete(file);
+      const tool = slash(relative(root, file)).startsWith("tooling/");
+      const options = optionsFor(dirname(file));
       const source = program.getSourceFile(file)!;
-      const check = (specifier: string, resolutionMode: ts.ResolutionMode = source.impliedNodeFormat ?? (pkg.manifest.type === "module" ? ts.ModuleKind.ESNext : ts.ModuleKind.CommonJS)) => {
+      const portable = pkg && ["contracts", "domain", "application"].includes(layer(file, pkg));
+      const check = (
+        specifier: string,
+        resolutionMode: ts.ResolutionMode = source.impliedNodeFormat ??
+          (pkg?.manifest.type === "module" ? ts.ModuleKind.ESNext : ts.ModuleKind.CommonJS),
+        implicit = false,
+      ) => {
+        const resolved = ts.resolveModuleName(specifier, file, options, ts.sys, undefined, undefined, resolutionMode).resolvedModule;
+        let result = resolved && realpathSync(resolved.resolvedFileName);
+        const resolvedName = result ? packageName(result) : "";
+        const alias = Object.entries(options.paths ?? {}).find(([pattern]) => {
+          const [prefix, suffix] = pattern.split("*");
+          return pattern.includes("*")
+            ? specifier.startsWith(prefix!) && specifier.endsWith(suffix ?? "")
+            : specifier === pattern;
+        });
+        // A clean checkout need not have the forbidden dependency installed.
+        const targets = result ? [result] : alias?.[1] ?? [];
+        const viaPath = targets.some(path => react.test(slash(path).replace(/^(?:.*\/)?node_modules\//, "")));
+        if (firstParty && (react.test(specifier) || react.test(resolvedName) || react.test(resolved?.packageId?.name ?? "") || viaPath))
+          forbidReact(file, specifier);
+        if (!pkg || implicit) return;
         const bare =
           !specifier.startsWith(".") &&
           !specifier.startsWith("/") &&
@@ -239,9 +283,6 @@ export function inspect(root: string, policy: Policy) {
         const targetPackage = packages.find(
           (candidate) => candidate.name === imported,
         );
-        let result = ts.resolveModuleName(specifier, file, options, ts.sys, undefined, undefined,
-          resolutionMode)
-          .resolvedModule?.resolvedFileName;
         if (!result && targetPackage) {
           const exported =
             targetPackage.manifest.exports?.[
@@ -259,12 +300,6 @@ export function inspect(root: string, policy: Policy) {
         const platform =
           builtinModules.includes(specifier.replace(/^node:/, "")) ||
           specifier.startsWith("bun:");
-        const alias = Object.keys(options.paths ?? {}).some((pattern) => {
-          const [prefix, suffix] = pattern.split("*");
-          return pattern.includes("*")
-            ? specifier.startsWith(prefix!) && specifier.endsWith(suffix ?? "")
-            : specifier === pattern;
-        });
         if (
           bare &&
           !alias &&
@@ -294,17 +329,7 @@ export function inspect(root: string, policy: Policy) {
             "Import through a declared package export",
             targetPackage.name,
           );
-        if (
-          bare &&
-          (specifier === "react" ||
-            specifier.startsWith("react/") ||
-            specifier === "react-dom" ||
-            specifier.startsWith("react-dom/") ||
-            specifier.startsWith("node:") ||
-            specifier.startsWith("bun:") ||
-            builtinModules.includes(specifier)) &&
-          ["contracts", "domain", "application"].includes(layer(file, pkg))
-        )
+        if (bare && portable && (platform || react.test(specifier) || specifier.startsWith("node:")))
           add(
             file,
             specifier,
@@ -337,17 +362,7 @@ export function inspect(root: string, policy: Policy) {
             ? realpathSync(result)
             : resolve(result),
           destination = owner(target);
-        if (["contracts", "domain", "application"].includes(layer(file, pkg))) {
-          // Inspect resolved package identity too: TS aliases cannot hide engines.
-          let at = dirname(target), resolvedName = "";
-          while (true) {
-            const manifest = resolve(at, "package.json");
-            if (existsSync(manifest)) {
-              try { resolvedName = JSON.parse(readFileSync(manifest, "utf8")).name ?? ""; } catch { /* unresolved metadata is diagnosed elsewhere */ }
-              break;
-            }
-            const parent = dirname(at); if (parent === at) break; at = parent;
-          }
+        if (portable) {
           const outer = (name: string) => name.startsWith("@polyengine/") || ["react", "react-dom", "electrobun", "wry", "tao", "wasmtime"].includes(name);
           if (outer(imported) || outer(resolvedName)) add(file, specifier, "portable-layer", "Inward layers cannot import Component engines or platform implementations");
         }
@@ -399,9 +414,20 @@ export function inspect(root: string, policy: Policy) {
             );
         }
       };
-      const portable = ["contracts", "domain", "application"].includes(layer(file, pkg));
+      let checkedJsx = false;
       const browserGlobals = ["window", "document", "navigator", "localStorage"];
       const visit = (node: ts.Node) => {
+        if (!checkedJsx && (ts.isJsxOpeningLikeElement(node) || ts.isJsxFragment(node))) {
+          checkedJsx = true;
+          const header = source.getLeadingTriviaWidth() ? source.text.slice(0, source.getLeadingTriviaWidth()) : "";
+          const base = header.match(/@jsxImportSource\s+(\S+)/)?.[1] ?? options.jsxImportSource;
+          const runtime = header.match(/@jsxRuntime\s+(\w+)/)?.[1];
+          if (runtime !== "classic" && (base || runtime === "automatic" ||
+              options.jsx === ts.JsxEmit.ReactJSX || options.jsx === ts.JsxEmit.ReactJSXDev))
+            check(`${base ?? "react"}/${options.jsx === ts.JsxEmit.ReactJSXDev ? "jsx-dev-runtime" : "jsx-runtime"}`, undefined, true);
+        }
+        if (ts.isExternalModuleReference(node) && ts.isStringLiteralLike(node.expression))
+          check(node.expression.text, ts.ModuleKind.CommonJS);
         if (ts.isCallExpression(node) || ts.isNewExpression(node)) {
           const callee = node.expression;
           let name: string | undefined;
@@ -415,6 +441,9 @@ export function inspect(root: string, policy: Policy) {
           }
           if (ts.isCallExpression(node) && name && ["useEffect", "useLayoutEffect", "useInsertionEffect"].includes(name))
             add(file, name, "effect-hook", "Derive values directly or bind external work to an explicit host scope with disposal");
+          if (tool && ts.isCallExpression(node) && ts.isVoidExpression(node.parent) &&
+              !ts.isIdentifier(callee) && name && ["dispose", "cancel", "release", "revoke"].includes(name))
+            add(file, name, "discarded-cleanup", "Await tool cleanup or handle rejection before detaching it; call synchronous cleanup directly");
           const callback = node.arguments?.[0];
           if (callback && (ts.isArrowFunction(callback) || ts.isFunctionExpression(callback)) &&
               callback.modifiers?.some((m) => m.kind === ts.SyntaxKind.AsyncKeyword)) {
@@ -443,8 +472,15 @@ export function inspect(root: string, policy: Policy) {
               node.expression.text === "require"))
         ) {
           const arg = node.arguments[0];
-          if (arg && ts.isStringLiteralLike(arg)) check(arg.text, node.expression.kind === ts.SyntaxKind.ImportKeyword ? ts.ModuleKind.ESNext : ts.ModuleKind.CommonJS);
-          else
+          const mode = node.expression.kind === ts.SyntaxKind.ImportKeyword ? ts.ModuleKind.ESNext : ts.ModuleKind.CommonJS;
+          if (arg && ts.isStringLiteralLike(arg)) check(arg.text, mode);
+          else if (arg && !pkg) {
+            // Non-package tools may load host-selected modules. Check the alternatives
+            // the compiler can prove without evaluating any user code.
+            const type = checker.getTypeAtLocation(arg);
+            for (const candidate of type.isUnion() ? type.types : [type])
+              if (candidate.isStringLiteral()) check(candidate.value, mode);
+          } else if (pkg)
             add(
               file,
               "dynamic import",

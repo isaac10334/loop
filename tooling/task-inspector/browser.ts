@@ -70,7 +70,9 @@ function render(line: string) {
   button('Refresh', inspector.handle());
   const cancel = document.createElement('button');
   cancel.textContent = 'Cancel staging';
-  cancel.onclick = () => { void inspector.cancel(); };
+  cancel.onclick = () => {
+    void inspector.cancel()?.catch(error => text('#error', `Cancellation failed: ${String(error)}`));
+  };
   controls.append(cancel);
 }
 window.addEventListener('pagehide', () => { void inspector.dispose().catch(console.error); }, {once:true});
