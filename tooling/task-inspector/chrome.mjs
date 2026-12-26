@@ -2,16 +2,32 @@ import assert from 'node:assert/strict';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-const [url, work] = process.argv.slice(2);
+const [url, work, panel] = process.argv.slice(2);
 const {chromium} = await import(process.env.PLAYWRIGHT_MODULE ? pathToFileURL(process.env.PLAYWRIGHT_MODULE).href : 'playwright');
-const native = JSON.parse(await readFile(join(work, 'native.json'), 'utf8'));
 const browser = await chromium.launch({channel:'chrome'});
-try {
+try { await run(); } finally { await browser.close(); }
+
+async function run() {
   const page = await browser.newPage();
   const errors = [];
   page.on('pageerror', error => errors.push(String(error)));
   page.on('console', message => { if (message.type() === 'error') console.error(message.text()); });
   await page.goto(url);
+  if (work === '--report') {
+    await page.getByRole('button', {name:panel, exact:true}).click();
+    await page.waitForFunction(name => document.querySelector('#meta').textContent.includes(`· ${name} · generation 2`)
+      || document.querySelector('#error').textContent, panel, {timeout:8000});
+    assert.equal(await page.locator('#error').textContent(), '');
+    assert.equal(page.workers().length, 1);
+    const output = await page.locator('#line').textContent();
+    const stopped = page.workers()[0].waitForEvent('close', {timeout:5000});
+    await page.getByRole('button', {name:'host', exact:true}).click();
+    await stopped;
+    assert.deepEqual(errors, []);
+    console.log(JSON.stringify(output));
+    return;
+  }
+  const native = JSON.parse(await readFile(join(work, 'native.json'), 'utf8'));
   const lines = [];
   const read = async i => {
     await page.waitForFunction(line => document.querySelector('#line').textContent === line, native.lines[i], {timeout:8000});
@@ -73,4 +89,4 @@ try {
   const receipt = {chrome:browser.version(),lines,events,workers:page.workers().length};
   await writeFile(join(work,'chrome.json'),JSON.stringify(receipt,null,2));
   console.log(receipt);
-} finally { await browser.close(); }
+}

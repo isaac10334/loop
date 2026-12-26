@@ -7,6 +7,7 @@ import { bindPlan } from './plan';
 import { inspect } from './inspector';
 import { catalog, native, readKit, type Pin } from './kit';
 import { serve } from './main';
+import { report, review } from './report';
 
 const loop = process.argv[2] && resolve(process.argv[2]);
 if (!loop) throw Error('Pass the candidate loop executable');
@@ -58,6 +59,24 @@ for (const plan of [kit.headless,kit.browser]) {
 }
 assert.throws(() => cli('oracle','review/target/component.wasm','--project','review','--cases','ready/cases.json','--json'), /E_WIT_GRANTS/);
 const tasks = await catalog(loop, '.');
+// Reviewed root access budget, independent of the guest and the observed counts.
+const request = review(tasks, 'requests', pins.find(p => p.name === 'requests')!.sha256,
+  'Requested operations: 10 across 3 tasks');
+await Bun.write(join(work,'request.json'), JSON.stringify(request,null,2));
+const run = (placement: string, changes = {}) => report(loop, '.', manifest, {...request,...changes}, placement);
+await assert.rejects(run('automatic'), /E_REPORT_PLACEMENT/);
+await assert.rejects(run('wasmtime', {catalog:'0'.repeat(64)}), /E_REPORT_STALE/);
+await assert.rejects(run('chrome-worker', {sha256:'0'.repeat(64)}), /E_REPORT_PIN/);
+await assert.rejects(run('wasmtime', {placement:'chrome-worker'}), /E_REPORT_STALE/);
+const local = await run('wasmtime');
+const worker = await run('chrome-worker');
+assert.notEqual(local.planId, worker.planId);
+assert.equal(local.requestSha256, worker.requestSha256);
+assert.equal(local.outputSha256, worker.outputSha256);
+for (const receipt of [local,worker]) {
+  await assert.rejects(run(receipt.placement, {expected:'Unexpected'}), /E_REPORT_OUTPUT/);
+  await Bun.write(join(work,`${receipt.placement}.json`), JSON.stringify(receipt,null,2));
+}
 const staged = Promise.withResolvers<void>();
 const app = await inspect(tasks, bindPlan(kit.headless, kit.entries.map(pin => native(loop, pin)), 'headless'), pending => {
   if (pending === 'cancel/stuck') staged.resolve();

@@ -37,6 +37,31 @@ In the terminal use `select ready`, `select requests`, `rollback`, `status` and
 `quit`. In Chrome open the printed loopback URL. Stop the server with Ctrl+C.
 Refresh calls the active guest with the same snapshot. It does not reread files.
 
+## Replay the root access check
+
+The check above writes `request.json` beside the kit. Review both before reuse.
+The request pins the ordered catalog (including requested operations and
+unavailability), the `requests` panel by name and artifact hash, and the exact
+expected output: `Requested operations: 10 across 3 tasks`. This checks declared
+access, not exercised permissions. Keep the reviewed request to catch changes;
+regenerating it from a modified checkout would accept a different catalog.
+
+```powershell
+$work = Split-Path $kit
+bun tooling/task-inspector/report.ts $cli . $kit "$work/request.json" wasmtime
+bun tooling/task-inspector/report.ts $cli . $kit "$work/request.json" chrome-worker
+```
+
+Compare `requestSha256` and `outputSha256` in the two JSON receipts. The host
+plan IDs differ by design. Neither route builds the guest. Wasmtime uses the
+candidate directly. The Chrome route translates the local kit and runs the
+selected panel in a dedicated worker through the same loopback inspector.
+The browser receives the catalog and prepared kit, not workspace sources.
+Only import-free leaves qualify. Missing tools, changed inputs or an unexpected
+answer fail the check. There is no default placement or automatic retry on a
+different engine. To accept a change, review the catalog diff, panel bytes and
+expected line before replacing the saved request. A hash is not a signature.
+
 ## Contribute a panel
 
 Create a provider outside the checkout with `loop create my-panel --template panel --yes`.
