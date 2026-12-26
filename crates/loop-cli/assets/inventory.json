@@ -52,8 +52,8 @@
       "sha256": "7e9b0bb94aec69c3cd5d2cbda2aa48359428faeb762043ad9bc5cb8138ad0349"
     },
     "templates/moonbit/README.md": {
-      "bytes": 1140,
-      "sha256": "7f6f3ef4bd6a21135cc0a55bca92b0f12ba94bb13beafc8d45553a27bf398afa"
+      "bytes": 1361,
+      "sha256": "1f391a0ae277284f172647224576952219fe3e17c50ca69676e0afcd0abef4a0"
     },
     "templates/moonbit/panel-cases.json": {
       "bytes": 231,
@@ -138,7 +138,7 @@
     "crates/loop-cli/templates/kits/headless-app.ts": "bb0fce3f665bbd9b1bc65932b2c84c4b7f164bd45c2f00e745d43190d1bbbe51",
     "crates/loop-cli/templates/kits/status-provider.ts": "0c5c2753417e845451c35bf40d15040ebbfe57d218a77fa47feb4afeb85211d0",
     "crates/loop-cli/templates/kits/status.ts": "7e9b0bb94aec69c3cd5d2cbda2aa48359428faeb762043ad9bc5cb8138ad0349",
-    "crates/loop-cli/templates/moonbit/README.md": "7f6f3ef4bd6a21135cc0a55bca92b0f12ba94bb13beafc8d45553a27bf398afa",
+    "crates/loop-cli/templates/moonbit/README.md": "1f391a0ae277284f172647224576952219fe3e17c50ca69676e0afcd0abef4a0",
     "crates/loop-cli/templates/moonbit/panel-cases.json": "dfc9798f741afc34fdb3d4efe88f5251cd1416ce47a29ae499e55637f1412f7c",
     "crates/loop-cli/templates/moonbit/panel.mbt": "51dd25e410bdd328fdaf841f2dd550ba4b708233b17a67c301cf00833ccae644",
     "crates/loop-cli/templates/moonbit/parent.mbt": "7ba8897bcbfa8013ff9d7f97901fe2d9524bfce73ad816d9c7411db95dbaf1f0",

@@ -18,9 +18,21 @@ $cli = ./scripts/build-cli.ps1
 bun tooling/task-inspector/check.ts $cli
 ```
 
-The check prints a fresh output directory. It creates independent projects there,
-previews and runs each offline workspace build with its expected digest, and
-judges the good builds with the oracle. Keep the directory to replay its
+To check just the [requested-operations panel](requests/component/src/panel.mbt)
+from the repository root, use the candidate and prepared cache. No browser,
+Node or Bun is needed for this step:
+
+```powershell
+$panel = 'tooling/task-inspector/requests'
+$plan = & $cli task plan build --root $panel --json -- --offline --check-cases | ConvertFrom-Json
+& $cli task run build --root $panel --expect $plan.digest -- --offline --check-cases
+```
+
+Review both [cases](requests/cases.json) and the Component digest in the receipt.
+A failed case leaves the previous output intact. The full check prints a fresh
+output directory. It copies only the four project inputs there, scaffolds the
+other projects and runs the reviewed builds. Import-free positive fixtures use
+the same staged case gate. Keep the directory to replay its
 `kit.json`, compare `native.json` and `chrome.json`, or view `inspector.png`.
 The negative entries include incompatible and nonterminating guests. The check
 also cancels a staged group, then revokes a live group while one child is stuck

@@ -153,6 +153,9 @@ enum Command {
         /// Use frozen Cargo dependencies or the prepared LOOP_MOONBIT_TOOLS cache.
         #[arg(long, conflicts_with = "config")]
         offline: bool,
+        /// Check a staged MoonBit guest against project cases.json before replacing it.
+        #[arg(long, requires = "offline", conflicts_with_all = ["approve_tools", "config"])]
+        check_cases: bool,
         /// Record explicit operator consent for pinned Rust build tools (cargo/rustc SHA-256).
         #[arg(long, conflicts_with = "config")]
         approve_tools: bool,
@@ -468,8 +471,14 @@ fn dispatch(command: Command) -> Result<()> {
             release,
             offline,
             approve_tools,
+            check_cases,
             kit,
         } => match tasks::select(&path, "build", &kit)? {
+            _ if check_cases => {
+                let root = path.canonicalize()?;
+                dev::moonbit::build(&root, &dev::Manifest::read(&root)?, true)?;
+                Ok(())
+            }
             tasks::Source::Config => {
                 let mut req = request("build", path, kit);
                 req.release = release;

@@ -707,7 +707,7 @@ pub fn build(path: &Path, release: bool, package: bool, offline: bool) -> Result
     let source = dir.join(&m.source);
     let profile = if release { "release" } else { "debug" };
     let wasm = match m.language {
-        Language::Moonbit => return moonbit::build(&dir, &m),
+        Language::Moonbit => return moonbit::build(&dir, &m, false),
         Language::Rust => {
             let mut args = vec!["build", "--target", "wasm32-wasip2"];
             if offline {

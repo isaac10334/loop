@@ -18,6 +18,38 @@ fn json(root: &Path, args: &[&str]) -> serde_json::Value {
     serde_json::from_slice(&out.stdout).unwrap()
 }
 
+fn checked_preview(root: &Path) -> serde_json::Value {
+    json(
+        root,
+        &[
+            "task",
+            "plan",
+            "build",
+            "--json",
+            "--",
+            "--offline",
+            "--check-cases",
+        ],
+    )
+}
+
+fn checked_build(root: &Path, preview: &serde_json::Value) -> Output {
+    let digest = preview["digest"].as_str().unwrap();
+    cli(
+        root,
+        &[
+            "task",
+            "run",
+            "build",
+            "--expect",
+            digest,
+            "--",
+            "--offline",
+            "--check-cases",
+        ],
+    )
+}
+
 #[test]
 fn moonbit_default_is_inspectable_without_tools_and_pins_the_source() {
     let work = tempfile::tempdir().unwrap();
@@ -34,6 +66,21 @@ fn moonbit_default_is_inspectable_without_tools_and_pins_the_source() {
     assert!(!root.join("rust-toolchain.toml").exists());
     let args = ["task", "plan", "build", "--json", "--", "--offline"];
     let before = json(&root, &args);
+    let preview = checked_preview(&root);
+    assert_ne!(before["digest"], preview["digest"]);
+    fs::write(root.join("cases.json"), "[]").unwrap();
+    assert_eq!(before["digest"], json(&root, &args)["digest"]);
+    let stale = checked_build(&root, &preview);
+    assert!(
+        !stale.status.success() && String::from_utf8_lossy(&stale.stderr).contains("E_TASK_STALE"),
+        "{stale:?}"
+    );
+    assert!(!root.join("target/component.wasm").exists());
+    assert!(
+        !cli(&root, &["build", ".", "--check-cases"])
+            .status
+            .success()
+    );
     fs::write(root.join("component/src/check.mbt"), "invalid").unwrap();
     assert_ne!(before["digest"], json(&root, &args)["digest"]);
     let cache = work.path().join("cache");
@@ -138,6 +185,13 @@ fn moonbit_workspace_rebuild_and_oracle() {
     assert!(!cli(&root, &call).status.success());
     assert_eq!(fs::read(&wasm).unwrap(), original);
     fs::write(&src, source.replace("+ 1U", "+ 2U")).unwrap();
+    let rejected = checked_build(&root, &checked_preview(&root));
+    assert!(
+        !rejected.status.success()
+            && String::from_utf8_lossy(&rejected.stderr).contains("E_WIT_MISMATCH"),
+        "{rejected:?}"
+    );
+    assert_eq!(fs::read(&wasm).unwrap(), original);
     assert_eq!(json(&root, &call)["receipt"]["observation"]["result"], 43);
     let broken = cli(&root, &oracle);
     assert!(

@@ -425,6 +425,19 @@ impl Plan {
             self.cost = watch::cost(*once, *offline);
             self.input_digest = watch::fingerprint(&self.root, &self.input_digest)?;
         } else if self.provider == TOML {
+            if matches!(
+                cmd,
+                Command::Build {
+                    check_cases: true,
+                    ..
+                }
+            ) {
+                reject_unselected_kit_flags(kit)?;
+                self.input_digest = dev::moonbit::checked_inputs(&self.root, &self.input_digest)?;
+                self.cost =
+                    "trusted offline MoonBit build; run cases.json before replacing the Component";
+                return Ok(Some(cmd));
+            }
             self.input_digest = watch::fingerprint(&self.root, &self.input_digest)?;
             if let Command::Run { invocation, .. } = &cmd
                 && let Some(path) = &invocation.wit_input

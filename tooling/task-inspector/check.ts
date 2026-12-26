@@ -20,13 +20,15 @@ function cli(...args: string[]) {
 }
 const pins: Pin[] = [];
 for (const name of ['ready', 'requests', 'wrong', 'stuck', 'once', 'review']) {
-  cli('create', name, '--template', name === 'wrong' ? 'component' : name === 'review' ? 'panel-group' : 'panel', '--yes');
+  if (name === 'requests') {
+    // Exercise the checked-in project without borrowing a prior build or editing the checkout.
+    for (const file of ['loop.toml','cases.json','component/src/panel.mbt','component/wit/contract.wit'])
+      await Bun.write(join(work,name,file), Bun.file(join(import.meta.dir,name,file)));
+  } else {
+    cli('create', name, '--template', name === 'wrong' ? 'component' : name === 'review' ? 'panel-group' : 'panel', '--yes');
+  }
   const path = `${name}/target/component.wasm`;
   const source = join(work, name, 'component/src/panel.mbt');
-  if (name === 'requests') {
-    await Bun.write(source, Bun.file(join(import.meta.dir, 'requests.mbt')));
-    await Bun.write(join(work, name, 'cases.json'), Bun.file(join(import.meta.dir, 'requests.json')));
-  }
   if (name === 'stuck') await Bun.write(source, 'pub fn diagnose(_a : UInt, _b : UInt, _c : UInt) -> String { loop 0 { n => continue n + 1 } }\n');
   if (name === 'once') await Bun.write(source, `let seen : Ref[Bool] = Ref::new(false)
 pub fn diagnose(_a : UInt, _b : UInt, _c : UInt) -> String {
@@ -35,10 +37,16 @@ pub fn diagnose(_a : UInt, _b : UInt, _c : UInt) -> String {
   "First call"
 }
 `);
-  const plan = JSON.parse(cli('task', 'plan', 'build', '--root', name, '--json', '--', '--offline'));
-  cli('task', 'run', 'build', '--root', name, '--expect', plan.digest, '--', '--offline');
-  if (!['once','stuck','review'].includes(name)) assert(JSON.parse(cli('oracle', path, '--project', name, '--cases', `${name}/cases.json`, '--json')).receipt.passed);
+  const checked = !['once','stuck','review'].includes(name);
+  const flags = checked ? ['--offline','--check-cases'] : ['--offline'];
+  const plan = JSON.parse(cli('task', 'plan', 'build', '--root', name, '--json', '--', ...flags));
+  const output = cli('task', 'run', 'build', '--root', name, '--expect', plan.digest, '--', ...flags);
   const sha256 = new Bun.CryptoHasher('sha256').update(await Bun.file(join(work, path)).bytes()).digest('hex');
+  if (checked) {
+    const {receipt} = JSON.parse(output);
+    assert(receipt.passed);
+    assert.equal(receipt.source.componentSha256, sha256);
+  }
   if (name === 'review') {
     pins.push({name, path, sha256, children:['ready','requests']},
       {name:'excess', path, sha256, children:['ready']},

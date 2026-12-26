@@ -1,0 +1,15 @@
+version = 1
+name = "requests"
+type = "component"
+source = "component"
+language = "moonbit"
+host = "embedded"
+bindings = "loop:task-inspector/panel@1.0.0"
+grants = "none"
+host_version = "0.3.0"
+
+[runtime]
+wit = "component/wit/contract.wit"
+world = "panel"
+max_fuel = 30000000
+wasi = "deny"

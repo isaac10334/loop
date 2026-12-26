@@ -84,7 +84,20 @@ fn tools() -> Result<PathBuf> {
     Ok(cache)
 }
 
-pub(super) fn build(dir: &Path, manifest: &Manifest) -> Result<PathBuf> {
+pub(crate) fn checked_inputs(dir: &Path, seed: &str) -> Result<String> {
+    let manifest = Manifest::read(dir)?;
+    ensure!(
+        matches!(manifest.language, Language::Moonbit)
+            && matches!(manifest.bindings.as_str(), BINDINGS | PANEL),
+        "E_WIT_PROFILE: --check-cases requires an import-free MoonBit validator or panel"
+    );
+    let cases =
+        crate::tasks::literal(dir, "cases.json")?.context("E_WIT_CASES: missing cases.json")?;
+    crate::tasks::watch::fingerprint(dir, &format!("{seed}:{}", crate::sha256_bytes(&cases)))
+}
+
+pub(crate) fn build(dir: &Path, manifest: &Manifest, check_cases: bool) -> Result<PathBuf> {
+    let inputs = check_cases.then(|| checked_inputs(dir, "")).transpose()?;
     let mut start = std::time::Instant::now();
     let mut stage_time = |name: &str| {
         if std::env::var_os("LOOP_BUILD_TIMINGS").is_some() {
@@ -151,8 +164,25 @@ pub(super) fn build(dir: &Path, manifest: &Manifest) -> Result<PathBuf> {
     let bytes = crate::typed_world::moonbit_component(dir, manifest, &wit, core)?;
     let mut file = tempfile::NamedTempFile::new_in(&target)?;
     file.write_all(&bytes)?;
+    let receipt = if let Some(inputs) = inputs {
+        let report = crate::typed_world::judge(dir, file.path(), &dir.join("cases.json"), None)?;
+        ensure!(
+            report["passed"] == true,
+            "E_WIT_MISMATCH: staged guest failed cases.json; previous output preserved"
+        );
+        ensure!(
+            checked_inputs(dir, "")? == inputs,
+            "E_TASK_STALE: inputs changed during build"
+        );
+        Some(crate::typed_world::receipt(report)?)
+    } else {
+        None
+    };
     let output = target.join("component.wasm");
     file.persist(&output)?;
+    if let Some(receipt) = receipt {
+        println!("{receipt}");
+    }
     stage_time("componentize, verify and publish");
     Ok(output)
 }

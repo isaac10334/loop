@@ -198,13 +198,19 @@ loop inspect . --json
 # Review prepare.ps1 and pins.json before the one-time native SDK download.
 ./prepare.ps1
 $env:LOOP_MOONBIT_TOOLS = (Resolve-Path target/tools).Path
-$plan = loop task plan build --json -- --offline | ConvertFrom-Json
-loop task run build --expect $plan.digest -- --offline
+$plan = loop task plan build --json -- --offline --check-cases | ConvertFrom-Json
+loop task run build --expect $plan.digest -- --offline --check-cases
 loop run . --offline --headless --wit-input call.json --json
 loop oracle target/component.wasm --project . --cases cases.json --json
 ```
 
 Expect `42` and four passing cases for `example:checks/validator@1.0.0`.
+`--check-cases` requires `--offline` and a regular project `cases.json` (64 KiB
+maximum). The preview includes the cases. The build checks the staged Component
+and rechecks its inputs before replacing `target/component.wasm`. On mismatch,
+fix the source or review changed expectations, then plan again. The prior
+artifact stays in place. The standalone oracle never builds. A plain build or
+single-call `run` rebuilds without this gate.
 For a task diagnostic, use `--template panel` instead and edit
 `component/src/panel.mbt`. The [panel world](../../contracts/task-panel/wit/panel.wit)
 receives three counts and returns a single line. Both worlds are synchronous

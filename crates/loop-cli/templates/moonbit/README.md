@@ -12,9 +12,16 @@ prepared elsewhere, set the variable to its absolute path and skip preparation.
 ./prepare.ps1
 $env:LOOP_MOONBIT_TOOLS = (Resolve-Path target/tools).Path
 loop inspect . --json
-loop build . --offline
-loop run . --headless --offline --wit-input call.json --json
+loop build . --offline --check-cases
 loop oracle target/component.wasm --project . --cases cases.json --json
+```
+
+The checked build replaces the output only after the staged guest passes
+`cases.json`. The standalone oracle only reads existing bytes. To rebuild and
+try one call without the case gate:
+
+```powershell
+loop run . --headless --offline --wit-input call.json --json
 ```
 
 The cache contains trusted native tools and a compiled standard library. Never

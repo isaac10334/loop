@@ -13,7 +13,7 @@ pub(super) fn cost(once: bool, offline: bool) -> &'static str {
     }
 }
 
-pub(super) fn fingerprint(root: &Path, seed: &str) -> Result<String> {
+pub(crate) fn fingerprint(root: &Path, seed: &str) -> Result<String> {
     let mut inputs = Vec::new();
     for name in [
         "loop.toml",

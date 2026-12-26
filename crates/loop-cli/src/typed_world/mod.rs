@@ -536,26 +536,31 @@ fn trap(error: wasmtime::Error) -> anyhow::Error {
     }
 }
 
-fn emit(report: Value, out: Option<&Path>) -> Result<()> {
+pub(crate) fn receipt(report: Value) -> Result<String> {
     let digest = sha256_bytes(&serde_json::to_vec(&report)?);
-    let bytes = serde_json::to_vec(&json!({"receipt":report,"sha256":digest}))?;
+    let text = serde_json::to_string(&json!({"receipt":report,"sha256":digest}))?;
     ensure!(
-        bytes.len() <= 1024 * 1024,
+        text.len() <= 1024 * 1024,
         "E_WIT_BUDGET: receipt exceeds 1 MiB"
     );
     active()?;
+    Ok(text)
+}
+
+fn emit(report: Value, out: Option<&Path>) -> Result<()> {
+    let text = receipt(report)?;
     if let Some(path) = out {
         let mut file = tempfile::NamedTempFile::new_in(
             path.parent()
                 .filter(|p| !p.as_os_str().is_empty())
                 .unwrap_or(Path::new(".")),
         )?;
-        file.write_all(&bytes)?;
+        file.write_all(text.as_bytes())?;
         active()?;
         file.persist_noclobber(path)
             .context("E_WIT_OUTPUT: expected a new receipt path")?;
     }
-    println!("{}", std::str::from_utf8(&bytes)?);
+    println!("{text}");
     Ok(())
 }
 
@@ -590,6 +595,22 @@ pub fn oracle(
     limit: Option<u64>,
     out: Option<&Path>,
 ) -> Result<()> {
+    let report = judge(root, candidate, cases, limit)?;
+    let passed = report["passed"] == true;
+    emit(report, out)?;
+    ensure!(
+        passed,
+        "E_WIT_MISMATCH: custom output differed from reference"
+    );
+    Ok(())
+}
+
+pub(crate) fn judge(
+    root: &Path,
+    candidate: &Path,
+    cases: &Path,
+    limit: Option<u64>,
+) -> Result<Value> {
     let manifest = Manifest::parse(
         &crate::tasks::literal(root, "loop.toml")?.context("E_WIT_PROFILE: missing loop.toml")?,
     )?;
@@ -627,14 +648,8 @@ pub fn oracle(
         );
         observations.push(row);
     }
-    emit(
+    Ok(
         json!({"schemaVersion":1,"profile":"wit-cases","source":program.source,
         "casesSha256":sha256_bytes(&bytes),"passed":passed,"cases":observations}),
-        out,
-    )?;
-    ensure!(
-        passed,
-        "E_WIT_MISMATCH: custom output differed from reference"
-    );
-    Ok(())
+    )
 }
