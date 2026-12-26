@@ -1,7 +1,7 @@
 //! Synchronous GPU readback. Captures only the supplied texture, never the desktop.
+pub(super) use super::gpu_buffer::read;
 use super::workload::DEPTH;
-use anyhow::{Context, Result, bail};
-use std::{sync::mpsc, time::Duration};
+use anyhow::{Result, bail};
 use wgpu as gpu;
 
 pub(super) fn depth(device: &gpu::Device, [width, height]: [u32; 2]) -> gpu::TextureView {
@@ -74,34 +74,4 @@ pub(super) fn rgba(
         }
         rgba
     })
-}
-
-pub(super) fn read<T>(
-    device: &gpu::Device,
-    buffer: &gpu::Buffer,
-    label: &str,
-    f: impl FnOnce(&[u8]) -> T,
-) -> Result<T> {
-    const TIMEOUT: Duration = Duration::from_secs(10);
-    let slice = buffer.slice(..);
-    let (tx, rx) = mpsc::channel();
-    slice.map_async(gpu::MapMode::Read, move |res| {
-        let _ = tx.send(res);
-    });
-    device
-        .poll(gpu::PollType::Wait {
-            submission_index: None,
-            timeout: Some(TIMEOUT),
-        })
-        .with_context(|| format!("wait for {label} readback"))?;
-    rx.recv_timeout(TIMEOUT)
-        .with_context(|| format!("{label} readback channel closed"))?
-        .with_context(|| format!("map {label} buffer"))?;
-    let mapped = slice
-        .get_mapped_range()
-        .with_context(|| format!("get mapped {label} range"))?;
-    let result = f(&mapped);
-    drop(mapped);
-    buffer.unmap();
-    Ok(result)
 }

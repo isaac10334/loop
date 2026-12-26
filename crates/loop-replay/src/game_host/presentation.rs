@@ -14,7 +14,7 @@ use super::{
     readback,
     scene_gpu::SceneGpu,
     window_metrics::Samples,
-    workload::Workload,
+    workload::{Profile, Workload},
     write_png_rgba,
 };
 
@@ -112,7 +112,20 @@ impl Presentation {
             config.usage |= gpu::TextureUsages::COPY_SRC;
         }
         config.present_mode = gpu::PresentMode::Fifo;
-        let workload = Workload::new(&device, config.format);
+        let workload = Workload::new(
+            &device,
+            config.format,
+            Profile {
+                shader: include_str!("workload.wgsl"),
+                marker_uniform: true,
+                clear: gpu::Color {
+                    r: 0.04,
+                    g: 0.05,
+                    b: 0.08,
+                    a: 1.0,
+                },
+            },
+        );
         let hud = with_hud.then(|| HudGpu::new(Some(&window), &device, config.format));
         let samples = measure.then(|| Samples::new(&device, with_hud));
         let mut state = Self {
@@ -299,7 +312,13 @@ impl Presentation {
         let Some(samples) = self.samples.as_ref().filter(|s| s.finished()) else {
             return Ok(None);
         };
-        Ok(Some(samples.report(&self.device, &self.queue)?))
+        let mut report = samples.report(
+            &self.device,
+            &self.queue,
+            super::interaction::profile::summary,
+        )?;
+        report["target_budget_ms"] = serde_json::json!(8.33);
+        Ok(Some(report))
     }
 
     // Authored updates stage queue writes before surface acquisition. A skipped

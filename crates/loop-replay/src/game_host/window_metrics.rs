@@ -76,7 +76,12 @@ impl Samples {
         self.frames >= WARMUP + FRAMES
     }
 
-    pub(crate) fn report(&self, device: &gpu::Device, queue: &gpu::Queue) -> Result<Value> {
+    pub(crate) fn report(
+        &self,
+        device: &gpu::Device,
+        queue: &gpu::Queue,
+        summary: fn(Vec<f64>) -> Value,
+    ) -> Result<Value> {
         let mut marker = None;
         let mut hud = None;
         let measured = self.frames.saturating_sub(WARMUP).min(FRAMES);
@@ -101,13 +106,10 @@ impl Samples {
             marker = marker_values.map(summary);
             hud = hud_values.map(summary);
         }
-        let cpu_summary = summary(self.cpu.clone());
-        let target_ms = 8.33;
         Ok(json!({
             "warmup": WARMUP,
             "frames": FRAMES,
-            "target_budget_ms": target_ms,
-            "cpu_ms": cpu_summary,
+            "cpu_ms": summary(self.cpu.clone()),
             "acquire_ms": summary(self.acquire.clone()),
             "present_call_ms": summary(self.present_call.clone()),
             "between_submissions_ms": summary(self.between_submissions.clone()),
@@ -117,38 +119,7 @@ impl Samples {
     }
 }
 
-pub(super) fn resolve(
-    device: &gpu::Device,
-    queue: &gpu::Queue,
-    queries: &gpu::QuerySet,
-    count: u32,
-) -> Result<(Vec<u64>, f64)> {
-    let bytes = u64::from(count) * 8;
-    let resolve = buffer(
-        device,
-        bytes,
-        gpu::BufferUsages::QUERY_RESOLVE | gpu::BufferUsages::COPY_SRC,
-    );
-    let readback = buffer(
-        device,
-        bytes,
-        gpu::BufferUsages::MAP_READ | gpu::BufferUsages::COPY_DST,
-    );
-    let mut commands = device.create_command_encoder(&Default::default());
-    commands.resolve_query_set(queries, 0..count, &resolve, 0);
-    commands.copy_buffer_to_buffer(&resolve, 0, &readback, 0, Some(bytes));
-    queue.submit([commands.finish()]);
-    let period_ms = f64::from(queue.get_timestamp_period()) / 1_000_000.0;
-    let timestamps = super::readback::read(device, &readback, "timestamp", |mapped| {
-        mapped
-            .as_chunks::<8>()
-            .0
-            .iter()
-            .map(|bytes| u64::from_le_bytes(*bytes))
-            .collect::<Vec<_>>()
-    })?;
-    Ok((timestamps, period_ms))
-}
+pub(super) use super::gpu_buffer::resolve;
 
 pub(super) fn delta(start: u64, end: u64, period_ms: f64) -> Option<f64> {
     if start == 0 || end == 0 {
@@ -157,36 +128,15 @@ pub(super) fn delta(start: u64, end: u64, period_ms: f64) -> Option<f64> {
     end.checked_sub(start).map(|ticks| ticks as f64 * period_ms)
 }
 
-fn buffer(device: &gpu::Device, size: u64, usage: gpu::BufferUsages) -> gpu::Buffer {
-    device.create_buffer(&gpu::BufferDescriptor {
-        label: None,
-        size,
-        usage,
-        mapped_at_creation: false,
-    })
-}
-
 fn milliseconds(duration: Duration) -> f64 {
     duration.as_secs_f64() * 1000.0
 }
 
-pub(crate) fn summary(mut values: Vec<f64>) -> Value {
-    if values.is_empty() {
-        return Value::Null;
-    }
-    values.sort_by(f64::total_cmp);
-    let at = |numerator: usize, denominator: usize| {
-        let rank = (values.len() * numerator).div_ceil(denominator);
-        round(values[rank.saturating_sub(1).min(values.len() - 1)])
-    };
-    json!({
-        "p50": at(50, 100),
-        "p95": at(95, 100),
-        "p99": at(99, 100),
-        "worst": round(*values.last().unwrap()),
-    })
-}
-
-fn round(value: f64) -> f64 {
-    (value * 1000.0).round() / 1000.0
+#[test]
+fn query_delta_distinguishes_missing_and_below_resolution() {
+    assert_eq!(delta(0, 4, 0.5), None);
+    assert_eq!(delta(3, 0, 0.5), None);
+    assert_eq!(delta(4, 3, 0.5), None);
+    assert_eq!(delta(3, 3, 0.5), Some(0.0));
+    assert_eq!(delta(3, 6, 0.5), Some(1.5));
 }

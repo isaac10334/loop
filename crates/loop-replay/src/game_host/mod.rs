@@ -1,6 +1,8 @@
 //! Fixed contract implementation. No tool execution or project discovery.
 
 #[cfg(windows)]
+mod gpu_buffer;
+#[cfg(windows)]
 mod hud_gpu;
 #[cfg(windows)]
 mod input;

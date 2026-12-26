@@ -8,22 +8,30 @@ pub const INDEX_BYTES: u64 = INDEX_COUNT as u64 * 4;
 pub const UPDATE_BYTES: u64 = 16;
 pub const DEPTH: gpu::TextureFormat = gpu::TextureFormat::Depth32Float;
 
+/// Shader-specific choices; the direct benchmark has a fixed, unbound marker.
+pub struct Profile {
+    pub shader: &'static str,
+    pub marker_uniform: bool,
+    pub clear: gpu::Color,
+}
+
 pub struct Workload {
     compute: gpu::ComputePipeline,
     compute_bindings: gpu::BindGroup,
     terrain: gpu::RenderPipeline,
     marker: gpu::RenderPipeline,
-    marker_bindings: gpu::BindGroup,
+    marker_bindings: Option<gpu::BindGroup>,
+    clear: gpu::Color,
     vertices: gpu::Buffer,
     indices: gpu::Buffer,
     scene: gpu::Buffer,
 }
 
 impl Workload {
-    pub fn new(device: &gpu::Device, color: gpu::TextureFormat) -> Self {
+    pub fn new(device: &gpu::Device, color: gpu::TextureFormat, profile: Profile) -> Self {
         let shader = device.create_shader_module(gpu::ShaderModuleDescriptor {
             label: Some("loop game scene workload"),
-            source: gpu::ShaderSource::Wgsl(include_str!("workload.wgsl").into()),
+            source: gpu::ShaderSource::Wgsl(profile.shader.into()),
         });
         let vertices = device.create_buffer(&gpu::BufferDescriptor {
             label: Some("resident compute output / vertices"),
@@ -105,15 +113,18 @@ impl Workload {
         };
         let terrain = pipeline("terrain_vs", &terrain_layout, true);
         let marker = pipeline("marker_vs", &[], false);
-        let marker_bindings = device.create_bind_group(&gpu::BindGroupDescriptor {
-            label: Some("marker uniform bindings"),
-            layout: &marker.get_bind_group_layout(0),
-            entries: &[gpu::BindGroupEntry {
-                binding: 0,
-                resource: scene.as_entire_binding(),
-            }],
+        let marker_bindings = profile.marker_uniform.then(|| {
+            device.create_bind_group(&gpu::BindGroupDescriptor {
+                label: Some("marker uniform bindings"),
+                layout: &marker.get_bind_group_layout(0),
+                entries: &[gpu::BindGroupEntry {
+                    binding: 0,
+                    resource: scene.as_entire_binding(),
+                }],
+            })
         });
         Self {
+            clear: profile.clear,
             compute,
             compute_bindings,
             terrain,
@@ -170,12 +181,7 @@ impl Workload {
                         load: if marker {
                             gpu::LoadOp::Load
                         } else {
-                            gpu::LoadOp::Clear(gpu::Color {
-                                r: 0.04,
-                                g: 0.05,
-                                b: 0.08,
-                                a: 1.0,
-                            })
+                            gpu::LoadOp::Clear(self.clear)
                         },
                         store: gpu::StoreOp::Store,
                     },
@@ -207,7 +213,9 @@ impl Workload {
             });
             if marker {
                 pass.set_pipeline(&self.marker);
-                pass.set_bind_group(0, &self.marker_bindings, &[]);
+                if let Some(bindings) = &self.marker_bindings {
+                    pass.set_bind_group(0, bindings, &[]);
+                }
                 pass.draw(0..3, 0..1);
             } else {
                 pass.set_pipeline(&self.terrain);
