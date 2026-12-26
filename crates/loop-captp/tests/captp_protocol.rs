@@ -143,6 +143,28 @@ impl CapabilityHandler for ScopedFileCap {
 }
 
 #[test]
+fn questions_are_peer_local_and_rejected_pipelines_do_not_allocate() {
+    use loop_captp::QuestionId;
+    let mut vat = Vat::new(EndpointId::from_label("alice"));
+    let bob = EndpointId::from_label("bob");
+    let carol = EndpointId::from_label("carol");
+    let first = vat.bootstrap(bob);
+    assert_eq!(first, QuestionId(1));
+    assert!(matches!(
+        vat.call_pipeline(carol, first, vec![], "read", vec![], None),
+        Err(RpcError::BrokenPromise(_))
+    ));
+    assert!(vat.drain_outbound(carol).is_empty());
+    assert_eq!(vat.bootstrap(carol), first);
+    let second = vat
+        .call_pipeline(bob, first, vec![], "read", vec![], None)
+        .unwrap();
+    assert_eq!(second, QuestionId(2));
+    assert_eq!(vat.peer_table_stats(bob).questions, 2);
+    assert_eq!(vat.peer_table_stats(carol).questions, 1);
+}
+
+#[test]
 fn four_table_routing_and_refcounted_gc() {
     let alice = EndpointId::from_label("alice");
     let server = EndpointId::from_label("server");
