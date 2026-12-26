@@ -92,30 +92,44 @@ try {
         $run = & $loopExe task run check --expect $preview.digest @opts | ConvertFrom-Json
         if ($LASTEXITCODE -or $run.result.status -cne 'checked' -or $run.result.receipt.workspaceDigest -cne $preview.plan.dag.inputsDigest -or
             $run.result.receipt.tasks.Count -ne 1 -or $run.result.receipt.tasks[0].cacheHit -or $run.result.receipt.tasks[0].exitCode -ne 0) { throw "Failed $mode check" }
-        if ($Check -eq 'workspace') {
-            # Prove discovery and input invalidation without touching the contributor's tests.
-            $view = Join-Path $testRoot 'negative'
-            $pkg = Join-Path $view 'packages/workspace'
-            New-Item -ItemType Directory $pkg -Force | Out-Null
-            foreach ($file in 'package.json','loop.tasks.json') { Copy-Item (Join-Path $repoRoot $file) $view }
-            foreach ($file in 'src','test','package.json') { Copy-Item (Join-Path $repoRoot "packages/workspace/$file") $pkg -Recurse }
-            $opts[1] = $view
-            function Expect-Refusal($Digest, $Reason) {
-                $PSNativeCommandUseErrorActionPreference = $false
-                $message = & $loopExe task run check --expect $Digest @opts 2>&1 | Out-String
-                if (!$LASTEXITCODE -or $message -notmatch $Reason) { throw "Expected $Reason, got $message" }
-            }
-            $before = & $loopExe task plan check @opts | ConvertFrom-Json
-            'import {test} from "bun:test"; test("added", () => { throw Error("LK169_SENTINEL"); });' | Set-Content (Join-Path $pkg 'test/added.test.ts')
-            Expect-Refusal $before.digest 'E_TASK_STALE'
-            $after = & $loopExe task plan check @opts | ConvertFrom-Json
-            Expect-Refusal $after.digest 'LK169_SENTINEL'
-            $manifest.tools.Remove('bun')
-            $manifest | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $manifestPath
-            Expect-Refusal $after.digest 'E_TOOLCHAIN_INVALID_PIN'
+        # Mutate an isolated copy. Never copy the workspace's node_modules links.
+        $view = Join-Path $testRoot 'negative'
+        $inputs = if ($Check -eq 'workspace') {
+            'packages/workspace/src','packages/workspace/test','packages/workspace/package.json'
+        } else {
+            $preview.plan.dag.plan.tasks.$task.inputs
         }
+        foreach ($file in @('package.json','loop.tasks.json') + $inputs) {
+            $target = Join-Path $view $file
+            New-Item -ItemType Directory (Split-Path $target) -Force | Out-Null
+            Copy-Item -LiteralPath (Join-Path $repoRoot $file) -Destination $target -Recurse
+        }
+        $opts[1] = $view
+        function Expect-Refusal($Digest, $Reason) {
+            $PSNativeCommandUseErrorActionPreference = $false
+            $message = & $loopExe task run check --expect $Digest @opts 2>&1 | Out-String
+            if (!$LASTEXITCODE -or $message -notmatch $Reason) { throw "Expected $Reason, got $message" }
+            Write-Verbose "Rejected $mode check: $Reason"
+        }
+        $before = & $loopExe task plan check @opts | ConvertFrom-Json
+        if ($LASTEXITCODE -or !$before.digest) { throw 'Missing baseline preview' }
+        if ($Check -eq 'workspace') {
+            'import {test} from "bun:test"; test("added", () => { throw Error("LK169_SENTINEL"); });' | Set-Content (Join-Path $view 'packages/workspace/test/added.test.ts')
+            $reason = 'LK169_SENTINEL'
+        } else {
+            Copy-Item -LiteralPath (Join-Path $repoRoot 'examples/moonbit-check/target/broken.wasm') -Destination (Join-Path $view 'examples/moonbit-check/target/good.wasm')
+            $reason = 'E_WIT_MISMATCH'
+        }
+        Expect-Refusal $before.digest 'E_TASK_STALE'
+        $after = & $loopExe task plan check @opts | ConvertFrom-Json
+        if ($LASTEXITCODE -or !$after.digest -or $after.digest -eq $before.digest) { throw 'Mutation did not change preview' }
+        Expect-Refusal $after.digest $reason
+        $manifest.tools.Clear()
+        $manifest | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $manifestPath
+        Expect-Refusal $after.digest 'E_TOOLCHAIN_INVALID_PIN'
         $run | ConvertTo-Json -Depth 32
-        return
+        # The Actions pwsh wrapper propagates LASTEXITCODE from the expected refusal.
+        exit 0
     }
 
     $plannerArgs = @('--planner',$plannerWasm,'--planner-sha256',$plannerSha,'--workspace',$repoRoot,'--json')

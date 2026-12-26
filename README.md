@@ -179,8 +179,11 @@ builds the locked planner, pins and approves the local Bun 1.3.14 executable in 
 fresh private cache, then runs the root `check` task against its preview digest.
 It needs a vacant `out/` directory. Offline tool selection is not a sandbox.
 For the [prepared MoonBit guest](examples/moonbit-check/README.md), use
-`-Check moonbit` instead. This checks the compiled bytes against the WIT and
-cases using the selected Loop 0.3.0 executable; rebuild after source edits.
+`-Check moonbit -Verbose` instead. Prepare both `good.wasm` and `broken.wasm`
+with the example build before running. The launcher checks the good bytes with
+the selected CLI, then replaces them in a temporary workspace. It requires a
+stale-preview refusal, a wrong-result failure after replanning and a missing-tool
+refusal. Rebuild the fixture after source edits.
 `verify` reads a saved `plan.json` and `receipt.json`, not the launcher output.
 
 Inspect the same catalog with [live MoonBit diagnostic panels](tooling/task-inspector/README.md).
