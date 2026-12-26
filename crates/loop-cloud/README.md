@@ -57,6 +57,8 @@ Only the current attempt can publish. A worker renews after writing the blob and
 
 To reproduce [worker recovery](https://github.com/isaac10334/loop/issues/67), run `cargo test --locked -p loop-cloud` and `python deploy/test-build-leases.py path/to/loop` from the repository root with Python 3.11+ and a built CLI. The script starts two loopback services on one disposable store, interrupts verification with a corrupt blob, repairs it and waits for real expiry. It never changes the database or clock directly. This test does not enable managed builds or replicas.
 
+For the rollback check, the script stops both services and copies the whole data directory. A restore with corrupt bytes must reject the download even though the job still reports success. The intact copy must return the original private bytes and release, deny another tenant, and omit a build submitted after the snapshot. This checks local rollback with the same binary, not a schema downgrade or managed recovery.
+
 ## Catalog identity and recovery
 
 `digest` identifies artifact bytes. Each publish or fork creates a separate `release_id`. Pin the `release_id` query parameter on `GET /api/v1/components/{digest}`, `POST /api/v1/components/{digest}/fork` and `POST /api/v1/preview` to select the reviewed record. Digest-only reads prefer the caller's first release, then the first public one. Forks require a pin when several releases are visible (`loop cloud fork <digest> --release-id <id> --org <slug>`). When publishing changed bytes, name the parent with both `forked_from_digest` and `forked_from_release_id`. Private forks stay private. A read grant spans the organization's projects; there are no per-project tokens.

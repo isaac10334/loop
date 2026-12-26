@@ -1,4 +1,4 @@
-"""Exercise two local API processes, real lease expiry and same-key recovery.
+"""Exercise two local API processes, lease expiry, same-key recovery and cold rollback.
 
 Requires a built Loop CLI and Python 3.11+. No compiler, external accounts or
 existing data. The only direct database operations are independent reads.
@@ -12,6 +12,7 @@ import os
 from pathlib import Path
 import queue
 import re
+import shutil
 import sqlite3
 import subprocess
 import sys
@@ -54,10 +55,14 @@ def api(base, route, expected, token=None, body=None):
         response = e
     with response:
         assert response.code == expected, (route, response.code, expected)
+        if response.headers.get_content_type() == 'application/wasm':
+            return response.read()
         return json.load(response)
 
 
-def proof(cli, root):
+def proof(cli, home):
+    root = home / 'live'
+    root.mkdir()
     wasm = b'\0asm\x01\0\0\0\0\x02\x01x'
     digest = hashlib.sha256(wasm).hexdigest()
     request = dict(org_slug='studio', project_slug='default', idempotency_key='build-1',
@@ -109,13 +114,35 @@ def proof(cli, root):
             assert counts() == (1, 1, 1)
             provenance = json.loads(db.execute('SELECT provenance_json FROM components').fetchone()[0])
             assert provenance == dict(build_job_id=job['id'], lease_generation=2)
+            release, = api(b, 'components', 200, owner)['components']
+            assert release['digest'] == digest
             print('B recovered generation 2. 16 retries: one job, one release, one event.', digest)
+    # Take a cold snapshot after both writers and the SQLite reader have closed.
+    snapshot = shutil.copytree(root, home / 'snapshot')
     with service(cli, root) as c:
         assert api(c, 'builds', 200, owner, request) == recovered
         single = api(c, 'builds', 201, owner, dict(request, idempotency_key='build-2'))
         assert not single['idempotent_hit'] and single['job']['status'] == 'succeeded'
         assert single['job']['lease_generation'] == 1 and single['job']['id'] != job['id']
         print('Restart replay and independent single-instance publication passed.')
+
+    blob = 'blobs/' + digest
+    mismatched = shutil.copytree(snapshot, home / 'mismatched')
+    (mismatched / path.relative_to(root)).write_bytes(b'corrupt')
+    with service(cli, mismatched) as bad:
+        assert api(bad, route, 200, owner)['job'] == result
+        api(bad, blob, 422, owner)
+
+    restored = shutil.copytree(snapshot, home / 'restored')
+    with service(cli, restored) as cold:
+        assert api(cold, 'builds', 200, owner)['jobs'] == [result]
+        api(cold, 'builds/' + single['job']['id'], 404, owner)
+        assert api(cold, 'orgs', 200, foreign)['org']['slug'] == 'other'
+        api(cold, blob, 403, foreign)
+        assert api(cold, blob, 200, owner) == wasm
+        assert api(cold, 'builds', 200, owner, request) == recovered
+        assert api(cold, 'components', 200, owner)['components'] == [release]
+        print('Cold rollback preserved private bytes and replay identity without the later build.')
 
 
 if __name__ == '__main__':
