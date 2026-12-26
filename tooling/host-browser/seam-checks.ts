@@ -12,37 +12,25 @@ import {
   type ViewportInputGrant,
 } from "@loop-kit/host-browser";
 import { h, type Surface } from "@loop-kit/ui";
-import type { ResolvedHostPlan } from "@loop-kit/host";
+import { extractHostConfig, resolveHostPlan, type ResolvedHostPlan } from "@loop-kit/host";
 
 export const assert = (v: unknown, text: string) => { if (!v) throw new Error(text); };
 export const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
-export function browserPlan(planId: string, root: string, application: string): ResolvedHostPlan {
+export function browserPlan(id: string, root: string, application: string): ResolvedHostPlan {
   const kit = browser();
   const plugin = semanticDom({ key: "dom", root });
-  const ref = (specifier: string, name: string) => ({ specifier, export: name, sha256: "0".repeat(64) });
-  return {
-    schemaVersion: 1,
-    protocolVersion: 1,
-    planId,
-    features: [],
-    targetId: "web",
-    kind: "browser",
-    kit: kit.identity,
-    profile: kit.profile,
-    coordinator: ref(kit.coordinator.specifier, kit.coordinator.export),
-    kitOptions: kit.options,
-    hosts: kit.hosts,
-    toolchain: [],
-    inputs: { sourceSnapshotDigest: "fixture", configDigest: "fixture", lockDigests: [], modules: [] },
-    plugins: [{ key: plugin.key, identity: plugin.identity, hooks: [], contributions: plugin.runtime.map((c) => ({ ...c, entry: ref(c.entry.specifier, c.entry.export) })) }],
-    application: ref(application, "start"),
-    dependencyEdges: [],
-    buildRecipes: [],
-    descriptors: {},
-    cache: "disabled",
-    provenance: {},
-  };
+  const app = { specifier: application, export: "start" };
+  const config = extractHostConfig({
+    schemaVersion: 1, source: { manifest: "./loop.package.json" },
+    targets: [{ id, kit, application: app, plugins: [plugin] }],
+  });
+  const sha256 = "0".repeat(64);
+  return resolveHostPlan(config, {
+    modules: [kit.coordinator, app, ...plugin.runtime.map(c => c.entry)].map(ref => ({ ...ref, sha256 })),
+    sourceSnapshotDigest: `sha256:${sha256}`, configDigest: sha256,
+    lockDigests: [], toolchain: [], provenance: { fixture: true },
+  });
 }
 
 export async function liveReadoutChecks(root: HTMLElement) {

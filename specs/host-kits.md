@@ -392,8 +392,19 @@ as `1e+20`. See the [release vectors](../packages/host/test/kits.test.ts).
 Do not retry a rejected digest with another encoding. Regenerate the plan from
 reviewed inputs and obtain fresh approval if its identity changes.
 
-Reject custom prototypes, accessors, functions, cycles, undefined, bigint and
-duplicate wire keys.
+TypeScript copies inert data from descriptors before serialization. It rejects
+custom prototypes, accessors, unexpected functions, cycles, undefined and bigint.
+Only declared plugin lifecycle callbacks become hook names. Proxies and trusted
+JS modules are not sandboxed. Rust owns config validation, ordering, canonical
+bytes, digest and replay checks in native code and in an import-free Wasm build.
+The strict decoder rejects duplicate wire keys. The Wasm adapter limits request
+and response to 1 MiB each, memory to 64 MiB, and each target to 128 plugins,
+128 runtime contributions and 256 ordering references. These are adapter limits,
+not alternate identity rules. Rebuild with `bun tooling/host-plan-wasm/build.ts`
+using the pinned Rust toolchain with `wasm32-unknown-unknown` prepared. Append
+`--check` to verify byte equality. Replay Chrome plans from the browser acceptance
+receipt with `loop inspect --plan FILE --json` after saving one `browser-hk1`
+test's `plan` object. Its synthetic module hashes test composition only.
 
 ```ts
 // Proposed data-only type; runtime schemas, not TS erasure, enforce this boundary.

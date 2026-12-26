@@ -1,5 +1,5 @@
 import {test,expect} from 'bun:test';
-import {defineConfig,defineHostKit,extractHostConfig,resolveHostPlan,canonicalHostJson,hostPlanData,type LoopConfig} from '../src/index.js';
+import {defineConfig,defineHostKit,extractHostConfig,resolveHostPlan,verifyHostPlan,canonicalHostJson,hostPlanData,type LoopConfig} from '../src/index.js';
 const hash=(s:string)=>new Bun.CryptoHasher('sha256').update(s).digest('hex');
 function fixture():LoopConfig{return {schemaVersion:1,source:{manifest:'./loop.package.json'},targets:[{id:'web',kit:{apiVersion:1,identity:{id:'loop:kit/browser',version:'0.1.0'},kind:'browser',profile:{id:'loop:profile/browser-ts',version:'0.1.0'},options:{},hosts:[{key:'application',realm:'application',profile:{id:'loop:profile/browser-ts',version:'0.1.0'}}],coordinator:{specifier:'./runtime.ts',export:'bootstrap'},plugins:[]},application:{specifier:'./app.ts',export:'start'},plugins:[]}]};}
 function resolve(c:LoopConfig){return resolveHostPlan(extractHostConfig(c),{modules:[{specifier:'./runtime.ts',export:'bootstrap',sha256:'a'.repeat(64)},{specifier:'./app.ts',export:'start',sha256:'b'.repeat(64)}],sourceSnapshotDigest:'sha256:'+'c'.repeat(64),configDigest:'d'.repeat(64),lockDigests:[],toolchain:[],provenance:{}},hash);}
@@ -15,6 +15,26 @@ test('HK1 producer agrees with the released Windows 0.3.0 verifier', () => {
     const c = fixture();
     Object.assign(c.targets[0]!.kit, {options});
     expect(resolve(c).planId).toBe(expected);
+  }
+});
+
+test('HK1 rejects the old wrong scalar ordering and a false digest witness', () => {
+  const c = fixture();
+  Object.assign(c.targets[0]!.kit, {options: {'\u{10000}': 2, '\uE000': 1}});
+  const plan = resolve(c);
+  const wrong = '9ef603bc39e9c599c138a03dc38827dc808df8cfe4b0c48c3e10b6857326b8cd';
+  expect(() => verifyHostPlan({...plan, planId: wrong})).toThrow('differs');
+  expect(() => resolveHostPlan(extractHostConfig(c), {...plan.inputs, toolchain: [], provenance: {}}, () => wrong)).toThrow('mismatch');
+  expect(canonicalHostJson(0.10191082802547771)).toBe('0.10191082802547771');
+});
+
+test('target and plugin arrays cannot run accessors before Rust validation', () => {
+  for (const select of [(c: LoopConfig) => c.targets, (c: LoopConfig) => c.targets[0]!.kit.plugins]) {
+    const c = fixture();
+    let calls = 0;
+    Object.defineProperty(select(c), '0', { enumerable: true, get() { calls++; } });
+    expect(() => extractHostConfig(c)).toThrow('Accessors');
+    expect(calls).toBe(0);
   }
 });
 

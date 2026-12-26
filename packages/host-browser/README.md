@@ -2,6 +2,9 @@
 
 Browser kit factories are inert typed composition data. The CLI owns config trust,
 bundling and loopback endpoints; the browser bootstrap owns a fresh host and scopes.
+Before setup `bootstrapBrowser` verifies the HK1 plan with the same Rust code
+as native inspection. Use a resolved plan, not a hand-written placeholder ID.
+The page must allow Wasm compilation. A digest is not a grant or a signature.
 
 ```ts
 import { browser } from '@loop-kit/host-browser';

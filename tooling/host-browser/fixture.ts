@@ -1,12 +1,21 @@
 import { bootstrapBrowser, createDomSurface, setup, type BrowserRuntime } from "@loop-kit/host-browser";
 import { assert, sleep, browserPlan, liveReadoutChecks, viewportInputChecks, awaitedRestartChecks } from "./seam-checks";
 import { h, type Surface } from "@loop-kit/ui";
+import { canonicalHostJson } from "@loop-kit/host";
 import { createDocumentOwner, createPolyengineSession, DocumentOperationError, type PolyengineSession, type ComponentArtifact, type DocumentGrant, type DocumentOwner } from "@loop-kit/component-polyengine";
 const api = globalThis as unknown as { acceptance: Record<string, unknown> };
 let runtime: BrowserRuntime;
 let count = 0;
 async function boot() {
-  runtime = await bootstrapBrowser({ plan: browserPlan("fixture", "#app", "application"), modules: {
+  const make = () => browserPlan("fixture", "#app", "application");
+  const start = performance.now();
+  const plan = make();
+  const first = performance.now();
+  for (let i = 0; i < 100; i++) assert(make().planId === plan.planId, "HK1 plan changed");
+  const warm = performance.now();
+  for (let i = 0; i < 1000; i++) assert(canonicalHostJson(1) === '1', 'HK1 scalar');
+  const scalarUs = performance.now() - warm;
+  runtime = await bootstrapBrowser({ plan, modules: {
     "@loop-kit/host-browser": { setup },
     application: { async start(ctx: { surface: Surface; scope: BrowserRuntime["scope"]; signal: AbortSignal }) {
       let revision = 0;
@@ -16,7 +25,7 @@ async function boot() {
       void task.result.catch(e => { if (!ctx.signal.aborted) console.error(e); });
     } },
   } });
-  return true;
+  return { plan, coldMs: first - start, warmUs: (warm - first) * 10, scalarUs };
 }
 async function domChecks() {
   const root = document.querySelector<HTMLElement>("#dom-checks")!, surface = createDomSurface({ root });

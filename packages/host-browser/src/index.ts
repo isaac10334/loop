@@ -1,5 +1,5 @@
 /** Browser host-kit composition. Trusted modules execute only in a fresh per-launch host. */
-import { createHost, type HostKit, type Host, type Scope, type ResolvedHostPlan, type Json, type RegistrationKey } from "@loop-kit/host";
+import { createHost, verifyHostPlan, type HostKit, type Host, type Scope, type ResolvedHostPlan, type Json, type RegistrationKey } from "@loop-kit/host";
 import type { Surface } from "@loop-kit/ui";
 export { createGpuSession } from "./gpu.js";
 export type { GpuAdapterResource, GpuBufferResource, GpuCanvasResource, GpuDeviceResource, GpuPlatform, GpuQuerySetResource, GpuSession, GpuSessionOptions, GpuTextureResource } from "./gpu.js";
@@ -144,7 +144,8 @@ export interface BrowserBootstrapOptions {
  * ignore cooperative cancellation; guest hard termination belongs to its dedicated worker.
  */
 export async function bootstrapBrowser(options: BrowserBootstrapOptions): Promise<BrowserRuntime> {
-  const { plan, modules } = options;
+  const plan = verifyHostPlan(options.plan);
+  const { modules } = options;
   if (plan.kind !== "browser" || !["loop:profile/browser-ts", "loop:profile/browser-components"].includes(plan.profile.id) || plan.profile.version !== "0.1.0") throw new TypeError("Incompatible browser plan");
   if (plan.hosts.filter(h => h.key === "application" && h.realm === "application").length !== 1) throw new TypeError("Missing application host");
   const controller = new AbortController(), host = createHost(), scope = host.scope({ name: "Browser application" });

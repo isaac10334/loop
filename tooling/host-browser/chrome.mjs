@@ -14,7 +14,13 @@ const watch = page => { page.on('pageerror', e => errors.push(String(e))); page.
 const receipt = { browser: context.browser()?.version(), origins: [originA, originB], output, build: JSON.parse(await readFile(join(output,'build-receipt.json'),'utf8')), tests: [], errors, logs };
 try {
   const a = await context.newPage(), b = await context.newPage(); watch(a); watch(b);
-  for (const [page, origin] of [[a, originA], [b, originB]]) { await page.goto(origin); await page.waitForFunction(() => !!globalThis.acceptance); await page.evaluate(() => globalThis.acceptance.boot()); }
+  for (const [page, origin] of [[a, originA], [b, originB]]) {
+    await page.goto(origin);
+    await page.waitForFunction(() => !!globalThis.acceptance);
+    const result = await page.evaluate(() => globalThis.acceptance.boot());
+    if (!result.plan?.planId || (page === b && result.plan.planId !== receipt.tests[0].plan.planId)) throw Error('HK1 relocation mismatch');
+    receipt.tests.push({ name: 'browser-hk1', ...result });
+  }
   await a.getByRole('button', { name: 'Increment', exact: true }).click();
   await a.waitForFunction(() => globalThis.acceptance.count() === 1);
   await b.getByRole('button', { name: 'Increment', exact: true }).focus();
