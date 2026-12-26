@@ -1,0 +1,27 @@
+{
+  "archives": {
+    "moon": {
+      "url": "https://cli.moonbitlang.com/binaries/1.0.0-rc3%2B59b6157b9/moonbit-windows-x86_64.zip",
+      "sha256": "185e2d51d0e8f64fbd08b78927f5f3ef10c88b7207adcb3771ecd3222edae1b2"
+    },
+    "core": {
+      "url": "https://cli.moonbitlang.com/cores/core-1.0.0-rc3%2B59b6157b9.zip",
+      "sha256": "c296c4cc51ad9f683c655687c7675af5aee628d781f499fe08b64330d9dc01ff"
+    },
+    "bindings": {
+      "url": "https://github.com/bytecodealliance/wit-bindgen/releases/download/v0.64.1/wit-bindgen-0.64.1-x86_64-windows.zip",
+      "sha256": "faa2ea46b28c6b29dc4e26c399932791394fa22407e89bec553a581124292c90"
+    },
+    "tools": {
+      "url": "https://github.com/bytecodealliance/wasm-tools/releases/download/v1.263.0/wasm-tools-1.263.0-x86_64-windows.zip",
+      "sha256": "0803df158b4dbea6b029d11f4206c414f432f0447af91542817061e4f0bd912e"
+    }
+  },
+  "executables": {
+    "moon/bin/moon.exe": "415b30a834e4fc01d9308345b8cc84f700f3c89bbeee03be70580112f532af46",
+    "moon/bin/moonc.exe": "366b46902d77f39f61499696b7de731882b6532b3f4f436208d5c8a6a320882d",
+    "wit-bindgen-0.64.1-x86_64-windows/wit-bindgen.exe": "b8f66eec3b16b3d25588684e7a7aa45d0e4df1ffeaabba03b52b7e564efa1987",
+    "wasm-tools-1.263.0-x86_64-windows/wasm-tools.exe": "3be416990124225fb4b683c8add1d910ea5bccb67de0963dab13a5599b685829"
+  },
+  "loop030WindowsX64": "aaf74a5a820d2c71f49ba406cf4e13517ccbfee926eaea4c73ba42326b1f0d74"
+}

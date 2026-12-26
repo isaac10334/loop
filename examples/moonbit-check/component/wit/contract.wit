@@ -1,0 +1,5 @@
+package example:checks@1.0.0;
+
+world validator {
+  export check: func(count: u32) -> u32;
+}
