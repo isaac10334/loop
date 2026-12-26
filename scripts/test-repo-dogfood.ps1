@@ -1,16 +1,7 @@
-<#
-.SYNOPSIS
-End-to-end Loop repository dogfood proof for PR 2:
-1. Compiles the real Rust-authored Wasm Component planner (`repo-dag-planner`).
-2. Runs deterministic `loop plan` across both `bun` and `node-pnpm` profiles.
-3. Explicitly approves pinned `cargo` + `bun` toolchains via `loop toolchain approve`.
-4. Executes the multi-target DAG against the real Loop repository (`rust-core-wasm-check` -> `ts-workspace-conformance`).
-5. Verifies emitted artifact bytes match receipt SHA-256 via `loop dag verify`.
-6. Re-runs `--offline` with cached toolchains but fresh task execution.
-#>
 [CmdletBinding()]
 param(
     [string]$Binary = 'target/debug/loop.exe',
+    [ValidateSet('full','workspace','moonbit')][string]$Check = 'full',
     # Optional second execution profile. Require an explicit reviewed runtime version.
     [ValidatePattern('^\d+\.\d+\.\d+$')][string]$NodeVersion
 )
@@ -21,7 +12,6 @@ $ErrorActionPreference = 'Stop'
 $repoRoot = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).Path
 $loopExe = (Resolve-Path -LiteralPath $Binary).Path
 
-# 1. Compile the real Rust Wasm Component planner.
 $guest = Join-Path $repoRoot 'contracts/workspace-dag/repo-dag-planner'
 # The parity test reads this guest at a fixed path, even with a shared host target.
 & cargo build --locked --manifest-path (Join-Path $guest 'Cargo.toml') --target-dir (Join-Path $guest 'target') --target wasm32-wasip2 --release
@@ -31,8 +21,10 @@ $plannerWasm = Join-Path $repoRoot 'contracts/workspace-dag/repo-dag-planner/tar
 $plannerSha = 'sha256:' + (Get-FileHash -Algorithm SHA256 -LiteralPath $plannerWasm).Hash.ToLowerInvariant()
 
 $testRoot = Join-Path ([IO.Path]::GetTempPath()) ('loop-repo-dogfood-' + [Guid]::NewGuid().ToString('N'))
-& cargo test --locked --manifest-path (Join-Path $repoRoot 'Cargo.toml') -p loop-cli --test planner_parity -- --ignored --nocapture
-if ($LASTEXITCODE -ne 0) { throw 'Native and Component recipe parity failed.' }
+if ($Check -eq 'full') {
+    & cargo test --locked --manifest-path (Join-Path $repoRoot 'Cargo.toml') -p loop-cli --test planner_parity -- --ignored --nocapture
+    if ($LASTEXITCODE -ne 0) { throw 'Native and Component recipe parity failed.' }
+}
 
 function Remove-Owned([string]$Path, [string]$Parent, [switch]$Recurse) {
     if (!(Test-Path -LiteralPath $Path)) { return }
@@ -49,63 +41,83 @@ try {
     $cacheDir = Join-Path $testRoot 'cache'
     $fixtureDir = Join-Path $testRoot 'fixtures'
 
-    # 2. Stage exact SHA-256-pinned fixtures for local `cargo` and `bun` binaries.
-    $cargoSrc = (Get-Command cargo.exe).Source
-    $bunSrc = (Get-Command bun.exe).Source
-
-    $cargoFixDir = Join-Path $fixtureDir 'cargo-1.98.0-windows-x86_64'
-    $bunFixDir = Join-Path $fixtureDir 'bun-1.3.14-windows-x86_64'
-    New-Item -ItemType Directory -Path $cargoFixDir, $bunFixDir -Force | Out-Null
-
-    Copy-Item -LiteralPath $cargoSrc -Destination (Join-Path $cargoFixDir 'cargo.exe') -Force
-    Copy-Item -LiteralPath $bunSrc -Destination (Join-Path $bunFixDir 'bun.exe') -Force
-    [IO.File]::WriteAllText((Join-Path $cargoFixDir 'archive.bin'), 'cargo-1.98.0-local-fixture')
-    [IO.File]::WriteAllText((Join-Path $bunFixDir 'archive.bin'), 'bun-1.3.14-local-fixture')
-
-    $cargoArcSha = 'sha256:' + (Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $cargoFixDir 'archive.bin')).Hash.ToLowerInvariant()
-    $cargoBinSha = 'sha256:' + (Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $cargoFixDir 'cargo.exe')).Hash.ToLowerInvariant()
-    $bunArcSha = 'sha256:' + (Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $bunFixDir 'archive.bin')).Hash.ToLowerInvariant()
-    $bunBinSha = 'sha256:' + (Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $bunFixDir 'bun.exe')).Hash.ToLowerInvariant()
-
-    if ((& $cargoSrc --version) -notmatch '^cargo 1\.98\.0 ' -or (& $bunSrc --version) -ne '1.3.14') { throw 'Expected Cargo 1.98.0 and Bun 1.3.14' }
-    $manifestPath = Join-Path $testRoot 'toolchains.json'
-    $manifest = @{
-        format = 'loop-toolchain-manifest-v1'
-        tools  = @{
-            cargo = @{
-                toolId        = 'cargo'
-                version       = '1.98.0'
-                platform      = 'windows-x86_64'
-                providerId    = 'local-fixture'
-                archiveSha256 = $cargoArcSha
-                binarySha256  = $cargoBinSha
-            }
-            bun   = @{
-                toolId        = 'bun'
-                version       = '1.3.14'
-                platform      = 'windows-x86_64'
-                providerId    = 'local-fixture'
-                archiveSha256 = $bunArcSha
-                binarySha256  = $bunBinSha
-            }
+    function Add-Tool($Id, $Version, $Binary) {
+        $pin = 'sha256:' + (Get-FileHash -LiteralPath $Binary).Hash.ToLowerInvariant()
+        $dir = Join-Path $fixtureDir "$Id-$Version-windows-x86_64"
+        New-Item -ItemType Directory -Path $dir -Force | Out-Null
+        foreach ($name in "$Id.exe", 'archive.bin') { Copy-Item -LiteralPath $Binary -Destination (Join-Path $dir $name) }
+        $manifest.tools[$Id] = @{
+            toolId=$Id; version=$Version; platform='windows-x86_64'; providerId='local-fixture'
+            binarySha256=$pin; archiveSha256=$pin
         }
     }
-    if ($NodeVersion) {
-        $nodeSrc = (Get-Command node.exe).Source
-        if ((& $nodeSrc --version) -ne "v$NodeVersion") { throw "Expected Node $NodeVersion" }
-        $nodeFix = Join-Path $fixtureDir "node-$NodeVersion-windows-x86_64"
-        New-Item -ItemType Directory -Path $nodeFix | Out-Null
-        Copy-Item -LiteralPath $nodeSrc -Destination (Join-Path $nodeFix 'node.exe')
-        Copy-Item -LiteralPath $nodeSrc -Destination (Join-Path $nodeFix 'archive.bin')
-        $pin = 'sha256:' + (Get-FileHash -Algorithm SHA256 -LiteralPath $nodeSrc).Hash.ToLowerInvariant()
-        $manifest.tools.node = @{
-            toolId='node'; version=$NodeVersion; platform='windows-x86_64'
-            providerId='local-fixture'; archiveSha256=$pin; binarySha256=$pin
+    $manifestPath = Join-Path $testRoot 'toolchains.json'
+    $manifest = @{ format='loop-toolchain-manifest-v1'; tools=@{} }
+    if ($Check -eq 'moonbit') {
+        if ((& $loopExe --version) -cne 'loop 0.3.0') { throw 'Expected Loop 0.3.0' }
+        Add-Tool loop '0.3.0' $loopExe
+    } else {
+        $bunSrc = (Get-Command bun.exe -CommandType Application).Source
+        if ((& $bunSrc --version) -ne '1.3.14') { throw 'Expected Bun 1.3.14' }
+        Add-Tool bun '1.3.14' $bunSrc
+    }
+    if ($Check -eq 'full') {
+        $cargoSrc = (Get-Command cargo.exe -CommandType Application).Source
+        if ((& $cargoSrc --version) -notmatch '^cargo 1\.98\.0 ') { throw 'Expected Cargo 1.98.0' }
+        Add-Tool cargo '1.98.0' $cargoSrc
+        if ($NodeVersion) {
+            $nodeSrc = (Get-Command node.exe -CommandType Application).Source
+            if ((& $nodeSrc --version) -ne "v$NodeVersion") { throw "Expected Node $NodeVersion" }
+            Add-Tool node $NodeVersion $nodeSrc
         }
     }
     $manifest | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $manifestPath -Encoding UTF8
+    $runArgs = @('--manifest',$manifestPath,'--cache-dir',$cacheDir)
+    foreach ($id in $manifest.tools.Keys) {
+        if ($id -eq 'node') { continue } # The full check exercises refusal before Node approval.
+        & $loopExe toolchain approve @runArgs --tool $id --json | Out-Null
+        if ($LASTEXITCODE) { throw "Could not approve local $id" }
+    }
+    if ($Check -ne 'full') {
+        $mode, $task, $changed = if ($Check -eq 'moonbit') {
+            'wit-oracle', 'wit-oracle', 'examples/moonbit-check/cases.json'
+        } else {
+            'bun-workspace', 'ts-workspace-conformance', 'packages/workspace/test/build-recipe.test.ts'
+        }
+        & $loopExe toolchain check @runArgs --fixture-dir $fixtureDir --json | Out-Null
+        if ($LASTEXITCODE) { throw 'Local tool preparation failed' }
+        $opts = @('--root',$repoRoot,'--json','--','--planner',$plannerWasm,'--planner-sha256',$plannerSha,'--js-runtime',$mode,'--changed',$changed) + $runArgs
+        $preview = & $loopExe task plan check @opts | ConvertFrom-Json
+        if ($LASTEXITCODE -or !$preview.digest -or ($preview.plan.dag.plan.order -join ',') -cne $task) { throw "Unexpected $mode plan" }
+        $run = & $loopExe task run check --expect $preview.digest @opts | ConvertFrom-Json
+        if ($LASTEXITCODE -or $run.result.status -cne 'checked' -or $run.result.receipt.workspaceDigest -cne $preview.plan.dag.inputsDigest -or
+            $run.result.receipt.tasks.Count -ne 1 -or $run.result.receipt.tasks[0].cacheHit -or $run.result.receipt.tasks[0].exitCode -ne 0) { throw "Failed $mode check" }
+        if ($Check -eq 'workspace') {
+            # Prove discovery and input invalidation without touching the contributor's tests.
+            $view = Join-Path $testRoot 'negative'
+            $pkg = Join-Path $view 'packages/workspace'
+            New-Item -ItemType Directory $pkg -Force | Out-Null
+            foreach ($file in 'package.json','loop.tasks.json') { Copy-Item (Join-Path $repoRoot $file) $view }
+            foreach ($file in 'src','test','package.json') { Copy-Item (Join-Path $repoRoot "packages/workspace/$file") $pkg -Recurse }
+            $opts[1] = $view
+            function Expect-Refusal($Digest, $Reason) {
+                $PSNativeCommandUseErrorActionPreference = $false
+                $message = & $loopExe task run check --expect $Digest @opts 2>&1 | Out-String
+                if (!$LASTEXITCODE -or $message -notmatch $Reason) { throw "Expected $Reason, got $message" }
+            }
+            $before = & $loopExe task plan check @opts | ConvertFrom-Json
+            'import {test} from "bun:test"; test("added", () => { throw Error("LK169_SENTINEL"); });' | Set-Content (Join-Path $pkg 'test/added.test.ts')
+            Expect-Refusal $before.digest 'E_TASK_STALE'
+            $after = & $loopExe task plan check @opts | ConvertFrom-Json
+            Expect-Refusal $after.digest 'LK169_SENTINEL'
+            $manifest.tools.Remove('bun')
+            $manifest | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $manifestPath
+            Expect-Refusal $after.digest 'E_TOOLCHAIN_INVALID_PIN'
+        }
+        $run | ConvertTo-Json -Depth 32
+        return
+    }
 
-    # 3. Deterministic `loop plan` across both `bun` and `node-pnpm` profiles (zero execution).
     $plannerArgs = @('--planner',$plannerWasm,'--planner-sha256',$plannerSha,'--workspace',$repoRoot,'--json')
     function Get-Review([string]$ProfileName) {
         $raw = & $loopExe plan @plannerArgs --js-runtime $ProfileName --inputs
@@ -123,14 +135,6 @@ try {
         throw 'node-pnpm profile did not select pnpm tool.'
     }
 
-    # 4. Explicit host approval for pinned `cargo` and `bun`.
-    & $loopExe toolchain approve --manifest $manifestPath --tool cargo --cache-dir $cacheDir --json | Out-Null
-    if ($LASTEXITCODE -ne 0) { throw 'Failed to approve cargo pin.' }
-    & $loopExe toolchain approve --manifest $manifestPath --tool bun --cache-dir $cacheDir --json | Out-Null
-    if ($LASTEXITCODE -ne 0) { throw 'Failed to approve bun pin.' }
-
-    # 5. Execute real multi-target DAG on the Loop repo itself!
-    $runArgs = @('--manifest',$manifestPath,'--cache-dir',$cacheDir)
     function Invoke-ReviewedCheck($Review, [switch]$Offline) {
         $runtime = $Review.jsRuntime
         $name = "$runtime-$Offline"
@@ -144,7 +148,7 @@ try {
             $result.tasks.Count -ne 2 -or $result.tasks[0].cacheHit -or $result.tasks[1].cacheHit -or $result.tasks[1].toolId -cne $runtime) {
             throw "Expected two fresh tasks matching the reviewed $name inputs"
         }
-        # 6. Re-read the saved plan, receipt, outputs and current source trees.
+
         $verify = & $loopExe dag verify --plan $planPath --receipt $receiptPath --workspace $repoRoot --current-inputs --json
         if ($LASTEXITCODE) { throw "Verification failed: $name $verify" }
         $checked = $verify | ConvertFrom-Json
@@ -163,7 +167,7 @@ try {
         if ($LASTEXITCODE) { throw 'Node approval failed' }
         $nodeReceipt = Invoke-ReviewedCheck $planNode
     }
-    # 7. Warm-cache OFFLINE re-run without the tool source; cached tools must still execute.
+
     Remove-Owned $fixtureDir $testRoot -Recurse
     if ($NodeVersion) {
         Invoke-ReviewedCheck $planNode -Offline | Out-Null
@@ -196,7 +200,7 @@ try {
 } finally {
     Remove-Owned $testRoot ([IO.Path]::TrimEndingDirectorySeparator([IO.Path]::GetTempPath())) -Recurse
     if ((Get-Item -LiteralPath $outDir).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Output directory changed' }
-    foreach ($name in 'rust-core-wasm-check.json','ts-workspace-conformance.json') {
+    foreach ($name in 'rust-core-wasm-check.json','ts-workspace-conformance.json','wit-oracle.json') {
         Remove-Owned (Join-Path $outDir $name) $outDir
     }
     if (!(Get-ChildItem -Force -LiteralPath $outDir)) { Remove-Owned $outDir $repoRoot }

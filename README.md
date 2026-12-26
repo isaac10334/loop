@@ -166,6 +166,23 @@ You do not need an installed `loop` binary to develop the Rust side. After `bun 
 - `scripts/install-dev.ps1` installs or updates a separate `loop-dev` command without touching any stable `loop.exe`.
 - `scripts/test-cli.ps1 -Binary <path-to-built-cli>` runs relocated smoke checks.
 
+After bootstrap on Windows x64, run the same workspace check as CI with PowerShell 7:
+
+```powershell
+$cli = ./scripts/build-cli.ps1
+& $cli task list --root .
+./scripts/test-repo-dogfood.ps1 -Binary $cli -Check workspace
+```
+
+Run this only in a trusted checkout. The [launcher](scripts/test-repo-dogfood.ps1)
+builds the locked planner, pins and approves the local Bun 1.3.14 executable in a
+fresh private cache, then runs the root `check` task against its preview digest.
+It needs a vacant `out/` directory. Offline tool selection is not a sandbox.
+For the [prepared MoonBit guest](examples/moonbit-check/README.md), use
+`-Check moonbit` instead. This checks the compiled bytes against the WIT and
+cases using the selected Loop 0.3.0 executable; rebuild after source edits.
+`verify` reads a saved `plan.json` and `receipt.json`, not the launcher output.
+
 Validate Rust changes with:
 
 ```powershell

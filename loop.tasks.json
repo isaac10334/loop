@@ -1,0 +1,7 @@
+{
+  "version": 1,
+  "tasks": [
+    { "id": "check", "provider": "local:dag-check@1" },
+    { "id": "verify", "provider": "local:dag-verify@1" }
+  ]
+}
