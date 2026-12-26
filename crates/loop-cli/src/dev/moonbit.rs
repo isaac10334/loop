@@ -6,19 +6,40 @@ const MOON: &str = "moon/bin/moon.exe";
 const STARTER: &str = include_str!("../../assets/moonbit.json");
 pub(super) const BINDINGS: &str = "example:checks/validator@1.0.0";
 
-pub(super) fn scaffold(dir: &Path) -> Result<()> {
-    for (path, contents) in serde_json::from_str::<BTreeMap<String, String>>(STARTER)? {
-        let file = if path == "check.mbt" {
-            "component/src/check.mbt"
-        } else {
-            &path
-        };
-        write(dir.join(file), contents)?;
+pub(crate) const PANEL: &str = "loop:task-inspector/panel@1.0.0";
+
+pub(super) fn world(bindings: &str) -> Option<&'static str> {
+    match bindings {
+        BINDINGS => Some("validator"),
+        PANEL => Some("panel"),
+        _ => None,
     }
-    write(
-        dir.join("call.json"),
-        "{\"export\":\"check\",\"args\":{\"count\":41}}\n",
-    )?;
+}
+
+pub(super) fn scaffold(dir: &Path, bindings: &str) -> Result<()> {
+    let files: BTreeMap<String, String> = serde_json::from_str(STARTER)?;
+    for name in ["pins.json", "prepare.ps1"] {
+        write(dir.join(name), &files[name])?;
+    }
+    let wit = "component/wit/contract.wit";
+    let call = if bindings == PANEL {
+        write(dir.join(wit), &files["panel.wit"])?;
+        write(
+            dir.join("component/src/panel.mbt"),
+            include_str!("../../templates/moonbit/panel.mbt"),
+        )?;
+        write(
+            dir.join("cases.json"),
+            include_str!("../../templates/moonbit/panel-cases.json"),
+        )?;
+        r#"{"export":"diagnose","args":{"tasks":3,"unavailable":1,"requested":4}}"#
+    } else {
+        write(dir.join(wit), &files[wit])?;
+        write(dir.join("component/src/check.mbt"), &files["check.mbt"])?;
+        write(dir.join("cases.json"), &files["cases.json"])?;
+        r#"{"export":"check","args":{"count":41}}"#
+    };
+    write(dir.join("call.json"), call)?;
     write(
         dir.join("README.md"),
         include_str!("../../templates/moonbit/README.md"),
@@ -85,22 +106,30 @@ pub(super) fn build(dir: &Path, manifest: &Manifest) -> Result<PathBuf> {
         );
         Ok(())
     };
+    let world = world(&manifest.bindings).context("E_MOONBIT_WORLD: unsupported bindings")?;
     run(
         BINDGEN,
         &[
             "moonbit",
             "contract.wit",
             "--world",
-            "validator",
+            world,
             "--out-dir",
             ".",
         ],
     )?;
+    let file = if world == "panel" {
+        "panel.mbt"
+    } else {
+        "check.mbt"
+    };
     fs::copy(
-        dir.join("component/src/check.mbt"),
-        project.join("gen/world/validator/check.mbt"),
+        dir.join("component/src").join(file),
+        project.join("gen/world").join(world).join(file),
     )
-    .context("E_MOONBIT_SOURCE: expected component/src/check.mbt and validator bindings")?;
+    .with_context(|| {
+        format!("E_MOONBIT_SOURCE: expected component/src/{file} and {world} bindings")
+    })?;
     stage_time("bindings");
     run(MOON, &["build", "--target", "wasm", "--release"])?;
     stage_time("compile");

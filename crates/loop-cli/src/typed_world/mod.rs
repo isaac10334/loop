@@ -1,5 +1,7 @@
 //! Headless, grant-free project-owned WIT. Cargo is still trusted local execution.
+mod panel;
 mod values;
+pub(crate) use panel::serve_panel;
 
 use crate::{
     dev::{self, Manifest},
@@ -55,17 +57,17 @@ enum Wasi {
 }
 
 impl Profile {
-    pub(crate) fn validator() -> Self {
+    pub(crate) fn moonbit(world: &str) -> Self {
         Self {
             wit: "component/wit/contract.wit".into(),
-            world: "validator".into(),
+            world: world.into(),
             max_fuel: 30_000_000,
             wasi: Wasi::Deny,
         }
     }
 
-    pub(crate) fn is_validator(&self) -> bool {
-        self.world == "validator" && matches!(self.wasi, Wasi::Deny)
+    pub(crate) fn denies_wasi(&self, world: &str) -> bool {
+        self.world == world && matches!(self.wasi, Wasi::Deny)
     }
 
     pub fn validate(&self) -> Result<()> {
@@ -396,6 +398,37 @@ impl Drop for Interrupt {
         }
     }
 }
+fn compile(bytes: &[u8]) -> Result<(Engine, Component)> {
+    let mut config = Config::new();
+    config
+        .wasm_component_model(true)
+        .consume_fuel(true)
+        .epoch_interruption(true)
+        .relaxed_simd_deterministic(true)
+        .cranelift_nan_canonicalization(true);
+    let engine = Engine::new(&config)?;
+    let component = Component::from_binary(&engine, bytes)
+        .map_err(|err| anyhow::anyhow!("E_WIT_COMPONENT: compilation failed: {err:#}"))?;
+    Ok((engine, component))
+}
+
+fn limited_store(engine: &Engine, fuel: u64) -> Result<Store<StoreLimits>> {
+    let limits = StoreLimitsBuilder::new()
+        .memory_size(32 * 1024 * 1024)
+        .memories(2)
+        .instances(32)
+        .tables(8)
+        .table_elements(65536)
+        .build();
+    let mut store = Store::new(engine, limits);
+    store.limiter(|limits| limits);
+    store.set_hostcall_fuel(values::TRANSFER_BYTES);
+    store.set_fuel(fuel)?;
+    store.set_epoch_deadline(1);
+    active()?;
+    Ok(store)
+}
+
 impl Program {
     fn load(mut contract: Contract, path: &Path, fuel: u64) -> Result<Self> {
         let bytes = read(path, COMPONENT_BYTES)?;
@@ -404,16 +437,7 @@ impl Program {
             "world":contract.identity,"witSha256":contract.digest,"componentSha256":sha256_bytes(&bytes),
             "grants":"none","wasi":contract.wasi,"trappedImports":imports,"maxFuel":fuel,
         });
-        let mut config = Config::new();
-        config
-            .wasm_component_model(true)
-            .consume_fuel(true)
-            .epoch_interruption(true)
-            .relaxed_simd_deterministic(true)
-            .cranelift_nan_canonicalization(true);
-        let engine = Engine::new(&config)?;
-        let component = Component::from_binary(&engine, &bytes)
-            .map_err(|err| anyhow::anyhow!("E_WIT_COMPONENT: compilation failed: {err:#}"))?;
+        let (engine, component) = compile(&bytes)?;
         let mut linker = Linker::new(&engine);
         if matches!(contract.wasi, Wasi::Trap) {
             // Dynamic trap stubs lift parameters before denying the call. Check
@@ -444,19 +468,7 @@ impl Program {
         );
         // No ambient context or host handles. Each case starts from scratch,
         // with a single fuel account for initialization, call and cleanup.
-        let limits = StoreLimitsBuilder::new()
-            .memory_size(32 * 1024 * 1024)
-            .memories(2)
-            .instances(32)
-            .tables(8)
-            .table_elements(65536)
-            .build();
-        let mut store = Store::new(self.component.engine(), limits);
-        store.limiter(|limits| limits);
-        store.set_hostcall_fuel(values::TRANSFER_BYTES);
-        store.set_fuel(self.fuel)?;
-        store.set_epoch_deadline(1);
-        active()?;
+        let mut store = limited_store(self.component.engine(), self.fuel)?;
         let instance = self
             .linker
             .instantiate(&mut store, &self.component)

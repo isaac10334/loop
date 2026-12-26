@@ -204,9 +204,11 @@ loop run . --offline --headless --wit-input call.json --json
 loop oracle target/component.wasm --project . --cases cases.json --json
 ```
 
-Expect `42` and four passing cases. Only the synchronous, import-free
-`example:checks/validator@1.0.0` starter is qualified here. Edit
-`component/src/check.mbt` and rerun. Each invocation stages fresh bindings and
+Expect `42` and four passing cases for `example:checks/validator@1.0.0`.
+For a task diagnostic, use `--template panel` instead and edit
+`component/src/panel.mbt`. The [panel world](../../contracts/task-panel/wit/panel.wit)
+receives three counts and returns a single line. Both worlds are synchronous
+and import-free. Each invocation stages fresh bindings and
 builds optimized non-GC Wasm; Rust embeds UTF-16 metadata and validates the
 Component before replacing the output. Set `LOOP_BUILD_TIMINGS=1` for timings.
 No Cargo, JS runtime, PATH change or browser compiler is required for this build.

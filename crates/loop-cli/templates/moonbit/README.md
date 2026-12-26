@@ -1,7 +1,8 @@
-# MoonBit validator
+# MoonBit Component
 
-Edit `component/src/check.mbt`. The CLI generates bindings for the synchronous,
-import-free `example:checks/validator@1.0.0` world. It does not run Moonrepo.
+Edit the MoonBit file in `component/src`. Loop generates bindings for the
+synchronous, import-free world in `component/wit/contract.wit`. It does not
+run Moonrepo.
 
 Review `prepare.ps1` and `pins.json` before downloading native tools. On Windows
 x64 with PowerShell 7.2+ and tar.exe, prepare a private SDK once. For a cache

@@ -183,6 +183,10 @@ For the [prepared MoonBit guest](examples/moonbit-check/README.md), use
 cases using the selected Loop 0.3.0 executable; rebuild after source edits.
 `verify` reads a saved `plan.json` and `receipt.json`, not the launcher output.
 
+Inspect the same catalog with [live MoonBit diagnostic panels](tooling/task-inspector/README.md).
+The terminal and Chrome views can switch between reviewed Components and roll
+back without restarting the inspector. Neither grants permission to run a task.
+
 Validate Rust changes with:
 
 ```powershell

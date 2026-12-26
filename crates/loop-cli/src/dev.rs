@@ -44,6 +44,8 @@ impl Language {
 #[derive(Clone, Copy, Debug, ValueEnum)]
 pub enum Template {
     Component,
+    /// MoonBit task inspector contribution (no host imports).
+    Panel,
     Desktop,
     /// Native wgpu viewport + keyboard-accessible semantic Loop UI + fixed-step Rust Component + headless replay.
     Game,
@@ -162,8 +164,8 @@ impl Manifest {
             );
             if matches!(self.language, Language::Moonbit) {
                 ensure!(
-                    self.bindings == moonbit::BINDINGS && profile.is_validator(),
-                    "E_MOONBIT_WORLD: expected validator@1.0.0 with WASI denied"
+                    moonbit::world(&self.bindings).is_some_and(|world| profile.denies_wasi(world)),
+                    "E_MOONBIT_WORLD: expected validator or panel with WASI denied"
                 );
             }
             return profile.validate();
@@ -238,6 +240,7 @@ fn write(path: impl AsRef<Path>, content: impl AsRef<[u8]>) -> Result<()> {
 fn languages(template: Template) -> &'static [Language] {
     match template {
         Template::Component => &[Language::Moonbit, Language::Rust, Language::Typescript],
+        Template::Panel => &[Language::Moonbit],
         Template::Desktop => &[Language::Rust, Language::Typescript],
         Template::Game => &[Language::Rust],
     }
@@ -253,17 +256,21 @@ pub fn create(mut options: Create) -> Result<PathBuf> {
                         "Game host (native wgpu viewport + semantic Loop UI + fixed-step Rust Component)",
                         "Desktop application (WebView2)",
                         "Component (headless)",
+                        "Task inspector panel (MoonBit)",
                     ])
                     .default(0)
                     .interact()?
                 {
                     0 => Template::Game,
                     1 => Template::Desktop,
-                    _ => Template::Component,
+                    2 => Template::Component,
+                    _ => Template::Panel,
                 },
             );
         }
-        if options.language.is_none() && !matches!(options.template, Some(Template::Game)) {
+        if options.language.is_none()
+            && !matches!(options.template, Some(Template::Game | Template::Panel))
+        {
             let choices = languages(options.template.unwrap());
             let labels: Vec<_> = choices
                 .iter()
@@ -284,12 +291,17 @@ pub fn create(mut options: Create) -> Result<PathBuf> {
     let template = options.template.unwrap_or(Template::Desktop);
     let language = options.language.unwrap_or(languages(template)[0]);
     let moonbit = matches!(language, Language::Moonbit);
+    let panel = matches!(template, Template::Panel);
+    ensure!(
+        !panel || moonbit,
+        "E_CONFIG_FLAGS: --template panel requires MoonBit"
+    );
     if moonbit {
         ensure!(
-            matches!(template, Template::Component)
+            matches!(template, Template::Component | Template::Panel)
                 && options.host.is_none()
                 && options.host_source.is_none(),
-            "E_CONFIG_FLAGS: MoonBit requires --template component with its embedded host; omit --host and --host-source"
+            "E_CONFIG_FLAGS: MoonBit requires --template component or panel with its embedded host; omit --host and --host-source"
         );
     }
     let name = options
@@ -348,7 +360,7 @@ pub fn create(mut options: Create) -> Result<PathBuf> {
         item_type: match template {
             Template::Game => "game",
             Template::Desktop => "application",
-            Template::Component => "component",
+            Template::Component | Template::Panel => "component",
         }
         .into(),
         source: "component".into(),
@@ -361,14 +373,18 @@ pub fn create(mut options: Create) -> Result<PathBuf> {
             "generated"
         }
         .into(),
-        bindings: if matches!(template, Template::Game) {
+        bindings: if panel {
+            moonbit::PANEL
+        } else if matches!(template, Template::Game) {
             "loopkit:game/game-app@0.1.0"
         } else {
             language.bindings()
         }
         .into(),
         host_source,
-        runtime: moonbit.then(crate::typed_world::Profile::validator),
+        runtime: moonbit.then(|| {
+            crate::typed_world::Profile::moonbit(if panel { "panel" } else { "validator" })
+        }),
         grants: if moonbit {
             Grants::Mode("none".into())
         } else {
@@ -454,7 +470,7 @@ fn scaffold(dir: &Path, m: &Manifest) -> Result<()> {
         return Ok(());
     }
     if matches!(m.language, Language::Moonbit) {
-        return moonbit::scaffold(dir);
+        return moonbit::scaffold(dir, &m.bindings);
     }
     write(
         dir.join("component/wit/application.wit"),

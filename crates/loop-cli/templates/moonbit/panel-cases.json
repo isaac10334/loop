@@ -1,0 +1,4 @@
+[
+  {"call":{"export":"diagnose","args":{"tasks":3,"unavailable":1,"requested":4}},"expect":"Ready: 2 of 3 tasks"},
+  {"call":{"export":"diagnose","args":{"tasks":0,"unavailable":0,"requested":0}},"expect":"Ready: 0 of 0 tasks"}
+]
