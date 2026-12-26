@@ -80,6 +80,28 @@ A preview must be able to use substitute providers and discard its local changes
 Restoring a generation and its compatible local state does not undo committed
 external effects. Remote references and durable transactions are later design work.
 
+### Implemented: local task diagnostics
+
+The [task inspector](../tooling/task-inspector/README.md) implements a narrower
+runtime profile than the general proposals below. Its host owns the catalog and
+one named diagnostics slot. A local kit lists installed contributions, each with
+an artifact digest. Rust resolves the HK1 plan; the adapter verifies the exact
+placement, pins and ordered child list before activation. Neither the catalog
+nor the plan conveys a grant.
+
+A selected [parent](../contracts/task-panel/wit/parent.wit) may borrow one
+extension resource during mount. The host accepts one request for exactly the
+reviewed capacity, then starts the named [leaves](../contracts/task-panel/wit/panel.wit)
+in order. The parent's live scope owns these instances, not the installed entries.
+No child receives the resource. This supports one level, not recursive delegation.
+
+Selection stages a complete first result before advancing the generation. Failed
+or cancelled staging leaves the old binding intact. Successful selection revokes
+old handles and joins child cleanup before parent disposal. Rollback creates new
+instances from the prior selection; it does not rewind memory or external effects.
+The catalog stays live. Both placements require reviewed artifacts; the guest
+never receives a DOM reference or executes a workspace task.
+
 ## 1. Vocabulary and selected initial integrations
 
 | Term | Contract |

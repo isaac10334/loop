@@ -27,6 +27,14 @@ object identity, proposed edits and the set accepted together. Still open:
 
 ## Host-kit follow-up choices
 
+- Should operators be able to add new artifact pins to a running inspector?
+  Recommendation: keep the startup kit fixed while allowing live selection and
+  rollback. Require a fresh review of the changed plan and explicit consent
+  before admitting new bytes. Never follow an edited path automatically.
+- Which additional MoonBit worlds should be enabled for creation? Recommendation:
+  qualify each ABI with independent cases and host-specific denial and cleanup
+  checks. Keep Rust game and desktop defaults until their worlds pass those gates.
+
 - Which agent-client versions must support project-local skill discovery?
   Recommendation: test Codex's `.agents/skills` route first, keep source usable by
   mandatory AGENTS routing, and advertise no other destination until observed.

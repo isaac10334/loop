@@ -261,6 +261,14 @@ substantial framework integration should be deferred.
 
 ## Extending the system
 
+To replace a diagnostic without restarting its consumer, follow the
+[task inspector walkthrough](../tooling/task-inspector/README.md). Build a
+MoonBit panel with the candidate CLI, check its cases and pin the resulting
+bytes. Try the same kit in a Wasmtime process and a Chrome worker. The host
+keeps the task catalog open while it stages replacements and shows why a
+selection failed. This [limited slot profile](../specs/host-kits.md#implemented-local-task-diagnostics)
+does not enable arbitrary plugin loading or grant task execution.
+
 The [custom browser kit and TS provider example](../examples/host-kits/custom-provider/README.md)
 uses public package roots, its own `example:kit/counter-browser@1.0.0` identity and
 pinned coordinator export. Prepare its explicit local tarball consumer first, as
