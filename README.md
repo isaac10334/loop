@@ -186,6 +186,12 @@ stale-preview refusal, a wrong-result failure after replanning and a missing-too
 refusal. Rebuild the fixture after source edits.
 `verify` reads a saved `plan.json` and `receipt.json`, not the launcher output.
 
+For the [two-step Rust and SDK check](specs/code-defined-task-dag.md), omit
+`-Check`. This compares direct execution with a fresh, offline root task after
+removing the tool fixtures. Add `-NodeVersion 24.14.1` to also check the built
+SDK with that local Node version. Review the first executable on PATH for each
+tool before running. The launcher copies and approves those binaries locally.
+
 Inspect the same catalog with [live MoonBit diagnostic panels](tooling/task-inspector/README.md).
 The terminal and Chrome views can switch between reviewed Components and roll
 back without restarting the inspector. Neither grants permission to run a task.

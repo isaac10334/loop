@@ -12,13 +12,9 @@ $ErrorActionPreference = 'Stop'
 $repoRoot = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).Path
 $loopExe = (Resolve-Path -LiteralPath $Binary).Path
 
-$guest = Join-Path $repoRoot 'contracts/workspace-dag/repo-dag-planner'
-# The parity test reads this guest at a fixed path, even with a shared host target.
-& cargo build --locked --manifest-path (Join-Path $guest 'Cargo.toml') --target-dir (Join-Path $guest 'target') --target wasm32-wasip2 --release
-if ($LASTEXITCODE -ne 0) { throw 'Failed to compile repo-dag-planner Wasm Component.' }
-
-$plannerWasm = Join-Path $repoRoot 'contracts/workspace-dag/repo-dag-planner/target/wasm32-wasip2/release/loop_repo_dag_planner.wasm'
-$plannerSha = 'sha256:' + (Get-FileHash -Algorithm SHA256 -LiteralPath $plannerWasm).Hash.ToLowerInvariant()
+Import-Module (Join-Path $PSScriptRoot 'repo-dag.psm1') -Force
+$plannerWasm = Build-RepoPlanner
+$plannerSha = Get-RepoPin $plannerWasm
 
 $testRoot = Join-Path ([IO.Path]::GetTempPath()) ('loop-repo-dogfood-' + [Guid]::NewGuid().ToString('N'))
 if ($Check -eq 'full') {
@@ -41,34 +37,24 @@ try {
     $cacheDir = Join-Path $testRoot 'cache'
     $fixtureDir = Join-Path $testRoot 'fixtures'
 
-    function Add-Tool($Id, $Version, $Binary) {
-        $pin = 'sha256:' + (Get-FileHash -LiteralPath $Binary).Hash.ToLowerInvariant()
-        $dir = Join-Path $fixtureDir "$Id-$Version-windows-x86_64"
-        New-Item -ItemType Directory -Path $dir -Force | Out-Null
-        foreach ($name in "$Id.exe", 'archive.bin') { Copy-Item -LiteralPath $Binary -Destination (Join-Path $dir $name) }
-        $manifest.tools[$Id] = @{
-            toolId=$Id; version=$Version; platform='windows-x86_64'; providerId='local-fixture'
-            binarySha256=$pin; archiveSha256=$pin
-        }
-    }
     $manifestPath = Join-Path $testRoot 'toolchains.json'
     $manifest = @{ format='loop-toolchain-manifest-v1'; tools=@{} }
     if ($Check -eq 'moonbit') {
         if ((& $loopExe --version) -cne 'loop 0.3.0') { throw 'Expected Loop 0.3.0' }
-        Add-Tool loop '0.3.0' $loopExe
+        $manifest.tools.loop = New-RepoFixture $fixtureDir loop '0.3.0' $loopExe
     } else {
-        $bunSrc = (Get-Command bun.exe -CommandType Application).Source
+        $bunSrc = (Get-Command bun.exe -CommandType Application | Select-Object -First 1).Source
         if ((& $bunSrc --version) -ne '1.3.14') { throw 'Expected Bun 1.3.14' }
-        Add-Tool bun '1.3.14' $bunSrc
+        $manifest.tools.bun = New-RepoFixture $fixtureDir bun '1.3.14' $bunSrc
     }
     if ($Check -eq 'full') {
-        $cargoSrc = (Get-Command cargo.exe -CommandType Application).Source
+        $cargoSrc = (Get-Command cargo.exe -CommandType Application | Select-Object -First 1).Source
         if ((& $cargoSrc --version) -notmatch '^cargo 1\.98\.0 ') { throw 'Expected Cargo 1.98.0' }
-        Add-Tool cargo '1.98.0' $cargoSrc
+        $manifest.tools.cargo = New-RepoFixture $fixtureDir cargo '1.98.0' $cargoSrc
         if ($NodeVersion) {
-            $nodeSrc = (Get-Command node.exe -CommandType Application).Source
+            $nodeSrc = (Get-Command node.exe -CommandType Application | Select-Object -First 1).Source
             if ((& $nodeSrc --version) -ne "v$NodeVersion") { throw "Expected Node $NodeVersion" }
-            Add-Tool node $NodeVersion $nodeSrc
+            $manifest.tools.node = New-RepoFixture $fixtureDir node $NodeVersion $nodeSrc
         }
     }
     $manifest | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $manifestPath -Encoding UTF8
@@ -78,6 +64,16 @@ try {
         & $loopExe toolchain approve @runArgs --tool $id --json | Out-Null
         if ($LASTEXITCODE) { throw "Could not approve local $id" }
     }
+    function Get-CheckArgs($Root, $Runtime, $Changed) {
+        @('--root',$Root,'--json','--','--planner',$plannerWasm,'--planner-sha256',$plannerSha,'--js-runtime',$Runtime,'--changed',$Changed) + $runArgs
+    }
+    function Invoke-Check($Options, $Preview) {
+        $run = & $loopExe task run check --expect $Preview.digest @Options | ConvertFrom-Json
+        if ($LASTEXITCODE -or $run.result.status -cne 'checked' -or $run.result.receipt.workspaceDigest -cne $Preview.plan.dag.inputsDigest) {
+            throw 'Named check receipt mismatch'
+        }
+        return $run
+    }
     if ($Check -ne 'full') {
         $mode, $task, $changed = if ($Check -eq 'moonbit') {
             'wit-oracle', 'wit-oracle', 'examples/moonbit-check/cases.json'
@@ -86,12 +82,11 @@ try {
         }
         & $loopExe toolchain check @runArgs --fixture-dir $fixtureDir --json | Out-Null
         if ($LASTEXITCODE) { throw 'Local tool preparation failed' }
-        $opts = @('--root',$repoRoot,'--json','--','--planner',$plannerWasm,'--planner-sha256',$plannerSha,'--js-runtime',$mode,'--changed',$changed) + $runArgs
+        $opts = Get-CheckArgs $repoRoot $mode $changed
         $preview = & $loopExe task plan check @opts | ConvertFrom-Json
         if ($LASTEXITCODE -or !$preview.digest -or ($preview.plan.dag.plan.order -join ',') -cne $task) { throw "Unexpected $mode plan" }
-        $run = & $loopExe task run check --expect $preview.digest @opts | ConvertFrom-Json
-        if ($LASTEXITCODE -or $run.result.status -cne 'checked' -or $run.result.receipt.workspaceDigest -cne $preview.plan.dag.inputsDigest -or
-            $run.result.receipt.tasks.Count -ne 1 -or $run.result.receipt.tasks[0].cacheHit -or $run.result.receipt.tasks[0].exitCode -ne 0) { throw "Failed $mode check" }
+        $run = Invoke-Check $opts $preview
+        if ($run.result.receipt.tasks.Count -ne 1 -or $run.result.receipt.tasks[0].cacheHit -or $run.result.receipt.tasks[0].exitCode -ne 0) { throw "Failed $mode check" }
         # Mutate an isolated copy. Never copy the workspace's node_modules links.
         $view = Join-Path $testRoot 'negative'
         $inputs = if ($Check -eq 'workspace') {
@@ -152,12 +147,19 @@ try {
     function Invoke-ReviewedCheck($Review, [switch]$Offline) {
         $runtime = $Review.jsRuntime
         $name = "$runtime-$Offline"
-        $planPath = Join-Path $testRoot "$name.plan.json"
+        $planPath = Join-Path $testRoot "$runtime.plan.json"
         $receiptPath = Join-Path $testRoot "$name.receipt.json"
-        $source = @(if ($Offline) { '--offline' } else { '--fixture-dir'; $fixtureDir })
-        $raw = & $loopExe dag run @plannerArgs @runArgs @source --js-runtime $runtime --expect-inputs $Review.inputsDigest --plan-out $planPath --receipt-out $receiptPath
-        if ($LASTEXITCODE) { throw "Execution failed: $name $raw" }
-        $result = $raw | ConvertFrom-Json
+        if ($Offline) {
+            # Reuse the direct plan, not an expectation derived from the second execution.
+            $opts = Get-CheckArgs $repoRoot $runtime 'crates/loop-core/src/lib.rs'
+            $preview = & $loopExe task plan check @opts | ConvertFrom-Json
+            if ($LASTEXITCODE -or !$preview.digest -or $preview.plan.dag.inputsDigest -cne $Review.inputsDigest) { throw "Changed $runtime inputs" }
+            $result = (Invoke-Check $opts $preview).result.receipt
+            $result | ConvertTo-Json -Depth 32 | Set-Content -LiteralPath $receiptPath -Encoding utf8NoBOM
+        } else {
+            $result = & $loopExe dag run @plannerArgs @runArgs --fixture-dir $fixtureDir --js-runtime $runtime --expect-inputs $Review.inputsDigest --plan-out $planPath --receipt-out $receiptPath | ConvertFrom-Json
+            if ($LASTEXITCODE) { throw "Execution failed: $name" }
+        }
         if ($result.workspaceDigest -cne $Review.inputsDigest -or $result.graphDigest -cne $Review.plan.graphDigest -or
             $result.tasks.Count -ne 2 -or $result.tasks[0].cacheHit -or $result.tasks[1].cacheHit -or $result.tasks[1].toolId -cne $runtime) {
             throw "Expected two fresh tasks matching the reviewed $name inputs"
@@ -198,16 +200,15 @@ try {
         Copy-Item -LiteralPath (Join-Path $repoRoot $file) -Destination (Join-Path $sample $file)
     }
     Set-Content -LiteralPath (Join-Path $sample 'loop.tasks.json') -Value '{"version":1,"tasks":[{"id":"check","provider":"local:dag-check@1"}]}' -Encoding utf8NoBOM
-    $checkArgs = @('--planner',$plannerWasm,'--planner-sha256',$plannerSha,'--manifest',$manifestPath,'--cache-dir',$cacheDir,'--js-runtime','bun-workbench','--changed','site/workbench/object-report.ts')
-    $preview = & $loopExe task plan check --root $sample --json '--' @checkArgs | ConvertFrom-Json
+    $checkArgs = Get-CheckArgs $sample 'bun-workbench' 'site/workbench/object-report.ts'
+    $preview = & $loopExe task plan check @checkArgs | ConvertFrom-Json
     if ($LASTEXITCODE -or !$preview.digest) { throw 'Named plan failed' }
     $changedFile = Join-Path $site 'object-report.ts'
     Add-Content -LiteralPath $changedFile -Value '// edit after preview'
-    $stale = & $loopExe task run check --root $sample --expect $preview.digest --json '--' @checkArgs 2>&1
+    $stale = & $loopExe task run check --expect $preview.digest @checkArgs 2>&1
     if (!$LASTEXITCODE -or ($stale -join ' ') -notmatch 'E_TASK_STALE' -or (Test-Path (Join-Path $sample 'out'))) { throw "Expected stale task refusal before execution: $stale" }
     Copy-Item -LiteralPath (Join-Path $repoRoot 'site/workbench/object-report.ts') -Destination $changedFile
-    $checked = & $loopExe task run check --root $sample --expect $preview.digest --json '--' @checkArgs | ConvertFrom-Json
-    if ($LASTEXITCODE -or $checked.result.status -ne 'checked' -or $checked.result.receipt.workspaceDigest -cne $preview.plan.dag.inputsDigest) { throw 'Named check receipt mismatch' }
+    Invoke-Check $checkArgs $preview | Out-Null
     Write-Host 'PASS: Named offline Workbench check rejected changed inputs, then executed the reviewed graph.'
 
     Write-Host "PASS: Real Loop repo dogfood DAG verified (plannerSha256=$plannerSha, graphDigest=$($planBun.plan.graphDigest), receiptDigest=$($receipt.receiptDigest), offline-executions=$($offlineReceipt.tasks.Count))."

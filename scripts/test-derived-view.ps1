@@ -17,12 +17,9 @@ $ErrorActionPreference = 'Stop'
 
 $repoRoot = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).Path
 $loopExe = (Resolve-Path -LiteralPath $Binary).Path
-$plannerWasm = Join-Path $repoRoot 'contracts/workspace-dag/repo-dag-planner/target/wasm32-wasip2/release/loop_repo_dag_planner.wasm'
-if (!(Test-Path -LiteralPath $plannerWasm -PathType Leaf)) {
-    & cargo build --manifest-path (Join-Path $repoRoot 'contracts/workspace-dag/repo-dag-planner/Cargo.toml') --target wasm32-wasip2 --release
-    if ($LASTEXITCODE -ne 0) { throw 'Failed to compile repo-dag-planner Wasm Component.' }
-}
-$plannerSha = 'sha256:' + (Get-FileHash -Algorithm SHA256 -LiteralPath $plannerWasm).Hash.ToLowerInvariant()
+Import-Module (Join-Path $PSScriptRoot 'repo-dag.psm1') -Force
+$plannerWasm = Build-RepoPlanner
+$plannerSha = Get-RepoPin $plannerWasm
 
 $testRoot = Join-Path ([IO.Path]::GetTempPath()) ('loop-derived-view-proof-' + [Guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $testRoot -Force | Out-Null
@@ -50,53 +47,28 @@ try {
         throw 'Derived view must not contain .git.'
     }
 
-    # 3. Stage hermetic pinned tool fixtures for running PR 2 DAG inside the derived view.
-    $cargoDir = Join-Path $fixtureDir 'cargo-1.98.0-windows-x86_64'
-    $bunDir = Join-Path $fixtureDir 'bun-1.3.14-windows-x86_64'
-    New-Item -ItemType Directory -Path $cargoDir, $bunDir -Force | Out-Null
-    [IO.File]::WriteAllText((Join-Path $cargoDir 'archive.bin'), 'derived-cargo-archive')
-    [IO.File]::WriteAllText((Join-Path $cargoDir 'cargo.cmd'), "@echo off`r`necho derived-cargo-check-ok`r`n")
-    [IO.File]::WriteAllText((Join-Path $bunDir 'archive.bin'), 'derived-bun-archive')
-    [IO.File]::WriteAllText((Join-Path $bunDir 'bun.cmd'), "@echo off`r`necho derived-bun-test-ok`r`n")
-
+    # Synthetic tools keep this a reconciliation test, not a compiler check.
     $manifestPath = Join-Path $testRoot 'toolchains.json'
-    @{
-        format = 'loop-toolchain-manifest-v1'
-        tools  = @{
-            cargo = @{
-                toolId        = 'cargo'
-                version       = '1.98.0'
-                platform      = 'windows-x86_64'
-                providerId    = 'local-fixture'
-                archiveSha256 = 'sha256:' + (Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $cargoDir 'archive.bin')).Hash.ToLowerInvariant()
-                binarySha256  = 'sha256:' + (Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $cargoDir 'cargo.cmd')).Hash.ToLowerInvariant()
-            }
-            bun   = @{
-                toolId        = 'bun'
-                version       = '1.3.14'
-                platform      = 'windows-x86_64'
-                providerId    = 'local-fixture'
-                archiveSha256 = 'sha256:' + (Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $bunDir 'archive.bin')).Hash.ToLowerInvariant()
-                binarySha256  = 'sha256:' + (Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $bunDir 'bun.cmd')).Hash.ToLowerInvariant()
-            }
-        }
-    } | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $manifestPath -Encoding UTF8
+    $tools = @{
+        cargo = New-RepoFixture $fixtureDir cargo '1.98.0' -Stub 'derived-cargo-check-ok'
+        bun = New-RepoFixture $fixtureDir bun '1.3.14' -Stub 'derived-bun-test-ok'
+    }
+    @{format='loop-toolchain-manifest-v1'; tools=$tools} | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $manifestPath
+    foreach ($id in $tools.Keys) {
+        & $loopExe toolchain approve --manifest $manifestPath --tool $id --cache-dir $cacheDir --json | Out-Null
+        if ($LASTEXITCODE) { throw "Could not approve $id fixture" }
+    }
 
-    & $loopExe toolchain approve --manifest $manifestPath --tool cargo --cache-dir $cacheDir --json | Out-Null
-    & $loopExe toolchain approve --manifest $manifestPath --tool bun --cache-dir $cacheDir --json | Out-Null
-
-    # Run PR 2 DAG inside derived view.
-    $rcpt1Raw = & $loopExe dag run --planner $plannerWasm --planner-sha256 $plannerSha --manifest $manifestPath --workspace $viewDir --cache-dir $cacheDir --fixture-dir $fixtureDir --js-runtime bun --json
-    if ($LASTEXITCODE -ne 0) { throw "DAG run in derived view failed: $rcpt1Raw" }
-    $rcpt1 = $rcpt1Raw | ConvertFrom-Json
+    $dag = @('--planner',$plannerWasm,'--planner-sha256',$plannerSha,'--manifest',$manifestPath,'--workspace',$viewDir,'--cache-dir',$cacheDir,'--js-runtime','bun','--json')
+    $rcpt1 = & $loopExe dag run @dag --fixture-dir $fixtureDir | ConvertFrom-Json
+    if ($LASTEXITCODE) { throw 'DAG run in derived view failed' }
 
     # 4. Edit one file inside the derived view -> invalidates DAG cache & receipt!
     $libPath = Join-Path $viewDir 'crates/loop-core/src/lib.rs'
     Add-Content -LiteralPath $libPath -Value "`n// edited inside derived workspace view"
 
-    $rcpt2Raw = & $loopExe dag run --planner $plannerWasm --planner-sha256 $plannerSha --manifest $manifestPath --workspace $viewDir --cache-dir $cacheDir --js-runtime bun --offline --json
-    if ($LASTEXITCODE -ne 0) { throw "DAG re-run after edit failed: $rcpt2Raw" }
-    $rcpt2 = $rcpt2Raw | ConvertFrom-Json
+    $rcpt2 = & $loopExe dag run @dag --offline | ConvertFrom-Json
+    if ($LASTEXITCODE) { throw 'DAG re-run after edit failed' }
     if ($rcpt2.tasks[0].cacheHit -or $rcpt2.receiptDigest -eq $rcpt1.receiptDigest) {
         throw 'Mutated derived-view input did not invalidate task cache and receipt!'
     }
