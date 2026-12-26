@@ -379,9 +379,21 @@ module references resolved to pinned content, registration keys/dependency edges
 application entry, build recipe references, engine/renderer descriptors and budgets.
 Include per-field origin locations and diagnostics; keep origins and timestamps
 outside the canonical content-digest projection. Reuse workspace build identities
-rather than inventing a second source snapshot. Canonical JSON uses sorted object
-keys, preserved array order, UTF-8 and finite numbers; reject prototype-bearing
-objects, accessors, functions, cycles, undefined, bigint and duplicate wire keys.
+rather than inventing a second source snapshot.
+
+**Implemented HK1 wire identity.** Hash compact UTF-8 JSON excluding `planId` and
+`provenance`. Compare keys by Unicode scalar value (UTF-8 byte order), without
+normalization, not by UTF-16 code units or locale. Preserve array order. Reject
+unpaired surrogates. The reference is the released Rust verifier reading the
+serialized plan: integral tokens fitting i64 or u64 use decimal integers; other
+numbers use finite binary64 with the verifier's shortest rendering. For JS
+producers, `-0` travels as `0`, `0.000001` hashes as `1e-6`, and `1e20` hashes
+as `1e+20`. See the [release vectors](../packages/host/test/kits.test.ts).
+Do not retry a rejected digest with another encoding. Regenerate the plan from
+reviewed inputs and obtain fresh approval if its identity changes.
+
+Reject custom prototypes, accessors, functions, cycles, undefined, bigint and
+duplicate wire keys.
 
 ```ts
 // Proposed data-only type; runtime schemas, not TS erasure, enforce this boundary.

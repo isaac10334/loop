@@ -7,7 +7,8 @@ export function hostPlanData(value: unknown): Json {
   let nodes = 0; const seen = new Set<object>();
   function copy(v: unknown, depth: number): Json {
     if (++nodes > 100000 || depth > 64) fail("E_DATA_BUDGET", "Data exceeds HK1 depth/node budget");
-    if (v === null || typeof v === "string" || typeof v === "boolean") return v;
+    if (typeof v === "string") return scalarString(v);
+    if (v === null || typeof v === "boolean") return v;
     if (typeof v === "number" && Number.isFinite(v)) return v;
     if (typeof v !== "object" || !v) return fail("E_NONPORTABLE_CALLBACK", "Only finite JSON data is portable; use a module export for runtime code");
     if (seen.has(v)) fail("E_DATA_CYCLE", "Cyclic data");
@@ -15,14 +16,43 @@ export function hostPlanData(value: unknown): Json {
     seen.add(v); const descriptors = Object.getOwnPropertyDescriptors(v);
     if (Object.getOwnPropertySymbols(v).length) fail("E_DATA", "Symbol keys are not JSON");
     const result: any = Array.isArray(v) ? [] : {};
-    for (const key of Object.keys(descriptors)) { if (Array.isArray(v) && key === "length") continue; const d = descriptors[key]!; if (!d.enumerable || !('value' in d)) fail("E_DATA_ACCESSOR", "Accessors/nonenumerable data are forbidden"); Object.defineProperty(result, key, { value: copy(d.value, depth + 1), enumerable: true, writable: true, configurable: true }); }
+    for (const key of Object.keys(descriptors)) { if (Array.isArray(v) && key === "length") continue; const d = descriptors[key]!; if (!d.enumerable || !('value' in d)) fail("E_DATA_ACCESSOR", "Accessors/nonenumerable data are forbidden"); Object.defineProperty(result, scalarString(key), { value: copy(d.value, depth + 1), enumerable: true, writable: true, configurable: true }); }
     if (Array.isArray(v) && (result.length !== v.length || Object.keys(descriptors).length !== v.length + 1 || Array.from({length:v.length},(_,i)=>String(i)).some(k=>!Object.hasOwn(descriptors,k)))) fail("E_DATA", "Sparse arrays forbidden");
     seen.delete(v); return result;
   }
   return copy(value, 0);
 }
-/** Canonical digest projection excludes diagnostics/provenance and planId itself. */
-export function canonicalHostJson(value: unknown): string { const data = hostPlanData(value); const encode = (v: Json): string => v !== null && typeof v === "object" ? Array.isArray(v) ? `[${v.map(encode).join(",")}]` : `{${Object.keys(v).sort().map(k => `${JSON.stringify(k)}:${encode((v as Record<string,Json>)[k]!)}`).join(",")}}` : JSON.stringify(v); return encode(data); }
+function scalarString(text: string): string {
+  if (/[\uD800-\uDFFF]/u.test(text)) fail("E_DATA", "Unpaired surrogate in HK1 string");
+  return text;
+}
+
+// UTF-8 byte order equals scalar order. JS compares UTF-16 units instead.
+function scalarOrder(a: string, b: string): number {
+  for (let i = 0; i < a.length && i < b.length; i++) {
+    const left = a.codePointAt(i)!;
+    const right = b.codePointAt(i)!;
+    if (left !== right) return left - right;
+    if (left > 0xffff) i++;
+  }
+  return a.length - b.length;
+}
+
+/** HK1 encodes the JSON seen by the released Rust verifier, not JS property order. */
+export function canonicalHostJson(value: unknown): string {
+  function encode(v: Json): string {
+    if (Array.isArray(v)) return `[${v.map(encode).join(",")}]`;
+    if (v !== null && typeof v === "object") {
+      const fields = Object.keys(v).sort(scalarOrder).map(k => `${JSON.stringify(k)}:${encode((v as Record<string, Json>)[k]!)}`);
+      return `{${fields.join(",")}}`;
+    }
+    // The verifier parses integral JSON tokens as i64/u64 and the rest as f64.
+    if (typeof v === "number" && v !== 0 && (Math.abs(v) < 1e-5 || v >= 2 ** 64 || v <= -(2 ** 63)))
+      return v.toExponential();
+    return JSON.stringify(v);
+  }
+  return encode(hostPlanData(value));
+}
 const fields = (v: any, allowed: string[], required = allowed): void => { if (!v || typeof v !== "object" || Array.isArray(v)) fail("E_SCHEMA", "Expected object"); for (const k of Object.keys(v)) if (!allowed.includes(k)) fail("E_SCHEMA", `Unknown field ${k}`); for (const k of required) if (!(k in v)) fail("E_SCHEMA", `Missing ${k}`); };
 const key = (v: any): void => { if (typeof v !== "string" || !/^[a-z][a-z0-9.-]{0,63}$/.test(v)) fail("E_ID", `Invalid local key ${v}`); };
 const text = (v: any): void => { if (typeof v !== "string" || !v.length) fail("E_SCHEMA", "Expected nonempty string"); };
