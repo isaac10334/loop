@@ -1,19 +1,12 @@
 # Loop development alpha
 
-Proposed implementation sequence, October 30, 2026. These documents specify work;
-they do not establish that a generic Component runtime or cloud service exists.
-Mission: `LOOP-DEVELOPMENT-ALPHA-2026-10-30`.
+Historical proposal, October 30, 2026. The [acceptance gates](execution-plan.md)
+record what the proposal required, not what shipped. See the [task board](../../TASKS.tsv)
+for current work and the [architecture](../../ARCHITECTURE.md) for implemented boundaries.
 
-**Build one independently authored document tool that can change itself without
-losing its editor.** Compile it to a WASM Component, grant one document, run the
-same bytes in browser and native hosts, and replace a successful generation while
-preserving the editor and unsaved source. Station then adopts the same tool.
-
-## First action
-
-Open DeepSeek Harness with `C:/src/ilt/loop` as its workspace. First review the
-dirty baseline and prove the async toolchain; freeze the document contract before
-delegating adapters. Follow [the gates](execution-plan.md).
+The proposed document tool would run the same Component bytes in browser and
+native hosts with a grant for one document. Replacing the tool would preserve
+the editor and unsaved source. Adoption by a second host was a separate gate.
 
 ## Read by responsibility
 

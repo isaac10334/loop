@@ -442,8 +442,8 @@ HK-06/G1/G2 completion from package builds or a passing ordinary run.
 
 The latest user decision supersedes the November 4 required Electrobun exemplar:
 only our Rust desktop host and browser host are official implementation/release
-requirements. [Prompt 2](C:/Users/ijhar/Desktop/station/docs/explorations/loop-host-kits-dsh-prompts.md#prompt-2-implement-the-integrated-host-kit-system),
-[HK1](specs/host-kits.md), active cards and website guidance now agree. Keep the
+requirements. [HK1](specs/host-kits.md), the revised assignment, active cards
+and website guidance agreed on this scope. Keep the
 substantial end-to-end implementation bar; remove Electrobun from its critical
 path, required worker split, official package graph and default config/CLI presets.
 
@@ -457,8 +457,7 @@ a prompt/spec/docs scope revision, not host-kit implementation or deployment.
 
 ## Integrated implementation mission and docs site, 2026-11-04
 
-The revised [Prompt 2](C:/Users/ijhar/Desktop/station/docs/explorations/loop-host-kits-dsh-prompts.md#prompt-2-implement-the-integrated-host-kit-system)
-requires the usable config→CLI→plugin→browser/native Component spine, a working
+The November 4 proposal required a usable config→CLI→plugin→browser/native Component path, a working
 Electrobun provider exemplar, skill manager, packed/boundary checks and the docs
 website. HK-01 is the first task, not the mission's finish line. The existing
 [execution lane](docs/development-alpha/execution-plan.md#host-kit-implementation-lane)
@@ -520,7 +519,7 @@ Station ledger/source/profile was modified by this design run.
 
 ## Proposed development alpha, 2026-10-30
 
-[Specifications, execution gates and agent prompts](docs/development-alpha/README.md)
+[Specifications and historical execution gates](docs/development-alpha/README.md)
 define the next candidate mission: one async document Component across native and
 browser hosts, followed by foreground tooling, safe generation replacement and
 bounded cloud/docs/Station adoption. This turn produced documentation only; no

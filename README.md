@@ -228,10 +228,9 @@ lookup, implicit activation, or automatic download.
 
 Packaging, version-bump policy, dry-run checks, and publishing workflows live in [RELEASING.md](RELEASING.md) and [`.github/WORKFLOWS.md`](.github/WORKFLOWS.md).
 
-## Community and draft prompts
+## Community
 
-- **Discord:** Join the [Loop Kit Discord](https://discord.gg/pbrqMSXbWM) to ask questions, poke at the architecture, or share feedback.
-- **Draft agent prompts:** We are currently keeping a working scratchpad of Loop Kit agent prompts in [this Affine doc](https://app.affine.pro/workspace/1ceec593-ccac-4ed8-8e28-0e1a3d6b68f9/ZRps4ivnXuQSmVI8y9iaK) while a better prompt-drafting workflow takes shape. Since Affine doesn't easily let outside readers leave comments, drop any suggestions or edits in the Discord.
+Join the [Loop Kit Discord](https://discord.gg/pbrqMSXbWM) to ask questions, discuss the architecture or share feedback.
 
 ## License
 

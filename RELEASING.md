@@ -107,6 +107,18 @@ clean directory. Update the facts and installation guide together, then run
 for the live metadata checks; ordinary tests stay offline. Do not advance a channel
 based on a manifest, a successful dry run or another channel's publication.
 
+### Local Rust checks
+
+The v0.1 combined publisher rejects all invocations, including `-Execute`.
+Run the [workspace checks](README.md) and check both portable libraries with
+`cargo check --locked -p loop-core -p loop-captp --target wasm32-wasip2`.
+From a clean checkout, run `cargo package --locked -p loop-core` and
+`cargo package --locked -p loop-captp`. Until the exact core pin is published,
+`cargo check --locked -p loop-host --all-targets` checks the source tree only.
+The host rehearsal below verifies the packaged crate. If a new `loop-captp`
+version is missing, stop: neither [Rust publisher](.github/WORKFLOWS.md)
+is authorized for it. A new release route requires separate review.
+
 ### Host-first Windows release
 
 If the host pins an unpublished `loop-core`, first rehearse [Publish Rust core](.github/workflows/publish-core.yml) on `main` with its own exact `version`, full `expected_sha` and `publish: false`. Review the crate contents and SHA-256. Only with separate authorization request `publish: true` at the same revision. Compare that attempt's archive with the rehearsal before approving `crates`. Cargo repackages on publish: verify the downloaded crate against both the reviewed digest and the registry checksum before proceeding. Stop on a mismatch or uncertain write; inspect the registry before any retry.

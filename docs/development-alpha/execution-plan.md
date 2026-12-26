@@ -1,7 +1,7 @@
 # Development alpha execution plan
 
-Proposed gates, October 30, 2026. Deliver one working vertical slice at a time.
-A fixed completion date is not credible until G1 resolves the async toolchain.
+Historical gates proposed October 30, 2026. Scheduling depended on the async
+toolchain proof in G1. See the [task board](../../TASKS.tsv) for current work.
 
 | Gate | Exit evidence |
 | --- | --- |
@@ -28,15 +28,11 @@ desktop kit and browser kit. Electrobun and other ecosystems are optional isolat
 compatibility examples, not implementation or release prerequisites. The
 [pinned investigation](../reference/desktop-hosts.md) remains reference only.
 
-**Implementation mission, not just its first task:** HK-01 is a scheduling entry,
-not completion. Deliver HK-01→02→03→04→05A, real HK-06 runtime/foreground
-integration, HK-07's optional-use manager and HK-09 release/boundary checks, plus
-the actual CLI/system docs website. Require create/config→rendered interaction→
-build/relocate→stop/restart and two-instance evidence. Descriptor-only code,
-scaffolds or a repetition of the disposable probe do not satisfy that mission.
-Only genuinely blocked dependent lanes stop; a missing required lane means a
-partial result, not a completed host-kit system. Optional GPU/CEF/update features
-need their own profiles rather than expanding this minimum document-tool release.
+The historical acceptance bar included HK-01 through HK-05A, HK-06, HK-07,
+HK-09 and the CLI documentation site. It required rendered interaction, build
+and relocation, stop and restart, and two independent instances. Descriptors,
+scaffolds and the disposable probe alone did not qualify. Optional graphics,
+embedded-browser and update features required separate profiles.
 
 | Card | Dependencies | Observable exit |
 | --- | --- | --- |
