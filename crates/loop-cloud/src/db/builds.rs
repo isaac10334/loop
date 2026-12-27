@@ -209,6 +209,7 @@ impl Lease<'_> {
                 forked_from_release_id: None,
                 provenance: &serde_json::json!({"build_job_id":self.id,"lease_generation":self.generation}),
             },
+            Some(&input.principal.token_id),
         )?;
         // Last write is the fence: a late worker rolls back BOTH the release
         // and its truth event. No externally visible effect precedes commit.

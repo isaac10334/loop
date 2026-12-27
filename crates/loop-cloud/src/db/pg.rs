@@ -326,13 +326,17 @@ impl Pg {
         self.run(async |db| project(db, id, slug).await)
     }
 
-    pub(super) fn publish(&self, input: &PublishInput<'_>) -> Result<(ComponentRecord, i64)> {
+    pub(super) fn publish(
+        &self,
+        input: &PublishInput<'_>,
+        publisher: Option<&str>,
+    ) -> Result<(ComponentRecord, i64)> {
         self.run(async |db| {
             let tx = db.transaction().await?;
             let now = now_secs();
             let id = random_hex::<16>()?;
             insert_release(&tx, input, &id, now).await?;
-            let (kind, payload, hash) = input.event(&id, now);
+            let (kind, payload, hash) = input.event(&id, now, publisher);
             let seq = tx
                 .query_one(
                     "INSERT INTO truth_events(org_id, kind, payload_json, event_hash, created_at)

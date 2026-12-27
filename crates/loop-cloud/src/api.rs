@@ -387,6 +387,31 @@ async fn revoke_token(
 }
 
 #[derive(Deserialize)]
+struct DestinationPin {
+    expected_project_id: Option<String>,
+    expected_visibility: Option<String>,
+}
+
+impl DestinationPin {
+    fn check(&self, project: &crate::types::ProjectRecord) -> Result<(), CloudError> {
+        if self
+            .expected_project_id
+            .as_ref()
+            .is_some_and(|id| id != &project.id)
+            || self
+                .expected_visibility
+                .as_ref()
+                .is_some_and(|v| v != &project.visibility)
+        {
+            return Err(CloudError::Conflict(
+                "destination project or visibility changed".into(),
+            ));
+        }
+        Ok(())
+    }
+}
+
+#[derive(Deserialize)]
 struct PublishComponentReq {
     org_slug: String,
     project_slug: String,
@@ -399,6 +424,8 @@ struct PublishComponentReq {
     requested_capabilities: Vec<String>,
     wasm_base64: String,
     expected_sha256: Option<String>,
+    #[serde(flatten)]
+    destination: DestinationPin,
     forked_from_digest: Option<String>,
     forked_from_release_id: Option<String>,
     #[serde(default)]
@@ -442,6 +469,7 @@ async fn publish_component(
     let project = state
         .db
         .get_project_by_slug(&principal.org_id, &req.project_slug)?;
+    req.destination.check(&project)?;
     let parent = if let Some(digest) = req.forked_from_digest.as_deref() {
         validate_digest(digest)?;
         if !principal.has_scope("read") {
@@ -462,21 +490,24 @@ async fn publish_component(
         None
     };
     let stored_digest = state.blobs.put(&bytes)?;
-    let (component, seq) = state.db.publish_component(PublishInput {
-        org_id: &principal.org_id,
-        project_id: &project.id,
-        digest: &stored_digest,
-        name: &req.name,
-        version: &req.version,
-        wit_world: &req.wit_world,
-        wit_source: &req.wit_source,
-        requested_capabilities: &req.requested_capabilities,
-        visibility: &project.visibility,
-        size_bytes: bytes.len() as u64,
-        forked_from_digest: req.forked_from_digest.as_deref(),
-        forked_from_release_id: parent.as_deref(),
-        provenance: &req.provenance,
-    })?;
+    let (component, seq) = state.db.publish_record(
+        PublishInput {
+            org_id: &principal.org_id,
+            project_id: &project.id,
+            digest: &stored_digest,
+            name: &req.name,
+            version: &req.version,
+            wit_world: &req.wit_world,
+            wit_source: &req.wit_source,
+            requested_capabilities: &req.requested_capabilities,
+            visibility: &project.visibility,
+            size_bytes: bytes.len() as u64,
+            forked_from_digest: req.forked_from_digest.as_deref(),
+            forked_from_release_id: parent.as_deref(),
+            provenance: &req.provenance,
+        },
+        Some(&principal.token_id),
+    )?;
     state.db.record_audit(
         Some(&principal.org_id),
         &principal.token_id,
@@ -567,6 +598,8 @@ async fn get_blob(
 
 #[derive(Deserialize)]
 struct ForkComponentReq {
+    #[serde(flatten)]
+    destination: DestinationPin,
     target_org_slug: String,
     target_project_slug: String,
     new_name: Option<String>,
@@ -607,6 +640,7 @@ async fn fork_component(
     let target_project = state
         .db
         .get_project_by_slug(&principal.org_id, &req.target_project_slug)?;
+    req.destination.check(&target_project)?;
     check_visibility(&source.visibility, &target_project.visibility)?;
     let bytes = state.blobs.get(&digest)?;
     let name = req
@@ -617,24 +651,29 @@ async fn fork_component(
         .unwrap_or_else(|| format!("{}-fork", source.version));
     let provenance = serde_json::json!({
         "forked_from": source.digest,
+        "source_org_id": source.org_id,
+        "source_project_id": source.project_id,
         "source_org": source.org_slug,
         "source_project": source.project_slug,
     });
-    let (component, seq) = state.db.publish_component(PublishInput {
-        org_id: &principal.org_id,
-        project_id: &target_project.id,
-        digest: &source.digest,
-        name: &name,
-        version: &version,
-        wit_world: &source.wit_world,
-        wit_source: &source.wit_source,
-        requested_capabilities: &source.requested_capabilities,
-        visibility: &target_project.visibility,
-        size_bytes: bytes.len() as u64,
-        forked_from_digest: Some(&source.digest),
-        forked_from_release_id: Some(&source.release_id),
-        provenance: &provenance,
-    })?;
+    let (component, seq) = state.db.publish_record(
+        PublishInput {
+            org_id: &principal.org_id,
+            project_id: &target_project.id,
+            digest: &source.digest,
+            name: &name,
+            version: &version,
+            wit_world: &source.wit_world,
+            wit_source: &source.wit_source,
+            requested_capabilities: &source.requested_capabilities,
+            visibility: &target_project.visibility,
+            size_bytes: bytes.len() as u64,
+            forked_from_digest: Some(&source.digest),
+            forked_from_release_id: Some(&source.release_id),
+            provenance: &provenance,
+        },
+        Some(&principal.token_id),
+    )?;
     state.db.record_audit(
         Some(&principal.org_id),
         &principal.token_id,

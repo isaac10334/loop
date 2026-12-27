@@ -60,10 +60,25 @@ pub struct PublishInput<'a> {
 }
 
 impl PublishInput<'_> {
-    fn event(&self, release_id: &str, now: i64) -> (&'static str, serde_json::Value, String) {
-        // Append Meta-Graph TruthEvent.
+    fn event(
+        &self,
+        release_id: &str,
+        now: i64,
+        publisher: Option<&str>,
+    ) -> (&'static str, serde_json::Value, String) {
+        // Commit the remaining release fields without copying private WIT or claims
+        // into the ledger. Project and organization slugs are mutable display data.
+        let metadata = serde_json::json!({
+            "wit_source": self.wit_source,
+            "requested_capabilities": self.requested_capabilities,
+            "visibility": self.visibility,
+            "size_bytes": self.size_bytes,
+            "provenance": self.provenance,
+        });
         let event_payload = serde_json::json!({
             "digest": self.digest,
+            "metadata_sha256": sha256_hex(metadata.to_string().as_bytes()),
+            "publisher_token_id": publisher,
             "release_id": release_id,
             "project_id": self.project_id,
             "forked_from_release_id": self.forked_from_release_id,
@@ -468,13 +483,21 @@ impl MetadataDb {
         &self,
         input: PublishInput<'_>,
     ) -> Result<(ComponentRecord, i64), CloudError> {
+        self.publish_record(input, None)
+    }
+
+    pub(crate) fn publish_record(
+        &self,
+        input: PublishInput<'_>,
+        publisher: Option<&str>,
+    ) -> Result<(ComponentRecord, i64), CloudError> {
         if let Backend::Managed(pg) = &self.backend {
-            return pg.publish(&input);
+            return pg.publish(&input, publisher);
         }
 
         let mut guard = self.sqlite()?;
         let conn = guard.transaction().map_err(sql_error)?;
-        let result = Self::publish_in(&conn, &input)?;
+        let result = Self::publish_in(&conn, &input, publisher)?;
         conn.commit().map_err(sql_error)?;
         Ok(result)
     }
@@ -482,12 +505,13 @@ impl MetadataDb {
     fn publish_in(
         conn: &rusqlite::Transaction<'_>,
         input: &PublishInput<'_>,
+        publisher: Option<&str>,
     ) -> Result<(ComponentRecord, i64), CloudError> {
         let now = now_secs();
         let release_id = random_hex::<16>()?;
         insert_release(conn, input, &release_id, now)?;
 
-        let (kind, payload, event_hash) = input.event(&release_id, now);
+        let (kind, payload, event_hash) = input.event(&release_id, now, publisher);
         let payload_str = payload.to_string();
         conn.execute(
             "INSERT INTO truth_events (org_id, kind, payload_json, event_hash, created_at)
@@ -657,14 +681,12 @@ impl MetadataDb {
                 .checked_sub(size)
                 .ok_or_else(|| CloudError::BadRequest("lineage exceeds metadata budget".into()))?;
             edges.push(edge);
-            let Some(digest) = rec.forked_from_digest else {
+            // Legacy digest-only edges cannot identify a parent release.
+            let (Some(digest), Some(parent)) = (rec.forked_from_digest, rec.forked_from_release_id)
+            else {
                 break;
             };
-            match self.get_release_authorized(
-                caller,
-                &digest,
-                rec.forked_from_release_id.as_deref(),
-            ) {
+            match self.get_release_authorized(caller, &digest, Some(&parent)) {
                 Ok(parent) => rec = parent,
                 Err(CloudError::Forbidden(_) | CloudError::NotFound(_)) => break,
                 Err(e) => return Err(e),
