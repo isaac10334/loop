@@ -47,6 +47,14 @@ export class DeskStore {
           role TEXT NOT NULL CHECK(role IN ('owner','editor','viewer')),
           PRIMARY KEY(org, principal), UNIQUE(org, account)
         );
+        CREATE TABLE IF NOT EXISTS github_imports (
+          project TEXT NOT NULL REFERENCES projects, repository INTEGER NOT NULL, revision TEXT NOT NULL,
+          tree TEXT NOT NULL, files TEXT NOT NULL, PRIMARY KEY(project, repository, revision)
+        );
+        CREATE TABLE IF NOT EXISTS github_events (
+          installation INTEGER NOT NULL, delivery TEXT NOT NULL, digest TEXT NOT NULL, revoked INTEGER NOT NULL,
+          PRIMARY KEY(installation, delivery), UNIQUE(installation, digest)
+        );
         CREATE TABLE IF NOT EXISTS audit (
           at INTEGER NOT NULL, actor TEXT NOT NULL, action TEXT NOT NULL, status INTEGER NOT NULL,
           org TEXT, target TEXT, role TEXT
@@ -59,6 +67,28 @@ export class DeskStore {
   }
 
   close() { this.db.close(); }
+
+  githubEvent(installation: number, delivery: string, hash: string, revoked: boolean) {
+    this.db.run('INSERT INTO github_events VALUES(?,?,?,?) ON CONFLICT DO NOTHING',
+      [installation, delivery, hash, Number(revoked)]);
+  }
+
+  revoked(installation: number) {
+    return !!this.db.query('SELECT 1 FROM github_events WHERE installation = ? AND revoked = 1').get(installation);
+  }
+
+  // Caller checks current membership synchronously before entering this transaction.
+  saveImport(actor: Invitation, project: string, repository: number, pin: { revision: string; tree: string; files: unknown[] }) {
+    this.db.transaction(() => {
+      const files = JSON.stringify(pin.files);
+      const key = [project, repository, pin.revision];
+      this.db.run('INSERT INTO github_imports VALUES(?,?,?,?,?) ON CONFLICT DO NOTHING', [...key, pin.tree, files]);
+      if (!this.db.query('SELECT 1 FROM github_imports WHERE project=? AND repository=? AND revision=? AND tree=? AND files=?')
+        .get(...key, pin.tree, files)) throw Error('Conflicting snapshot');
+      this.db.run('INSERT INTO audit(at,actor,action,status,target) VALUES(?,?,?,?,?)',
+        [Date.now(), account(actor), 'github-import', 200, digest(scope(actor), project)]);
+    }).immediate();
+  }
 
   // No await between the live session check, authorization, mutation and receipt.
   access(actor: Invitation, grants: ReadonlySet<Invitation>, command?: DeskCommand): Result {

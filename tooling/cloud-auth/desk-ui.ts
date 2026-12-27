@@ -1,10 +1,13 @@
 import { h, type UiNode } from '@loop-kit/ui';
-import type { DeskCommand, DeskView } from './contracts';
+import type { DeskCommand, DeskView, PairSelection, PairApproval } from './contracts';
+
+export type DeskAction = DeskCommand | ({ action: 'preview' } & PairSelection) | ({ action: 'approve' } & PairApproval);
 
 export const text = (key: string, text: string) => h('text', { key, text });
 
 // Keys are local to this frame. Never interpret a DOM key as an organization or principal.
-export function createDesk(root: HTMLElement, redraw: () => void, submit: (command: DeskCommand) => void) {
+export function createDesk(root: HTMLElement, redraw: () => void, submit: (command: DeskAction) => void) {
+  let preview: PairApproval | undefined;
   const actions = new Map<string, () => void>();
   const pages = new Map<string, number>();
   let confirming = '';
@@ -14,6 +17,7 @@ export function createDesk(root: HTMLElement, redraw: () => void, submit: (comma
     actions.clear();
     pages.clear();
     drafts.clear();
+    preview = undefined;
     confirming = '';
   }
 
@@ -85,7 +89,24 @@ export function createDesk(root: HTMLElement, redraw: () => void, submit: (comma
               org.role === 'viewer' ? text(`${key}-hint`, 'View only. Ask an owner for editor access to create projects.')
                 : form(`${key}-project`, 'Project name', 'Create project', name => ({ ...target, action: 'project', name })),
               !org.projects.length && text(`${key}-empty`, 'No projects yet.'),
-              page(`${key}-files`, 'projects', org.projects, 10, (project, j) => text(`${key}-${j}-project`, project.name))),
+              page(`${key}-files`, 'projects', org.projects, 10, (project, j) => {
+                const name = text(`${key}-${j}-project`, project.name);
+                if (view.pairing?.orgId !== org.id || view.pairing.projectId !== project.id) {
+                  return h('column', { key: `${key}-${j}-entry` }, name, owner && text(`${key}-${j}-hint`, `Project ID: ${project.id}`));
+                }
+                const pin = preview;
+                return h('column', { key: 'pair' }, name,
+                  text('pair-hint', 'Only enter a code from your own terminal. Sign out to revoke access.'),
+                  pin ? h('column', { key: 'pair-review' }, text('pair-repo', `Import from ${pin.repo}`),
+                    text('pair-sha', pin.revision), text('pair-limit', 'Read this revision only. GitHub keeps write access.'),
+                    h('row', { key: 'pair-controls' },
+                      button('pair-cancel', 'Cancel', () => { preview = undefined; redraw(); }),
+                      button('pair-approve', 'Approve import', () => submit({ ...pin, action: 'approve' }))))
+                    : h('column', { key: 'pair-entry' }, text('pair-label', 'CLI pairing code'),
+                      h('row', { key: 'pair-controls' }, h('input', { key: 'pair-code', label: 'CLI pairing code', disabled, value: drafts.get('pair-code') ?? '' }),
+                        button('pair-preview', 'Review import', () => submit({ ...target, action: 'preview', projectId: project.id,
+                          userCode: (drafts.get('pair-code') ?? '').trim().toUpperCase() })))));
+              })),
             owner && h('column', { key: `${key}-members` }, text(`${key}-members-title`, 'Members'),
               text(`${key}-hint`, 'Use the exact principal of an account in your tenant. Viewer access starts immediately.'),
               form(`${key}-invite`, 'Principal', 'Invite viewer', principal => ({ ...target, action: 'invite', principal })),
@@ -108,7 +129,8 @@ export function createDesk(root: HTMLElement, redraw: () => void, submit: (comma
       }));
   }
 
-  return { render, reconcile, reset, activate: (key: string) => actions.get(key)?.(),
+  return { render, reconcile, reset, review(pin?: PairApproval) { preview = pin; drafts.delete('pair-code'); },
+    activate: (key: string) => actions.get(key)?.(),
     remember(input: HTMLInputElement) {
       if (input.dataset.loopKey) drafts.set(input.dataset.loopKey, input.value);
     },

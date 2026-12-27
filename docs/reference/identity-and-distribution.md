@@ -88,6 +88,50 @@ This is a single-host rehearsal, not managed persistence or a tamper-proof log.
 replayed callbacks, direct write denial, revocation, restart and audit rollback.
 These tests do not contact a real WorkOS organization.
 
+## Pair a CLI for one GitHub import (local staging)
+
+Use a private GitHub App with read-only Contents and Metadata. Install it on
+**only the test repository**. The operator binds one existing desk project to
+that repository; a CLI argument cannot create a binding. Sign in first to find
+organization and project IDs in the owner's desk.
+
+Restart `tooling/cloud-auth/start.ps1` with `-GitHubConfig` pointing to an
+owner-only JSON file outside the checkout. Supply `appId` (decimal string),
+`privateKey` (PEM string), `webhookSecret` (at least 32 random characters),
+and `binding` with `tenant` (`sandbox`), `orgId`, `projectId`, `repo`
+(`owner/name`), and numeric `installationId` and `repositoryId`. Keep that
+file and the staging database private. Omit the option to disable pairing.
+
+From any directory, substitute the exact repository and full lowercase commit:
+
+```sh
+loop cloud pair --origin http://localhost:8791 --repo owner/name --revision <40-hex-commit>
+```
+
+Open the printed origin, sign in as an owner or editor, and enter the code
+under the intended organization and project. Use only a code from your own
+terminal. Review the repository and commit before approving. Cancel before
+approval or sign out to revoke. A failed attempt needs a new code. Only the
+fixed local desk uses HTTP; other origins require HTTPS.
+
+The [pairing server](../../tooling/cloud-auth/pairing.ts) issues one in-memory
+import grant for at most five minutes, bounded by browser sign-in. Restart,
+logout, revoked membership or an organization version change invalidates it.
+The CLI requests revocation after use. The [App adapter](../../tooling/cloud-auth/github.ts)
+requests a repository-specific read token, verifies the commit, tree and Git
+blob IDs, then revokes that token before returning. It accepts at most 512 tree
+entries and 128 plain non-executable files (256 KiB each, 2 MiB total).
+Immutable `github_imports` rows contain private base64 bytes in plaintext SQLite.
+The desk records a successful import in `audit`; it never checks out or runs
+those files. GitHub remains the writer.
+
+`POST /api/github/webhook` checks the raw-body SHA-256 HMAC and records
+installation deletion, suspension and repository removal in `github_events`.
+Duplicate deliveries cannot reopen access. A revoked binding stays blocked;
+use a fresh installation after operator review. Localhost cannot receive
+GitHub deliveries directly. Test signed fixtures locally; do not expose the
+desk or management router. Live imports separately check installation access.
+
 ## Accounts and credentials
 
 Use one official Loop issuer and separate registered host application/CLI/native/web

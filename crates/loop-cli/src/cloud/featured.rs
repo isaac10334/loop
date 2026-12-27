@@ -43,7 +43,7 @@ struct Detail {
     wasm_base64: String,
 }
 
-fn lower_hex(s: &str, n: usize) -> bool {
+pub(super) fn lower_hex(s: &str, n: usize) -> bool {
     s.len() == n
         && s.bytes()
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
@@ -60,7 +60,7 @@ fn check_entry(entry: &Entry) -> Result<()> {
     Ok(())
 }
 
-fn origin(input: &str) -> Result<reqwest::Url> {
+pub(super) fn origin(input: &str) -> Result<reqwest::Url> {
     // Refuse URL parser normalization and anything other than an origin. This also
     // rejects userinfo (including empty userinfo), paths, queries and fragments.
     let url = reqwest::Url::parse(input).map_err(|_| anyhow::anyhow!("invalid origin"))?;
