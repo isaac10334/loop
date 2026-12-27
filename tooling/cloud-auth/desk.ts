@@ -104,15 +104,18 @@ export class DeskStore {
         [randomUUID(), org, cmd.name]).changes) return 409;
     } else {
       if (cmd.principal === actor.principal) return 403;
-      if (cmd.action === 'invite') {
+      if (cmd.action === 'remove') {
+        // Allow cleanup even after the operator withdraws sign-in.
+        if (!db.run("DELETE FROM members WHERE org = ? AND principal = ? AND role != 'owner'", [org, cmd.principal]).changes) return 409;
+      } else {
         const target = [...grants].find(g => g.tenant === actor.tenant && g.principal === cmd.principal);
         if (!target) return 403;
-        if (!db.run("INSERT INTO members VALUES(?,?,?,'viewer') ON CONFLICT(org,principal) DO NOTHING",
-          [org, account(target), target.principal]).changes) return 409;
-      } else if (cmd.action === 'remove') {
-        if (!db.run("DELETE FROM members WHERE org = ? AND principal = ? AND role != 'owner'", [org, cmd.principal]).changes) return 409;
-      } else if (!db.run("UPDATE members SET role = ? WHERE org = ? AND principal = ? AND role != 'owner'",
-        [cmd.role, org, cmd.principal]).changes) return 409;
+        if (cmd.action === 'invite') {
+          if (!db.run("INSERT INTO members VALUES(?,?,?,'viewer') ON CONFLICT(org,principal) DO NOTHING",
+            [org, account(target), target.principal]).changes) return 409;
+        } else if (!db.run("UPDATE members SET role = ? WHERE org = ? AND account = ? AND role != 'owner'",
+          [cmd.role, org, account(target)]).changes) return 409;
+      }
     }
     db.run('UPDATE organizations SET version = version + 1 WHERE id = ?', [org]);
     return 200;

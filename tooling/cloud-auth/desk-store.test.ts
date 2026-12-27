@@ -20,6 +20,8 @@ test('restart retains grants and project IDs, not authority for a rebound princi
     const orgId = created.organizations[0].id;
     expect(desk.access(owner, grants, create).status).toBe(409);
     expect(desk.access(owner, grants, { action: 'invite', orgId, version: 1, principal: member.principal }).status).toBe(200);
+    const rebound = new Set([owner, { ...member, subject: 'replacement' }]);
+    expect(desk.access(owner, rebound, { action: 'role', orgId, version: 2, principal: member.principal, role: 'editor' }).status).toBe(409);
     const project = { action: 'project', orgId, version: 2, name: 'Project label' } as const;
     expect(desk.access(member, grants, project).status).toBe(403);
     const saved = desk.access(owner, grants, project);
@@ -41,7 +43,7 @@ test('restart retains grants and project IDs, not authority for a rebound princi
     using audit = new Database(path);
     const events = audit.query('SELECT * FROM audit ORDER BY rowid').all();
     expect(events).toMatchObject([{ action: 'organization', status: 200 }, { status: 409 }, { action: 'invite' },
-      { action: 'project', status: 403, org: null }, { action: 'project', status: 200, org: orgId },
+      { action: 'role', status: 409 }, { action: 'project', status: 403, org: null }, { action: 'project', status: 200, org: orgId },
       { action: 'remove', status: 200 }, { action: 'organization', status: 200 }]);
     for (const value of [...Object.values(owner), ...Object.values(member), create.name, project.name]) {
       expect(JSON.stringify(events)).not.toContain(`"${value}"`);

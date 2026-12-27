@@ -8,14 +8,25 @@ export function createDesk(root: HTMLElement, redraw: () => void, submit: (comma
   const actions = new Map<string, () => void>();
   const pages = new Map<string, number>();
   let confirming = '';
-  let retainInputs = false;
+  const drafts = new Map<string, string>();
+
+  function reset() {
+    actions.clear();
+    pages.clear();
+    drafts.clear();
+    confirming = '';
+  }
+
+  function reconcile(previous: DeskView | undefined, next: DeskView, saved?: DeskCommand) {
+    confirming = '';
+    if (previous?.context !== next.context) return reset();
+    const roles = new Map(next.organizations.map(org => [org.id, org.role]));
+    if (previous.organizations.some(org => roles.get(org.id) !== org.role)) return reset();
+    if (saved?.action === 'organization') drafts.delete('organization-input');
+    if (saved?.action === 'project' || saved?.action === 'invite') drafts.delete(`org-${saved.orgId}-${saved.action}-input`);
+  }
 
   function render(view: DeskView, disabled: boolean) {
-    const drafts = new Map<string, string>();
-    if (retainInputs) {
-      for (const input of root.querySelectorAll('input')) drafts.set(input.dataset.loopKey!, input.value);
-    }
-    retainInputs = true;
     actions.clear();
     function button(key: string, caption: string, activate: () => void, label = caption) {
       actions.set(key, activate);
@@ -62,8 +73,8 @@ export function createDesk(root: HTMLElement, redraw: () => void, submit: (comma
         text('guide', view.organizations.length ? 'Projects and access are managed per organization.'
           : 'No organizations yet. Create one to start a project, or share your principal with an owner.')),
       form('organization', 'Organization name', 'Create organization', name => ({ action: 'organization', name }))),
-      page('organizations', 'organizations', view.organizations, 3, (org, i) => {
-        const key = `org-${i}`;
+      page('organizations', 'organizations', view.organizations, 3, org => {
+        const key = `org-${org.id}`;
         const target = { orgId: org.id, version: org.version };
         const owner = org.role === 'owner';
         return h('column', { key },
@@ -97,19 +108,18 @@ export function createDesk(root: HTMLElement, redraw: () => void, submit: (comma
       }));
   }
 
-  return { render, activate: (key: string) => actions.get(key)?.(), reset() {
-    actions.clear();
-    pages.clear();
-    retainInputs = false;
-    confirming = '';
-  } };
+  return { render, reconcile, reset, activate: (key: string) => actions.get(key)?.(),
+    remember(input: HTMLInputElement) {
+      if (input.dataset.loopKey) drafts.set(input.dataset.loopKey, input.value);
+    },
+  };
 }
 
 // Add native semantics that aren't part of Loop's portable node vocabulary.
 export function decorate(root: HTMLElement) {
   for (const element of root.querySelectorAll<HTMLElement>('[data-loop-key]')) {
     const key = element.dataset.loopKey!;
-    if (/^org-\d+$/.test(key)) {
+    if (/^org-[a-f0-9-]{36}$/.test(key)) {
       element.setAttribute('role', 'region');
       element.setAttribute('aria-labelledby', `${key}-name`);
     }
@@ -119,6 +129,7 @@ export function decorate(root: HTMLElement) {
       element.setAttribute('aria-level', key === 'title' ? '1' : key === 'organizations-title' ? '2' : key.endsWith('-name') ? '3' : '4');
     }
     if (element instanceof HTMLInputElement) {
+      element.maxLength = key.endsWith('-invite-input') ? 128 : 64;
       element.autocomplete = 'off';
       element.spellcheck = false;
     }

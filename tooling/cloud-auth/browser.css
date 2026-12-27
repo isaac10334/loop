@@ -111,6 +111,7 @@ body { margin: 0; }
 [data-loop-key="desk"] [aria-level="2"] { font-size: 1.8rem; }
 .signed-in :is([data-loop-key="intro"], [data-loop-key$="-form"]) { gap: .3rem; }
 [data-loop-key$="-header"] { justify-content: space-between; padding: 1rem 1.2rem; background: var(--paper); }
+[data-loop-key$="-identifier"] { padding-inline: 1.2rem; color: var(--muted); font-size: .875rem; }
 [data-loop-key$="-role"] { color: var(--muted); font-size: .875rem; text-transform: capitalize; }
 [data-loop-key$="-header"] [data-loop-key$="-role"] {
   padding: .15rem .75rem;

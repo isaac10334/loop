@@ -103,7 +103,10 @@ function mount() {
     const focused = root.contains(document.activeElement) && (document.activeElement as HTMLElement).dataset.loopKey;
     pending = action;
     status = '';
-    if (action !== 'desk') clear();
+    if (action === 'check') {
+      session = undefined;
+      window.clearTimeout(timer);
+    } else if (action !== 'desk') clear();
     if (action !== 'check' || previous || recovery) warning = '';
     render();
     try {
@@ -121,7 +124,7 @@ function mount() {
           const data = await response.json();
           if (!active()) return;
           session = deskView(data);
-          desk.reset();
+          desk.reconcile(previous, session, command);
           if (command) status = saved[command.action];
           // A callback opens a fresh page. Notify peers once; they must read their own session.
           if (revision === 0) changes?.postMessage('changed');
@@ -182,6 +185,9 @@ function mount() {
   window.addEventListener('focus', refresh, { signal });
   document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); }, { signal });
   changes?.addEventListener('message', invalidate, { signal });
+  root.addEventListener('input', event => {
+    if (session && event.target instanceof HTMLInputElement) desk.remember(event.target);
+  }, { signal });
   root.addEventListener('keydown', event => {
     if (event.key === 'Enter' && !event.isComposing && event.target instanceof HTMLInputElement) {
       event.preventDefault();
