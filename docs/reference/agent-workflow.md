@@ -38,15 +38,9 @@ supported promise or a passing unit test into installed-runtime evidence.
    queries are permitted.
 2. **Autonomous work selection:** For open-ended prompts such as “choose issues/PRs
    and get to work” or “pick something useful,” perform the full loop without
-   requiring the user to restate it: first unblock high-leverage open PR follow-ups
-   (CI failures and review feedback); next choose an unblocked open issue. If no
-   suitable PR or issue exists, or investigation reveals a concrete high-value gap,
-   create a concise issue after checking for duplicates, then isolate the task in a
-   fresh branch from up-to-date `origin/main`, implement, verify, commit, push and
-   open a draft PR. File separate concise follow-up issues for concrete adjacent or
-   deferred work and link them from the PR. An issue provides scope, not authority
-   to merge or release; use existing acceptance and discussion, and link the owning
-   spec rather than copying it.
+   requiring the user to restate it. First unblock owned PRs; otherwise choose an
+   eligible task in [TASKS.tsv](../../TASKS.tsv). Check dependencies, ownership and
+   landed evidence before claiming it. Record gaps there, not in a parallel queue.
 3. **One checkout, one integration owner:** Start a fresh branch in the canonical
    checkout. Confirm ownership before switching branches. Preserve independent work;
    if it blocks the switch, agree on integration first. Use disjoint paths for
@@ -82,16 +76,12 @@ supported promise or a passing unit test into installed-runtime evidence.
    structured visual PR evidence when available. Apply `web-interface-guidelines`
    selectively to UI accessibility and responsive checks, excluding Vercel-specific
    copy rules. Never assume these tools or install them as part of the workflow.
-6. **Approval boundaries:** Draft PRs and concise follow-up issue creation are
-   allowed for scoped tasks. Merging, force-pushing, rewriting shared history,
-   bypassing branch protection, closing issues, releasing/publishing, deployment,
-   workflow dispatch, installing global tools/dependencies or changing global or
-   account/repository settings require an explicit user request. Use closing
-   keywords only when issue/PR closure is intended and authorized.
+6. **Before handoff:** Follow [approval and real blockers](#approval-and-real-blockers)
+   and [Git closeout](#git-closeout-and-cleanup).
 
 ## Planning records: link rather than mirror
 
-Use the DSH board for cross-issue work slices, ordering, and ownership. Use
+Use [TASKS.tsv](../../TASKS.tsv) for work slices, ordering and ownership. Use
 GitHub for public problems, review, and delivery evidence. Use repository docs
 for maintained contracts, decisions, and instructions. Do not require all three
 for every change or duplicate descriptions, status, or test logs. Link to the
@@ -215,15 +205,25 @@ GitHub approval or branch-protection enforcement without checking the actual sta
 
 ## Approval and real blockers
 
-An implementation request permits scoped local edits, a fresh task branch,
-scoped local commits, read-only `gh` inspection, pushing a task
-branch / opening a draft PR when working on a scoped task, and relevant
-non-destructive checks. It does not authorize merging, force-pushing, closing
-issues, releases, deployment, workflow dispatch, dependency/tool installation,
-global settings, credential access or changes to account/repository/registry
-configuration. Obtain explicit authorization for those actions; release approval
-remains governed by [RELEASING](../../RELEASING.md). Never print tokens or
-inspect credential stores.
+A scoped implementation request covers local changes, verification, task branch,
+commits, push and draft PR. **End-to-end delivery** means the user explicitly
+requests integration, not just a draft. Only merge the assignment’s own low-risk
+PRs. Neither a document nor a request for end-to-end tests grants that authority.
+
+Review the exact diff, fix findings, update affected docs and verify acceptance.
+Check expected workflows actually ran, required reviews are satisfied, and there
+are no holds. Recheck base and head, revalidate changes, and pin the head with
+`gh pr merge --match-head-commit <sha>`. Verify the merge on the refreshed target
+and record the result. Never bypass protections. Self-review is not an independent
+approval. Ask before merging elevated-risk changes such as authentication,
+permissions, sensitive data migrations or production controls, or adopting an
+existing PR. Use the host’s question control when available. If the user is away
+and asked for uninterrupted work, defer that decision.
+
+Separate approval is required for force-pushes, closing issues, releases,
+deployment, workflow dispatch, dependency/tool installation, global settings,
+credential access or account/repository/registry changes. See
+[RELEASING](../../RELEASING.md). Never print tokens or inspect credential stores.
 
 When credentials, publishing authorization or external configuration block a
 required step, stop that step. Report the exact operation, missing prerequisite,
@@ -242,11 +242,6 @@ unresolved product/trust choices in [QUESTIONS](../../QUESTIONS.md). Add evidenc
 to an existing ledger only when its gate is affected; do not create a second task
 ledger or rewrite historical receipts. Link facts instead of duplicating them.
 New documents need a route from the [docs index](../README.md) or their owning page.
-
-Keep reference material and architectural design in repository documents rather
-than bloated taskboard cards. When updating taskboard items, front-load concise
-labels, explicit `blocks`/`parent`/`related` relations, concrete next actions
-and links back to the owning repository doc or spec.
 
 Use [knowledge discovery/capture](../../.agents/skills/loop-knowledge/SKILL.md)
 before creating documentation and at implementation completion; use

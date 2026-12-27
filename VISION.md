@@ -313,10 +313,13 @@ to GitHub. Preserve identity and history through export and restore before
 asking anyone to rely on a managed store alone. The **Loop meta-graph** builds
 on [identity and distribution](docs/reference/identity-and-distribution.md):
 
-- **Tenant-isolated identity and least-privilege integrations:** Multi-org
-  authentication, scoped GitHub App installations, signed webhooks,
-  blob-storage backups, content-addressed artifacts, provenance receipts and
-  self-hostable export/import boundaries.
+- **Tenant-isolated identity and least-privilege integrations:** A replaceable
+  provider authenticates a person. Loop maps the verified issuer and subject to
+  a stable principal and decides membership and access on each request. Neither
+  email nor a browser-selected organization grants access. Keep machine tokens
+  separate. Scope GitHub App installations to selected repositories and verify
+  signed webhooks. Preserve blob backups, content-addressed artifacts,
+  provenance receipts and portable export/import for self-hosted restores.
 - **Explicit ownership:** Select the accepted writer per project or object.
   A Loop-native fork can follow an externally maintained dependency. Exchange
   proposed changes through adapters without creating two silent writers.
@@ -339,7 +342,11 @@ local operation, portability and a useful free path without a billing account.
 
 ### 4. Loop Harness: 24/7 multi-repo agentic engineering, verification and live rollouts
 
-**Loop Harness** should first replace daily agent chat and prompting. Open a
+**Loop Harness** should first replace daily agent chat and prompting. A task
+should open with its goal, relevant code, decisions, blockers and latest evidence.
+A contributor should be able to question that context, correct it and resume
+without rewriting the brief. Measure repeated instructions and corrections, not
+just the size of the generated diff. Open a
 workspace, run two conversations, inspect a tool request, review a proposed
 change and resume after restart. Let an agent propose a new inspector through
 the same preview, approval and rollback path as any other extension. Keep model
@@ -459,3 +466,5 @@ problem. These guardrails keep the codebase from decaying into spaghetti:
   authority and made durable, observable compilation a priority before sales.
 - **2026-12-25:** Selected MoonBit for new guests by qualified WIT world,
   retaining Rust for hosts and the kernel and explicit guest language choices.
+- **2026-12-26:** Separated replaceable sign-in from Loop-owned authorization
+  and made resuming work without repeating the brief a Harness acceptance goal.
