@@ -529,6 +529,240 @@ async fn private_signup_requires_instance_authority() {
     }
 }
 
+fn echo_view_provenance(wat: &str) -> serde_json::Value {
+    use loop_host::core::meta_graph::{
+        GitIngressRef, META_GRAPH_FORMAT, NodeKind, TruthEventKind, WorkspaceGraph, WorkspaceNode,
+        create_truth_event, plan_derived_view,
+    };
+    use loop_host::core::toolchain::bytes_digest;
+
+    const REVISION: &str = "3a06a4b4fffa2448b2af3a30dcc9940bb6f9bb9e";
+    let node = WorkspaceNode {
+        id: "package:echo".into(),
+        kind: NodeKind::Package,
+        deps: vec![],
+        files: [(
+            "crates/loop-cloud/tests/echo.wat".into(),
+            bytes_digest(wat.as_bytes()),
+        )]
+        .into(),
+    };
+    let graph = WorkspaceGraph {
+        format: META_GRAPH_FORMAT.into(),
+        workspace_id: "loop".into(),
+        ingress: Some(GitIngressRef {
+            revision: REVISION.into(),
+            branch: None,
+        }),
+        nodes: [(node.id.clone(), node)].into(),
+    };
+    let selected = vec!["package:echo".into()];
+    let head = create_truth_event(
+        None,
+        TruthEventKind::IngressSnapshot,
+        "git-ingress",
+        &graph,
+        selected.clone(),
+        vec![],
+    )
+    .unwrap();
+    let view = plan_derived_view(&graph, &head, selected).unwrap();
+    serde_json::json!({
+        "git": graph.ingress, "derived_view": view, "publisher_token_id": "trusted-publisher"
+    })
+}
+
+#[tokio::test]
+async fn private_derived_view_release_survives_relabel_revocation_and_restore() {
+    use serde_json::json;
+
+    let dir = tempdir().unwrap();
+    let source = CloudService::open(CloudConfig::local_default(dir.path())).unwrap();
+    let app = source.router();
+    let db = &source.state.db;
+    let (org, _, exporter) = db.create_org("alpha", "Alpha").unwrap();
+    let (token_id, publisher) = db
+        .create_token(&org.id, "publisher", &["read".into(), "write".into()])
+        .unwrap();
+    let project = db.get_project_by_slug(&org.id, "default").unwrap();
+    let target = db
+        .create_project(&org.id, &org.slug, "copy", "private", "")
+        .unwrap();
+    // Hash the Git blob, not a Windows checkout's CRLF translation.
+    let wat = include_str!("echo.wat").replace("\r\n", "\n");
+    let wasm = wat::parse_str(&wat).unwrap();
+    let digest = sha256_hex(&wasm);
+    let mut provenance = echo_view_provenance(&wat);
+    assert_eq!(
+        provenance["derived_view"]["files"]["crates/loop-cloud/tests/echo.wat"],
+        "sha256:00b4195b776567e981d4fcb9083d9d227823047216f241c0f0d8de0d391bc64d"
+    );
+    let wit = "package loop:fixture; world echo { export invoke-v1: func(request: list<u8>) -> list<u8>; }";
+    provenance["wit_sha256"] = json!(sha256_hex(wit.as_bytes()));
+    let mut publish = json!({
+        "org_slug": org.slug, "project_slug": project.slug, "name": "echo", "version": "1.0.0",
+        "wit_world": "echo", "wit_source": wit, "wasm_base64": BASE64.encode(&wasm),
+        "expected_sha256": digest, "expected_project_id": target.id, "expected_visibility": "private",
+        "provenance": provenance
+    });
+    let (status, _) = send_json(
+        &app,
+        Method::POST,
+        "/api/v1/components",
+        Some(&publisher),
+        None,
+        Some(publish.clone()),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert!(!source.state.blobs.exists(&digest));
+    publish["expected_project_id"] = json!(project.id);
+    let (status, published) = send_json(
+        &app,
+        Method::POST,
+        "/api/v1/components",
+        Some(&publisher),
+        None,
+        Some(publish),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{published}");
+    let original = &published["component"];
+    let release_id = original["release_id"].as_str().unwrap();
+    assert_eq!(original["project_id"], project.id);
+    assert_eq!(original["visibility"], "private");
+    assert_eq!(original["provenance"], provenance);
+    assert_eq!(original["wit_source"], wit);
+    let path = format!("/api/v1/components/{digest}");
+    let fork_path = format!("{path}/fork?release_id={release_id}");
+    let mut request = json!({
+        "target_org_slug": org.slug, "target_project_slug": target.slug,
+        "expected_project_id": target.id, "expected_visibility": "public",
+        "new_name": "echo", "new_version": "1.0.0"
+    });
+    let (status, _) = send_json(
+        &app,
+        Method::POST,
+        &fork_path,
+        Some(&publisher),
+        None,
+        Some(request.clone()),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    request["expected_visibility"] = json!("private");
+    let (status, forked) = send_json(
+        &app,
+        Method::POST,
+        &fork_path,
+        Some(&publisher),
+        None,
+        Some(request),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{forked}");
+    let fork = &forked["component"];
+    let fork_id = fork["release_id"].as_str().unwrap();
+    assert_ne!(fork_id, release_id);
+    assert_eq!(fork["project_id"], target.id);
+    assert_eq!(fork["forked_from_release_id"], release_id);
+    assert_eq!(fork["provenance"]["source_project_id"], project.id);
+    assert_eq!(fork["provenance"]["source_org_id"], org.id);
+    for field in ["name", "version", "digest", "wit_source", "visibility"] {
+        assert_eq!(fork[field], original[field]);
+    }
+
+    assert!(db.revoke_token(&org.id, &token_id).unwrap());
+    let pinned = format!("{path}?release_id={fork_id}");
+    let (status, _) = send_json(&app, Method::GET, &pinned, Some(&publisher), None, None).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    // Simulate a catalog relabel without rewriting either release or its truth event.
+    rusqlite::Connection::open(dir.path().join("cloud.sqlite"))
+        .unwrap()
+        .execute(
+            "UPDATE projects SET slug = 'renamed' WHERE id = ?1",
+            [&project.id],
+        )
+        .unwrap();
+    let (status, bundle) = send_json(
+        &app,
+        Method::POST,
+        "/api/v1/export",
+        Some(&exporter),
+        None,
+        Some(json!({"org_slug": org.slug})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let payload = &bundle["truth_events"][0]["payload"];
+    assert_eq!(payload["release_id"], release_id);
+    assert_eq!(payload["project_id"], project.id);
+    assert_eq!(payload["publisher_token_id"], token_id);
+    assert_ne!(
+        payload["publisher_token_id"],
+        provenance["publisher_token_id"]
+    );
+    assert_eq!(payload["metadata_sha256"].as_str().unwrap().len(), 64);
+
+    let fresh = tempdir().unwrap();
+    let mut cfg = CloudConfig::local_default(fresh.path());
+    cfg.admin_token = Some("destination".into());
+    let restored = CloudService::open(cfg).unwrap();
+    let destination = restored.router();
+    let (status, receipt) = send_json(
+        &destination,
+        Method::POST,
+        "/api/v1/import",
+        None,
+        Some(("x-loop-admin-token", "destination")),
+        Some(json!({"bundle": bundle, "issue_admin_token": true})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{receipt}");
+    let local = receipt["token"].as_str().unwrap();
+    for old in [&publisher, &exporter] {
+        let (status, _) =
+            send_json(&destination, Method::GET, &pinned, Some(old), None, None).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+    }
+    let events = restored.state.db.list_truth_events(&org.id).unwrap();
+    assert_eq!(
+        serde_json::to_value(events).unwrap(),
+        bundle["truth_events"]
+    );
+    let mut renamed = original.clone();
+    renamed["project_slug"] = json!("renamed");
+    for (id, expected) in [(release_id, &renamed), (fork_id, fork)] {
+        let (status, detail) = send_json(
+            &destination,
+            Method::GET,
+            &format!("{path}?release_id={id}"),
+            Some(local),
+            None,
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(&detail["component"], expected);
+    }
+    assert_eq!(restored.state.blobs.get(&digest).unwrap(), wasm);
+    let input = json!({"echo": "restored"});
+    let (status, preview) = send_json(
+        &destination,
+        Method::POST,
+        &format!("/api/v1/preview?release_id={fork_id}"),
+        Some(local),
+        None,
+        Some(json!({"digest": digest, "input_json": input, "fuel_limit": 1000})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(preview["release_id"], fork_id);
+    assert_eq!(preview["digest"], digest);
+    assert_eq!(preview["outcome"], "executed");
+    assert_eq!(preview["output"], input);
+}
+
 #[tokio::test]
 async fn private_fork_and_restore_keep_distinct_releases_and_destination_authority() {
     use serde_json::json;
@@ -654,9 +888,14 @@ async fn private_fork_and_restore_keep_distinct_releases_and_destination_authori
         "self",
         "digest",
         "visibility",
+        "claims",
+        "wit-source",
+        "grants",
+        "partial-receipt",
         "legacy-world",
         "legacy-pin",
         "legacy-digest",
+        "legacy-valid",
     ] {
         let mut bad = invalid.clone();
         let child = &mut bad.components[1];
@@ -678,7 +917,20 @@ async fn private_fork_and_restore_keep_distinct_releases_and_destination_authori
                     .unwrap()
                     .visibility = "public".into();
             }
+            "claims" => child.provenance = json!({"trusted":true}),
+            "wit-source" => child.wit_source = "different".into(),
+            "grants" => child.requested_capabilities.push("extra".into()),
+            "partial-receipt" => {
+                event
+                    .payload
+                    .as_object_mut()
+                    .unwrap()
+                    .remove("metadata_sha256");
+            }
             _ => {
+                let fields = event.payload.as_object_mut().unwrap();
+                fields.remove("metadata_sha256");
+                fields.remove("publisher_token_id");
                 child.forked_from_release_id = None;
                 event.payload.as_object_mut().unwrap().remove("release_id");
                 if fault != "legacy-pin" {
@@ -705,6 +957,34 @@ async fn private_fork_and_restore_keep_distinct_releases_and_destination_authori
         );
         bad.bundle_sha256.clear();
         bad.bundle_sha256 = sha256_hex(&serde_json::to_vec(&bad).unwrap());
+        if fault == "legacy-valid" {
+            let dir = tempdir().unwrap();
+            let mut config = CloudConfig::local_default(dir.path());
+            config.admin_token.clone_from(&cfg.admin_token);
+            let legacy = CloudService::open(config).unwrap().router();
+            let (status, receipt) = send_json(
+                &legacy,
+                Method::POST,
+                "/api/v1/import",
+                None,
+                admin,
+                Some(json!({"bundle":bad, "issue_admin_token":true})),
+            )
+            .await;
+            assert_eq!(status, StatusCode::OK);
+            let (status, detail) = send_json(
+                &legacy,
+                Method::GET,
+                &selected,
+                receipt["token"].as_str(),
+                None,
+                None,
+            )
+            .await;
+            assert_eq!(status, StatusCode::OK);
+            assert_eq!(detail["lineage"].as_array().unwrap().len(), 1);
+            continue;
+        }
         let (status, _) = send_json(
             &restored.router(),
             Method::POST,

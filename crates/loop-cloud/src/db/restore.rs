@@ -111,6 +111,19 @@ fn validate(bundle: &CloudExportBundle) -> Result<HashMap<&str, Vec<u8>>, CloudE
         {
             return Err(invalid());
         }
+        // Older snapshots lack both fields. Never treat a partial receipt as legacy.
+        if payload.get("metadata_sha256").is_some() || payload.get("publisher_token_id").is_some() {
+            let id = payload["release_id"].as_str().ok_or_else(invalid)?;
+            let c = releases.get(id).copied().ok_or_else(invalid)?;
+            let publisher = payload["publisher_token_id"].as_str();
+            if PublishInput::from(c)
+                .event(id, event.created_at, publisher)
+                .1
+                != *payload
+            {
+                return Err(invalid());
+            }
+        }
         // Legacy events predate release IDs and can describe superseded records.
         if let Some(id) = payload.get("release_id") {
             let c = releases
