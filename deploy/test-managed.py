@@ -20,6 +20,8 @@ import time
 from urllib.error import HTTPError
 from urllib.request import build_opener, ProxyHandler, Request
 
+from registry_inventory import verify_restore
+
 PG = 'postgres@sha256:32d89e53fae4fdd5b1dfc4d5b3bab30ddc63bc11828467ac89f80e4fcb9ae585'
 SEAWEED = 'chrislusf/seaweedfs@sha256:10fa7df90911dd83439f4d3d792a1c5c6c630121cb2094ba209f42d4b0ca975d'
 CLI = Path(sys.argv[1]).resolve(strict=True)
@@ -294,9 +296,11 @@ def proof():
             unrelated = api(c, '/api/v1/orgs', 201, body={**org, 'slug':'unrelated'}, admin=fresh.operator)['token']
             assert len(api(c, '/api/v1/orgs', token=unrelated)['projects']) == 1
             api(c, blob, 403, unrelated)
-            assert api(c, releases, token=restored)['components'] == [fork, original]
+            listing = api(c, releases, token=restored)['components']
+            assert listing == [fork, original]
             assert api(c, blob, token=restored) == data == fresh.signed(key, 'GET').stdout
-            assert api(c, '/api/v1/export', token=restored, body={'org_slug':'studio'})['truth_events'] == bundle['truth_events']
+            recovered = api(c, '/api/v1/export', token=restored, body={'org_slug':'studio'})
+            verify_restore(bundle, recovered, listing)
             docker('stop', '-t', '1', fresh.pg)
             api(c, '/healthz', 500)
             api(c, blob, 500, restored)
