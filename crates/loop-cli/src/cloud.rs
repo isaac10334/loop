@@ -8,9 +8,22 @@ use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
 mod featured;
+mod pair;
 
 #[derive(Subcommand)]
 pub enum CloudCommand {
+    /// Sign in and choose a project in the browser for one pinned import. Saves no credentials.
+    Pair {
+        /// Trusted HTTPS origin or the local staging desk at http://localhost:8791.
+        #[arg(long)]
+        origin: String,
+        /// Repository as owner/name.
+        #[arg(long)]
+        repo: String,
+        /// Full commit SHA (40 lowercase hex digits).
+        #[arg(long)]
+        revision: String,
+    },
     /// List curated kits or verify a pinned package into a new file. Never installs.
     Kits {
         #[arg(long)]
@@ -218,6 +231,11 @@ pub fn run(command: CloudCommand) -> Result<()> {
 
 async fn run_async(command: CloudCommand) -> Result<()> {
     match command {
+        CloudCommand::Pair {
+            origin,
+            repo,
+            revision,
+        } => pair::run(&origin, &repo, &revision).await,
         CloudCommand::Kits {
             url,
             package_sha256,

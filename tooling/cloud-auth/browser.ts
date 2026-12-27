@@ -1,7 +1,7 @@
 import { createDomSurface } from '@loop-kit/host-browser';
 import { h } from '@loop-kit/ui';
-import type { DeskCommand, DeskView } from './contracts';
-import { createDesk, decorate, text } from './desk-ui';
+import type { DeskView } from './contracts';
+import { createDesk, decorate, text, type DeskAction } from './desk-ui';
 
 const root = document.querySelector<HTMLElement>('#app')!;
 const detail = (key: string, name: string, value: string) =>
@@ -93,7 +93,7 @@ function mount() {
     window.clearTimeout(timer);
   }
 
-  async function run(action: Action, command?: DeskCommand) {
+  async function run(action: Action, command?: DeskAction) {
     if (signal.aborted || (pending && !(pending === 'desk' && action === 'logout'))) return;
     const previous = session;
     if (command && (!previous || previous.expiresAt <= Date.now())) return refresh();
@@ -110,17 +110,34 @@ function mount() {
     if (action !== 'check' || previous || recovery) warning = '';
     render();
     try {
-      const response = await fetch(action === 'check' || command ? '/api/desk' : `/auth/${action}`, {
+      const pair = command?.action === 'preview' || command?.action === 'approve' ? command : undefined;
+      const path = pair ? `/api/cli/${pair.action}` : action === 'check' || command ? '/api/desk' : `/auth/${action}`;
+      const response = await fetch(path, {
         mode: 'same-origin', credentials: 'same-origin', redirect: 'error', cache: 'no-store',
         signal: AbortSignal.any([signal, current.signal, AbortSignal.timeout(15_000)]),
         ...(action !== 'check' && { method: 'POST', headers: { 'X-Loop-Action': action } }),
-        ...(command && { body: JSON.stringify(command), headers: {
+        ...(command && { body: JSON.stringify(pair ? { ...pair, action: undefined } : command), headers: {
           'X-Loop-Action': 'desk', 'X-Loop-Context': previous!.context, 'Content-Type': 'application/json',
         } }),
       });
       if (!active()) return;
       if (action === 'check' || command) {
-        if (response.status === 200) {
+        if (command?.action === 'preview' || command?.action === 'approve') {
+          if (command.action === 'preview' && response.status === 200) {
+            const { repo, revision } = await response.json();
+            if (!active()) return;
+            desk.review({ ...command, repo, revision });
+            status = 'Check the repository and commit against your terminal.';
+          } else if (command.action === 'approve' && response.status === 204) {
+            desk.review();
+            status = 'CLI approved. Check your terminal for the import result.';
+          } else {
+            clear();
+            warning = 'Pairing unavailable. Check the code and project access, or start again in your terminal.';
+            pending = undefined;
+            return refresh();
+          }
+        } else if (response.status === 200) {
           const data = await response.json();
           if (!active()) return;
           session = deskView(data);
@@ -170,7 +187,9 @@ function mount() {
         : 'We couldn’t check your session. Check your connection and try again.';
       render(action !== 'start');
     }
-    if (focused && document.activeElement === document.body) {
+    if (command?.action === 'preview' || command?.action === 'approve') {
+      root.querySelector<HTMLElement>('[data-loop-key="pair-cancel"], [data-loop-key="pair-code"]')?.focus();
+    } else if (focused && document.activeElement === document.body) {
       (root.querySelector<HTMLElement>(`[data-loop-key="${focused}"]`) ?? root.querySelector('button'))?.focus();
     }
   }

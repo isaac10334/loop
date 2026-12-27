@@ -30,7 +30,10 @@ export interface SessionView {
 }
 
 export type Role = 'owner' | 'editor' | 'viewer';
+export interface PairSelection { userCode: string; orgId: string; projectId: string; version: number }
+export interface PairApproval extends PairSelection { repo: string; revision: string }
 export interface DeskView extends SessionView {
+  pairing?: { orgId: string; projectId: string };
   context: string; // Per-session write precondition, not a session handle.
   organizations: {
     id: string;
