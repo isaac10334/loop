@@ -1,24 +1,27 @@
 import { createDomSurface } from '@loop-kit/host-browser';
 import { h } from '@loop-kit/ui';
-import type { SessionView } from './contracts';
+import type { DeskCommand, DeskView } from './contracts';
+import { createDesk, decorate, text } from './desk-ui';
 
 const root = document.querySelector<HTMLElement>('#app')!;
-const text = (key: string, text: string) => h('text', { key, text });
 const detail = (key: string, name: string, value: string) =>
   h('row', { key }, text(`${key}-label`, name), text(`${key}-value`, value));
 const expiry = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+const saved = {
+  organization: 'Organization created.', project: 'Project created.', invite: 'Viewer added.',
+  remove: 'Member removed.', role: 'Role updated.',
+};
 
-type Action = 'start' | 'logout' | 'check';
-const actions = {
-  start: ['Sign in', 'Opening sign-in…'],
-  logout: ['Sign out', 'Signing out…'],
-  check: ['Try again', 'Checking session…'],
-} as const;
+type Action = 'start' | 'logout' | 'check' | 'desk';
 
-function sessionView(data: SessionView): SessionView {
-  if (![data.principal, data.tenant].every(v => typeof v === 'string' && v.trim() && v.length <= 4096) ||
-      !Number.isSafeInteger(data.expiresAt) || data.expiresAt <= Date.now()) throw Error('Invalid session');
-  return { principal: data.principal, tenant: data.tenant, expiresAt: data.expiresAt };
+function deskView(data: DeskView): DeskView {
+  if (![data.principal, data.tenant, data.context].every(v => typeof v === 'string' && v.trim() && v.length <= 4096) ||
+      !Number.isSafeInteger(data.expiresAt) || data.expiresAt <= Date.now() || !Array.isArray(data.organizations) ||
+      data.organizations.some(org => !['owner', 'editor', 'viewer'].includes(org.role) || !org.id ||
+        !Number.isSafeInteger(org.version) || !Array.isArray(org.projects) || !Array.isArray(org.members))) {
+    throw Error('Invalid desk');
+  }
+  return data;
 }
 
 function authorizationUrl(value: unknown) {
@@ -39,115 +42,155 @@ function mount() {
   const changes = 'BroadcastChannel' in window ? new BroadcastChannel('loop-session') : undefined;
   let revision = -1;
   let timer: number | undefined;
-  let session: SessionView | undefined;
-  let busy = false;
-  let changed = false;
+  let session: DeskView | undefined;
+  let pending: Action | undefined;
+  let request: AbortController | undefined;
   let warning = '';
+  let status = '';
+  const desk = createDesk(root, () => render(), command => void run('desk', command));
   if (new URLSearchParams(location.search).get('error') === 'signin') {
     warning = 'Sign-in didn’t finish. Check that you used the invited account or ask your administrator for help.';
     history.replaceState(null, '', '/');
   }
 
-  root.setAttribute('aria-live', 'polite');
-  root.setAttribute('aria-atomic', 'true');
-  function render(action: Action, message = '') {
-    const label = actions[action][busy ? 1 : 0];
-    const title = action === 'check' ? (busy ? 'Checking session' : 'Session unavailable')
-      : session ? 'You’re signed in' : 'You’re signed out';
+  let recovery = false;
+  function render(retry = false) {
+    recovery = retry;
+    const checking = pending === 'check';
+    const title = checking ? 'Checking session' : retry ? 'Session unavailable'
+      : pending === 'logout' ? 'Signing out' : session ? 'You’re signed in' : 'You’re signed out';
+    const key = checking || retry ? 'check' : session || pending === 'logout' ? 'logout' : 'start';
+    const label = key === 'check' ? checking ? 'Checking session…' : 'Try again'
+      : key === 'logout' ? pending === 'logout' ? 'Signing out…' : 'Sign out'
+      : pending === 'start' ? 'Opening sign-in…' : 'Sign in';
     document.title = `${title} · Loop Cloud`;
+    root.classList.toggle('signed-in', !!session);
+    root.setAttribute('aria-live', session ? 'off' : 'polite');
     void surface.render({ revision: ++revision, root: h('column', { key: 'card' },
       text('brand', 'Loop Cloud'),
       h('column', { key: 'content' },
-        text('title', title),
-        session ? h('column', { key: 'details' },
-          detail('principal', 'Account', session.principal),
-          detail('tenant', 'Organization', session.tenant),
+        h('row', { key: 'toolbar' }, text('title', title),
+          session && h('button', { key: 'refresh', label: 'Refresh', text: 'Refresh', disabled: !!pending }),
+          h('button', { key, label, text: label, loading: pending === key })),
+        session ? h('row', { key: 'details' },
+          detail('principal', 'Your principal', session.principal),
+          detail('tenant', 'Tenant', session.tenant),
           detail('expires', 'Expires', expiry.format(session.expiresAt)))
-          : action === 'start' && text('instructions', 'Use the account your organization invited to Loop Cloud.'),
-        (message || warning) ? text('warning', message || warning) : null,
-        h('button', { key: action, label, text: label, loading: busy }),
+          : key === 'start' && text('instructions', 'Use the account your organization invited to Loop Cloud.'),
+        !!warning && text('warning', warning),
+        session && text('status', pending === 'desk' ? 'Saving…' : status),
+        session && desk.render(session, !!pending),
       ),
     ) });
-    // The semantic vocabulary has no heading node. The browser host supplies its level.
-    const heading = root.querySelector('[data-loop-key="title"]')!;
-    heading.setAttribute('role', 'heading');
-    heading.setAttribute('aria-level', '1');
+    decorate(root);
+    root.querySelector('[data-loop-key="status"]')?.setAttribute('role', 'status');
+    root.querySelector('[data-loop-key="warning"]')?.setAttribute('role', 'alert');
   }
 
-  async function run(action: Action) {
-    if (busy || signal.aborted) return;
-    busy = true;
+  function clear() {
+    session = undefined;
+    desk.reset();
     window.clearTimeout(timer);
-    const restoreFocus = root.contains(document.activeElement);
+  }
+
+  async function run(action: Action, command?: DeskCommand) {
+    if (signal.aborted || (pending && !(pending === 'desk' && action === 'logout'))) return;
     const previous = session;
-    if (action === 'check') session = undefined;
-    else warning = '';
-    render(action);
+    if (command && (!previous || previous.expiresAt <= Date.now())) return refresh();
+    request?.abort();
+    const current = request = new AbortController();
+    const active = () => !signal.aborted && !current.signal.aborted;
+    const focused = root.contains(document.activeElement) && (document.activeElement as HTMLElement).dataset.loopKey;
+    pending = action;
+    status = '';
+    if (action !== 'desk') clear();
+    if (action !== 'check' || previous || recovery) warning = '';
+    render();
     try {
-      const response = await fetch(action === 'check' ? '/api/session' : `/auth/${action}`, {
+      const response = await fetch(action === 'check' || command ? '/api/desk' : `/auth/${action}`, {
         mode: 'same-origin', credentials: 'same-origin', redirect: 'error', cache: 'no-store',
-        signal: AbortSignal.any([signal, AbortSignal.timeout(15_000)]),
+        signal: AbortSignal.any([signal, current.signal, AbortSignal.timeout(15_000)]),
         ...(action !== 'check' && { method: 'POST', headers: { 'X-Loop-Action': action } }),
+        ...(command && { body: JSON.stringify(command), headers: {
+          'X-Loop-Action': 'desk', 'X-Loop-Context': previous!.context, 'Content-Type': 'application/json',
+        } }),
       });
-      if (signal.aborted) return;
-      if (action === 'check') {
+      if (!active()) return;
+      if (action === 'check' || command) {
         if (response.status === 200) {
-          session = sessionView(await response.json());
-          if (signal.aborted) return;
+          const data = await response.json();
+          if (!active()) return;
+          session = deskView(data);
+          desk.reset();
+          if (command) status = saved[command.action];
           // A callback opens a fresh page. Notify peers once; they must read their own session.
           if (revision === 0) changes?.postMessage('changed');
-          else if (!previous) warning = '';
-          timer = window.setTimeout(refresh, Math.min(session.expiresAt - Date.now(), 2_147_483_647));
-        } else if (response.status !== 401) throw Error('Session unavailable');
-        else if (previous) warning = 'Your session ended. Sign in again to continue.';
+          window.clearTimeout(timer);
+          timer = window.setTimeout(invalidate, Math.min(session.expiresAt - Date.now(), 2_147_483_647));
+        } else if (response.status === 401) {
+          clear();
+          if (previous) warning = 'Your session ended. Sign in again to continue.';
+        } else if (command && response.status === 400) {
+          warning = command.action === 'invite' ? 'Check the exact principal and try again.' : 'Check the name. Use 1 to 64 characters.';
+        } else if (command && (response.status === 403 || response.status === 409)) {
+          clear();
+          warning = response.status === 403
+            ? 'Access denied. Check your permissions and the principal’s tenant. Review the refreshed list before trying again.'
+            : 'This change conflicts with current data. Review the refreshed list before trying again.';
+          pending = undefined;
+          return refresh();
+        } else throw Error('Desk unavailable');
       } else if (action === 'start') {
         if (response.status !== 200) throw Error('Sign-in unavailable');
         const url = authorizationUrl((await response.json()).url);
-        if (signal.aborted) return;
+        if (!active()) return;
         location.assign(url);
         // A cancelled navigation leaves this document alive with the button disabled.
-        timer = window.setTimeout(() => {
-          busy = false;
-          refresh();
-        }, 15_000);
+        timer = window.setTimeout(() => { pending = undefined; refresh(); }, 15_000);
         return;
       } else {
         if (response.status !== 204 && response.status !== 502) throw Error('Sign-out unconfirmed');
-        session = undefined;
         if (response.status === 502) {
           warning = 'You signed out of Loop Cloud, but your identity provider may still be signed in. Sign out there too before leaving a shared device.';
         }
         changes?.postMessage('changed');
       }
-      busy = false;
-      render(session ? 'logout' : 'start');
+      pending = undefined;
+      render();
     } catch {
-      if (signal.aborted) return;
-      busy = false;
-      session = undefined;
-      if (action === 'start') render('start', 'We couldn’t open sign-in. Check your connection and try again.');
-      else render('check', action === 'logout'
-        ? 'We couldn’t confirm sign-out. Try again to check your session before leaving this device.'
-        : 'We couldn’t check your session. Check your connection and try again.');
+      if (!active()) return;
+      pending = undefined;
+      clear();
+      warning = action === 'start' ? 'We couldn’t open sign-in. Check your connection and try again.'
+        : action === 'logout' ? 'We couldn’t confirm sign-out. Try again to check your session before leaving this device.'
+        : command ? 'We couldn’t confirm this change. Try again to reload your projects and members before making another change.'
+        : 'We couldn’t check your session. Check your connection and try again.';
+      render(action !== 'start');
     }
-    if (restoreFocus && document.activeElement === document.body) root.querySelector('button')?.focus();
-    if (changed) refresh();
+    if (focused && document.activeElement === document.body) {
+      (root.querySelector<HTMLElement>(`[data-loop-key="${focused}"]`) ?? root.querySelector('button'))?.focus();
+    }
   }
 
-  function refresh() {
-    if (busy) return;
-    changed = false;
-    void run('check');
+  function refresh() { void run('check'); }
+  // Expiry and peer sign-out supersede an in-flight write, including response parsing.
+  function invalidate() {
+    if (pending === 'start' || pending === 'logout') return;
+    pending = undefined;
+    refresh();
   }
   window.addEventListener('focus', refresh, { signal });
   document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); }, { signal });
-  changes?.addEventListener('message', () => {
-    changed = true;
-    refresh();
+  changes?.addEventListener('message', invalidate, { signal });
+  root.addEventListener('keydown', event => {
+    if (event.key === 'Enter' && !event.isComposing && event.target instanceof HTMLInputElement) {
+      event.preventDefault();
+      event.target.parentElement?.querySelector('button')?.click();
+    }
   }, { signal });
   window.addEventListener('pagehide', () => {
     lifetime.abort();
-    window.clearTimeout(timer);
+    clear();
     changes?.close();
   }, { once: true });
   refresh();
@@ -157,6 +200,8 @@ function mount() {
       if (!event) return;
       if (event.revision !== revision || event.type !== 'activate') continue;
       if (event.key === 'check' || event.key === 'start' || event.key === 'logout') void run(event.key);
+      else if (event.key === 'refresh') refresh();
+      else if (session && !pending) desk.activate(event.key);
     }
   })();
 }
