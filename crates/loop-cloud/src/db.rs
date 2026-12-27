@@ -59,6 +59,40 @@ pub struct PublishInput<'a> {
     pub provenance: &'a serde_json::Value,
 }
 
+// PostgreSQL JSONB drops negative zero and can expand exponents to integers.
+// Normalize only the receipt copy. Never round an exact integer through f64.
+fn normalize_numbers(value: &mut serde_json::Value) {
+    use serde_json::Value;
+    match value {
+        Value::Object(fields) => fields.values_mut().for_each(normalize_numbers),
+        Value::Array(items) => items.iter_mut().for_each(normalize_numbers),
+        Value::Number(n) if n.is_f64() => {
+            let f = n.as_f64().expect("finite JSON number");
+            if f.fract() == 0.0 {
+                // Display expands the shortest decimal, unlike a lossy integer cast.
+                let decimal = f.to_string();
+                if let Ok(integer) = decimal.parse::<i64>() {
+                    *n = integer.into();
+                } else if let Ok(integer) = decimal.parse::<u64>() {
+                    *n = integer.into();
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+#[test]
+fn receipt_numbers_survive_jsonb_normalization() {
+    use serde_json::json;
+    let mut input = json!({"offsets":[-0.0, 0.0, 1e18, 0.125, 9007199254740993_u64]});
+    normalize_numbers(&mut input);
+    assert_eq!(
+        input,
+        json!({"offsets":[0, 0, 1000000000000000000_u64, 0.125, 9007199254740993_u64]})
+    );
+}
+
 impl PublishInput<'_> {
     fn event(
         &self,
@@ -68,13 +102,14 @@ impl PublishInput<'_> {
     ) -> (&'static str, serde_json::Value, String) {
         // Commit the remaining release fields without copying private WIT or claims
         // into the ledger. Project and organization slugs are mutable display data.
-        let metadata = serde_json::json!({
+        let mut metadata = serde_json::json!({
             "wit_source": self.wit_source,
             "requested_capabilities": self.requested_capabilities,
             "visibility": self.visibility,
             "size_bytes": self.size_bytes,
             "provenance": self.provenance,
         });
+        normalize_numbers(&mut metadata["provenance"]);
         let event_payload = serde_json::json!({
             "digest": self.digest,
             "metadata_sha256": sha256_hex(metadata.to_string().as_bytes()),
