@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto';
-import type { Identity, IdentityProvider, Invitation, SessionView } from './contracts';
+import type { DeskCommand, DeskView, Identity, IdentityProvider, Invitation, SessionView } from './contracts';
+import { type DeskStore, parseCommand } from './desk';
 
 const lifetime = 300_000;
 const capacity = 1024;
@@ -19,16 +20,17 @@ function setCookie(response: Response, name: string, value: string, seconds = 0)
 }
 
 interface Flow { state: string; verifier: string; expiresAt: number; used: boolean; previous: string }
-interface Session { identity: Identity; invitation: Invitation; expiresAt: number }
+interface Session { identity: Identity; invitation: Invitation; expiresAt: number; context: string }
 interface Options {
   origin: string;
   provider: IdentityProvider;
   invitations: Invitation[];
   now?: () => number;
+  desk?: DeskStore;
 }
 
-/** Single-process authority. Restart drops all flows and sessions. The operator, never a route, owns invites. */
-export function createAuth({ origin, provider, invitations, now = Date.now }: Options) {
+/** Restart drops all flows and sessions. Only the operator grants tenant sign-in. */
+export function createAuth({ origin, provider, invitations, desk, now = Date.now }: Options) {
   const flows = new Map<string, Flow>();
   const sessions = new Map<string, Session>();
   const grants = new Set<Invitation>();
@@ -84,7 +86,7 @@ export function createAuth({ origin, provider, invitations, now = Date.now }: Op
       // The Strict session cookie is absent on cross-site return. Rotate the start-time handle.
       sessions.delete(flow.previous);
       const id = nonce();
-      sessions.set(id, { identity, invitation, expiresAt });
+      sessions.set(id, { identity, invitation, expiresAt, context: nonce() });
       setCookie(response, sessionCookie, id, Math.ceil((expiresAt - time) / 1000));
       response.headers.set('Location', '/');
     } catch {
@@ -129,21 +131,34 @@ export function createAuth({ origin, provider, invitations, now = Date.now }: Op
       setCookie(response, flowCookie, '');
       return response;
     }
-    if (request.method === 'GET') {
-      if (path === '/auth/callback') return callback(request, url.searchParams);
-      const tenant = /^\/api\/tenants\/([\w-]+)$/.exec(path)?.[1];
-      if (path === '/api/session' || tenant) {
-        if (!session || !await provider.active(session.identity) || sessions.get(id) !== session ||
-            session.expiresAt <= now() || !grants.has(session.invitation)) {
-          sessions.delete(id);
-          return new Response(null, { status: 401 });
-        }
-        const { principal, tenant: bound } = session.invitation;
-        if (tenant && tenant !== bound) return new Response(null, { status: 403 });
-        return Response.json({ principal, tenant: bound, expiresAt: session.expiresAt } satisfies SessionView);
-      }
+    const read = request.method === 'GET';
+    if (read && path === '/auth/callback') return callback(request, url.searchParams);
+    const tenant = /^\/api\/tenants\/([\w-]+)$/.exec(path)?.[1];
+    const projectDesk = path === '/api/desk' ? desk : undefined;
+    if (!(read && (path === '/api/session' || tenant)) && !(projectDesk && (read || request.method === 'POST'))) {
+      return new Response(null, { status: 404 });
     }
-    return new Response(null, { status: 404 });
+    if (!session) return new Response(null, { status: 401 });
+    let command: DeskCommand | undefined;
+    if (!read) {
+      if (request.headers.get('origin') !== origin || request.headers.get('x-loop-action') !== 'desk' ||
+          request.headers.get('x-loop-context') !== session.context) return new Response(null, { status: 403 });
+      if (request.headers.get('content-type') !== 'application/json') return new Response(null, { status: 400 });
+      command = parseCommand(await request.json().catch(() => null));
+      if (!command) return new Response(null, { status: 400 });
+    }
+    if (!await provider.active(session.identity) || sessions.get(id) !== session ||
+        session.expiresAt <= now() || !grants.has(session.invitation)) {
+      sessions.delete(id);
+      return new Response(null, { status: 401 });
+    }
+    const { principal, tenant: bound } = session.invitation;
+    if (tenant && tenant !== bound) return new Response(null, { status: 403 });
+    const view: SessionView = { principal, tenant: bound, expiresAt: session.expiresAt };
+    if (!projectDesk) return Response.json(view);
+    const result = projectDesk.access(session.invitation, grants, command);
+    if (result.status !== 200) return new Response(null, { status: result.status });
+    return Response.json({ ...view, context: session.context, organizations: result.organizations } satisfies DeskView);
   }
 
   return {

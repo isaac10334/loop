@@ -28,3 +28,24 @@ export interface SessionView {
   tenant: string;
   expiresAt: number;
 }
+
+export type Role = 'owner' | 'editor' | 'viewer';
+export interface DeskView extends SessionView {
+  context: string; // Per-session write precondition, not a session handle.
+  organizations: {
+    id: string;
+    name: string;
+    version: number;
+    role: Role;
+    projects: { id: string; name: string }[];
+    members: { principal: string; role: Role }[]; // Owners only.
+  }[];
+}
+
+type Target = { orgId: string; version: number };
+export type DeskCommand =
+  | { action: 'organization'; name: string }
+  | (Target & { action: 'project'; name: string })
+  | (Target & { action: 'invite'; principal: string })
+  | (Target & { action: 'remove'; principal: string })
+  | (Target & { action: 'role'; principal: string; role: 'viewer' | 'editor' });

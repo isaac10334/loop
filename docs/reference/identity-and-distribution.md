@@ -17,9 +17,10 @@ localhost apps in that window.
 
 1. From a prepared checkout, run `bun run build` if the SDK outputs are missing.
    Then run `pwsh -NoProfile -File tooling/cloud-auth/start.ps1` with PowerShell 7.
-2. Enter the client ID, organization ID, user ID and staging API key at the
-   masked prompts. This explicitly invites that one user into the local `sandbox`
-   tenant. Never put credentials in arguments, logs, files or browser code.
+2. Enter the client ID, organization ID, one or two distinct user IDs from that
+   organization and the staging API key at the masked prompts. This allows those
+   users to sign in to the local `sandbox` tenant. Never put credentials in
+   arguments, logs, files or browser code.
 3. Open `http://localhost:8791`, choose **Sign in** and authenticate with the
    invited account. Check the organization and account after reloading. **Sign
    out** invalidates the local session before requesting provider revocation.
@@ -43,12 +44,49 @@ Loop account. Email, profile labels and provider roles grant nothing. Loop
 checks the invitation and a live provider session on every protected request.
 An unavailable provider or a session missing from the first 100 results cannot
 authorize a read. Sessions last at most five minutes, never beyond token expiry.
-Restart clears them; there is no refresh, persistent membership store or
-management API. The application does not retain access or refresh tokens.
+Restart clears them. The application does not retain access or refresh tokens.
+
+## Manage projects in the local desk
+
+Sign in with the two allowed accounts in separate browser profiles. Two private
+windows of the same browser can share cookies. A Loop organization belongs to
+this sandbox; creating one does not change anything in WorkOS.
+
+1. Choose **Create organization**, then **Create project**. Names are 1–64
+   characters. Organization names are unique per creator and project names per
+   organization. Compare organization IDs when names match.
+2. Copy **Your principal** from the second profile. As owner, enter that exact
+   value under **Members** and choose **Invite viewer**. Access starts immediately;
+   no email is sent. Choose **Refresh** in the second profile to see projects.
+3. Choose **Make editor** as owner. Refresh the second profile and create a
+   project there. Only the owner can see the roster or change access. The owner
+   cannot be removed or demoted.
+4. Refresh the owner profile, then choose **Remove** and **Confirm removal**.
+   The next request by the former member cannot read or change this organization.
+   Removal does not sign them out or affect other organizations. A tab can still
+   display previously loaded data until refresh. A denied or conflicting write
+   refreshes the view without replaying the change. If a save is unconfirmed,
+   reload and check the result before retrying.
+
+The [desk store](../../tooling/cloud-auth/desk.ts) uses local SQLite under
+`~/.loop/staging`, separated by application, issuer and provider organization.
+Protect that directory: names and Loop principal IDs are local plaintext. Restart
+with the same settings and sign in again to recover projects and roles. Omitting
+an account blocks sign-in but does not erase its memberships. Remove membership
+in the desk to revoke it persistently.
+
+Writes require the current session context and same-origin action header. The
+[server](../../tooling/cloud-auth/server.ts) checks live sign-in, then checks
+membership and organization version in the write transaction. Its `audit` table
+records time, pseudonymous actor and member references, action, outcome (200,
+403 or 409), successful organization ID and requested role changes. It excludes
+names, provider IDs, cookies and request bodies. Invalid requests rejected before
+the transaction are not logged. If the receipt fails, the change rolls back.
+This is a single-host rehearsal, not managed persistence or a tamper-proof log.
 
 `bun test tooling/cloud-auth` exercises signed loopback exchanges, stale and
-replayed callbacks, tenant denial and revocation. These tests do not contact a
-real WorkOS organization.
+replayed callbacks, direct write denial, revocation, restart and audit rollback.
+These tests do not contact a real WorkOS organization.
 
 ## Accounts and credentials
 
