@@ -80,6 +80,7 @@ fn validate(bundle: &CloudExportBundle) -> Result<HashMap<&str, Vec<u8>>, CloudE
     }
     let mut seq = 0;
     let mut recorded = HashMap::new();
+    let mut withdrawn = HashMap::new();
     let mut legacy = HashMap::new();
     for event in &bundle.truth_events {
         let payload = &event.payload;
@@ -96,11 +97,30 @@ fn validate(bundle: &CloudExportBundle) -> Result<HashMap<&str, Vec<u8>>, CloudE
             || event.seq == i64::MAX
             || event.org_id != org.id
             || event.event_hash != expected
-            || event.kind != kind
         {
             return Err(invalid());
         }
         seq = event.seq;
+        if event.kind == "component.withdrawn" {
+            let id = payload["release_id"].as_str().ok_or_else(invalid)?;
+            let token = payload["publisher_token_id"].as_str().ok_or_else(invalid)?;
+            let release = releases.get(id).ok_or_else(invalid)?;
+            if withdrawn.insert(id, seq).is_some()
+                || token.is_empty()
+                || release.visibility != "private"
+                || super::withdrawal(release, token, event.created_at).0 != *payload
+            {
+                return Err(invalid());
+            }
+            continue;
+        }
+        if event.kind != kind
+            || payload["forked_from_release_id"]
+                .as_str()
+                .is_some_and(|id| withdrawn.contains_key(id))
+        {
+            return Err(invalid());
+        }
         if !payload["forked_from_digest"].is_null() {
             let parent = payload["forked_from_digest"].as_str().ok_or_else(invalid)?;
             crate::blob::validate_digest(parent).map_err(|_| invalid())?;
@@ -175,6 +195,13 @@ fn validate(bundle: &CloudExportBundle) -> Result<HashMap<&str, Vec<u8>>, CloudE
                 recorded.insert(&c.release_id, seq);
             }
         }
+    }
+    // Legacy events acquire their release IDs only during the matching pass above.
+    if withdrawn
+        .iter()
+        .any(|(id, seq)| recorded.get(id).is_none_or(|created| created >= seq))
+    {
+        return Err(invalid());
     }
     // A public source from another organization need not be exported. A local
     // parent must match and precede its child; strict event order rules out cycles.
@@ -252,6 +279,14 @@ impl MetadataDb {
                 r.get(0)
             })
             .map_err(sql_error)?;
+        if bundle
+            .truth_events
+            .iter()
+            .any(|e| e.kind == "component.withdrawn")
+        {
+            tx.pragma_update(None, "user_version", 4)
+                .map_err(sql_error)?;
+        }
         for e in &bundle.truth_events {
             let seq = (head == 0).then_some(e.seq);
             tx.execute("INSERT INTO truth_events (seq,org_id,kind,payload_json,event_hash,created_at) VALUES (?1,?2,?3,?4,?5,?6)", params![seq,org.id,e.kind,e.payload.to_string(),e.event_hash,e.created_at]).map_err(sql_error)?;

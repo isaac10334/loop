@@ -11,6 +11,7 @@ import os
 from pathlib import Path
 import queue
 import re
+import runpy
 import secrets
 import subprocess as sp
 import sys
@@ -301,6 +302,16 @@ def proof():
             assert api(c, blob, token=restored) == data == fresh.signed(key, 'GET').stdout
             recovered = api(c, '/api/v1/export', token=restored, body={'org_slug':'studio'})
             verify_restore(bundle, recovered, listing)
+            private = runpy.run_path(str(Path(__file__).with_name('test-private-releases.py')))
+            withdrawn = private['exercise'](c, admin=fresh.operator)
+        with fresh.service() as restarted:
+            private['check_restart'](restarted, withdrawn)
+        check_reader_role(fresh.pg)
+    with ExitStack() as stack:
+        fresh = Backends(stack)
+        with fresh.service() as c:
+            private['check_restore'](c, withdrawn, admin=fresh.operator)
+            assert fresh.sql('SELECT version FROM loop_registry_schema') == '3'
             docker('stop', '-t', '1', fresh.pg)
             api(c, '/healthz', 500)
             api(c, blob, 500, restored)

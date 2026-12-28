@@ -32,7 +32,21 @@ export interface SessionView {
 export type Role = 'owner' | 'editor' | 'viewer';
 export interface PairSelection { userCode: string; orgId: string; projectId: string; version: number }
 export interface PairApproval extends PairSelection { repo: string; revision: string }
+export interface ReleasePin { releaseId: string; digest: string }
+export interface ReleaseLabel { name: string; version: string }
+export interface PrivateRelease extends ReleasePin, ReleaseLabel { world: string; parent?: ReleasePin; capabilities: string[] }
+export type RegistryIntent =
+  | ({ action: 'publish'; world: string; digest: string; parent?: ReleasePin } & ReleaseLabel)
+  | ({ action: 'fetch' } & ReleasePin);
+export type RegistryCommand =
+  | { action: 'list' }
+  | ({ action: 'fork'; parent: ReleasePin } & ReleaseLabel)
+  | ({ action: 'withdraw' } & ReleasePin)
+  | (Extract<RegistryIntent, { action: 'publish' }> & { wasmBase64: string })
+  | { action: 'preview'; userCode: string }
+  | { action: 'approve'; userCode: string; intent: RegistryIntent };
 export interface DeskView extends SessionView {
+  registry?: { orgId: string; projectId: string };
   pairing?: { orgId: string; projectId: string };
   context: string; // Per-session write precondition, not a session handle.
   organizations: {

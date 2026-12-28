@@ -2,6 +2,7 @@ import { createDomSurface } from '@loop-kit/host-browser';
 import { h } from '@loop-kit/ui';
 import type { DeskView } from './contracts';
 import { createDesk, decorate, text, type DeskAction } from './desk-ui';
+import { registryBody } from './registry-ui';
 
 const root = document.querySelector<HTMLElement>('#app')!;
 const detail = (key: string, name: string, value: string) =>
@@ -78,11 +79,12 @@ function mount() {
           detail('expires', 'Expires', expiry.format(session.expiresAt)))
           : key === 'start' && text('instructions', 'Use the account your organization invited to Loop Cloud.'),
         !!warning && text('warning', warning),
-        session && text('status', pending === 'desk' ? 'Saving…' : status),
+        session && text('status', pending === 'desk' ? 'Working…' : status),
         session && desk.render(session, !!pending),
       ),
     ) });
     decorate(root);
+    desk.registry.decorate(!!pending);
     root.querySelector('[data-loop-key="status"]')?.setAttribute('role', 'status');
     root.querySelector('[data-loop-key="warning"]')?.setAttribute('role', 'alert');
   }
@@ -111,18 +113,33 @@ function mount() {
     render();
     try {
       const pair = command?.action === 'preview' || command?.action === 'approve' ? command : undefined;
-      const path = pair ? `/api/cli/${pair.action}` : action === 'check' || command ? '/api/desk' : `/auth/${action}`;
+      const registry = command?.action === 'registry';
+      const path = registry ? '/api/registry' : pair ? `/api/cli/${pair.action}` : action === 'check' || command ? '/api/desk' : `/auth/${action}`;
+      const body = registry ? await registryBody(command) : pair ? { ...pair, action: undefined } : command;
+      if (!active()) return;
       const response = await fetch(path, {
         mode: 'same-origin', credentials: 'same-origin', redirect: 'error', cache: 'no-store',
         signal: AbortSignal.any([signal, current.signal, AbortSignal.timeout(15_000)]),
         ...(action !== 'check' && { method: 'POST', headers: { 'X-Loop-Action': action } }),
-        ...(command && { body: JSON.stringify(pair ? { ...pair, action: undefined } : command), headers: {
+        ...(command && { body: JSON.stringify(body), headers: {
           'X-Loop-Action': 'desk', 'X-Loop-Context': previous!.context, 'Content-Type': 'application/json',
         } }),
       });
       if (!active()) return;
       if (action === 'check' || command) {
-        if (command?.action === 'preview' || command?.action === 'approve') {
+        if (registry) {
+          if (response.status === 200) {
+            const data = await response.json();
+            if (!active()) return;
+            desk.registry.complete(command, data);
+          } else if (response.status === 401 || response.status === 403) {
+            clear();
+            warning = response.status === 401 ? 'Your session ended. Sign in again to continue.'
+              : 'Registry access denied. Check your project access and any CLI code before trying again.';
+            pending = undefined;
+            return refresh();
+          } else desk.registry.fail(command, response.status);
+        } else if (command?.action === 'preview' || command?.action === 'approve') {
           if (command.action === 'preview' && response.status === 200) {
             const { repo, revision } = await response.json();
             if (!active()) return;
@@ -180,6 +197,11 @@ function mount() {
     } catch {
       if (!active()) return;
       pending = undefined;
+      if (command?.action === 'registry') {
+        desk.registry.fail(command, 503);
+        render();
+        return desk.registry.focus();
+      }
       clear();
       warning = action === 'start' ? 'We couldn’t open sign-in. Check your connection and try again.'
         : action === 'logout' ? 'We couldn’t confirm sign-out. Try again to check your session before leaving this device.'
@@ -187,7 +209,9 @@ function mount() {
         : 'We couldn’t check your session. Check your connection and try again.';
       render(action !== 'start');
     }
-    if (command?.action === 'preview' || command?.action === 'approve') {
+    if (command?.action === 'registry') {
+      desk.registry.focus();
+    } else if (command?.action === 'preview' || command?.action === 'approve') {
       root.querySelector<HTMLElement>('[data-loop-key="pair-cancel"], [data-loop-key="pair-code"]')?.focus();
     } else if (focused && document.activeElement === document.body) {
       (root.querySelector<HTMLElement>(`[data-loop-key="${focused}"]`) ?? root.querySelector('button'))?.focus();
@@ -208,9 +232,17 @@ function mount() {
     if (session && event.target instanceof HTMLInputElement) desk.remember(event.target);
   }, { signal });
   root.addEventListener('keydown', event => {
-    if (event.key === 'Enter' && !event.isComposing && event.target instanceof HTMLInputElement) {
+    const target = event.target;
+    if (event.isComposing || !(target instanceof HTMLElement)) return;
+    if (event.key === 'Escape' && target.closest('[data-loop-key="registry"]')) {
+      root.querySelector<HTMLButtonElement>('[data-loop-key="registry-cancel"]')?.click();
+    }
+    if (event.key === 'Enter' && target instanceof HTMLInputElement && target.type !== 'file') {
       event.preventDefault();
-      event.target.parentElement?.querySelector('button')?.click();
+      if (target.dataset.loopKey?.startsWith('registry-')) {
+        const key = target.dataset.loopKey === 'registry-code' ? 'registry-preview' : 'registry-submit';
+        root.querySelector<HTMLButtonElement>(`[data-loop-key="${key}"]`)?.click();
+      } else target.parentElement?.querySelector('button')?.click();
     }
   }, { signal });
   window.addEventListener('pagehide', () => {

@@ -76,6 +76,10 @@ pub(crate) fn with_extra(
         )
         .route("/api/v1/components/{digest}", get(get_component))
         .route("/api/v1/components/{digest}/fork", post(fork_component))
+        .route(
+            "/api/v1/components/{digest}/withdraw",
+            post(withdraw_component),
+        )
         .route("/api/v1/blobs/{digest}", get(get_blob))
         .route("/api/v1/kits/{digest}", post(store_kit))
         .route("/api/v1/builds", post(create_build).get(list_builds))
@@ -300,6 +304,8 @@ async fn get_my_org(
     Ok(Json(serde_json::json!({
         "org": org,
         "projects": projects,
+        "scopes": principal.scopes,
+        "private_releases": state.db.is_managed(),
     })))
 }
 
@@ -390,9 +396,25 @@ async fn revoke_token(
 struct DestinationPin {
     expected_project_id: Option<String>,
     expected_visibility: Option<String>,
+    #[serde(default)]
+    create_only: bool,
+    #[serde(default)]
+    require_component: bool,
 }
 
 impl DestinationPin {
+    fn validate(&self, bytes: &[u8]) -> Result<(), CloudError> {
+        if self.require_component
+            && (!wasmparser::Parser::is_component(bytes)
+                || wasmparser::Validator::new().validate_all(bytes).is_err())
+        {
+            return Err(CloudError::BadRequest(
+                "expected a valid Wasm Component".into(),
+            ));
+        }
+        Ok(())
+    }
+
     fn check(&self, project: &crate::types::ProjectRecord) -> Result<(), CloudError> {
         if self
             .expected_project_id
@@ -451,6 +473,7 @@ async fn publish_component(
         .decode(req.wasm_base64.trim())
         .map_err(|e| CloudError::BadRequest(format!("invalid wasm_base64: {e}")))?;
     validate_wasm_artifact(&bytes)?;
+    req.destination.validate(&bytes)?;
     let actual_digest = sha256_hex(&bytes);
     if let Some(ref expected) = req.expected_sha256
         && expected.to_lowercase() != actual_digest
@@ -507,6 +530,7 @@ async fn publish_component(
             provenance: &req.provenance,
         },
         Some(&principal.token_id),
+        req.destination.create_only,
     )?;
     state.db.record_audit(
         Some(&principal.org_id),
@@ -569,6 +593,50 @@ async fn get_component(
         "component": component,
         "lineage": lineage,
     })))
+}
+
+#[derive(Deserialize)]
+struct WithdrawReq {
+    expected_project_id: String,
+}
+
+async fn withdraw_component(
+    State(state): State<Arc<CloudState>>,
+    headers: HeaderMap,
+    Path(digest): Path<String>,
+    Query(query): Query<ReleaseQuery>,
+    Json(req): Json<WithdrawReq>,
+) -> Result<Json<serde_json::Value>, CloudError> {
+    validate_digest(&digest)?;
+    let principal = require_auth(&state, &headers)?;
+    if !principal.has_scope("read") || !principal.has_scope("withdraw") {
+        return Err(CloudError::Forbidden(
+            "private withdrawal requires read and withdraw".into(),
+        ));
+    }
+    let id = query
+        .release_id
+        .ok_or_else(|| CloudError::BadRequest("pin release_id".into()))?;
+    let release = state
+        .db
+        .get_release_authorized(Some(&principal.org_id), &digest, Some(&id))?;
+    if release.org_id != principal.org_id
+        || release.visibility != "private"
+        || release.project_id != req.expected_project_id
+    {
+        return Err(CloudError::Forbidden("private project mismatch".into()));
+    }
+    let seq = state.db.withdraw(&release, &principal.token_id)?;
+    state.db.record_audit(
+        Some(&principal.org_id),
+        &principal.token_id,
+        "component.withdraw",
+        &id,
+        "ok",
+    );
+    Ok(Json(
+        serde_json::json!({"withdrawn": id, "truth_event_seq": seq}),
+    ))
 }
 
 async fn get_blob(
@@ -643,6 +711,7 @@ async fn fork_component(
     req.destination.check(&target_project)?;
     check_visibility(&source.visibility, &target_project.visibility)?;
     let bytes = state.blobs.get(&digest)?;
+    req.destination.validate(&bytes)?;
     let name = req
         .new_name
         .unwrap_or_else(|| format!("{}-fork", source.name));
@@ -673,6 +742,7 @@ async fn fork_component(
             provenance: &provenance,
         },
         Some(&principal.token_id),
+        req.destination.create_only,
     )?;
     state.db.record_audit(
         Some(&principal.org_id),

@@ -983,6 +983,53 @@ async fn private_fork_and_restore_keep_distinct_releases_and_destination_authori
             .await;
             assert_eq!(status, StatusCode::OK);
             assert_eq!(detail["lineage"].as_array().unwrap().len(), 1);
+            // The original event lacks a release ID. A later withdrawal pins the
+            // migrated record; restoring it must not resurrect the private fork.
+            let token = receipt["token"].as_str();
+            let (status, _) = send_json(
+                &legacy,
+                Method::POST,
+                &format!("{path}/withdraw?release_id={fork_id}"),
+                token,
+                None,
+                Some(json!({"expected_project_id":detail["component"]["project_id"]})),
+            )
+            .await;
+            assert_eq!(status, StatusCode::OK);
+            let (status, snapshot) = send_json(
+                &legacy,
+                Method::POST,
+                "/api/v1/export",
+                token,
+                None,
+                Some(json!({"org_slug":"alpha"})),
+            )
+            .await;
+            assert_eq!(status, StatusCode::OK);
+            let dest = tempdir().unwrap();
+            let mut config = CloudConfig::local_default(dest.path());
+            config.admin_token.clone_from(&cfg.admin_token);
+            let destination = CloudService::open(config).unwrap().router();
+            let (status, receipt) = send_json(
+                &destination,
+                Method::POST,
+                "/api/v1/import",
+                None,
+                admin,
+                Some(json!({"bundle":snapshot, "issue_admin_token":true})),
+            )
+            .await;
+            assert_eq!(status, StatusCode::OK);
+            let (status, _) = send_json(
+                &destination,
+                Method::GET,
+                &selected,
+                receipt["token"].as_str(),
+                None,
+                None,
+            )
+            .await;
+            assert_eq!(status, StatusCode::FORBIDDEN);
             continue;
         }
         let (status, _) = send_json(

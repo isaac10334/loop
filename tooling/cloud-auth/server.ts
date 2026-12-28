@@ -1,3 +1,5 @@
+import { registrySession } from './registry-session';
+import type { RegistryOptions } from './private-registry';
 import { randomBytes } from 'node:crypto';
 import type { DeskCommand, DeskView, Identity, IdentityProvider, Invitation, SessionView } from './contracts';
 import { type DeskStore, parseCommand } from './desk';
@@ -29,13 +31,15 @@ interface Options {
   now?: () => number;
   desk?: DeskStore;
   github?: GitHubOptions;
+  registry?: RegistryOptions;
 }
 
 /** Restart drops all flows and sessions. Only the operator grants tenant sign-in. */
-export function createAuth({ origin, provider, invitations, desk, github, now = Date.now }: Options) {
+export function createAuth({ origin, provider, invitations, desk, github, registry, now = Date.now }: Options) {
   const flows = new Map<string, Flow>();
   const sessions = new Map<string, Session>();
   const grants = new Set<Invitation>();
+  const releases = registry && desk ? registrySession(registry, desk, origin, provider, grants, sessions, now) : undefined;
   const cli = github && desk ? pairing(github, desk, origin, provider, grants, sessions, now) : undefined;
   const samePerson = (a: Invitation, b: Invitation | Identity) => a.issuer === b.issuer && a.subject === b.subject;
 
@@ -107,6 +111,7 @@ export function createAuth({ origin, provider, invitations, desk, github, now = 
     const path = url.pathname;
     const id = cookie(request, sessionCookie);
     const session = sessions.get(id);
+    if (releases && (path === '/api/registry' || path.startsWith('/api/registry/'))) return releases.route(request, path, session);
     if (cli && (path.startsWith('/api/cli/') || path === '/api/github/webhook')) return cli.route(request, path, session);
     if (request.method === 'POST' && (path === '/auth/start' || path === '/auth/logout')) {
       // Neither a cross-site form nor a sibling origin can supply both headers. No CORS.
@@ -163,7 +168,7 @@ export function createAuth({ origin, provider, invitations, desk, github, now = 
     const result = projectDesk.access(session.invitation, grants, command);
     if (result.status !== 200) return new Response(null, { status: result.status });
     return Response.json({ ...view, context: session.context, organizations: result.organizations,
-      pairing: cli?.selection(session) } satisfies DeskView);
+      pairing: cli?.selection(session), registry: releases?.selection(session) } satisfies DeskView);
   }
 
   return {

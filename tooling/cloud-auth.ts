@@ -8,7 +8,7 @@ import { createWorkOS } from './cloud-auth/workos';
 
 // Explicit staging invitations. No CLI secrets, ambient key or browser enrollment.
 async function main() {
-  const { clientId, apiKey, organizationId, subject, secondSubject, github } = await Bun.stdin.json();
+  const { clientId, apiKey, organizationId, subject, secondSubject, github, registry } = await Bun.stdin.json();
   const subjects: string[] = secondSubject ? [subject, secondSubject] : [subject];
   if (!/^client_[A-Za-z0-9]+$/.test(clientId) || !/^org_[A-Za-z0-9]+$/.test(organizationId) ||
       subjects.some(id => !/^user_[A-Za-z0-9]+$/.test(id)) || subject === secondSubject || !/^sk_(?!live_)\S+$/.test(apiKey)) {
@@ -32,7 +32,7 @@ async function main() {
     binding: github.binding, webhookSecret: github.webhookSecret, importRevision: createGitHub({
       appId: github.appId, privateKey: github.privateKey,
     }),
-  } : undefined);
+  } : undefined, registry);
   console.log('Open http://localhost:8791 in a private Chrome or Edge window. Ctrl+C to stop.');
 }
 

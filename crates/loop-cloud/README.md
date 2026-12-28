@@ -73,6 +73,14 @@ New truth events record the authenticated publisher's `publisher_token_id` (null
 
 Revoking a token denies future authenticated requests with it. It does not withdraw the release, remove public access, delete shared bytes or recall offline copies. Recheck access online; offline use requires a separately permitted cache and a matching pin. Treat a missing or mismatched pin as unavailable. No release deletion or remote cache purge is implied. The [local round-trip test](tests/cloud_integration.rs) exercises a private echo Component and its fork.
 
+### Conflict and withdrawal rules
+
+The [project desk and paired CLI](../../docs/reference/identity-and-distribution.md#publish-and-fork-privately) use `create_only: true` and `require_component: true` on publish and fork. The first checks the exact project ID, name and version inside the release transaction. A collision returns 409, even after withdrawal. Clients that omit it can still append same-label releases. The second validates a binary Component with `wasmparser`; it does not check the claimed WIT world, authenticate provenance or grant imports. Older servers ignore these switches: check `private_releases: true` and the token's `scopes` in `GET /api/v1/orgs` before using the managed desk.
+
+`POST /api/v1/components/{digest}/withdraw?release_id={id}` takes `expected_project_id` in JSON. Only the owning organization's `read` + `withdraw` token (or admin) can withdraw a private release. The `component.withdrawn` event removes that release from ordinary reads and new forks. Existing descendants and other releases with identical bytes remain usable; digest reads require at least one visible release. Export retains the full records, bytes and events. Withdrawal cannot recall earlier downloads.
+
+Stop older processes **before** upgrading. A first withdrawal or import containing one advances the store marker to SQLite 4 or PostgreSQL 3 in the same transaction. Earlier binaries must not read that store. For rollback restore the matching pre-upgrade pair and binary in isolation, then reconcile later writes and withdrawals before admitting clients. Do not reset the marker. Run `python deploy/test-private-releases.py path/to/loop` from the repository root for the disposable SQLite conflict and restore checks.
+
 ### Export and restore
 
 `POST /api/v1/export` requires the organization's `export` scope. Keep the resulting snapshot private. It includes project metadata, releases, truth events and bytes, not credentials, build jobs or audit logs. Verify the snapshot's origin separately: a checksum detects corruption, not authorship.

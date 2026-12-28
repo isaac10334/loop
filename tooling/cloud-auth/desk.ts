@@ -68,6 +68,11 @@ export class DeskStore {
 
   close() { this.db.close(); }
 
+  registryAudit(actor: Invitation, project: string, action: string, status: number, artifact = '') {
+    this.db.run('INSERT INTO audit(at,actor,action,status,target) VALUES(?,?,?,?,?)',
+      [Date.now(), account(actor), `registry-${action}`, status, digest(scope(actor), project, artifact)]);
+  }
+
   githubEvent(installation: number, delivery: string, hash: string, revoked: boolean) {
     this.db.run('INSERT INTO github_events VALUES(?,?,?,?) ON CONFLICT DO NOTHING',
       [installation, delivery, hash, Number(revoked)]);
