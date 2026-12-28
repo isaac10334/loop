@@ -60,6 +60,36 @@ def kit_rows(rows):
     return rows
 
 
+def pinned(path, limit, digest):
+    require(path.is_file() and not path.is_symlink(), 'expected a regular file')
+    with path.open('rb') as f:
+        data = f.read(limit + 1)
+    require(len(data) <= limit and hashlib.sha256(data).hexdigest() == digest,
+            'size limit exceeded or reviewed hash mismatch')
+    return data
+
+
+def reviewed_packages(rows, packages):
+    """Read once before staging. Neither a directory listing nor the server selects files."""
+    blobs = {}
+    for row in kit_rows(rows):
+        digest = row['packageSha256']
+        raw = pinned(packages / digest, row['sizeBytes'], digest)
+        require(len(raw) == row['sizeBytes'], 'wrong package size')
+        package = document(raw, {'manifest', 'blobs'})
+        manifest = base64.b64decode(package['manifest'], validate=True)
+        require(hashlib.sha256(manifest).hexdigest() == row['manifestSha256'], 'manifest mismatch')
+        data = json.loads(manifest, object_pairs_hook=unique)
+        require(all(data[k] == row[k] for k in KIT_LABELS), 'kit metadata mismatch')
+        pins = {pin for provider in data['providers'] for pin in provider['files'].values()}
+        require(pins == package['blobs'].keys(), 'package must contain exactly the named files')
+        for pin, encoded in package['blobs'].items():
+            require(hashlib.sha256(base64.b64decode(encoded, validate=True)).hexdigest() == pin,
+                    'file hash mismatch')
+        blobs[digest] = raw
+    return blobs
+
+
 def check_kits(port, expected):
     listed = document(get(port, KITS), {"kits"})["kits"]
     require(kit_rows(listed) == expected, "kit listing differs from menu")

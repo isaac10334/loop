@@ -119,6 +119,30 @@ below. Withdraw a kit by staging and deploying a new reviewed selection without
 it, then check the old URL returns 404. Keep a known-good snapshot for rollback;
 never restore a withdrawn entry. Old downloads cannot be recalled.
 
+### Stage a reviewed public selection
+
+Use [promotion](promote-registry.py) on the **dedicated, unpublished writer host**. This path handles one new Component and zero to sixteen reviewed kits. It does not copy a private release, change visibility, provision storage, activate a menu or switch traffic. The authenticated project publisher and the operator who can deposit kit objects are separate credentials. Neither belongs on the reader.
+
+1. On a fresh managed store, create a public project and issue a `read,write` token in its organization. Independently check the writer process, port, database and bucket. The loopback HTTP connection does not authenticate the server. Keep the writer isolated from untrusted local processes.
+2. Review the exact public source, license, target, interface, imports, build and artifact, and every kit file. Use a Component that requires no grants. The publisher asks the writer to validate the Component, not to prove its interface, rights or build. In a private directory put only the approved packages and Component bytes under their lowercase SHA-256 names.
+3. Prepare a UTF-8 JSON plan with `schema: 1`, `project_id` (the destination ID), `kits` (the [reader rows](#read-only-registry-process)) and `provider`. The provider object has exactly `org_slug`, `project_slug`, `name`, `version`, `wit_world`, `digest`, `source`, `source_sha256`, `revision`, `target` and `license`. Use the [selection limits](#local-curated-reads). Record the SHA-256 of the plan separately at review time. Do not derive it from a downloaded listing.
+
+```sh
+python3 -IB deploy/promote-registry.py plan.json "$REVIEWED_PLAN_SHA256" files
+python3 -IB deploy/promote-registry.py plan.json "$REVIEWED_PLAN_SHA256" files \
+  --writer-port "$WRITER_PORT" --out new-candidate < "$CREDENTIALS_FILE"
+```
+
+The first command checks local inputs without credentials or requests. For the second, supply a protected JSON stream with just `publisher` (tenant token) and `operator` (admin token). The command checks the public destination, uploads the pinned kits, creates the release once and checks its receipt and stored bytes. **This writes public data** even before the reader starts. Errors can leave objects, an empty output directory or a committed release. Keep traffic off, reconcile the exact project, event and stored bytes before retrying, and never change a version just to clear a conflict.
+
+Compare the new `menu.json` with the plan and publishing receipt, including the newly assigned ID. Keep its reviewed digest and a copy off the reader. Stop the writer and follow the [reader checks](#read-only-registry-process). From outside the host, use the installed [CLI](../crates/loop-cloud/README.md#read-a-curated-release-without-a-token) and a clean browser. With Bun, Chrome and `playwright-core` already available to Node:
+
+```sh
+node scripts/test-registry-browser.cjs "$SITE_ORIGIN" "$REGISTRY_ORIGIN" reviewed-menu.json "$REVIEWED_MENU_SHA256"
+```
+
+The probe serves a blank test page at the site origin inside a fresh Chrome context and runs the actual site readers twice. It checks anonymous cross-origin responses, source and byte pins, not the deployed UI. Separately verify withdrawal with uncached HTTP and browser refresh. A browser may hide a denied response when CORS is absent. Test the previous origin and its independently retained artifacts before switching. Do not restore withdrawn selections or present saved downloads as live availability.
+
 ### Read-only Registry process
 
 Use `cargo build --locked --release -p loop-cloud --bin loop-registry-read` for the curated reader. It needs neither Bun nor the desktop CLI. The Compose image runs **`loop-cloud-serve`**, the private management service. Never forward a public origin to that image or to `loop cloud serve`.
