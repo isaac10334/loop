@@ -41,6 +41,26 @@ The process holds a PostgreSQL session lock and migrates the schema transactiona
 
 `GET /healthz` must return HTTP 200 with `storage.db=postgres` and `storage.blobs=s3-cas`. It checks SQL connectivity and signed object listing, not write rights or every digest. A publication uploads and reads back the object before committing its release and truth event together. Failure can leave an unreferenced object. After an ambiguous timeout, check the catalog before retrying: a second publication means a new release. Do not remove shared objects by release ID.
 
+### Supervised invited desk
+
+Use this single-host profile for a closed WorkOS Staging pilot. It needs a dedicated DNS name, a trusted certificate and a systemd host with `LoadCredential` and `systemd-socket-proxyd`. The optional IPv4 socket accepts **TLS traffic only for the desk**. Never aim it at a Registry listener. Leave it disabled until the checks below pass. Do not share this host with untrusted workloads.
+
+Build from the same reviewed revision with locked dependencies and the SDK already built. Use a new, private output directory and no service secrets in the build environment:
+
+```sh
+cargo build --release --locked -p loop-cloud --bin loop-cloud-serve
+bun build --no-env-file tooling/cloud-auth.ts --target=bun --outfile "$out/cloud-auth.js"
+bun build --no-env-file tooling/cloud-auth/browser.ts --target=browser --outfile "$out/browser.js"
+cp tooling/cloud-auth/browser.css tooling/cloud-auth/retry.css target/release/loop-cloud-serve "$out/"
+```
+
+1. Verify the artifact digests. Install these five files and the reviewed Linux `bun` executable under `/opt/loop-desk`, root-owned and read-only to services. Check that Bun supports `--no-env-file`. Install the [units](desk/) in `/etc/systemd/system` (0644), run `systemd-analyze verify /etc/systemd/system/loop-desk*` and reload systemd. No unit provisions storage or obtains certificates.
+2. Use a root-only `/etc/loop-desk` directory, files mode 0600. Put only the seven settings in [Remote registry](#remote-registry) in `writer.env` using systemd environment file syntax. Start `loop-desk-writer.service` on `127.0.0.1:8788` against a **fresh** database and private bucket. Do not reuse a reader port or an existing writer's lock, secrets or namespace. Require managed health. For migration, freeze writes and follow [portable recovery](#portable-registry-recovery) before switching clients. Verify a complete authenticated inventory and independent restore before admitting new writes.
+3. Supply `chain.pem`, `key.pem` and [desk.json](../docs/reference/identity-and-distribution.md#supervise-a-single-invited-desk). Start `loop-desk.service`. Run `python3 /opt/loop-desk/ready.py desk.example.org` after copying [ready.py](desk/ready.py) there. This checks both local listeners, including the chain and hostname on port 8791. It cannot prove public reachability, sign-in, tenant access or write rights.
+4. With explicit approval, enable the two services for boot and enable and start `loop-desk-edge.socket`. Allow only the dedicated HTTPS port 443 in addition to existing administration. Test the exact external URL without a tunnel, confirm management routes are absent, and complete the [invited account and private release checks](../docs/reference/identity-and-distribution.md#supervise-a-single-invited-desk). On certificate renewal replace the protected pair, restart the desk to reload credentials and repeat readiness. A desk restart signs out all clients. A lost PostgreSQL lock needs a writer restart after database recovery; `Restart=on-failure` alone cannot detect an unhealthy process.
+
+For rollback, disable and stop the edge socket **and** stop its service to drain existing connections. Stop the desk before the writer. Preserve the closed SQLite state, binding, matching binaries, PostgreSQL and object versions together. Restore the prior verified set in isolation and reconcile later writes, membership removals and withdrawals before reopening. Never roll an old writer onto a newer schema. Remove the callback when retiring an origin, before relinquishing DNS. Do not discard new data on rollback.
+
 ### Local compiler rehearsal
 
 Use disposable storage only. This is a single registry writer on Windows, not a deployment profile. Keep the CLI, PostgreSQL and S3 on `127.0.0.1`. Give the operator exclusive use of the database and prefix, including permission to delete abandoned attempt objects. Never point the rehearsal at shared stores. The normal managed `/builds` and webhook restrictions still apply.

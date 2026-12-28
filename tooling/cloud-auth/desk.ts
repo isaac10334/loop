@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { Database } from 'bun:sqlite';
+import { closeSync, openSync } from 'node:fs';
 import type { DeskCommand, DeskView, ForkRetry, Invitation, Role } from './contracts';
 
 // Scope durable grants to the operator binding, not just a reusable sandbox or display ID.
@@ -25,15 +26,34 @@ export function parseCommand(input: unknown): DeskCommand | undefined {
   if (action === 'role' && size === 5 && (role === 'viewer' || role === 'editor')) return { action, orgId, version, principal, role };
 }
 
-/** Local staging only. Own one connection per host; close after stopping requests. */
+export interface ServiceState {
+  environment: string;
+  bootstrap: boolean;
+}
+
+/** Single-process desk. Own one connection per host; close after stopping requests. */
 export class DeskStore {
   private readonly db: Database;
 
-  constructor(path: string) {
-    this.db = new Database(path, { create: true, strict: true });
+  constructor(path: string, service?: ServiceState) {
+    if (service?.bootstrap) closeSync(openSync(path, 'wx', 0o600));
+    this.db = new Database(path, { create: !service, readwrite: true, strict: true });
     try {
+      this.db.exec('PRAGMA foreign_keys = ON');
+      if (service && !service.bootstrap) {
+        // Never repair or initialize an incomplete restore during normal service startup.
+        const marker = this.db.query('SELECT 1 FROM desk_identity WHERE environment = ? AND schema_version = 1');
+        if (!marker.get(service.environment) || this.db.query('PRAGMA foreign_key_check').get()) throw Error('Invalid desk state');
+        this.db.exec(`
+          SELECT id, scope, name, version, creator FROM organizations LIMIT 0;
+          SELECT id, org, name FROM projects LIMIT 0;
+          SELECT org, account, principal, role FROM members LIMIT 0;
+          SELECT at, actor, action, status, org, target, role FROM audit LIMIT 0;
+          SELECT id, actor, binding, at, name, version, release_id, digest FROM fork_retries LIMIT 0;
+        `);
+        return;
+      }
       this.db.exec(`
-        PRAGMA foreign_keys = ON;
         CREATE TABLE IF NOT EXISTS organizations (
           id TEXT PRIMARY KEY, scope TEXT NOT NULL, name TEXT NOT NULL, version INTEGER NOT NULL,
           creator TEXT NOT NULL, UNIQUE(creator, name)
@@ -66,6 +86,10 @@ export class DeskStore {
         );
         CREATE INDEX IF NOT EXISTS retry_actor ON fork_retries(actor, binding);
       `);
+      if (service) {
+        this.db.exec('CREATE TABLE desk_identity(environment TEXT PRIMARY KEY, schema_version INTEGER NOT NULL)');
+        this.db.run('INSERT INTO desk_identity VALUES (?, 1)', [service.environment]);
+      }
     } catch (error) {
       this.close();
       throw error;
@@ -73,6 +97,13 @@ export class DeskStore {
   }
 
   close() { this.db.close(); }
+
+  requireProject(tenant: Invitation, orgId: string, projectId: string) {
+    const project = this.db.query(`SELECT 1 FROM organizations o JOIN projects p ON p.org = o.id
+      JOIN members m ON m.org = o.id AND m.role = 'owner' AND m.account = o.creator
+      WHERE o.scope = ? AND o.id = ? AND p.id = ?`);
+    if (!project.get(scope(tenant), orgId, projectId)) throw Error('Missing bound desk project');
+  }
 
   recent(actor: Invitation) {
     return this.db.query<NonNullable<DeskView['events']>[number], [string]>(

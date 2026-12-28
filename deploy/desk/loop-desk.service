@@ -1,0 +1,29 @@
+[Unit]
+Description=Loop Cloud project desk (loopback TLS)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=exec
+DynamicUser=yes
+WorkingDirectory=/opt/loop-desk
+StateDirectory=loop-desk
+StateDirectoryMode=0700
+LoadCredential=desk.json:/etc/loop-desk/desk.json
+LoadCredential=chain.pem:/etc/loop-desk/chain.pem
+LoadCredential=key.pem:/etc/loop-desk/key.pem
+ExecStart=/opt/loop-desk/bun --no-env-file /opt/loop-desk/cloud-auth.js --supervised
+Restart=on-failure
+RestartSec=5s
+UMask=0077
+LimitCORE=0
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+
+[Install]
+WantedBy=multi-user.target

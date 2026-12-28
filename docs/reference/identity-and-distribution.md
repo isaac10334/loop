@@ -69,6 +69,16 @@ Registry, database or object store. Do not terminate TLS at a shared HTTP proxy.
    sessions and pending approvals. Protect and back up the desk database
    separately from the Registry export.
 
+## Supervise a single invited desk
+
+The [systemd profile](../../deploy/README.md#supervised-invited-desk) accepts one canonical HTTPS origin on port 443 (for example `https://desk.example.org`, no trailing slash or explicit port). The edge passes TCP to the loopback TLS listener. Do not register an HTTP callback, a wildcard, a shared hostname or an origin you cannot retain. Keep signup closed and register only the exact new `/auth/callback` URL for this deployment.
+
+Prepare `desk.json` in the protected service credential directory, never in the checkout. Set `origin`, Staging `clientId` and `apiKey`, `organizationId`, one invited `subject` and optionally `secondSubject` from the same organization. Use user IDs, not emails. The service takes no GitHub settings. The operator must protect the WorkOS key separately from the Registry administrator secret.
+
+1. On a fresh installation only, set `bootstrap` to JSON `true` and omit `registry`. Sign in and [create the organization and project](#manage-projects-in-the-local-desk). Record both UUIDs. Stop the desk and **remove** `bootstrap`. Bootstrap refuses an existing file. Normal startup opens the existing SQLite file without creating tables, checks its schema marker and identity environment, and requires the configured project and owner in the expected tenant when publishing is enabled. Investigate missing state; do not bootstrap a replacement. Registry exports exclude memberships. Retain a separate verified copy of the closed desk database and reconcile bindings, roles and removals before restoring access.
+2. To enable publishing, add `registry` with the [private binding fields](#publish-and-fork-privately) and writer origin `http://127.0.0.1:8788`. Use a dedicated private organization and only the three named scopes. Restart the desk. No GitHub pairing is needed for a private CLI transfer.
+3. Use two independent browser profiles. Verify sign-in, role change and removal, stale requests and denial outside the bound organization. Pair the CLI for one publication, fork from the desk and fetch the original exact pin. Restart both services under an approved window. Verify old sessions and pending approvals fail, sign in again, compare saved roles, projects, pins and bytes, and sign out. Test this through the external origin, not just local readiness.
+
 ## Manage projects in the local desk
 
 Sign in with the two allowed accounts in separate browser profiles. Two private

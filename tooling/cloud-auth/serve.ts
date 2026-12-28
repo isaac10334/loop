@@ -13,29 +13,44 @@ const page = `<!doctype html>
 export interface DeskHttps { origin: string; certFile: string; keyFile: string }
 
 // Native TLS behind private TCP forwarding. Derive nothing from Forwarded headers.
-export function listener(port: number, https?: DeskHttps) {
-  if (https === undefined) return { origin: `http://localhost:${port}` };
+export function listener(port: number, https?: DeskHttps, supervised = false) {
+  if (https === undefined) {
+    if (supervised) throw Error('Supervised desk requires TLS');
+    return { origin: `http://localhost:${port}` };
+  }
   const url = new URL(https.origin);
-  if (url.protocol !== 'https:' || url.origin !== https.origin || Number(url.port || '443') !== port ||
+  const validPort = supervised ? port === 8791 && !url.port && url.hostname.length <= 253 &&
+    /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/.test(url.hostname) : Number(url.port || '443') === port;
+  if (url.protocol !== 'https:' || url.origin !== https.origin || !validPort ||
       !https.certFile || !https.keyFile) throw Error('Invalid private HTTPS listener');
   return { origin: url.origin, tls: { cert: Bun.file(https.certFile), key: Bun.file(https.keyFile) } };
 }
 
+async function buildBrowser() {
+  const build = await Bun.build({ entrypoints: [join(import.meta.dir, 'browser.ts')], target: 'browser', env: 'disable' });
+  if (!build.success || build.outputs.length !== 1) throw Error('Could not build sign-in UI');
+  return build.outputs[0];
+}
+
 /** Loopback only. No operator routes, filesystem serving or general proxy. */
 export async function serve(provider: IdentityProvider, invitations: Invitation[], port: number, databasePath: string,
-  github?: import('./pairing').GitHubOptions, registry?: import('./private-registry').RegistryOptions, https?: DeskHttps) {
-  const { origin, tls } = listener(port, https);
+  github?: import('./pairing').GitHubOptions, registry?: import('./private-registry').RegistryOptions, https?: DeskHttps,
+  service?: import('./desk').ServiceState) {
+  const supervised = !!service;
+  const { origin, tls } = listener(port, https, supervised);
   const host = new URL(origin).host;
-  const build = await Bun.build({ entrypoints: [join(import.meta.dir, 'browser.ts')], target: 'browser', env: 'disable' });
-  if (!build.success || build.outputs.length !== 1) throw new Error('Could not build sign-in UI');
+  // The service runs an immutable bundle. Never compile browser code in its credential context.
+  const script = supervised ? await Bun.file(join(import.meta.dir, 'browser.js')).text() : await buildBrowser();
+  if (!script) throw Error('Missing sign-in UI');
   const css = (await Promise.all(['browser.css', 'retry.css'].map(name => Bun.file(join(import.meta.dir, name)).text()))).join('\n');
   const assets = new Map<string, [BodyInit, string]>([
     ['/', [page, 'text/html; charset=utf-8']],
-    ['/browser.js', [build.outputs[0], 'text/javascript']],
+    ['/browser.js', [script, 'text/javascript']],
     ['/browser.css', [css, 'text/css']],
   ]);
-  const desk = new DeskStore(databasePath);
+  const desk = new DeskStore(databasePath, service);
   try {
+    if (service && registry) desk.requireProject(invitations[0], registry.orgId, registry.projectId);
     const auth = createAuth({ provider, origin, invitations, desk, github, registry });
     const server = Bun.serve({
       hostname: '127.0.0.1', port, tls, development: false, maxRequestBodySize: registry ? 704 * 1024 : github ? 256 * 1024 : 1024, idleTimeout: 90,

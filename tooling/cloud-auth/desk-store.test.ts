@@ -10,6 +10,40 @@ const member = { ...owner, subject: 'second-id', principal: 'second-account' };
 const grants = new Set([owner, member]);
 const create = { action: 'organization', name: 'Private label' } as const;
 
+test('service state cannot be recreated, rebound or repaired by a restart', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'loop-service-'));
+  const path = join(dir, 'desk.sqlite');
+  const settings = { bootstrap: false, environment: 'staging' };
+  const bootstrap = () => new DeskStore(path, { ...settings, bootstrap: true });
+  try {
+    expect(() => new DeskStore(path, settings)).toThrow();
+    const desk = bootstrap();
+    const created = desk.access(owner, grants, create);
+    if (created.status !== 200) throw Error('create failed');
+    const org = created.organizations[0].id;
+    const saved = desk.access(owner, grants, { action: 'project', orgId: org, version: 1, name: 'Desk' });
+    if (saved.status !== 200) throw Error('project failed');
+    desk.close();
+    expect(bootstrap).toThrow();
+    expect(() => new DeskStore(path, { ...settings, environment: 'other' })).toThrow();
+    const restored = new DeskStore(path, settings);
+    const project = saved.organizations[0].projects[0].id;
+    restored.requireProject(owner, org, project);
+    expect(() => restored.requireProject({ ...owner, tenant: 'other' }, org, project)).toThrow();
+    expect(() => restored.requireProject(owner, org, 'missing')).toThrow();
+    restored.close();
+    const broken = new Database(path);
+    broken.exec('DROP TABLE members');
+    broken.close();
+    expect(() => new DeskStore(path, settings)).toThrow();
+    const other = join(dir, 'unrelated.sqlite');
+    new DeskStore(other).close();
+    expect(() => new DeskStore(other, settings)).toThrow();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('restart retains grants and project IDs, not authority for a rebound principal or tenant', () => {
   const dir = mkdtempSync(join(tmpdir(), 'loop-desk-'));
   const path = join(dir, 'desk.sqlite');

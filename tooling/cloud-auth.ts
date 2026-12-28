@@ -1,44 +1,72 @@
 import { createHash } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
-import { serve } from './cloud-auth/serve';
+import { isAbsolute, join } from 'node:path';
+import { listener, serve } from './cloud-auth/serve';
 import { createGitHub } from './cloud-auth/github';
 import { createWorkOS } from './cloud-auth/workos';
 
+// Only systemd chooses credential and state directories. No path or bind overrides in desk.json.
+export function supervisedSettings(input: Record<string, unknown>, credentials: string, state: string) {
+  const { origin, registry, bootstrap } = input;
+  if (![credentials, state].every(path => isAbsolute(path) && !path.includes(':')) ||
+      Object.keys(input).some(k => !['clientId', 'apiKey', 'organizationId', 'subject', 'secondSubject', 'origin', 'registry', 'bootstrap'].includes(k)) ||
+      typeof origin !== 'string' || (bootstrap !== undefined && bootstrap !== true) ||
+      (registry !== undefined && (bootstrap || !registry || typeof registry !== 'object' ||
+        !('origin' in registry) || registry.origin !== 'http://127.0.0.1:8788' || !('tenant' in registry) || registry.tenant !== 'sandbox'))) {
+    throw Error('Invalid supervised settings');
+  }
+  const https = { origin, certFile: join(credentials, 'chain.pem'), keyFile: join(credentials, 'key.pem') };
+  listener(8791, https, true);
+  return { directory: state, https };
+}
+
 // Explicit staging invitations. No CLI secrets, ambient key or browser enrollment.
 async function main() {
-  const { clientId, apiKey, organizationId, subject, secondSubject, github, registry, https } = await Bun.stdin.json();
-  const subjects: string[] = secondSubject ? [subject, secondSubject] : [subject];
-  if (!/^client_[A-Za-z0-9]+$/.test(clientId) || !/^org_[A-Za-z0-9]+$/.test(organizationId) ||
-      subjects.some(id => !/^user_[A-Za-z0-9]+$/.test(id)) || subject === secondSubject || !/^sk_(?!live_)\S+$/.test(apiKey)) {
-    throw new Error('Invalid staging input');
-  }
+  const args = Bun.argv.slice(2);
+  const supervised = args.length === 1 && args[0] === '--supervised';
+  if (args.length && !supervised) throw Error('Unexpected arguments');
+  const credentials = process.env.CREDENTIALS_DIRECTORY ?? '';
+  if (supervised && !isAbsolute(credentials)) throw Error('Missing credentials');
+  const input = await (supervised ? Bun.file(join(credentials, 'desk.json')) : Bun.stdin).json();
+  const { clientId, apiKey, organizationId, subject, secondSubject, github, registry } = input;
+  const { directory, https } = supervised ? supervisedSettings(input, credentials, process.env.STATE_DIRECTORY ?? '') :
+    { directory: join(homedir(), '.loop', 'staging'), https: input.https };
+  const subjects: string[] = secondSubject == null || secondSubject === '' ? [subject] : [subject, secondSubject];
+  if (typeof clientId !== 'string' || !/^client_[A-Za-z0-9]+$/.test(clientId) ||
+      typeof organizationId !== 'string' || !/^org_[A-Za-z0-9]+$/.test(organizationId) ||
+      subjects.some(id => typeof id !== 'string' || !/^user_[A-Za-z0-9]+$/.test(id)) || subject === secondSubject ||
+      typeof apiKey !== 'string' || !/^sk_(?!live_)\S+$/.test(apiKey)) throw Error('Invalid staging input');
   const metadata = await fetch(`https://api.workos.com/user_management/${clientId}/.well-known/openid-configuration`, {
     redirect: 'error', signal: AbortSignal.timeout(5000),
   });
-  if (!metadata.ok) throw new Error('Discovery failed');
+  if (!metadata.ok) throw Error('Discovery failed');
   const { issuer } = await metadata.json() as { issuer: string };
-  if (typeof issuer !== 'string' || !issuer.startsWith('https://')) throw new Error('Unknown issuer');
+  if (typeof issuer !== 'string' || !issuer.startsWith('https://')) throw Error('Unknown issuer');
   const provider = createWorkOS({ clientId, apiKey, issuer, organizationId });
   const invitations = subjects.map(subject => ({
     principal: 'member-' + createHash('sha256').update(JSON.stringify([issuer, subject])).digest('hex').slice(0, 32),
     tenant: 'sandbox', issuer, subject, organizationId,
   }));
-  const directory = join(homedir(), '.loop', 'staging');
-  mkdirSync(directory, { recursive: true, mode: 0o700 });
+  if (!supervised) mkdirSync(directory, { recursive: true, mode: 0o700 });
   const environment = createHash('sha256').update(JSON.stringify([clientId, issuer, organizationId])).digest('hex');
-  await serve(provider, invitations, 8791, join(directory, `${environment}.sqlite`), github ? {
+  const database = join(directory, `${environment}.sqlite`);
+  const service = supervised ? { environment, bootstrap: input.bootstrap === true } : undefined;
+  const desk = await serve(provider, invitations, 8791, database, github ? {
     binding: github.binding, webhookSecret: github.webhookSecret, importRevision: createGitHub({
       appId: github.appId, privateKey: github.privateKey,
     }),
-  } : undefined, registry, https);
-  console.log(`Open ${https?.origin ?? 'http://localhost:8791'} in a private Chrome or Edge window. Ctrl+C to stop.`);
+  } : undefined, registry, https, service);
+  if (supervised) {
+    process.once('SIGTERM', () => { void desk.stop(); });
+  } else {
+    console.log(`Open ${https?.origin ?? 'http://localhost:8791'} in a private Chrome or Edge window. Ctrl+C to stop.`);
+  }
 }
 
 if (import.meta.main) {
   main().catch(() => {
-    console.error('Cannot start. Check staging inputs, WorkOS discovery, SDK build and local port 8791.');
+    console.error('Cannot start. Check staging inputs, desk state, WorkOS discovery, assets, TLS and local port 8791.');
     process.exitCode = 1;
   });
 }

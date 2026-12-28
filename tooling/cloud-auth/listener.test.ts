@@ -1,5 +1,24 @@
 import { expect, test } from 'bun:test';
 import { listener } from './serve';
+import { supervisedSettings } from '../cloud-auth';
+
+test('supervision requires a fixed HTTPS origin, private state and a separate writer', () => {
+  const origin = 'https://desk.example.test';
+  const settings = (overrides = {}) => supervisedSettings({ origin, ...overrides }, '/run/credentials/desk', '/var/lib/desk');
+  const registry = { tenant: 'sandbox', origin: 'http://127.0.0.1:8788' };
+  expect(settings({ bootstrap: true }).https.origin).toBe(origin);
+  expect(settings({ registry }).directory).toBe('/var/lib/desk');
+  expect(() => listener(8791, undefined, true)).toThrow();
+  expect(() => supervisedSettings({ origin }, '/run/credentials/desk', '')).toThrow();
+  for (const invalid of ['http://desk.example.test', 'https://127.0.0.1', 'https://localhost', `${origin}:8791`,
+    `${origin}/`, `${origin}?login`, 'https://user@desk.example.test', 'https://bad-.example.test']) {
+    expect(() => settings({ origin: invalid })).toThrow();
+  }
+  for (const bad of [{ github: {} }, { https: {} }, { bootstrap: true, registry }, { registry: null },
+    { registry: { ...registry, tenant: 'other' } }, { registry: { ...registry, origin: 'http://127.0.0.1:8787' } }]) {
+    expect(() => settings(bad)).toThrow();
+  }
+});
 
 test('only the local default uses HTTP; explicit TLS must name one canonical origin and both files', () => {
   const origin = 'https://desk.example.test:8791';
