@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import type { Identity, IdentityProvider, Invitation, RegistryCommand, RegistryIntent } from './contracts';
 import type { DeskStore } from './desk';
-import { command, fields, intent, privateRegistry, RegistryError, type RegistryOptions } from './private-registry';
+import { command, fields, intent, maxComponentBytes, privateRegistry, RegistryError, type RegistryOptions } from './private-registry';
 
 interface Session { identity: Identity; invitation: Invitation; expiresAt: number; context: string }
 interface Approval { session: Session; version: number; intent: RegistryIntent; expiresAt: number }
@@ -15,6 +15,11 @@ export function registrySession(options: RegistryOptions, desk: DeskStore, origi
   grants: ReadonlySet<Invitation>, sessions: Map<string, Session>, now: () => number) {
   const run = privateRegistry(options);
   const { tenant, orgId, projectId, registryOrgId, registryProjectId } = options;
+  const binding = (version: number) => JSON.stringify([origin, orgId, projectId, options.origin, registryOrgId, registryProjectId, version]);
+  const { restoredAt } = options;
+  if (restoredAt !== undefined && (!Number.isSafeInteger(restoredAt) || restoredAt <= 0 || restoredAt > now())) {
+    throw Error('Invalid restore time');
+  }
   const pending = new Map<string, Device>();
   const tokens = new Map<string, Approval>();
 
@@ -48,6 +53,9 @@ export function registrySession(options: RegistryOptions, desk: DeskStore, origi
     } catch (error) {
       result = status(error instanceof RegistryError ? error.status : 503);
     }
+    if (result.status === 503 && op.action === 'fork' && allowed(s, version, 'fork')) {
+      desk.saveFork(s.invitation, binding(version), op, now());
+    }
     desk.registryAudit(s.invitation, projectId, op.action, result.status, 'digest' in op ? op.digest : op.action === 'fork' ? op.parent.digest : undefined);
     return result;
   }
@@ -62,8 +70,17 @@ export function registrySession(options: RegistryOptions, desk: DeskStore, origi
       if (!session) return status(401);
       if (request.headers.get('origin') !== origin || request.headers.get('x-loop-action') !== 'desk' ||
           request.headers.get('x-loop-context') !== session.context || request.headers.has('authorization')) return status(403);
-      if (!fields(body, 4) || !command(body.command) || typeof body.version !== 'number' || !Number.isSafeInteger(body.version)) return status(400);
+      if (!fields(body, 4) || typeof body.version !== 'number' || !Number.isSafeInteger(body.version)) return status(400);
       const { command: cmd, version } = body;
+      if (fields(cmd, 2) && cmd.action === 'retry' && typeof cmd.id === 'string') {
+        if (body.orgId !== orgId || body.projectId !== projectId || !await active(session) || !allowed(session, version, 'fork')) return status(403);
+        const saved = desk.takeFork(session.invitation, binding(version), now(), cmd.id);
+        if (!saved) return status(409);
+        const fork = { action: 'fork', name: saved.name, version: saved.version, parent: saved.parent } as const;
+        if (!command(fork)) return status(400);
+        return execute(session, version, fork, session.expiresAt);
+      }
+      if (!command(cmd)) return status(400);
       if (body.orgId !== orgId || body.projectId !== projectId || !await active(session) || !allowed(session, version, cmd.action)) {
         desk.registryAudit(session.invitation, projectId, cmd.action, 403);
         return status(403);
@@ -107,5 +124,11 @@ export function registrySession(options: RegistryOptions, desk: DeskStore, origi
     if (!fields(body, 1) || typeof body.wasmBase64 !== 'string') return status(400);
     return execute(a.session, a.version, { ...a.intent, wasmBase64: body.wasmBase64 }, a.expiresAt);
   }
-  return { route, selection: (s: Session) => access(s) ? { orgId, projectId } : undefined };
+  function selection(s: Session) {
+    const org = access(s);
+    if (!org) return;
+    return { orgId, projectId, maxBytes: maxComponentBytes, restoredAt,
+      retries: org.role === 'viewer' ? [] : desk.forks(s.invitation, binding(org.version), now()) };
+  }
+  return { route, selection };
 }

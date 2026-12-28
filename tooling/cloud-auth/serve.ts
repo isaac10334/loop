@@ -10,13 +10,25 @@ const page = `<!doctype html>
 <script type="module" src="/browser.js"></script></head>
 <body><main id="app"></main></body></html>`;
 
+export interface DeskHttps { origin: string; certFile: string; keyFile: string }
+
+// Native TLS behind private TCP forwarding. Derive nothing from Forwarded headers.
+export function listener(port: number, https?: DeskHttps) {
+  if (https === undefined) return { origin: `http://localhost:${port}` };
+  const url = new URL(https.origin);
+  if (url.protocol !== 'https:' || url.origin !== https.origin || Number(url.port || '443') !== port ||
+      !https.certFile || !https.keyFile) throw Error('Invalid private HTTPS listener');
+  return { origin: url.origin, tls: { cert: Bun.file(https.certFile), key: Bun.file(https.keyFile) } };
+}
+
 /** Loopback only. No operator routes, filesystem serving or general proxy. */
 export async function serve(provider: IdentityProvider, invitations: Invitation[], port: number, databasePath: string,
-  github?: import('./pairing').GitHubOptions, registry?: import('./private-registry').RegistryOptions) {
-  const origin = `http://localhost:${port}`;
+  github?: import('./pairing').GitHubOptions, registry?: import('./private-registry').RegistryOptions, https?: DeskHttps) {
+  const { origin, tls } = listener(port, https);
+  const host = new URL(origin).host;
   const build = await Bun.build({ entrypoints: [join(import.meta.dir, 'browser.ts')], target: 'browser', env: 'disable' });
   if (!build.success || build.outputs.length !== 1) throw new Error('Could not build sign-in UI');
-  const css = await Bun.file(join(import.meta.dir, 'browser.css')).text();
+  const css = (await Promise.all(['browser.css', 'retry.css'].map(name => Bun.file(join(import.meta.dir, name)).text()))).join('\n');
   const assets = new Map<string, [BodyInit, string]>([
     ['/', [page, 'text/html; charset=utf-8']],
     ['/browser.js', [build.outputs[0], 'text/javascript']],
@@ -26,10 +38,10 @@ export async function serve(provider: IdentityProvider, invitations: Invitation[
   try {
     const auth = createAuth({ provider, origin, invitations, desk, github, registry });
     const server = Bun.serve({
-      hostname: '127.0.0.1', port, development: false, maxRequestBodySize: registry ? 704 * 1024 : github ? 256 * 1024 : 1024, idleTimeout: 90,
+      hostname: '127.0.0.1', port, tls, development: false, maxRequestBodySize: registry ? 704 * 1024 : github ? 256 * 1024 : 1024, idleTimeout: 90,
       async fetch(request) {
         const url = new URL(request.url);
-        if (request.headers.get('host') !== `localhost:${port}` || url.origin !== origin) return new Response(null, { status: 403 });
+        if (request.headers.get('host') !== host || url.origin !== origin) return new Response(null, { status: 403 });
         const upload = registry && (url.pathname === '/api/registry' || url.pathname === '/api/registry/execute');
         const limit = github && url.pathname === '/api/github/webhook' ? 256 * 1024 : 1024;
         if ((github || registry) && !upload && request.method === 'POST' &&

@@ -1,0 +1,31 @@
+/* Keep the saved fork and its full parent pin together, above the project list. */
+.signed-in [data-loop-key="retry"] {
+  grid-template-columns: minmax(0, 1fr);
+  gap: .45rem;
+  padding-inline-start: 1rem;
+  border-inline-start: .2rem solid var(--accent);
+}
+[data-loop-key="retry-title"] { font-size: 1.2rem; font-weight: 650; letter-spacing: -.025em; text-wrap: balance; }
+[data-loop-key="retry-target"], [data-loop-key^="retry-time-"] { color: var(--muted); font-size: .92rem; }
+.signed-in [data-loop-key^="retry-row-"] {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  gap: 0 1rem;
+  padding-top: .45rem;
+  border-top: 1px solid var(--line);
+}
+[data-loop-key^="retry-label-"], [data-loop-key="retry-fork"] { font-weight: 650; unicode-bidi: isolate; }
+.signed-in [data-loop-key="retry-selected"] { gap: .25rem; }
+[data-loop-key^="retry-parent-"] { color: var(--muted); font: .875rem/1.45 ui-monospace, monospace; }
+[data-loop-key="retry-caution"] { max-width: 75ch; color: var(--warning); text-wrap: pretty; }
+.signed-in :is([data-loop-key^="retry-review-"], [data-loop-key="retry-cancel"]) {
+  justify-self: start;
+  background: var(--panel);
+  color: var(--ink);
+  border-color: var(--line);
+}
+@media (max-width: 35rem) {
+  .signed-in [data-loop-key^="retry-row-"] { grid-template-columns: minmax(0, 1fr) auto; gap: 0 .5rem; }
+  [data-loop-key^="retry-review-"] { grid-area: 1 / 2 / span 2; }
+  [data-loop-key="retry-actions"] button { flex: auto; }
+}

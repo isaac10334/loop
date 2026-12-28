@@ -3,7 +3,7 @@ import type { DeskView, PrivateRelease, RegistryCommand, RegistryIntent, Release
 
 type Upload = ReleaseLabel & { action: 'upload'; file: File; world: string; parent?: ReleasePin };
 export type RegistryRequest = {
-  action: 'registry'; orgId: string; projectId: string; version: number; command: RegistryCommand | Upload;
+  action: 'registry'; orgId: string; projectId: string; version: number; command: RegistryCommand | Upload | { action: 'retry'; id: string };
 };
 type Review = Extract<RegistryCommand, { action: 'approve' }>;
 type Button = (key: string, caption: string, activate: () => void, label?: string) => UiNode;
@@ -122,13 +122,16 @@ export function createRegistry(root: HTMLElement, redraw: () => void, submit: (r
     } else {
       if (!data.release || !validRelease(data.release)) throw Error('Invalid release');
       releases = [data.release, ...releases.filter(r => r.releaseId !== data.release!.releaseId)];
-      status = `${command.action === 'fork' ? 'Forked' : 'Published'} ${title(data.release)}.`;
+      status = `${command.action === 'fork' || command.action === 'retry' ? 'Forked' : 'Published'} ${title(data.release)}.`;
     }
   }
   function fail({ command }: RegistryRequest, code: number) {
     const cli = command.action === 'preview' || command.action === 'approve';
-    if (cli || command.action === 'withdraw') close();
+    if (cli || command.action === 'withdraw' || (command.action === 'fork' && code === 503)) close();
     status = cli && code === 409 ? 'Code expired or already used. Start a new request in your terminal.'
+      : command.action === 'retry' && code === 409 ? 'Retry unavailable or version already taken. Refresh and compare pins.'
+      : command.action === 'fork' && code === 503 ? 'Fork unconfirmed. Compare release pins before reviewing a saved retry, if available.'
+      : command.action === 'fork' && !code ? 'Fork unconfirmed. Refresh the desk and compare releases before trying again.'
       : code === 409 ? 'That version already exists. Choose another version or refresh the release list.'
       : code === 400 ? cli ? 'Invalid or expired code. Check your terminal and review a new code.'
         : 'Invalid release. Check the labels, WIT world and Wasm file, then try again.'

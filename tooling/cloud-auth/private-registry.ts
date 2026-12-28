@@ -5,6 +5,8 @@ import type { PrivateRelease, RegistryCommand, RegistryIntent, ReleasePin } from
 export interface RegistryOptions {
   tenant: string; orgId: string; projectId: string;
   origin: string; token: string; registryOrgId: string; registryProjectId: string;
+  /** Operator-attested completion of an independent restore, Unix milliseconds. */
+  restoredAt?: number;
 }
 export class RegistryError extends Error {
   constructor(readonly status: 400 | 403 | 409 | 503) { super('Private Registry request failed'); }
@@ -38,7 +40,7 @@ export function command(v: unknown): v is RegistryCommand {
   }
 }
 
-const limit = 512 * 1024;
+export const maxComponentBytes = 512 * 1024;
 async function bounded(response: Response, max: number) {
   if (!response.body) throw new RegistryError(503);
   const parts: Uint8Array[] = [];
@@ -122,7 +124,7 @@ export function privateRegistry(config: RegistryOptions) {
     }
     if (op.action === 'fetch') {
       await exact(op);
-      const bytes = await bounded(await request(`blobs/${op.digest}`), limit);
+      const bytes = await bounded(await request(`blobs/${op.digest}`), maxComponentBytes);
       if (sha(bytes) !== op.digest) throw new RegistryError(503);
       // A different active release can retain the same bytes. Check this pin again.
       return { release: await exact(op), wasmBase64: bytes.toString('base64') };
@@ -135,7 +137,7 @@ export function privateRegistry(config: RegistryOptions) {
     } else {
       if (source?.capabilities.length) throw new RegistryError(403);
       const bytes = Buffer.from(op.wasmBase64, 'base64');
-      if (!bytes.length || bytes.length > limit || bytes.toString('base64') !== op.wasmBase64 || sha(bytes) !== op.digest) throw new RegistryError(400);
+      if (!bytes.length || bytes.length > maxComponentBytes || bytes.toString('base64') !== op.wasmBase64 || sha(bytes) !== op.digest) throw new RegistryError(400);
       result = await json('components', { ...destination, org_slug: org, project_slug: slug, name: op.name, version: op.version,
         wit_world: op.world, wasm_base64: op.wasmBase64, expected_sha256: op.digest,
         forked_from_digest: source?.digest, forked_from_release_id: source?.releaseId });

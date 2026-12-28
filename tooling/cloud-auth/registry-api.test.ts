@@ -31,8 +31,8 @@ function fixture() {
   const component = { org_id: registryOrgId, project_id: registryProjectId, release_id: releaseId, visibility: 'private',
     digest, wit_world: 'echo', requested_capabilities: [], name: 'demo', version: '1.0' };
   const state = { live: true, scopes: ['read', 'write', 'withdraw'], managed: true, writes: 0, reads: 0, hidden: false,
-    corrupt: false, onInfo() {}, onBytes() {} };
-  const registry = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch(req) {
+    corrupt: false, forked: false, lostResponse: false, onInfo() {}, onBytes() {} };
+  const registry = Bun.serve({ hostname: '127.0.0.1', port: 0, async fetch(req) {
     if (req.headers.get('authorization') !== `Bearer ${token}` || req.headers.has('cookie')) return new Response(null, {status:401});
     const path = new URL(req.url).pathname;
     if (path === '/api/v1/orgs') {
@@ -41,6 +41,18 @@ function fixture() {
         projects: [{ id: registryProjectId, org_id: registryOrgId, visibility: 'private', slug: 'default' }] });
     }
     if (path === '/api/v1/components' && req.method === 'POST') { state.writes++; return Response.json({ component }, {status:201}); }
+    if (path === `/api/v1/components/${digest}/fork` && new URL(req.url).search === `?release_id=${releaseId}`) {
+      const input = await req.json();
+      if (!input.create_only || input.expected_project_id !== registryProjectId || input.new_name !== 'branch' || input.new_version !== '2') {
+        return new Response(null, { status: 400 });
+      }
+      if (state.forked) return new Response(null, { status: 409 });
+      state.writes++;
+      state.forked = true;
+      if (state.lostResponse) return new Response(null, { status: 503 });
+      return Response.json({ component: { ...component, release_id: '3'.repeat(32), name: input.new_name, version: input.new_version,
+        forked_from_digest: digest, forked_from_release_id: releaseId } });
+    }
     if (path === `/api/v1/components/${digest}` && !state.hidden && new URL(req.url).search === `?release_id=${releaseId}`) return Response.json({ component });
     if (path === `/api/v1/blobs/${digest}`) { state.reads++; state.onBytes(); return new Response(state.corrupt ? 'damaged' : bytes); }
     return new Response(null, {status:403});
@@ -52,8 +64,9 @@ function fixture() {
     },
     async active() { return state.live; }, async revoke() {},
   };
-  const auth = createAuth({ desk, provider, invitations, origin, registry: { ...target, tenant: 'studio', origin: registry.url.origin,
+  const bind = (writer: string) => createAuth({ desk, provider, invitations, origin, registry: { ...target, tenant: 'studio', origin: writer,
     token, registryOrgId, registryProjectId } });
+  let auth = bind(registry.url.origin);
   const get = (path: string, cookie: string) => auth.fetch(new Request(origin + path, { headers: { cookie } }));
   const post = (path: string, body: unknown, headers: Record<string,string> = {}) => auth.fetch(new Request(origin + path,
     { method: 'POST', body: JSON.stringify(body), headers: { 'content-type': 'application/json', ...headers } }));
@@ -76,9 +89,65 @@ function fixture() {
     }
     return { send, pair, view, logout: () => post('/auth/logout', {}, { cookie: session, origin, 'x-loop-action': 'logout' }) };
   }
-  return { login, component, state, revoke: () => auth.removeInvitation('studio', 'owner'),
+  return { login, component, state, rebind: (writer: string) => { auth = bind(writer); }, revoke: () => auth.removeInvitation('studio', 'owner'),
     [Symbol.dispose]() { void registry.stop(true); desk.close(); } };
 }
+
+const fork = { action: 'fork', name: 'branch', version: '2', parent: { digest, releaseId } };
+test('a failed fork can be reviewed from a second session, not rewritten or replayed by another tab', async () => {
+  using f = fixture();
+  const first = await f.login();
+  f.state.managed = false;
+  expect((await first.send(fork)).status).toBe(503);
+  f.state.managed = true;
+  const second = await f.login();
+  const { registry, events } = second.view;
+  expect(registry.maxBytes).toBe(524288);
+  expect(registry.restoredAt).toBeUndefined();
+  expect(registry.retries).toEqual([{ parent: fork.parent, name: fork.name, version: fork.version,
+    at: expect.any(Number), id: expect.any(String) }]);
+  expect(events[0]).toEqual({ action: 'registry-fork', status: 503, at: expect.any(Number) });
+  const retry = { action: 'retry', id: registry.retries[0].id };
+  for (const principal of ['foreign', 'viewer']) {
+    const other = await f.login(principal);
+    expect(other.view.registry?.retries ?? []).toEqual([]);
+    expect(other.view.events).toEqual([]);
+    expect((await other.send(retry)).status).toBe(403);
+  }
+  expect((await second.send({ ...retry, name: 'other' })).status).toBe(400);
+  expect((await second.send(retry, { 'x-loop-context': 'old' })).status).toBe(403);
+  const results = await Promise.all([first.send(retry), second.send(retry)]);
+  expect(results.map(r => r.status).sort()).toEqual([200, 409]);
+  expect(f.state.writes).toBe(1);
+  expect((await f.login()).view.registry.retries).toEqual([]);
+});
+
+test('a retry cannot follow the project to a different Registry origin', async () => {
+  using f = fixture();
+  f.state.managed = false;
+  expect((await (await f.login()).send(fork)).status).toBe(503);
+  const { id } = (await f.login()).view.registry.retries[0];
+  let requests = 0;
+  const other = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch() { requests++; return new Response(null, { status: 503 }); } });
+  try {
+    f.rebind(other.url.origin);
+    const user = await f.login();
+    expect(user.view.registry.retries).toEqual([]);
+    expect((await user.send({ action: 'retry', id })).status).toBe(409);
+    expect(requests).toBe(0);
+  } finally { await other.stop(true); }
+});
+
+test('a lost commit response cannot overwrite or duplicate the original fork', async () => {
+  using f = fixture();
+  const owner = await f.login();
+  f.state.lostResponse = true;
+  expect((await owner.send(fork)).status).toBe(503);
+  const { id } = (await f.login()).view.registry.retries[0];
+  expect((await owner.send({ action: 'retry', id })).status).toBe(409);
+  expect(f.state.writes).toBe(1);
+  expect((await f.login()).view.registry.retries).toEqual([]);
+});
 
 const upload = { wasmBase64: bytes.toString('base64') };
 test('project, CSRF and role gates precede Registry access, including known pins', async () => {

@@ -105,6 +105,23 @@ test('editor forks an exact release; only grant-free releases can be updated wit
     wasmBase64: 'AAAAAAAAAAA=', digest: new Bun.CryptoHasher('sha256').update(new Uint8Array(8)).digest('hex') });
 });
 
+test('an unconfirmed transport failure preserves fork labels and does not promise a saved retry', () => {
+  const f = fixture();
+  f.list();
+  f.click('registry-0-fork');
+  f.input('registry-name-input', 'my-fork');
+  f.input('registry-version-input', '2.0');
+  f.click('registry-submit');
+  f.desk.registry.fail(f.request(), 0);
+  f.render();
+  expect(f.nodes.get('registry-name-input')?.value).toBe('my-fork');
+  expect(f.nodes.get('registry-status')?.text).toContain('Refresh the desk');
+  f.desk.registry.fail(f.request(), 503);
+  f.render();
+  expect(f.nodes.has('registry-name-input')).toBe(false);
+  expect(f.nodes.has('registry-list')).toBe(true);
+});
+
 test('publish bounds labels, world and file before submit; retry preserves drafts and does not grant capabilities', async () => {
   const f = fixture();
   f.click('registry-new');

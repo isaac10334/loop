@@ -1,8 +1,9 @@
 import { createDomSurface } from '@loop-kit/host-browser';
 import { h } from '@loop-kit/ui';
-import type { DeskView } from './contracts';
+import { retryId, type DeskView } from './contracts';
 import { createDesk, decorate, text, type DeskAction } from './desk-ui';
 import { registryBody } from './registry-ui';
+import { createRetry } from './retry-ui';
 
 const root = document.querySelector<HTMLElement>('#app')!;
 const detail = (key: string, name: string, value: string) =>
@@ -49,6 +50,14 @@ function mount() {
   let warning = '';
   let status = '';
   const desk = createDesk(root, () => render(), command => void run('desk', command));
+  const retryFork = createRetry(root, () => render(), id => {
+    const target = session?.registry;
+    const org = session?.organizations.find(o => o.id === target?.orgId);
+    if (target && org && target.retries?.some(f => f.id === id)) {
+      void run('desk', { action: 'registry', orgId: org.id, projectId: target.projectId,
+        version: org.version, command: { action: 'retry', id } });
+    }
+  });
   if (new URLSearchParams(location.search).get('error') === 'signin') {
     warning = 'Sign-in didn’t finish. Check that you used the invited account or ask your administrator for help.';
     history.replaceState(null, '', '/');
@@ -80,6 +89,7 @@ function mount() {
           : key === 'start' && text('instructions', 'Use the account your organization invited to Loop Cloud.'),
         !!warning && text('warning', warning),
         session && text('status', pending === 'desk' ? 'Working…' : status),
+        session && retryFork.render(session, !!pending),
         session && desk.render(session, !!pending),
       ),
     ) });
@@ -98,6 +108,7 @@ function mount() {
   async function run(action: Action, command?: DeskAction) {
     if (signal.aborted || (pending && !(pending === 'desk' && action === 'logout'))) return;
     const previous = session;
+    let registryOutcome: number | undefined;
     if (command && (!previous || previous.expiresAt <= Date.now())) return refresh();
     request?.abort();
     const current = request = new AbortController();
@@ -120,7 +131,9 @@ function mount() {
       const response = await fetch(path, {
         mode: 'same-origin', credentials: 'same-origin', redirect: 'error', cache: 'no-store',
         signal: AbortSignal.any([signal, current.signal, AbortSignal.timeout(15_000)]),
-        ...(action !== 'check' && { method: 'POST', headers: { 'X-Loop-Action': action } }),
+        ...(action !== 'check' && { method: 'POST', headers: { 'X-Loop-Action': action,
+          ...(action === 'start' && location.hash.startsWith('#retry=') && retryId.test(location.hash.slice(7)) && { 'X-Loop-Review': location.hash.slice(7) }),
+        } }),
         ...(command && { body: JSON.stringify(body), headers: {
           'X-Loop-Action': 'desk', 'X-Loop-Context': previous!.context, 'Content-Type': 'application/json',
         } }),
@@ -139,6 +152,28 @@ function mount() {
             pending = undefined;
             return refresh();
           } else desk.registry.fail(command, response.status);
+          registryOutcome = response.status;
+          if (command.command.action === 'retry') {
+            history.replaceState(null, '', '/');
+            status = response.ok ? 'Fork created. Check the release in the Registry.'
+              : response.status === 409 ? 'Retry unavailable or version already taken. Refresh releases and compare pins.'
+              : 'Fork unconfirmed. Refresh releases before trying again.';
+          }
+          // The server alone decides which failures are retryable. Refresh the personal
+          // activity and current binding without discarding the Registry result or drafts.
+          const snapshot = await fetch('/api/desk', { mode: 'same-origin', credentials: 'same-origin', redirect: 'error',
+            cache: 'no-store', signal: AbortSignal.any([signal, current.signal, AbortSignal.timeout(15_000)]) });
+          if (!active()) return;
+          if (!snapshot.ok) throw Error('Desk refresh failed');
+          const next = deskView(await snapshot.json());
+          if (!active()) return;
+          if (next.context !== previous!.context) {
+            clear();
+            pending = undefined;
+            return refresh();
+          }
+          desk.reconcile(previous, next);
+          session = next;
         } else if (command?.action === 'preview' || command?.action === 'approve') {
           if (command.action === 'preview' && response.status === 200) {
             const { repo, revision } = await response.json();
@@ -197,8 +232,17 @@ function mount() {
     } catch {
       if (!active()) return;
       pending = undefined;
+      if (command?.action === 'registry' && (registryOutcome !== undefined || command.command.action === 'retry')) {
+        clear();
+        warning = registryOutcome === 200
+          ? 'The Registry request succeeded, but the desk could not refresh. Reload before making another change.'
+          : 'Could not confirm the latest desk state. Reload and compare release pins before retrying.';
+        render(true);
+        root.querySelector<HTMLButtonElement>('[data-loop-key="check"]')?.focus();
+        return;
+      }
       if (command?.action === 'registry') {
-        desk.registry.fail(command, 503);
+        desk.registry.fail(command, 0);
         render();
         return desk.registry.focus();
       }
@@ -210,7 +254,12 @@ function mount() {
       render(action !== 'start');
     }
     if (command?.action === 'registry') {
-      desk.registry.focus();
+      if (command.command.action === 'retry') {
+        const result = root.querySelector<HTMLElement>('[data-loop-key="status"]');
+        if (result) { result.tabIndex = -1; result.focus(); }
+      } else desk.registry.focus();
+    } else if (action === 'check' && session && !previous) {
+      retryFork.focus();
     } else if (command?.action === 'preview' || command?.action === 'approve') {
       root.querySelector<HTMLElement>('[data-loop-key="pair-cancel"], [data-loop-key="pair-code"]')?.focus();
     } else if (focused && document.activeElement === document.body) {
@@ -225,6 +274,9 @@ function mount() {
     pending = undefined;
     refresh();
   }
+  window.addEventListener('hashchange', () => {
+    if (session && !pending) { render(); retryFork.focus(); }
+  }, { signal });
   window.addEventListener('focus', refresh, { signal });
   document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); }, { signal });
   changes?.addEventListener('message', invalidate, { signal });
@@ -234,6 +286,9 @@ function mount() {
   root.addEventListener('keydown', event => {
     const target = event.target;
     if (event.isComposing || !(target instanceof HTMLElement)) return;
+    if (event.key === 'Escape' && target.closest('[data-loop-key="retry"]')) {
+      root.querySelector<HTMLButtonElement>('[data-loop-key="retry-cancel"]')?.click();
+    }
     if (event.key === 'Escape' && target.closest('[data-loop-key="registry"]')) {
       root.querySelector<HTMLButtonElement>('[data-loop-key="registry-cancel"]')?.click();
     }
@@ -258,7 +313,7 @@ function mount() {
       if (event.revision !== revision || event.type !== 'activate') continue;
       if (event.key === 'check' || event.key === 'start' || event.key === 'logout') void run(event.key);
       else if (event.key === 'refresh') refresh();
-      else if (session && !pending) desk.activate(event.key);
+      else if (session && !pending && !retryFork.activate(event.key)) desk.activate(event.key);
     }
   })();
 }

@@ -1,7 +1,7 @@
 import { registrySession } from './registry-session';
 import type { RegistryOptions } from './private-registry';
 import { randomBytes } from 'node:crypto';
-import type { DeskCommand, DeskView, Identity, IdentityProvider, Invitation, SessionView } from './contracts';
+import { retryId, type DeskCommand, type DeskView, type Identity, type IdentityProvider, type Invitation, type SessionView } from './contracts';
 import { type DeskStore, parseCommand } from './desk';
 import { pairing, type GitHubOptions } from './pairing';
 
@@ -22,7 +22,7 @@ function setCookie(response: Response, name: string, value: string, seconds = 0)
   response.headers.append('Set-Cookie', `${name}=${value}; Path=/; Max-Age=${seconds}; Secure; HttpOnly; SameSite=${sameSite}`);
 }
 
-interface Flow { state: string; verifier: string; expiresAt: number; used: boolean; previous: string }
+interface Flow { state: string; verifier: string; expiresAt: number; used: boolean; previous: string; review: string }
 interface Session { identity: Identity; invitation: Invitation; expiresAt: number; context: string }
 interface Options {
   origin: string;
@@ -95,7 +95,7 @@ export function createAuth({ origin, provider, invitations, desk, github, regist
       const id = nonce();
       sessions.set(id, { identity, invitation, expiresAt, context: nonce() });
       setCookie(response, sessionCookie, id, Math.ceil((expiresAt - time) / 1000));
-      response.headers.set('Location', '/');
+      response.headers.set('Location', '/' + flow.review);
     } catch {
       // Do not echo provider diagnostics, codes, tokens or the callback URL.
     } finally {
@@ -123,7 +123,10 @@ export function createAuth({ origin, provider, invitations, desk, github, regist
         const { url, state, codeVerifier } = await provider.start(`${origin}/auth/callback`);
         if (flows.size >= capacity) return new Response(null, { status: 503 });
         const binding = nonce();
-        flows.set(binding, { state, verifier: codeVerifier, expiresAt: now() + lifetime, used: false, previous: session ? id : '' });
+        // Never accept a return URL. Carry only a review selector across the provider redirect.
+        const selector = request.headers.get('x-loop-review') ?? '';
+        const review = retryId.test(selector) ? `#retry=${selector}` : '';
+        flows.set(binding, { state, verifier: codeVerifier, expiresAt: now() + lifetime, used: false, previous: session ? id : '', review });
         const response = Response.json({ url });
         setCookie(response, flowCookie, binding, lifetime / 1000);
         return response;
@@ -168,6 +171,7 @@ export function createAuth({ origin, provider, invitations, desk, github, regist
     const result = projectDesk.access(session.invitation, grants, command);
     if (result.status !== 200) return new Response(null, { status: result.status });
     return Response.json({ ...view, context: session.context, organizations: result.organizations,
+      events: projectDesk.recent(session.invitation),
       pairing: cli?.selection(session), registry: releases?.selection(session) } satisfies DeskView);
   }
 

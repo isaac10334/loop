@@ -6,6 +6,34 @@ export type DeskAction = DeskCommand | RegistryRequest | ({ action: 'preview' } 
 
 export const text = (key: string, text: string) => h('text', { key, text });
 
+const projectPageSize = 10;
+const pageStart = (index: number, size: number) => Math.floor(Math.max(0, index) / size) * size;
+const activityLabels = new Map([
+  ['organization', 'Create organization'], ['project', 'Create project'], ['invite', 'Invite viewer'],
+  ['remove', 'Remove member'], ['role', 'Change role'], ['github-import', 'Import from GitHub'],
+  ['registry-list', 'List releases'], ['registry-publish', 'Publish release'], ['registry-fork', 'Fork release'],
+  ['registry-withdraw', 'Withdraw release'], ['registry-fetch', 'Fetch release'],
+  ['registry-preview', 'Review Registry request'], ['registry-approve', 'Approve Registry request'],
+]);
+
+function timestamp(ms?: number) {
+  if (ms === undefined || !Number.isSafeInteger(ms) || ms < 0 || ms > 8.64e15) return 'Unknown';
+  return new Date(ms).toISOString().slice(0, 19).replace('T', ' ') + ' UTC';
+}
+
+function releaseLimit(bytes?: number) {
+  if (!bytes || !Number.isSafeInteger(bytes) || bytes < 0) return 'Unknown';
+  return bytes % 1024 ? `${bytes} bytes` : `${bytes / 1024} KiB`;
+}
+
+function activityRow({ action, at, status }: NonNullable<DeskView['events']>[number], index: number) {
+  const key = `event-${index}`;
+  const ok = status >= 200 && status < 300;
+  const result = ok ? 'Succeeded' : status === 403 ? 'Denied' : status === 409 ? 'Conflict' : 'Failed';
+  return h('row', { key }, text(`${key}-action`, activityLabels.get(action) ?? 'Other activity'),
+    text(`${key}-time`, timestamp(at)), text(`${key}-${ok ? 'success' : 'failure'}`, `${result} (HTTP ${status})`));
+}
+
 // Keys are local to this frame. Never interpret a DOM key as an organization or principal.
 export function createDesk(root: HTMLElement, redraw: () => void, submit: (command: DeskAction) => void) {
   let preview: PairApproval | undefined;
@@ -31,8 +59,19 @@ export function createDesk(root: HTMLElement, redraw: () => void, submit: (comma
     const roles = new Map(next.organizations.map(org => [org.id, org.role]));
     if (previous.organizations.some(org => roles.get(org.id) !== org.role)) return reset();
     registry.reconcile(previous, next);
-    if (saved?.action === 'organization') drafts.delete('organization-input');
-    if (saved?.action === 'project' || saved?.action === 'invite') drafts.delete(`org-${saved.orgId}-${saved.action}-input`);
+    if (saved?.action === 'organization') {
+      drafts.delete('organization-input');
+      const created = next.organizations.findIndex(org => org.name === saved.name && org.role === 'owner');
+      if (created >= 0) pages.set('organizations', created);
+    }
+    if (saved?.action === 'project' || saved?.action === 'invite') {
+      const org = next.organizations.find(org => org.id === saved.orgId);
+      drafts.delete(`org-${saved.orgId}-${saved.action}-input`);
+      if (org && saved.action === 'project') {
+        const created = org.projects.findIndex(project => project.name === saved.name);
+        if (created >= 0) pages.set(`org-${org.id}-files`, pageStart(created, projectPageSize));
+      }
+    }
   }
 
   function render(view: DeskView, disabled: boolean) {
@@ -58,31 +97,58 @@ export function createDesk(root: HTMLElement, redraw: () => void, submit: (comma
           })));
     }
 
-    // Bound the number of nodes in a semantic DOM frame, even for long rosters.
-    function page<T>(key: string, kind: string, items: T[], size: number, row: (item: T, index: number) => UiNode) {
-      const start = Math.min(pages.get(key) ?? 0, Math.max(0, Math.floor((items.length - 1) / size) * size));
-      const go = (offset: number) => {
-        pages.set(key, offset);
-        confirming = '';
-        redraw();
-        const list = root.querySelector<HTMLElement>(`[data-loop-key="${key}"]`)!;
-        list.tabIndex = -1;
-        list.focus();
-      };
-      return h('column', { key }, items.slice(start, start + size).map((item, i) => row(item, start + i)),
-        items.length > size && h('row', { key: `${key}-pager` },
-          start > 0 && button(`${key}-back`, 'Previous', () => go(start - size), `Previous ${kind}`),
-          text(`${key}-count`, `${start + 1}–${Math.min(start + size, items.length)} of ${items.length}`),
-          start + size < items.length && button(`${key}-next`, 'Next', () => go(start + size), `Next ${kind}`)));
+    function jump(key: string) {
+      confirming = '';
+      redraw();
+      const target = root.querySelector<HTMLElement>(`[data-loop-key="${key}"]`)!;
+      target.tabIndex = -1;
+      target.focus();
+      target.scrollIntoView?.({ block: 'start' });
     }
 
+    // Keep one organization in the frame so a full roster, releases and activity fit together.
+    function page<T>(key: string, kind: string, items: T[], size: number, row: (item: T, index: number) => UiNode) {
+      const start = Math.min(pages.get(key) ?? 0, pageStart(items.length - 1, size));
+      const go = (offset: number) => { pages.set(key, offset); jump(key); };
+      const pager = items.length > size && h('row', { key: `${key}-pager` },
+        start > 0 && button(`${key}-back`, 'Previous', () => go(start - size), `Previous ${kind}`),
+        text(`${key}-count`, size === 1 ? `${start + 1} of ${items.length}` : `${start + 1}–${Math.min(start + size, items.length)} of ${items.length}`),
+        start + size < items.length && button(`${key}-next`, 'Next', () => go(start + size), `Next ${kind}`));
+      const rows = items.slice(start, start + size).map((item, i) => row(item, start + i));
+      return h('column', { key }, key === 'organizations' ? [pager, ...rows] : [...rows, pager]);
+    }
+
+    const orgs = view.organizations;
+    const current = orgs[Math.min(pages.get('organizations') ?? 0, orgs.length - 1)];
+    const projects = current?.projects.length ? current : orgs.find(org => org.projects.length) ?? current;
+    const owner = current?.role === 'owner' ? current : orgs.find(org => org.role === 'owner');
+    const binding = view.registry;
+    const bound = orgs.find(org => org.id === binding?.orgId);
+    const projectIndex = bound?.projects.findIndex(project => project.id === binding?.projectId) ?? -1;
+    const events = view.events ?? [];
+
     return h('column', { key: 'desk' },
+      h('row', { key: 'desk-nav' },
+        projects && button('nav-projects', 'Projects', () => {
+          pages.set('organizations', orgs.indexOf(projects));
+          jump(`org-${projects.id}-projects-title`);
+        }, `Projects in ${projects.name}`),
+        owner && button('nav-members', 'Members', () => {
+          pages.set('organizations', orgs.indexOf(owner));
+          jump(`org-${owner.id}-members-title`);
+        }, `Members in ${owner.name}`),
+        bound && projectIndex >= 0 && button('nav-registry', 'Registry', () => {
+          pages.set('organizations', orgs.indexOf(bound));
+          pages.set(`org-${bound.id}-files`, pageStart(projectIndex, projectPageSize));
+          jump('registry-title');
+        }, `Registry for ${bound.projects[projectIndex]!.name} in ${bound.name}`),
+        button('nav-activity', 'My activity', () => { pages.delete('activity'); jump('activity-title'); })),
       h('row', { key: 'overview' }, h('column', { key: 'intro' },
         text('organizations-title', 'Organizations'),
         text('guide', view.organizations.length ? 'Projects and access are managed per organization.'
           : 'No organizations yet. Create one to start a project, or share your principal with an owner.')),
       form('organization', 'Organization name', 'Create organization', name => ({ action: 'organization', name }))),
-      page('organizations', 'organizations', view.organizations, 3, org => {
+      page('organizations', 'organization', orgs, 1, org => {
         const key = `org-${org.id}`;
         const target = { orgId: org.id, version: org.version };
         const owner = org.role === 'owner';
@@ -94,12 +160,15 @@ export function createDesk(root: HTMLElement, redraw: () => void, submit: (comma
               org.role === 'viewer' ? text(`${key}-hint`, 'View only. Ask an owner for editor access to create projects.')
                 : form(`${key}-project`, 'Project name', 'Create project', name => ({ ...target, action: 'project', name })),
               !org.projects.length && text(`${key}-empty`, 'No projects yet.'),
-              page(`${key}-files`, 'projects', org.projects, 10, (project, j) => {
+              page(`${key}-files`, 'projects', org.projects, projectPageSize, (project, j) => {
                 const name = text(`${key}-${j}-project`, project.name);
                 const pair = view.pairing?.orgId === org.id && view.pairing.projectId === project.id;
                 const pin = preview;
                 return h('column', { key: `${key}-${j}-entry` }, name,
-                  (owner || (view.registry?.projectId === project.id && org.role === 'editor')) && text(`${key}-${j}-hint`, `Project ID: ${project.id}`),
+                  (owner || (org === bound && j === projectIndex && org.role === 'editor')) && text(`${key}-${j}-hint`, `Project ID: ${project.id}`),
+                  binding && org === bound && j === projectIndex && h('row', { key: 'registry-facts' },
+                    text('registry-limit', `Release limit: ${releaseLimit(binding.maxBytes)}`),
+                    text('registry-restored', `Last restore (operator report): ${timestamp(binding.restoredAt)}`)),
                   registry.render(view, org, project.id, disabled, button, page),
                   pair && h('column', { key: 'pair' },
                   text('pair-hint', 'Only enter a code from your own terminal. Sign out to revoke access.'),
@@ -132,7 +201,11 @@ export function createDesk(root: HTMLElement, redraw: () => void, submit: (comma
                     : [button(`${id}-change`, `Make ${next}`, () => submit({ ...target, action: 'role', principal, role: next }), `Make ${next}: ${principal}`),
                         button(`${id}-remove`, 'Remove', () => confirm(id), `Remove: ${principal}`)]));
               }))));
-      }));
+      }),
+      h('column', { key: 'personal-activity' },
+        text('activity-title', 'My recent activity'),
+        !events.length && text('activity-empty', view.events ? 'No recent activity for your account.' : 'Activity unavailable.'),
+        page('activity', 'events', events, 6, activityRow)));
   }
 
   return { render, reconcile, reset, registry, review(pin?: PairApproval) { preview = pin; drafts.delete('pair-code'); },
@@ -150,6 +223,12 @@ export function createDesk(root: HTMLElement, redraw: () => void, submit: (comma
 export function decorate(root: HTMLElement) {
   for (const element of root.querySelectorAll<HTMLElement>('[data-loop-key]')) {
     const key = element.dataset.loopKey!;
+    if (key === 'desk-nav') {
+      element.setAttribute('role', 'navigation');
+      element.setAttribute('aria-label', 'Cloud desk');
+    }
+    if (key === 'registry-facts') element.id = key;
+    if (key === 'registry-title') element.setAttribute('aria-describedby', 'registry-facts');
     if (/^org-[a-f0-9-]{36}$/.test(key)) {
       element.setAttribute('role', 'region');
       element.setAttribute('aria-labelledby', `${key}-name`);
@@ -157,7 +236,8 @@ export function decorate(root: HTMLElement) {
     if (key === 'title' || key.endsWith('-title') || key.endsWith('-name')) {
       element.id = key;
       element.setAttribute('role', 'heading');
-      element.setAttribute('aria-level', key === 'title' ? '1' : key === 'organizations-title' ? '2' : key.endsWith('-name') ? '3' : '4');
+      element.setAttribute('aria-level', key === 'title' ? '1' : key === 'organizations-title' || key === 'activity-title' || key === 'retry-title' ? '2'
+        : key.endsWith('-name') ? '3' : key === 'registry-title' ? '5' : '4');
     }
     if (element instanceof HTMLInputElement) {
       if (element.type === 'file') continue;
