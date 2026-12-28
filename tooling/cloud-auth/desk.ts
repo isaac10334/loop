@@ -25,7 +25,7 @@ export function parseCommand(input: unknown): DeskCommand | undefined {
   if (action === 'role' && size === 5 && (role === 'viewer' || role === 'editor')) return { action, orgId, version, principal, role };
 }
 
-/** Local staging only. Own one connection per host; close after stopping requests. */
+/** Single-process desk. Own one connection per host; close after stopping requests. */
 export class DeskStore {
   private readonly db: Database;
 

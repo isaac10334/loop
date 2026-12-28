@@ -1,0 +1,19 @@
+[Unit]
+Description=Pass TCP bytes to the Loop desk without terminating TLS
+Requires=loop-desk-edge.socket
+After=loop-desk-edge.socket loop-desk.service
+Wants=loop-desk.service
+
+[Service]
+Type=exec
+DynamicUser=yes
+ExecStart=/usr/lib/systemd/systemd-socket-proxyd 127.0.0.1:8791
+Restart=on-failure
+RestartSec=5s
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+RestrictAddressFamilies=AF_UNIX AF_INET
