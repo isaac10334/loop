@@ -30,6 +30,8 @@ Open **Curated anonymous releases** in the Marketplace and enter the operator's 
 
 The two clients compare the selected release metadata and verify both hashes. This checks consistency with that origin, not authorship or reproducibility. An operator can withdraw a selection without removing a public release or recalling downloaded bytes. Refresh to check availability. A failed refresh is not an offline catalog. There is no default public endpoint. For a separate reader without the management API, see the [read-only Registry process](../../deploy/README.md#read-only-registry-process).
 
+For a separate managed publisher and reader, [stage a reviewed public selection](../../deploy/README.md#stage-a-reviewed-public-selection). Use independently cleared inputs, never a private release or its credentials.
+
 ## Distribute a reviewed kit on loopback
 
 Use a private test directory with a new catalog containing `{"schema":1,"entries":[],"kits":[]}`. Set `LOOP_CLOUD_FEATURED_FILE` to its absolute path and `LOOP_CLOUD_ADMIN_TOKEN` to a temporary operator secret. Start `loop cloud serve --bind 127.0.0.1:8787 --data-dir NEW_DIRECTORY` with local storage. Never expose this management listener to the internet.
