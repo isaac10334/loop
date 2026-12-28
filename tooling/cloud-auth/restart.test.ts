@@ -44,11 +44,22 @@ test('reopening restores project membership but not browser sessions, CLI approv
     const promoted = write({ action: 'role', ...target, version: invited.version, role: 'editor' });
     const saved = write({ action: 'project', orgId, version: promoted.version, name: 'Sketch' });
     const projectId = saved.projects[0].id;
-    const source = { repo: 'studio/sketch', revision: 'a'.repeat(40) };
-    const open = () => createAuth({ origin, provider, invitations, desk, github: {
-      binding: { tenant: 'red', orgId, projectId, installationId: 1, repositoryId: 2, repo: source.repo },
-      webhookSecret: 'synthetic-only-not-for-production',
-      async importRevision() { throw Error('unexpected import'); },
+    const project = { orgId, projectId };
+    const registryOrgId = 'org_' + 'a'.repeat(16), registryProjectId = 'prj_' + 'b'.repeat(16);
+    const bytes = Buffer.from('0061736d0d000100', 'hex');
+    const digest = new Bun.CryptoHasher('sha256').update(bytes).digest('hex');
+    const intent = { action: 'publish', name: 'sketch', version: '1', world: 'echo', digest };
+    const calls: string[] = [];
+    await using writer = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch(req) {
+      const path = new URL(req.url).pathname;
+      calls.push(`${req.method} ${path}`);
+      if (path === '/api/v1/orgs') return Response.json({ private_releases: true, scopes: ['read', 'write', 'withdraw'],
+        org: { id: registryOrgId, slug: 'studio' }, projects: [{ id: registryProjectId, org_id: registryOrgId, visibility: 'private', slug: 'sketch' }] });
+      return Response.json({ component: { ...intent, wit_world: intent.world, requested_capabilities: [], release_id: '1'.repeat(32),
+        org_id: registryOrgId, project_id: registryProjectId, visibility: 'private' } });
+    } });
+    const open = () => createAuth({ origin, provider, invitations, desk, registry: {
+      ...project, tenant: 'red', origin: writer.url.origin, registryOrgId, registryProjectId, token: 'lc_' + 'a'.repeat(64),
     } });
     let auth = open();
     function restart() {
@@ -68,31 +79,43 @@ test('reopening restores project membership but not browser sessions, CLI approv
       expect(view).toMatchObject({ tenant, principal: member.principal });
       return { view, headers: { cookie: session, Origin: origin, 'X-Loop-Action': 'desk', 'X-Loop-Context': view.context } };
     }
-    const before = await login();
-    async function approve() {
-      const { deviceCode, userCode } = await (await post('/api/cli/start', source)).json() as { deviceCode: string; userCode: string };
-      const approval = { ...source, userCode, orgId, projectId, version: saved.version };
-      expect((await post('/api/cli/approve', approval, before.headers)).status).toBe(204);
+    async function approve(headers: Record<string, string>, version = saved.version, status = 200) {
+      const { deviceCode, userCode } = await (await post('/api/registry/start', { ...project, intent })).json();
+      const command = { action: 'approve', userCode, intent };
+      expect((await post('/api/registry', { ...project, version, command }, headers)).status).toBe(status);
       return { deviceCode };
     }
-    const issued = await post('/api/cli/poll', await approve());
-    const { token } = await issued.json() as { token: string };
-    expect(token).toBeTruthy();
-    const pending = await approve();
+    async function issue(headers: Record<string, string>) {
+      const grant = await post('/api/registry/poll', await approve(headers));
+      expect(grant.status).toBe(200);
+      const { token } = await grant.json();
+      expect(token).toBeTruthy();
+      return token;
+    }
+    const execute = (token: string) => post('/api/registry/execute', { wasmBase64: bytes.toString('base64') }, { Authorization: `Bearer ${token}` });
+    const before = await login();
+    const token = await issue(before.headers);
+    const pending = await approve(before.headers);
 
     // Leave authority and project version unchanged so only the restart invalidates these grants.
     restart();
     expect((await get('/api/desk', before.headers.cookie)).status).toBe(401);
-    expect((await post('/api/cli/poll', pending)).status).toBe(403);
-    expect((await post('/api/cli/import', source, { Authorization: `Bearer ${token}` })).status).toBe(401);
+    expect((await post('/api/registry/poll', pending)).status).toBe(403);
+    expect((await execute(token)).status).toBe(401);
+    expect(calls).toEqual([]);
     const editor = await login();
-    expect(editor.view.pairing).toEqual({ orgId, projectId });
+    expect(editor.view.registry).toMatchObject(project);
     expect(editor.view.organizations).toEqual([{ ...saved, role: 'editor', members: [] }]);
     const command = { action: 'project', orgId, version: saved.version, name: 'Second' };
     const staleContext = { ...before.headers, cookie: editor.headers.cookie };
     expect((await post('/api/desk', command, staleContext)).status).toBe(403);
     const blue = await login('blue');
     expect(blue.view.organizations).toEqual([]);
+    expect(blue.view.registry).toBeUndefined();
+    await approve(blue.headers, saved.version, 403);
+    expect(calls).toEqual([]);
+    expect((await execute(await issue(editor.headers))).status).toBe(200);
+    expect(calls.splice(0)).toEqual(['GET /api/v1/orgs', 'POST /api/v1/components']);
     expect((await post('/api/desk', command, blue.headers)).status).toBe(403);
     const edited = await (await post('/api/desk', command, editor.headers)).json() as DeskView;
     const { projects, version: editedVersion } = edited.organizations[0];
@@ -102,7 +125,9 @@ test('reopening restores project membership but not browser sessions, CLI approv
     restart();
     const viewer = await login();
     expect(viewer.view.organizations).toEqual([{ ...demoted, projects, role: 'viewer', members: [] }]);
-    expect(viewer.view.pairing).toBeUndefined();
+    expect(viewer.view.registry).toMatchObject(project);
+    await approve(viewer.headers, demoted.version, 403);
+    expect(calls).toEqual([]);
     expect((await post('/api/desk', { ...command, name: 'Denied', version: demoted.version }, viewer.headers)).status).toBe(403);
     const removed = write({ action: 'remove', ...target, version: demoted.version });
     restart();

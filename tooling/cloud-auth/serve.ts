@@ -35,7 +35,8 @@ async function buildBrowser() {
 /** Loopback only. No operator routes, filesystem serving or general proxy. */
 export async function serve(provider: IdentityProvider, invitations: Invitation[], port: number, databasePath: string,
   github?: import('./pairing').GitHubOptions, registry?: import('./private-registry').RegistryOptions, https?: DeskHttps,
-  supervised = false) {
+  service?: import('./desk').ServiceState) {
+  const supervised = !!service;
   const { origin, tls } = listener(port, https, supervised);
   const host = new URL(origin).host;
   // The service runs an immutable bundle. Never compile browser code in its credential context.
@@ -47,8 +48,9 @@ export async function serve(provider: IdentityProvider, invitations: Invitation[
     ['/browser.js', [script, 'text/javascript']],
     ['/browser.css', [css, 'text/css']],
   ]);
-  const desk = new DeskStore(databasePath);
+  const desk = new DeskStore(databasePath, service);
   try {
+    if (service && registry) desk.requireProject(invitations[0], registry.orgId, registry.projectId);
     const auth = createAuth({ provider, origin, invitations, desk, github, registry });
     const server = Bun.serve({
       hostname: '127.0.0.1', port, tls, development: false, maxRequestBodySize: registry ? 704 * 1024 : github ? 256 * 1024 : 1024, idleTimeout: 90,

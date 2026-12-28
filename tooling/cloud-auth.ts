@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { mkdirSync, statSync } from 'node:fs';
+import { mkdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { listener, serve } from './cloud-auth/serve';
@@ -51,12 +51,12 @@ async function main() {
   if (!supervised) mkdirSync(directory, { recursive: true, mode: 0o700 });
   const environment = createHash('sha256').update(JSON.stringify([clientId, issuer, organizationId])).digest('hex');
   const database = join(directory, `${environment}.sqlite`);
-  if (supervised && !input.bootstrap && !statSync(database).size) throw Error('Missing desk state');
+  const service = supervised ? { environment, bootstrap: input.bootstrap === true } : undefined;
   const desk = await serve(provider, invitations, 8791, database, github ? {
     binding: github.binding, webhookSecret: github.webhookSecret, importRevision: createGitHub({
       appId: github.appId, privateKey: github.privateKey,
     }),
-  } : undefined, registry, https, supervised);
+  } : undefined, registry, https, service);
   if (supervised) {
     process.once('SIGTERM', () => { void desk.stop(); });
   } else {
