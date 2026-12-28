@@ -46,6 +46,29 @@ An unavailable provider or a session missing from the first 100 results cannot
 authorize a read. Sessions last at most five minutes, never beyond token expiry.
 Restart clears them. The application does not retain access or refresh tokens.
 
+## Run a private HTTPS desk
+
+Use a dedicated hostname and a certificate trusted by both browsers. The
+[listener](../../tooling/cloud-auth/serve.ts) serves TLS on `127.0.0.1:8791`.
+For remote access use an approved private TCP tunnel to **that port only**.
+The browser must use the certificate hostname and port 8791. Never forward the
+Registry, database or object store. Do not terminate TLS at a shared HTTP proxy.
+
+1. In the same closed WorkOS staging application, register the exact HTTPS
+   origin plus `/auth/callback`. Keep public registration disabled.
+2. Create owner-only JSON outside the checkout with `origin` (for example
+   `https://desk.example.test:8791`, no trailing slash), `certFile` (PEM chain
+   path) and `keyFile` (protected PEM key path). Use absolute paths. Pass the
+   file to the launcher above with `-HttpsConfig`. Without this option the
+   launcher still serves HTTP on localhost. Neither forwarded headers nor a
+   request URL can select an origin. The browser gets no CORS grants.
+3. Sign in with an invited account. Test a canceled login and start again.
+   From a second private browser, sign in independently and check the saved
+   projects. Signing out in the first browser must retire that session.
+   Stop the listener and tunnel to take the desk offline; restart loses all
+   sessions and pending approvals. Protect and back up the desk database
+   separately from the Registry export.
+
 ## Manage projects in the local desk
 
 Sign in with the two allowed accounts in separate browser profiles. Two private
@@ -67,6 +90,11 @@ this sandbox; creating one does not change anything in WorkOS.
    display previously loaded data until refresh. A denied or conflicting write
    refreshes the view without replaying the change. If a save is unconfirmed,
    reload and check the result before retrying.
+
+Use **Projects**, **Members** (owner), **Registry** (bound project) and **My
+activity** to move keyboard focus, including across pages. **My activity** shows
+up to 18 of your own recent outcomes, newest first. It does not expose other
+members’ audit records. Refresh to check changes from another browser.
 
 The [desk store](../../tooling/cloud-auth/desk.ts) uses local SQLite under
 `~/.loop/staging`, separated by application, issuer and provider organization.
@@ -146,7 +174,11 @@ writer on loopback. Do not expose its management routes to browsers.
    outside the checkout. Set `tenant` to `sandbox`, `orgId` and `projectId` to
    the desk UUIDs, `registryOrgId` and `registryProjectId` to the writer IDs,
    `origin` to `http://127.0.0.1:PORT` for the writer and `token` to the service
-   token. Start without HTTP, HTTPS or all-proxy environment variables or
+   token. Optionally set `restoredAt` to the completion time of a verified
+   independent restore of this project, in Unix milliseconds. The desk displays
+   that operator report in UTC, or **Unknown** when omitted. It cannot detect
+   writes since the drill. Never substitute a backup time or a health check.
+   Start without HTTP, HTTPS or all-proxy environment variables or
    `BUN_VERBOSE_FETCH`. Omit the option to disable Registry access. A GitHub import approval
    cannot authorize publication.
 3. In the project, choose **List releases**. Owners and editors can publish a
@@ -178,6 +210,24 @@ commits its service-token receipt with the release. They are not one transaction
 A timeout or logout cannot undo a dispatched write. Refresh and compare pins
 before retrying. See [conflicts and withdrawal](../../crates/loop-cloud/README.md#conflict-and-withdrawal-rules)
 for retained history, service upgrades and rollback.
+
+### Review a failed fork
+
+If the Registry returns 503 during a fork, refresh releases and compare the
+parent pin first: the writer may have committed before the reply was lost.
+Choose **Review** under **Recent failed private forks**. You can open that
+address in a second browser and sign in with the same invited account. The
+fragment selects the review; it cannot supply release fields or submit a write.
+
+**Retry fork** consumes the saved attempt before dispatch. The desk rechecks
+the project, organization version, session and role. The writer only creates
+new versions. A conflict or a spent link cannot overwrite a release. Refresh
+and check the result instead of assuming that a conflict means success.
+
+The desk keeps up to three recovery records per account in SQLite, separate
+from audit. Each includes the destination label and full parent pin, not the
+artifact. Only attempts from the past 24 hours under the current binding are
+eligible. A new 503 gets a new review. Other operations have no automatic replay.
 
 ## Accounts and credentials
 

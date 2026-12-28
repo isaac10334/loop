@@ -45,8 +45,16 @@ export type RegistryCommand =
   | (Extract<RegistryIntent, { action: 'publish' }> & { wasmBase64: string })
   | { action: 'preview'; userCode: string }
   | { action: 'approve'; userCode: string; intent: RegistryIntent };
+export const retryId = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
+// At most three recent retryable forks per account and current project binding.
+export interface ForkRetry extends ReleaseLabel {
+  id: string;
+  parent: ReleasePin;
+  at: number;
+}
 export interface DeskView extends SessionView {
-  registry?: { orgId: string; projectId: string };
+  events?: { at: number; action: string; status: number }[]; // Current account only.
+  registry?: { orgId: string; projectId: string; maxBytes?: number; restoredAt?: number; retries?: ForkRetry[] };
   pairing?: { orgId: string; projectId: string };
   context: string; // Per-session write precondition, not a session handle.
   organizations: {

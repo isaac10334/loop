@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { Database } from 'bun:sqlite';
-import type { DeskCommand, DeskView, Invitation, Role } from './contracts';
+import type { DeskCommand, DeskView, ForkRetry, Invitation, Role } from './contracts';
 
 // Scope durable grants to the operator binding, not just a reusable sandbox or display ID.
 const digest = (...parts: string[]) => createHash('sha256').update(JSON.stringify(parts)).digest('hex');
@@ -59,6 +59,12 @@ export class DeskStore {
           at INTEGER NOT NULL, actor TEXT NOT NULL, action TEXT NOT NULL, status INTEGER NOT NULL,
           org TEXT, target TEXT, role TEXT
         );
+        CREATE INDEX IF NOT EXISTS audit_actor ON audit(actor);
+        CREATE TABLE IF NOT EXISTS fork_retries (
+          id TEXT PRIMARY KEY, actor TEXT NOT NULL, binding TEXT NOT NULL, at INTEGER NOT NULL,
+          name TEXT NOT NULL, version TEXT NOT NULL, release_id TEXT NOT NULL, digest TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS retry_actor ON fork_retries(actor, binding);
       `);
     } catch (error) {
       this.close();
@@ -67,6 +73,40 @@ export class DeskStore {
   }
 
   close() { this.db.close(); }
+
+  recent(actor: Invitation) {
+    return this.db.query<NonNullable<DeskView['events']>[number], [string]>(
+      'SELECT at, action, status FROM audit WHERE actor=? ORDER BY rowid DESC LIMIT 18').all(account(actor));
+  }
+
+  // Separate bounded recovery data, never a request body in audit. Binding includes the
+  // local membership revision and both ends of the operator's project mapping.
+  saveFork(actor: Invitation, binding: string, fork: Omit<ForkRetry, 'id' | 'at'>, now: number) {
+    const key = account(actor);
+    this.db.transaction(() => {
+      this.db.run('INSERT INTO fork_retries VALUES(?,?,?,?,?,?,?,?)',
+        [randomUUID(), key, binding, now, fork.name, fork.version, fork.parent.releaseId, fork.parent.digest]);
+      this.db.run(`DELETE FROM fork_retries WHERE actor=? AND rowid NOT IN
+        (SELECT rowid FROM fork_retries WHERE actor=? ORDER BY rowid DESC LIMIT 3)`, [key, key]);
+    }).immediate();
+  }
+
+  forks(actor: Invitation, binding: string, now: number): ForkRetry[] {
+    type Row = Omit<ForkRetry, 'parent'> & { release_id: string; digest: string };
+    return this.db.query<Row, [string, string, number, number]>(`SELECT id, at, name, version, release_id, digest
+      FROM fork_retries WHERE actor=? AND binding=? AND at>? AND at<=? ORDER BY rowid DESC LIMIT 3`)
+      .all(account(actor), binding, now - 86_400_000, now)
+      .map(({ release_id, digest, ...row }) => ({ ...row, parent: { releaseId: release_id, digest } }));
+  }
+
+  takeFork(actor: Invitation, binding: string, now: number, id: string) {
+    // Consume before dispatch. A second tab cannot race a retry, even across connections.
+    return this.db.transaction(() => {
+      const fork = this.forks(actor, binding, now).find(item => item.id === id);
+      if (fork) this.db.run('DELETE FROM fork_retries WHERE id=?', [id]);
+      return fork;
+    }).immediate();
+  }
 
   registryAudit(actor: Invitation, project: string, action: string, status: number, artifact = '') {
     this.db.run('INSERT INTO audit(at,actor,action,status,target) VALUES(?,?,?,?,?)',

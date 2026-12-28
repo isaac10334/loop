@@ -140,7 +140,12 @@ test('stale authorized writes conflict without overwriting the winning project o
   expect(target(updated).version).toBeGreaterThan(initial.version);
   expect((await alice.post({ ...project, ...initial, name: 'Late' })).status).toBe(409);
   expect((await alice.post({ action: 'invite', ...initial, principal: 'bob' })).status).toBe(409);
-  expect(await alice.read()).toEqual(updated);
+  const after = await alice.read();
+  expect(after).toEqual({ ...updated, events: [
+    { action: 'invite', at: expect.any(Number), status: 409 },
+    { action: 'project', at: expect.any(Number), status: 409 },
+    ...updated.events!,
+  ] });
 });
 
 test('desk writes require same origin, the desk action and the context of this specific session', async () => {
