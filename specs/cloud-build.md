@@ -1,9 +1,38 @@
 # Cloud build
 
-Status: proposed; selected only after source/build contracts and local runtime
-gates pass, October 30, 2026. Covers G4. Outcome: submit one private build, restart
-its worker, reconcile the provider job and run the returned verified Component.
-Use one API, database, blob store and worker with an existing isolated executor.
+**Proposed.** The [local compiler rehearsal](../deploy/README.md#local-compiler-rehearsal)
+exercises leased work, not a general managed build service. The original managed
+executor design below remains a later qualification path.
+
+## Personal Nodes first
+
+For 0.4, the reference remote builder is an enrolled machine the user controls.
+The CLI bundles a local Node adapter. Offer the same typed execution resource
+in-process, in an optional resident host and on an explicitly paired peer. Local
+use requires neither an account nor a listening socket. The first infrastructure
+provider reserves an existing worker, caps concurrency and expires or releases
+its reservation. It does not provision a VM.
+
+1. The Node owner advertises reviewed profiles, limits and availability. Discover
+   a service by a local pairing or an account directory. An entry is a hint, not
+   authority to connect, disclose source or run a job. Require both owners' policy.
+2. Bind a scoped session to the verified peer, service, profile and current epoch.
+   Test [CapTP](../crates/loop-captp/README.md) with a second service besides
+   execution. Distinguish direct native, browser bridge and forced relay receipts.
+   A live reference dies with its session. Pipeline calls only within its rights.
+3. Before transfer show the recipient, exact files and dependencies, storage and
+   retention terms, secrets requested, isolation, limits and cost. Transfer only
+   the authorized closure. Reading a workspace does not authorize sending it to
+   another machine. A paired native build runs trusted code unless separately
+   isolated. Reject an incompatible trust requirement rather than weakening it.
+4. Verify outputs against that request. Keep the durable job protocol below
+   across disconnects. Revoke the connection and fence stale completions. Test
+   recovery after worker loss, with no implicit paid or remote retry.
+
+Loop Cloud may coordinate devices, accepted workspace revisions and receipts
+without compiling or receiving all source. A self-host must support explicit
+pairing and the same recovery test without a managed account. Managed sandbox
+procurement, billing and automatic Fleet scheduling are not 0.4 prerequisites.
 
 ## Inputs and authority
 

@@ -160,7 +160,12 @@ Contributions, design critiques, and bug reports are welcome — especially arou
 
 ### Rust host and CLI
 
-You do not need an installed `loop` binary to develop the Rust side. After `bun install --frozen-lockfile`:
+You do not need an installed `loop` binary to develop the Rust side. The
+[self-build target](VISION.md#how-loop-should-develop-itself) is simple: a
+verified previous release builds its successor. Test both side by side before
+changing the seed. This is a build dependency, not a second CLI your users
+must install. Today the independent recovery path starts with Bun and Cargo.
+After `bun install --frozen-lockfile`:
 
 - `scripts/build-cli.ps1` rebuilds SDK output, embedded tools, and the CLI.
 - `scripts/install-dev.ps1` installs or updates a separate `loop-dev` command without touching any stable `loop.exe`.

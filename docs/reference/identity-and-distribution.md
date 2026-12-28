@@ -1,10 +1,12 @@
 # Identity and distribution
 
-Local authoring, builds and execution work without login. The local staging desk
-can bind one project to a private Registry. Sign-in alone grants no Registry access.
-The account and distribution proposals below are not a deployed service. See
-[Cloud build](../../specs/cloud-build.md) for hosted operations and
-[machine access](../../specs/machine-access-and-references.md) for local authority.
+Local authoring, builds and execution work without login. The invited desk can
+bind one project to a private Registry. [The supervised pilot](#supervise-a-single-invited-desk)
+exercised sign-in, membership, private publication and retrieval. Sign-in alone
+grants no Registry access. Local GitHub import, [proposed credential brokering](#accounts-and-credentials)
+and [shared workspaces](../../specs/derived-workspace-and-meta-graph.md#storage-and-selective-sync)
+are separate from that pilot. See [machine access](../../specs/machine-access-and-references.md)
+for local authority.
 
 ## Sign in as an invited organization member
 
@@ -240,6 +242,17 @@ artifact. Only attempts from the past 24 hours under the current binding are
 eligible. A new 503 gets a new review. Other operations have no automatic replay.
 
 ## Accounts and credentials
+
+**Proposed connection model.** Give a GitHub integration an operation such as
+“open a draft against this base in the selected repository”, not a token. Pin the
+account, installation, repository, allowed operations and expiry. A trusted
+broker checks them, attaches the credential at the last responsible hop and
+returns only permitted fields. For HTTP adapters restrict origin, method, path,
+headers, body, redirect and response handling. Refuse a new recipient. Keep
+secrets out of errors, traces, callbacks and exports. Test a malicious adapter
+against a disposable endpoint. Disconnect must stop new work and fence pending
+commits. A trusted in-process plugin already shares host privilege; use a
+separate broker boundary when the host itself is outside the trust perimeter.
 
 Use one official Loop issuer and separate registered host application/CLI/native/web
 clients with API-specific audiences. Store connection identity as issuer+subject;
