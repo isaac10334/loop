@@ -1,7 +1,7 @@
 import { kitCatalog, ManifestPinError, type Kit } from './kits.js';
 
 // Reviewed outside the Registry. A catalog edit cannot add a trusted version.
-export const alphaOrigin = 'https://registry.ijharvey456.workers.dev';
+export const alphaOrigin = 'https://registry.loopkit.duckdns.org:8443';
 const palettePins = new Map([
   ['1.0.0', 'a097c8c4eafe0c0859d1846e56f9784ff804e5985c9acbe328f97067aadeb5a7'],
   ['1.1.0', '9c33d9f422fc525c43b771ca57537d90ea76d8e28a1af05a97f4da318fdf6109'],

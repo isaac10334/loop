@@ -19,9 +19,29 @@ A download does not install or run the kit.
 The [palette workshop](https://github.com/isaac10334/loop/tree/455fe940d2eb7060fa8050a4045bbbfc7b32582e/examples/kit-workshop)
 targets Windows x64. Version 1.1.0 changes the Rust and web palettes and keeps
 the same Wasm provider. Review the native and JavaScript code before running it.
-The hosted alpha serves a read-only snapshot. It does not accept uploads,
+The public Registry serves only selected downloads. It does not accept uploads,
 create private projects or run builds. If a request returns HTTP 429, wait
 before trying again. An operator can withdraw a listing, not recall a download.
+
+To check a Component, expand **Curated anonymous releases**, enter
+`https://registry.loopkit.duckdns.org:8443` and select **Connect / refresh**.
+Choose `spillway-flow` 1.0.0 to compare its source and WebAssembly hashes with
+an independent pin. **Save offline snapshot** keeps a copy. Opening that file
+checks the saved bytes, not whether the release is still available.
+
+With the [Windows CLI](installation.md), use an explicit origin and a new
+output directory. No account, execution or installation of the provider is needed.
+
+```powershell
+$registry = 'https://registry.loopkit.duckdns.org:8443'
+loop cloud kits --url $registry
+loop cloud featured --url $registry --release-id 9afcdbdc0f0b0d3f34f006aaf37e05b1 --out spillway-flow
+```
+
+For this [source revision](https://github.com/isaac10334/loop/blob/91a29111e6354e076eddf042f840f562e44fbe6b/examples/workbench/spillway/flow-v1.wat),
+`source.txt` has SHA-256 `198dc123fbf7e3c05ea7f349c7d35a9b0145c956ca97360010e47815021eed62` and
+`component.wasm` has SHA-256 `3ecef4e906c2f7c50d2589a32ee4912ea9abc920ffd10eee22663470ebcfc5a2`.
+Matching hashes verify these files, not the publisher’s identity.
 
 ## Connect to a registry
 
