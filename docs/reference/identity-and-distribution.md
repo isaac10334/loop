@@ -1,8 +1,8 @@
 # Identity and distribution
 
-Local authoring, builds and execution work without login. The staging sign-in
-below is a standalone application, not access to the Registry or a deployed
-service. The remaining sections describe proposed product direction. See
+Local authoring, builds and execution work without login. The local staging desk
+can bind one project to a private Registry. Sign-in alone grants no Registry access.
+The account and distribution proposals below are not a deployed service. See
 [Cloud build](../../specs/cloud-build.md) for hosted operations and
 [machine access](../../specs/machine-access-and-references.md) for local authority.
 
@@ -131,6 +131,53 @@ Duplicate deliveries cannot reopen access. A revoked binding stays blocked;
 use a fresh installation after operator review. Localhost cannot receive
 GitHub deliveries directly. Test signed fixtures locally; do not expose the
 desk or management router. Live imports separately check installation access.
+
+## Publish and fork privately
+
+An operator can connect **one existing desk project** to a dedicated private
+project on the [managed writer](../../deploy/README.md#remote-registry).
+Use an isolated organization: Registry tokens span its projects. Keep the
+writer on loopback. Do not expose its management routes to browsers.
+
+1. From the writer, issue a service token with exactly `read`, `write` and
+   `withdraw`. Keep the bootstrap token separate. Use `GET /api/v1/orgs` to
+   find the Registry organization ID and private project ID.
+2. Start the desk with `-RegistryConfig` pointing to an owner-only JSON file
+   outside the checkout. Set `tenant` to `sandbox`, `orgId` and `projectId` to
+   the desk UUIDs, `registryOrgId` and `registryProjectId` to the writer IDs,
+   `origin` to `http://127.0.0.1:PORT` for the writer and `token` to the service
+   token. Start without HTTP, HTTPS or all-proxy environment variables or
+   `BUN_VERBOSE_FETCH`. Omit the option to disable Registry access. A GitHub import approval
+   cannot authorize publication.
+3. In the project, choose **List releases**. Owners and editors can publish a
+   Component up to 512 KiB, fork an exact release, or update a grant-free fork
+   with new bytes and a new version. Check the WIT world, parent and SHA-256.
+   Only an owner can confirm withdrawal. Viewers can list metadata only.
+4. To publish or fetch from another directory with a matching CLI build, use
+   the **desk** origin and UUIDs. For each transfer enter the printed code under
+   that project, check the action and pins, then approve it. Save the JSON receipt.
+
+```powershell
+$scope = @('--origin','http://localhost:8791','--org-id',$orgId,'--project-id',$projectId)
+loop cloud private publish @scope --wasm echo.wasm --name echo --version 1.0.0 --world echo
+$pin = @('--release-id',$releaseId,'--digest',$digest,'--cache','./private-cache')
+loop cloud private fetch @scope @pin --out fetched.wasm
+loop cloud private offline @scope @pin --registry-org-id $registryOrgId --registry-project-id $registryProjectId --out offline.wasm
+```
+
+Use the release ID and digest from publication, and Registry IDs from the fetch
+receipt. Protect the cache and files as private plaintext. Offline verifies the
+pin and bytes without contacting Cloud or checking current access. It cannot
+fetch an uncached artifact. Neither transfer installs or executes code.
+
+The [desk adapter](../../tooling/cloud-auth/private-registry.ts) checks destination
+and visibility. [CLI approvals](../../tooling/cloud-auth/registry-session.ts) last
+at most five minutes, cover one attempt and expire with the browser session or a
+membership change. The desk records pseudonymous outcomes locally; the Registry
+commits its service-token receipt with the release. They are not one transaction.
+A timeout or logout cannot undo a dispatched write. Refresh and compare pins
+before retrying. See [conflicts and withdrawal](../../crates/loop-cloud/README.md#conflict-and-withdrawal-rules)
+for retained history, service upgrades and rollback.
 
 ## Accounts and credentials
 

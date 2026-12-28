@@ -221,7 +221,7 @@ impl MetadataDb {
         let version = tx
             .query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))
             .map_err(sql_error)?;
-        if !(0..=3).contains(&version) {
+        if !(0..=4).contains(&version) {
             return Err(CloudError::Internal("unsupported registry schema".into()));
         }
         if version < 2 {
@@ -518,20 +518,37 @@ impl MetadataDb {
         &self,
         input: PublishInput<'_>,
     ) -> Result<(ComponentRecord, i64), CloudError> {
-        self.publish_record(input, None)
+        self.publish_record(input, None, false)
     }
 
     pub(crate) fn publish_record(
         &self,
         input: PublishInput<'_>,
         publisher: Option<&str>,
+        create_only: bool,
     ) -> Result<(ComponentRecord, i64), CloudError> {
         if let Backend::Managed(pg) = &self.backend {
-            return pg.publish(&input, publisher);
+            return pg.publish(&input, publisher, create_only);
         }
 
         let mut guard = self.sqlite()?;
-        let conn = guard.transaction().map_err(sql_error)?;
+        let conn = guard
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .map_err(sql_error)?;
+        if create_only && conn.query_row("SELECT EXISTS(SELECT 1 FROM components WHERE project_id=? AND name=? AND version=?)", params![input.project_id,input.name,input.version], |r| r.get::<_,bool>(0)).map_err(sql_error)? {
+            return Err(CloudError::Conflict("release version already exists".into()));
+        }
+        if let (Some(digest), Some(parent)) =
+            (input.forked_from_digest, input.forked_from_release_id)
+            && query_visible_release(&conn, Some(input.org_id), digest, Some(parent))?.is_none()
+        {
+            return Err(CloudError::Forbidden("parent unavailable".into()));
+        }
+        if let Some(token) = publisher
+            && !active_token(&conn, token, input.org_id)?
+        {
+            return Err(CloudError::Forbidden("publisher revoked".into()));
+        }
         let result = Self::publish_in(&conn, &input, publisher)?;
         conn.commit().map_err(sql_error)?;
         Ok(result)
@@ -583,6 +600,7 @@ impl MetadataDb {
                  JOIN orgs o ON o.id = c.org_id
                  JOIN projects p ON p.id = c.project_id
                  WHERE (c.visibility = 'public' OR c.org_id = COALESCE(?1, ''))
+                    AND NOT EXISTS (SELECT 1 FROM truth_events e WHERE e.org_id=c.org_id AND e.kind='component.withdrawn' AND e.payload_json->>'release_id'=c.release_id)
                  ORDER BY c.created_at DESC, c.rowid DESC",
             )
             .map_err(|e| CloudError::Internal(e.to_string()))?;
@@ -670,7 +688,8 @@ impl MetadataDb {
         if release_id.is_none() {
             let conn = self.sqlite()?;
             let ambiguous: bool = conn.query_row(
-                "SELECT EXISTS(SELECT 1 FROM components WHERE digest = ?1 AND (org_id = ?2 OR visibility = 'public') AND release_id != ?3)",
+                "SELECT EXISTS(SELECT 1 FROM components c WHERE digest = ?1 AND (org_id = ?2 OR visibility = 'public') AND release_id != ?3
+                  AND NOT EXISTS (SELECT 1 FROM truth_events e WHERE e.org_id=c.org_id AND e.kind='component.withdrawn' AND e.payload_json->>'release_id'=c.release_id))",
                 params![digest, org, source.release_id], |row| row.get(0),
             ).map_err(sql_error)?;
             if ambiguous {
@@ -680,6 +699,40 @@ impl MetadataDb {
             }
         }
         Ok(source)
+    }
+
+    pub(crate) fn withdraw(
+        &self,
+        release: &ComponentRecord,
+        actor: &str,
+    ) -> Result<i64, CloudError> {
+        if let Backend::Managed(pg) = &self.backend {
+            return pg.withdraw(release, actor);
+        }
+        let mut guard = self.sqlite()?;
+        let tx = guard
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .map_err(sql_error)?;
+        if !active_token(&tx, actor, &release.org_id)?
+            || query_visible_release(
+                &tx,
+                Some(&release.org_id),
+                &release.digest,
+                Some(&release.release_id),
+            )?
+            .is_none()
+        {
+            return Err(CloudError::Forbidden("release unavailable".into()));
+        }
+        let now = now_secs();
+        let (payload, hash) = withdrawal(release, actor, now);
+        tx.execute("INSERT INTO truth_events(org_id, kind, payload_json, event_hash, created_at) VALUES(?, 'component.withdrawn', ?, ?, ?)", params![release.org_id, payload.to_string(), hash, now]).map_err(sql_error)?;
+        // Older writers cannot enforce withdrawals. Fence downgrade in this commit.
+        tx.pragma_update(None, "user_version", 4)
+            .map_err(sql_error)?;
+        let seq = tx.last_insert_rowid();
+        tx.commit().map_err(sql_error)?;
+        Ok(seq)
     }
 
     pub fn fork_lineage(
@@ -987,6 +1040,25 @@ fn insert_release(
 
 // Digest-only clients keep seeing the original release. Never substitute a
 // different release when a client pinned a specific catalog entry.
+fn active_token(conn: &Connection, token: &str, org: &str) -> Result<bool, CloudError> {
+    conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM api_tokens WHERE id=? AND org_id=? AND revoked=0)",
+        params![token, org],
+        |r| r.get(0),
+    )
+    .map_err(sql_error)
+}
+
+// Keep the immutable release and shared object in backups. The ledger is also
+// the withdrawal index, so no second set of tombstones can drift on restore.
+fn withdrawal(release: &ComponentRecord, actor: &str, now: i64) -> (serde_json::Value, String) {
+    let payload = serde_json::json!({"action":"withdraw", "release_id":release.release_id, "digest":release.digest,
+        "project_id":release.project_id, "publisher_token_id":actor});
+    let hash =
+        sha256_hex(format!("{}:{}:{now}:{payload}", release.org_id, release.digest).as_bytes());
+    (payload, hash)
+}
+
 fn query_visible_release(
     conn: &Connection,
     org_id: Option<&str>,
@@ -1002,6 +1074,7 @@ fn query_visible_release(
          JOIN projects p ON p.id = c.project_id
          WHERE (c.org_id = ?1 OR c.visibility = 'public') AND c.digest = ?2
            AND (?3 IS NULL OR c.release_id = ?3)
+           AND NOT EXISTS (SELECT 1 FROM truth_events e WHERE e.org_id=c.org_id AND e.kind='component.withdrawn' AND e.payload_json->>'release_id'=c.release_id)
          ORDER BY (c.org_id = ?1) DESC, c.rowid ASC LIMIT 1",
         params![org_id, digest, release_id],
         row_to_component,

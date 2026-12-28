@@ -23,9 +23,17 @@ def verify_restore(source, restored, listing):
         if source[field] != restored[field]:
             raise ValueError(f'restored {field} differs')
     releases = _index(source['components'], 'release_id')
-    for rows in (restored['components'], listing):
-        if _index(rows, 'release_id') != releases:
-            raise ValueError('release inventory differs')
+    if _index(restored['components'], 'release_id') != releases:
+        raise ValueError('release inventory differs')
+    visible = releases.copy()
+    for event in source['truth_events']:
+        if event.get('kind') == 'component.withdrawn':
+            pin = event['payload']
+            release = visible.pop(pin['release_id'], None)
+            if not release or release['digest'] != pin['digest'] or release['visibility'] != 'private':
+                raise ValueError('invalid withdrawal')
+    if _index(listing, 'release_id') != visible:
+        raise ValueError('visible release inventory differs')
     expected = {row['digest'] for row in releases.values()}
     for bundle in (source, restored):
         blobs = _index(bundle['blobs'], 'digest')

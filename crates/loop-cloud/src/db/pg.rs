@@ -150,7 +150,9 @@ impl Pg {
                 .await?
             {
                 Some(row) => {
-                    if row.try_get::<_, i32>(0)? != 2 || row.try_get::<_, String>(1)? != namespace {
+                    if !matches!(row.try_get::<_, i32>(0)?, 2 | 3)
+                        || row.try_get::<_, String>(1)? != namespace
+                    {
                         return Err(CloudError::Conflict(
                             "incompatible registry schema or S3 namespace".into(),
                         ));
@@ -330,9 +332,33 @@ impl Pg {
         &self,
         input: &PublishInput<'_>,
         publisher: Option<&str>,
+        create_only: bool,
     ) -> Result<(ComponentRecord, i64)> {
         self.run(async |db| {
+            // The session lease serializes writers. Recheck after the CAS upload.
             let tx = db.transaction().await?;
+            if create_only && tx.query_opt(
+                "SELECT 1 FROM components WHERE project_id=$1 AND name=$2 AND version=$3 LIMIT 1",
+                &[&input.project_id, &input.name, &input.version],
+            ).await?.is_some() {
+                return Err(CloudError::Conflict("release version already exists".into()));
+            }
+            if let (Some(digest), Some(parent)) =
+                (input.forked_from_digest, input.forked_from_release_id)
+            {
+                visible(&tx, Some(input.org_id), digest, Some(parent)).await?;
+            }
+            if let Some(token) = publisher
+                && tx
+                    .query_opt(
+                        "SELECT 1 FROM api_tokens WHERE id=$1 AND org_id=$2 AND NOT revoked",
+                        &[&token, &input.org_id],
+                    )
+                    .await?
+                    .is_none()
+            {
+                return Err(CloudError::Forbidden("publisher revoked".into()));
+            }
             let now = now_secs();
             let id = random_hex::<16>()?;
             insert_release(&tx, input, &id, now).await?;
@@ -351,6 +377,22 @@ impl Pg {
         })
     }
 
+    pub(super) fn withdraw(&self, release: &ComponentRecord, actor: &str) -> Result<i64> {
+        self.run(async |db| {
+            let tx = db.transaction().await?;
+            visible(&tx, Some(&release.org_id), &release.digest, Some(&release.release_id)).await?;
+            let now = now_secs();
+            let (payload, hash) = super::withdrawal(release, actor, now);
+            // Older writers must refuse this store rather than resurrect a withdrawn release.
+            tx.execute("UPDATE loop_registry_schema SET version=3 WHERE singleton AND version=2", &[]).await?;
+            let seq = tx.query_opt("INSERT INTO truth_events(org_id, kind, payload_json, event_hash, created_at)
+                SELECT org_id, 'component.withdrawn', $1, $2, $3 FROM api_tokens WHERE org_id=$4 AND id=$5 AND NOT revoked RETURNING seq",
+                &[&payload,&hash,&now,&release.org_id,&actor]).await?.ok_or_else(|| CloudError::Forbidden("publisher revoked".into()))?.try_get(0)?;
+            tx.commit().await?;
+            Ok(seq)
+        })
+    }
+
     pub(super) fn get(
         &self,
         caller: Option<&str>,
@@ -364,8 +406,10 @@ impl Pg {
                 && id.is_none()
                 && db
                     .query_opt(
-                        "SELECT 1 FROM components WHERE digest=$1 AND (org_id=$2 OR
-                visibility='public') AND release_id<>$3 LIMIT 1",
+                        &format!(
+                            "SELECT 1 FROM components c WHERE digest=$1 AND (org_id=$2 OR
+                visibility='public') AND release_id<>$3 AND {ACTIVE} LIMIT 1"
+                        ),
                         &[&digest, &caller, &rec.release_id],
                     )
                     .await?
@@ -387,9 +431,10 @@ impl Pg {
         project: Option<&str>,
     ) -> Result<Vec<ComponentRecord>> {
         self.run(async |db| {
+            let filter = active_filter(caller);
             let query = format!(
                 "{RELEASES}
-                WHERE (c.org_id=$1 OR c.visibility='public')
+                WHERE (c.org_id=$1 OR c.visibility='public') AND {filter}
                   AND ($2::text IS NULL OR o.slug=$2) AND ($3::text IS NULL OR p.slug=$3)
                   AND ($4::text IS NULL OR strpos(lower(c.name),lower($4))>0
                        OR strpos(lower(c.wit_world),lower($4))>0 OR strpos(c.digest,lower($4))>0)
@@ -475,6 +520,17 @@ impl Pg {
                     c.release_id.clone()
                 };
                 insert_release(&tx, &PublishInput::from(c), &rid, c.created_at).await?;
+            }
+            if bundle
+                .truth_events
+                .iter()
+                .any(|e| e.kind == "component.withdrawn")
+            {
+                tx.execute(
+                    "UPDATE loop_registry_schema SET version=3 WHERE singleton AND version=2",
+                    &[],
+                )
+                .await?;
             }
             for e in &bundle.truth_events {
                 tx.execute(
@@ -675,6 +731,12 @@ async fn insert_release(
     .await?;
     Ok(())
 }
+const ACTIVE: &str = "NOT EXISTS (SELECT 1 FROM truth_events e WHERE e.org_id=c.org_id AND e.kind='component.withdrawn' AND e.payload_json->>'release_id'=c.release_id)";
+// Only private releases can be withdrawn. The anonymous curated reader must
+// never need SELECT on the tenant ledger, even for a query returning no rows.
+fn active_filter(caller: Option<&str>) -> &'static str {
+    if caller.is_some() { ACTIVE } else { "TRUE" }
+}
 const RELEASES: &str = "SELECT c.release_id, c.forked_from_release_id, c.digest, c.org_id, o.slug,
                 c.project_id, p.slug, c.name, c.version, c.wit_world, c.wit_source,
                 c.requested_capabilities_json, c.visibility, c.size_bytes,
@@ -687,9 +749,10 @@ async fn visible(
     digest: &str,
     id: Option<&str>,
 ) -> Result<ComponentRecord> {
+    let filter = active_filter(caller);
     let query = format!(
         "{RELEASES} WHERE c.digest=$1 AND (c.org_id=$2 OR c.visibility='public') AND
-                ($3::text IS NULL OR c.release_id=$3) ORDER BY (c.org_id=$2) DESC,
+                ($3::text IS NULL OR c.release_id=$3) AND {filter} ORDER BY (c.org_id=$2) DESC,
                 c.release_order LIMIT 1"
     );
     if let Some(r) = db.query_opt(&query, &[&digest, &caller, &id]).await? {

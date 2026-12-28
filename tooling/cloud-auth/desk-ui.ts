@@ -1,7 +1,8 @@
 import { h, type UiNode } from '@loop-kit/ui';
 import type { DeskCommand, DeskView, PairSelection, PairApproval } from './contracts';
+import { createRegistry, type RegistryRequest } from './registry-ui';
 
-export type DeskAction = DeskCommand | ({ action: 'preview' } & PairSelection) | ({ action: 'approve' } & PairApproval);
+export type DeskAction = DeskCommand | RegistryRequest | ({ action: 'preview' } & PairSelection) | ({ action: 'approve' } & PairApproval);
 
 export const text = (key: string, text: string) => h('text', { key, text });
 
@@ -13,7 +14,10 @@ export function createDesk(root: HTMLElement, redraw: () => void, submit: (comma
   let confirming = '';
   const drafts = new Map<string, string>();
 
+  const registry = createRegistry(root, redraw, submit);
+
   function reset() {
+    registry.reset();
     actions.clear();
     pages.clear();
     drafts.clear();
@@ -26,6 +30,7 @@ export function createDesk(root: HTMLElement, redraw: () => void, submit: (comma
     if (previous?.context !== next.context) return reset();
     const roles = new Map(next.organizations.map(org => [org.id, org.role]));
     if (previous.organizations.some(org => roles.get(org.id) !== org.role)) return reset();
+    registry.reconcile(previous, next);
     if (saved?.action === 'organization') drafts.delete('organization-input');
     if (saved?.action === 'project' || saved?.action === 'invite') drafts.delete(`org-${saved.orgId}-${saved.action}-input`);
   }
@@ -91,11 +96,12 @@ export function createDesk(root: HTMLElement, redraw: () => void, submit: (comma
               !org.projects.length && text(`${key}-empty`, 'No projects yet.'),
               page(`${key}-files`, 'projects', org.projects, 10, (project, j) => {
                 const name = text(`${key}-${j}-project`, project.name);
-                if (view.pairing?.orgId !== org.id || view.pairing.projectId !== project.id) {
-                  return h('column', { key: `${key}-${j}-entry` }, name, owner && text(`${key}-${j}-hint`, `Project ID: ${project.id}`));
-                }
+                const pair = view.pairing?.orgId === org.id && view.pairing.projectId === project.id;
                 const pin = preview;
-                return h('column', { key: 'pair' }, name,
+                return h('column', { key: `${key}-${j}-entry` }, name,
+                  (owner || (view.registry?.projectId === project.id && org.role === 'editor')) && text(`${key}-${j}-hint`, `Project ID: ${project.id}`),
+                  registry.render(view, org, project.id, disabled, button, page),
+                  pair && h('column', { key: 'pair' },
                   text('pair-hint', 'Only enter a code from your own terminal. Sign out to revoke access.'),
                   pin ? h('column', { key: 'pair-review' }, text('pair-repo', `Import from ${pin.repo}`),
                     text('pair-sha', pin.revision), text('pair-limit', 'Read this revision only. GitHub keeps write access.'),
@@ -105,7 +111,7 @@ export function createDesk(root: HTMLElement, redraw: () => void, submit: (comma
                     : h('column', { key: 'pair-entry' }, text('pair-label', 'CLI pairing code'),
                       h('row', { key: 'pair-controls' }, h('input', { key: 'pair-code', label: 'CLI pairing code', disabled, value: drafts.get('pair-code') ?? '' }),
                         button('pair-preview', 'Review import', () => submit({ ...target, action: 'preview', projectId: project.id,
-                          userCode: (drafts.get('pair-code') ?? '').trim().toUpperCase() })))));
+                          userCode: (drafts.get('pair-code') ?? '').trim().toUpperCase() }))))));
               })),
             owner && h('column', { key: `${key}-members` }, text(`${key}-members-title`, 'Members'),
               text(`${key}-hint`, 'Use the exact principal of an account in your tenant. Viewer access starts immediately.'),
@@ -129,10 +135,13 @@ export function createDesk(root: HTMLElement, redraw: () => void, submit: (comma
       }));
   }
 
-  return { render, reconcile, reset, review(pin?: PairApproval) { preview = pin; drafts.delete('pair-code'); },
+  return { render, reconcile, reset, registry, review(pin?: PairApproval) { preview = pin; drafts.delete('pair-code'); },
     activate: (key: string) => actions.get(key)?.(),
     remember(input: HTMLInputElement) {
-      if (input.dataset.loopKey) drafts.set(input.dataset.loopKey, input.value);
+      const key = input.dataset.loopKey;
+      if (!key || input.type === 'file') return;
+      if (key.startsWith('registry-')) registry.remember(key, input.value);
+      else drafts.set(key, input.value);
     },
   };
 }
@@ -151,7 +160,8 @@ export function decorate(root: HTMLElement) {
       element.setAttribute('aria-level', key === 'title' ? '1' : key === 'organizations-title' ? '2' : key.endsWith('-name') ? '3' : '4');
     }
     if (element instanceof HTMLInputElement) {
-      element.maxLength = key.endsWith('-invite-input') ? 128 : 64;
+      if (element.type === 'file') continue;
+      element.maxLength = key.endsWith('-invite-input') || key === 'registry-world-input' ? 128 : 64;
       element.autocomplete = 'off';
       element.spellcheck = false;
     }

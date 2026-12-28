@@ -10,9 +10,9 @@ const page = `<!doctype html>
 <script type="module" src="/browser.js"></script></head>
 <body><main id="app"></main></body></html>`;
 
-/** Loopback only. No registry, operator routes, filesystem serving or proxy. */
+/** Loopback only. No operator routes, filesystem serving or general proxy. */
 export async function serve(provider: IdentityProvider, invitations: Invitation[], port: number, databasePath: string,
-  github?: import('./pairing').GitHubOptions) {
+  github?: import('./pairing').GitHubOptions, registry?: import('./private-registry').RegistryOptions) {
   const origin = `http://localhost:${port}`;
   const build = await Bun.build({ entrypoints: [join(import.meta.dir, 'browser.ts')], target: 'browser', env: 'disable' });
   if (!build.success || build.outputs.length !== 1) throw new Error('Could not build sign-in UI');
@@ -24,14 +24,16 @@ export async function serve(provider: IdentityProvider, invitations: Invitation[
   ]);
   const desk = new DeskStore(databasePath);
   try {
-    const auth = createAuth({ provider, origin, invitations, desk, github });
+    const auth = createAuth({ provider, origin, invitations, desk, github, registry });
     const server = Bun.serve({
-      hostname: '127.0.0.1', port, development: false, maxRequestBodySize: github ? 256 * 1024 : 1024, idleTimeout: 90,
+      hostname: '127.0.0.1', port, development: false, maxRequestBodySize: registry ? 704 * 1024 : github ? 256 * 1024 : 1024, idleTimeout: 90,
       async fetch(request) {
         const url = new URL(request.url);
         if (request.headers.get('host') !== `localhost:${port}` || url.origin !== origin) return new Response(null, { status: 403 });
-        if (github && request.method === 'POST' && url.pathname !== '/api/github/webhook' &&
-            (await request.clone().arrayBuffer()).byteLength > 1024) return new Response(null, { status: 413 });
+        const upload = registry && (url.pathname === '/api/registry' || url.pathname === '/api/registry/execute');
+        const limit = github && url.pathname === '/api/github/webhook' ? 256 * 1024 : 1024;
+        if ((github || registry) && !upload && request.method === 'POST' &&
+            (await request.clone().arrayBuffer()).byteLength > limit) return new Response(null, { status: 413 });
         const asset = request.method === 'GET' && assets.get(url.pathname);
         const response = asset ? new Response(asset[0], { headers: { 'Content-Type': asset[1] } }) : await auth.fetch(request);
         response.headers.set('Cache-Control', 'no-store');

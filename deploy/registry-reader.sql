@@ -8,8 +8,8 @@ BEGIN
     IF current_setting('loop.reader_database', true) IS DISTINCT FROM current_database() THEN
         RAISE EXCEPTION 'expected dedicated database name not set or mismatched';
     END IF;
-    IF NOT EXISTS (SELECT FROM public.loop_registry_schema WHERE singleton AND version = 2) THEN
-        RAISE EXCEPTION 'expected a bootstrapped v2 registry';
+    IF NOT EXISTS (SELECT FROM public.loop_registry_schema WHERE singleton AND version IN (2, 3)) THEN
+        RAISE EXCEPTION 'expected a bootstrapped v2 or v3 registry';
     END IF;
     IF EXISTS (
         SELECT FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace

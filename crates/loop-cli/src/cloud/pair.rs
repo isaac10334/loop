@@ -1,4 +1,4 @@
-//! One browser-approved import. Never use registry credentials or server-supplied URLs.
+//! Browser-approved desk actions. Never use saved credentials or server-supplied URLs.
 use super::featured::{lower_hex, origin};
 use anyhow::{Context, Result, anyhow, ensure};
 use reqwest::{Client, RequestBuilder, StatusCode, Url};
@@ -14,6 +14,59 @@ struct Pair {
     client: Client,
     root: Url,
     pin: Value,
+    api: &'static str,
+}
+
+pub(super) fn desk_origin(input: &str) -> Result<Url> {
+    let input = input.strip_suffix('/').unwrap_or(input);
+    // Match only the local desk sandbox. Pin localhost below, without DNS or proxies.
+    if input == "http://localhost:8791" {
+        return Ok(Url::parse(input)?);
+    }
+    let url = origin(input)?;
+    ensure!(url.scheme() == "https", "pairing requires an HTTPS origin");
+    Ok(url)
+}
+
+fn token(grant: &Value) -> Result<&str> {
+    grant["token"]
+        .as_str()
+        .filter(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_graphic()))
+        .context("invalid pairing token")
+}
+
+fn check_expiry(grant: &Value) -> Result<()> {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis();
+    ensure!(
+        grant["expiresAt"]
+            .as_u64()
+            .is_some_and(|ms| u128::from(ms) > now),
+        "invalid or expired pairing grant"
+    );
+    Ok(())
+}
+
+// A registry grant is consumed by execute. Never retry it or call the import revoke route.
+pub(super) async fn registry(root: Url, pin: Value, payload: Value, limit: usize) -> Result<Value> {
+    let pair = Pair::build(root, "registry", pin)?;
+    let grant = pair.approve(send, std::io::stdout(), POLL_INTERVAL).await?;
+    ensure!(!crate::dev::cancellation_requested(), "pairing cancelled");
+    ensure!(
+        grant["orgId"] == pair.pin["orgId"] && grant["projectId"] == pair.pin["projectId"],
+        "unexpected registry grant scope"
+    );
+    check_expiry(&grant)?;
+    let request = pair.post("execute", &payload).bearer_auth(token(&grant)?);
+    let (status, receipt) = send_bounded(request, limit).await?;
+    ensure!(
+        status == StatusCode::OK,
+        "registry action failed ({status})"
+    );
+    ensure!(
+        receipt["orgId"] == pair.pin["orgId"] && receipt["projectId"] == pair.pin["projectId"],
+        "unexpected registry receipt scope"
+    );
+    Ok(receipt)
 }
 
 pub(super) async fn run(input: &str, repo: &str, revision: &str) -> Result<()> {
@@ -23,16 +76,7 @@ pub(super) async fn run(input: &str, repo: &str, revision: &str) -> Result<()> {
 
 impl Pair {
     fn new(input: &str, repo: &str, revision: &str) -> Result<Self> {
-        let input = input.strip_suffix('/').unwrap_or(input);
-        // Match only the local desk sandbox. Pin localhost below, without DNS or proxies.
-        let local = input == "http://localhost:8791";
-        let root = if local {
-            Url::parse(input)?
-        } else {
-            let url = origin(input)?;
-            ensure!(url.scheme() == "https", "pairing requires an HTTPS origin");
-            url
-        };
+        let root = desk_origin(input)?;
         let (owner, name) = repo.split_once('/').context("expected --repo owner/name")?;
         ensure!(
             (1..=39).contains(&owner.len())
@@ -52,36 +96,47 @@ impl Pair {
             lower_hex(revision, 40),
             "expected 40 lowercase hex digits for --revision"
         );
+        Self::build(root, "cli", json!({"repo":repo, "revision":revision}))
+    }
+
+    fn build(root: Url, api: &'static str, pin: Value) -> Result<Self> {
         let client = Client::builder()
-            .https_only(!local)
+            .https_only(root.scheme() == "https")
             .resolve("localhost", ([127, 0, 0, 1], 8791).into())
             .redirect(reqwest::redirect::Policy::none())
             .no_proxy()
-            .timeout(Duration::from_secs(85))
+            .timeout(Duration::from_secs(85));
+        let client = if api == "registry" {
+            client.retry(reqwest::retry::never())
+        } else {
+            client
+        };
+        let client = client
             .build()
             .map_err(|_| anyhow!("could not initialize pairing client"))?;
         Ok(Self {
             client,
             root,
-            pin: json!({"repo":repo, "revision":revision}),
+            pin,
+            api,
         })
     }
 
     fn post(&self, action: &str, body: &Value) -> RequestBuilder {
         let mut url = self.root.clone();
-        url.set_path(&format!("/api/cli/{action}"));
+        url.set_path(&format!("/api/{}/{action}", self.api));
         self.client
             .post(url)
             .header(reqwest::header::CACHE_CONTROL, "no-store")
             .json(body)
     }
 
-    async fn exchange<F>(
+    async fn approve<F>(
         &self,
         mut request: impl FnMut(RequestBuilder) -> F,
         mut output: impl Write,
         interval: Duration,
-    ) -> Result<()>
+    ) -> Result<Value>
     where
         F: Future<Output = Result<(StatusCode, Value)>>,
     {
@@ -98,9 +153,17 @@ impl Pair {
                 && code.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-'),
             "invalid user code"
         );
+        let instruction = if self.api == "registry" {
+            // Only local, validated intent fields. Never print a server-supplied
+            // URL, receipt, device secret or grant during review.
+            writeln!(output, "Review the local request: {}", self.pin)?;
+            "compare the project, action and pins before approval"
+        } else {
+            "choose a project"
+        };
         writeln!(
             output,
-            "Open {} to sign in, enter code {code}, and choose a project.",
+            "Open {} to sign in, enter code {code}, and {instruction}.",
             self.root
         )?;
         output.flush()?;
@@ -121,10 +184,20 @@ impl Pair {
         .await
         .context("pairing timed out")??;
 
-        let token = grant["token"]
-            .as_str()
-            .filter(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_graphic()))
-            .context("invalid pairing token")?;
+        Ok(grant)
+    }
+
+    async fn exchange<F>(
+        &self,
+        mut request: impl FnMut(RequestBuilder) -> F,
+        mut output: impl Write,
+        interval: Duration,
+    ) -> Result<()>
+    where
+        F: Future<Output = Result<(StatusCode, Value)>>,
+    {
+        let grant = self.approve(&mut request, &mut output, interval).await?;
+        let token = token(&grant)?;
         // Keep every fallible grant/receipt check inside this block so even a failed
         // import gets one cleanup attempt. Never replace its error with a revoke error.
         let imported: Result<()> = async {
@@ -135,13 +208,7 @@ impl Pair {
                     .all(|&k| grant[k].as_str().is_some_and(|s| !s.trim().is_empty())),
                 "invalid pairing scope"
             );
-            let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis();
-            ensure!(
-                grant["expiresAt"]
-                    .as_u64()
-                    .is_some_and(|ms| u128::from(ms) > now),
-                "invalid or expired pairing grant"
-            );
+            check_expiry(&grant)?;
             let (status, receipt) =
                 request(self.post("import", &self.pin).bearer_auth(token)).await?;
             ensure!(status == StatusCode::OK, "cloud import failed ({status})");
@@ -169,6 +236,10 @@ impl Pair {
 
 // Transport and decoder errors may contain remote input. Return only local diagnostics.
 async fn send(request: RequestBuilder) -> Result<(StatusCode, Value)> {
+    send_bounded(request, MAX_RESPONSE).await
+}
+
+async fn send_bounded(request: RequestBuilder, limit: usize) -> Result<(StatusCode, Value)> {
     let mut response = request
         .send()
         .await
@@ -184,7 +255,7 @@ async fn send(request: RequestBuilder) -> Result<(StatusCode, Value)> {
         .map_err(|_| anyhow!("pairing response failed"))?
     {
         ensure!(
-            body.len() + chunk.len() <= MAX_RESPONSE,
+            chunk.len() <= limit.saturating_sub(body.len()),
             "pairing response too large"
         );
         body.extend_from_slice(&chunk);

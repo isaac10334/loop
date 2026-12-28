@@ -9,9 +9,12 @@ use std::path::PathBuf;
 
 mod featured;
 mod pair;
+mod private;
 
 #[derive(Subcommand)]
 pub enum CloudCommand {
+    /// Publish or retrieve a private release without installing or running it.
+    Private(Box<private::Command>),
     /// Sign in and choose a project in the browser for one pinned import. Saves no credentials.
     Pair {
         /// Trusted HTTPS origin or the local staging desk at http://localhost:8791.
@@ -231,6 +234,7 @@ pub fn run(command: CloudCommand) -> Result<()> {
 
 async fn run_async(command: CloudCommand) -> Result<()> {
     match command {
+        CloudCommand::Private(command) => private::run(*command).await,
         CloudCommand::Pair {
             origin,
             repo,
