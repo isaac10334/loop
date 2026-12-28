@@ -2,6 +2,7 @@
 import { readFileSync } from 'node:fs';
 import { home, playground, experiments } from './landing-content';
 import { marketplaceMarkup } from './workbench/template';
+import { alphaOrigin } from './workbench/kit-panel';
 import { blogPublication } from './blog';
 import { topbar, searchDialog } from './shell';
 import { escapeHtml as e } from './render';
@@ -54,7 +55,7 @@ export function destinations(base: URL) {
             <p>Our first kit packages three ways to supply a color palette to the same app. Compare the Rust, JavaScript and WebAssembly providers across two releases.</p>
             <a href="../blog/loop-kit-0-3-0/">How we check an update →</a>
           </div>
-          <div class="loop-market" data-cloud-catalog><p>Enable JavaScript to check downloads here, or <a href="https://registry.ijharvey456.workers.dev/api/v1/featured-kits">read the catalog as JSON</a>.</p></div>
+          <div class="loop-market" data-cloud-catalog><p>Enable JavaScript to check downloads here, or <a href="${alphaOrigin}/api/v1/featured-kits">read the catalog as JSON</a>.</p></div>
         </section>
         <section class="field-note operations">
           <div><h2>Before you run a kit</h2><p>We check each manifest against a hash shipped with this site. A match confirms the files, not the author’s identity. Inspect native code and dependencies before you build locally.</p><a href="../docs/reference/cli.html">CLI reference</a></div>

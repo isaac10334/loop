@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test';
 import { blogPublication } from './index';
+import { alphaOrigin } from '../workbench/kit-panel';
 import { posts, type Post } from './posts';
 
 const base = new URL('https://example.test/team/loop/');
@@ -62,7 +63,7 @@ test('the release story links to the alpha and lists independent SDK versions wi
   expect(page.body).toContain('href="../loop-kit-0-2-0/"');
   expect(page.body).toContain('href="../../docs/reference/cli.html"');
   expect(page.body).toContain('href="../../marketplace/"');
-  expect(page.body).toContain('https://registry.ijharvey456.workers.dev');
+  expect(page.body).toContain(`${alphaOrigin}/api/v1/featured-kits`);
   const source = files['blog/loop-kit-0-3-0/index.md']!;
   for (const text of ['read-only', 'loop-core', '@loop-kit/host-browser', 'loop profile develop']) {
     expect(page.body).toContain(text);

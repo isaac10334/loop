@@ -4,7 +4,7 @@ In [0.2.0](./loop-kit-0-2-0.md), we showed how an app could swap one implementat
 
 ## Loop Cloud alpha
 
-The [Registry](https://registry.ijharvey456.workers.dev/api/v1/featured-kits) holds two versions of our first kit, `kit-workshop`. Each includes a small app and three implementations of the same service, written for Rust, JavaScript and WebAssembly. The app stays the same across releases. Two of its dependencies change.
+The [Registry](https://registry.loopkit.duckdns.org:8443/api/v1/featured-kits) holds two versions of our first kit, `kit-workshop`. Each includes a small app and three implementations of the same service, written for Rust, JavaScript and WebAssembly. The app stays the same across releases. Two of its dependencies change.
 
 To see what that means for an update, open [Marketplace](https://isaac10334.github.io/loop/marketplace/), expand **Provider kits** and choose **Browse Loop Cloud alpha**. Select 1.0.0, copy its manifest SHA-256 into the expected hash field, then select 1.1.0. The browser refuses the download. The kit still has the right name and offers the same interface, but its contents have changed.
 
