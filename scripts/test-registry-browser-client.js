@@ -24,8 +24,8 @@ globalThis.review = async ({ origin, kits, entries }) => {
   try {
     const rows = await client.list();
     if (catalog.kits.length !== kits.length || rows.length !== entries.length) throw new Error('Unexpected catalog size');
-    for (const kit of catalog.kits) {
-      const pin = kits.find(k => k.packageSha256 === kit.packageSha256);
+    for (const [index, kit] of catalog.kits.entries()) {
+      const pin = kits[index];
       if (!pin || Object.keys(kit).some(key => kit[key] !== pin[key])) throw new Error('Kit pin mismatch');
       checkAlphaKit(origin, kit);
       await catalog.verify(kit, signal, pin.manifestSha256);

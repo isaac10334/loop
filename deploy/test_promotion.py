@@ -32,10 +32,13 @@ class Promotion(unittest.TestCase):
                              source_sha256=sha(b'(component)'), target='wasm32', license='MIT', revision='a' * 40)
         self.plan = dict(schema=1, provider=self.provider, project_id='public-id', kits=[])
         for version in ['1.0.0', '1.1.0']:
-            labels = dict(name='palette', version=version, contract='demo:color/tint', target='wasm32')
+            labels = dict(name='palette', version=version, contract='demo:color/tint@1.0.0', target='wasm32')
             pin = sha(b'source')
-            manifest = json.dumps(dict(**labels, providers=[{'files': {'source': pin}}])).encode()
-            package = json.dumps(dict(schema=1, manifest=encode(manifest), blobs={pin: encode(b'source')})).encode()
+            manifest = json.dumps(dict(schema=1, **labels, sourceSha256=pin, lockSha256=sha(b'lock'),
+                                       toolchain='fixture', providers=[dict(id='demo', kind='npm',
+                                                                         files={'source': pin})])).encode()
+            package = json.dumps(dict(schema=1, manifest=encode(manifest), blobs={pin: encode(b'source')}),
+                                 separators=(',', ':')).encode()
             self.plan['kits'].append(dict(**labels, packageSha256=sha(package),
                                           manifestSha256=sha(manifest), sizeBytes=len(package)))
             (self.files / sha(package)).write_bytes(package)
@@ -81,7 +84,11 @@ class Promotion(unittest.TestCase):
         path = self.files / 'review.json'
         raw = json.dumps(self.plan).encode()
         path.write_bytes(raw)
-        return promote(review(path, digest or sha(raw), self.files), 9999, self.credentials)
+        menu, evidence = promote(review(path, digest or sha(raw), self.files), 9999, self.credentials)
+        self.assertEqual(evidence['project_id'], 'public-id')
+        self.assertEqual(evidence['truth_event_seq'], 1)
+        self.assertEqual(evidence['release_id'], '1' * 32)
+        return menu
 
     def test_two_kits_and_one_provider_with_separate_authority(self):
         menu = self.stage()
@@ -92,10 +99,19 @@ class Promotion(unittest.TestCase):
         for value in self.credentials.values():
             self.assertNotIn(value, json.dumps(menu))
 
+    def test_no_operator_secret_when_publishing_only_a_component(self):
+        self.plan['kits'] = []
+        with self.assertRaises(Failure):
+            self.stage()
+        self.assertFalse(self.seen)
+        del self.credentials['operator']
+        self.assertEqual(self.stage()['kits'], [])
+        self.assertEqual(len(self.seen), 3)
+
     def test_all_local_inputs_checked_before_requests(self):
         with self.assertRaises(Failure):
             self.stage('0' * 64)
-        for key, value in [('source', 'edited'), ('digest', '../secret'), ('visibility', 'private'),
+        for key, value in [('source', 'edited'), ('wit_world', '+'), ('digest', '../secret'), ('visibility', 'private'),
                            ('requested_capabilities', ['network']), ('forked_from_digest', '0' * 64)]:
             with patch.dict(self.provider, {key: value}), self.assertRaises(Failure):
                 self.stage()
@@ -103,6 +119,35 @@ class Promotion(unittest.TestCase):
         with self.assertRaises(Failure):
             self.stage()
         self.assertEqual(self.seen, [])
+
+    def test_http_separates_secrets_and_does_not_follow_redirects(self):
+        from http.server import BaseHTTPRequestHandler, HTTPServer
+        from threading import Thread
+        observed = []
+
+        class Writer(BaseHTTPRequestHandler):
+            def do_POST(self):
+                observed.append((self.path, self.headers.get('Authorization'),
+                                 self.headers.get('X-Loop-Admin-Token')))
+                self.send_response(307)
+                self.send_header('Location', '/other')
+                self.end_headers()
+
+            def log_message(self, *args):
+                pass
+
+        with HTTPServer(('127.0.0.1', 0), Writer) as server:
+            worker = Thread(target=server.serve_forever)
+            worker.start()
+            try:
+                for path, token, kit in [('kits/test', 'admin', True), ('components', 'publisher', False)]:
+                    with self.assertRaises(Failure):
+                        promotion['request'](server.server_port, path, token, b'test', kit=kit)
+            finally:
+                server.shutdown()
+                worker.join()
+        self.assertEqual(observed, [('/api/v1/kits/test', None, 'admin'),
+                                    ('/api/v1/components', 'Bearer publisher', None)])
 
     def test_reject_wrong_authority_before_upload(self):
         for obj, change in [(self.context, dict(private_releases=False)), (self.context, dict(scopes=['admin'])),

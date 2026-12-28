@@ -24,6 +24,7 @@ def review(plan, sha256, files):
             and all(isinstance(v, str) for v in provider.values()), 'unexpected provider fields')
     require(all(re.fullmatch(r'[!-~]{1,128}', s) for s in [selection['project_id'],
             *(provider[k] for k in LABELS)]), 'invalid provider label')
+    require(re.fullmatch(r'[A-Za-z0-9:/_.@-]+', provider['wit_world']), 'invalid WIT world')
     choice = {k: v for k, v in provider.items() if k not in LABELS}
     # The writer, never the operator, allocates the actual release ID.
     probe['catalog']([dict(choice, release_id='0' * 32)], menu=True)
@@ -53,9 +54,10 @@ def request(port, route, credential, body=None, *, kit=False):
 def promote(reviewed, port, credentials):
     plan, wasm, packages = reviewed
     provider = plan['provider']
-    require(isinstance(credentials, dict) and credentials.keys() == {'publisher', 'operator'}
+    required = {'publisher', 'operator'} if packages else {'publisher'}
+    require(isinstance(credentials, dict) and credentials.keys() == required
             and all(isinstance(v, str) and re.fullmatch(r'[!-~]{1,512}', v) for v in credentials.values())
-            and credentials['publisher'] != credentials['operator'], 'expected two separate credentials')
+            and credentials['publisher'] != credentials.get('operator'), 'wrong credential set')
     publisher = credentials['publisher']
     context = request(port, 'orgs', publisher)
     org = context['org']
@@ -87,7 +89,9 @@ def promote(reviewed, port, credentials):
     choice = dict(claims, source=provider['source'], digest=provider['digest'], release_id=release['release_id'])
     probe['catalog']([choice], menu=True)
     require(request(port, 'blobs/' + choice['digest'], publisher) == wasm, 'provider readback mismatch')
-    return dict(schema=1, entries=[choice], kits=plan['kits'])
+    evidence = dict(project_id=plan['project_id'], release_id=choice['release_id'],
+                    truth_event_seq=receipt['truth_event_seq'], **labels)
+    return dict(schema=1, entries=[choice], kits=plan['kits']), evidence
 
 
 def main():
@@ -108,8 +112,11 @@ def main():
     require(len(raw) <= 4096, 'credentials too large')
     credentials = json.loads(raw, object_pairs_hook=probe['unique'])
     args.out.mkdir(mode=0o700)  # Never replace a live menu or an earlier attempt.
-    menu = promote(reviewed, args.writer_port, credentials)
+    menu, evidence = promote(reviewed, args.writer_port, credentials)
     data = json.dumps(menu, sort_keys=True, ensure_ascii=False).encode('utf-8')
+    evidence.update(menu_sha256=hashlib.sha256(data).hexdigest(), plan_sha256=args.sha256)
+    with (args.out / 'receipt.json').open('x', encoding='utf-8') as dest:
+        json.dump(evidence, dest, sort_keys=True)
     require(len(data) <= probe['MENU_LIMIT'], 'menu too large')
     with (args.out / 'menu.json').open('xb') as dest:
         dest.write(data)
