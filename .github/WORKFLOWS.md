@@ -39,6 +39,21 @@ artifacts and an already transitive dependency moved out of dev-dependencies.
 Running the pinned action's fallback cleanup rebuilt six crates in 4.83s.
 Isolating cleanup rebuilt only the workspace binary in 1.05s.
 
+[PR #208](https://github.com/isaac10334/loop/pull/208) merged at
+`5c43d9279496ba65aab58af7c356a15a516da5ea` with the reviewed tree.
+The [Windows job](https://github.com/isaac10334/loop/actions/runs/52491043290)
+took 10m06s, compared with 19m26s on #207 and 10m29s on #205. The CLI and
+SDK step took 4m26s and compiled five crates. Main had refreshed the archive,
+so this exact hit measured the warm path. The aged fixture above isolates
+the change to partial hits.
+
+Local package checks on eight packages took 11.66s cold (24 script processes),
+0.54s unchanged (zero), 0.52s after a CLI source edit (zero), 2.07s after a
+host-native edit (three) and 6.16s after a capabilities edit (15 across five
+packages). These counts exclude Git and tool probes. A four-crate Cargo
+fixture ran four test binaries cold and warm, one after a leaf edit and
+three after a shared edit. A seeded failure exited 101.
+
 For existing packages, run `pwsh -NoProfile -File scripts/setup-publishers.ps1`
 to preview the upstream bindings. Add `-Apply` in a private interactive terminal
 for registry setup; use `-Registry npm` or `-Registry crates` to retry one side.
