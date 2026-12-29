@@ -150,3 +150,51 @@ A separate QJS 0.4.4 trial exposed an extra `init` export and returned
 `ok(2147483648)` where the contract required `err(2147483648)`. It failed
 qualification. Other TypeScript toolchains, resource lifetimes and async
 calls need their own evidence.
+
+## Can a Component render a stereo block in time?
+
+Keep this Component on a render worker. The [offline host](host/src/bin/audio_block.rs)
+met the 128-frame budget in this run, but lifting each result allocated a vector.
+The simulated callback takes a complete block or writes silence. It never enters
+Wasmtime, waits for a producer, allocates, logs or opens a device.
+
+From the repository root with wasm-tools 1.263.0 and the Rust host cache above,
+run the fixed [gain fixture](host/gain.wat) with these commands.
+
+```powershell
+$guest = Join-Path $env:TEMP ("gain-" + [guid]::NewGuid() + ".wasm")
+wasm-tools parse examples/measure-provider/host/gain.wat -o $guest
+wasm-tools validate $guest
+cargo run --locked --release --manifest-path examples/measure-provider/host/Cargo.toml --target-dir $hostTarget --bin audio_block -- $guest
+```
+
+On 2026-12-29, Windows x64, i7-12700F, rustc 1.98.0 and Wasmtime 48.0.0
+produced these nearest-rank times in microseconds. Each path warmed up for
+2,000 blocks then ran 100,000 back-to-back. A miss exceeds 128/48,000 s
+(about 2,667 µs). The Component used one fixed 64 KiB page and 20,000 fuel
+per call. Its SHA-256 was
+`bcef0119e94854cc64f5d5c368224f441e47ada3183db6a9f264395ad8ceaa7a`.
+
+| Path | Median | p99 | p99.9 | Worst | Misses | Allocations/block | Copies/block |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Native | 0.3 | 0.3 | 0.4 | 43.2 | 0 | 0 | 1 |
+| Component | 0.9 | 1.0 | 1.6 | 92.9 | 0 | 1 | 3 |
+
+Timing includes rendering and consumption, including fuel reset, argument
+lowering, result lifting and vector disposal for Wasm. Input preparation,
+compilation, instantiation and verification happen outside the timer.
+Both paths passed exact checks of every interleaved f32 sample. Gain starts
+at unity and changes to 0.5 then −0.25 at two frame offsets sweeping all
+first-half and second-half pairs, including adjacent frames 63 and 64.
+
+The counter covers Rust global allocation requests on the calling thread.
+It excludes OS mappings and other threads. Copy counts follow the data path,
+not hardware traffic. Both consumers copy 1,024 bytes. Wasm also copies
+1,024 bytes into guest scratch and 1,024 back into the vector. The guest
+reuses that scratch in place and receives events as scalar arguments.
+
+A separate injected trap after frame 63 took 68 µs. The failed call published
+no samples. The consumer overwrote all 256 values with silence in 0.5 µs
+with zero allocations. The host discarded the instance. These single observations
+exclude scheduling, device jitter and inter-thread handoff. This sequential
+simulation establishes neither live latency nor a hard real-time guarantee.
