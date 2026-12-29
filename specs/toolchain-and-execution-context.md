@@ -29,8 +29,39 @@ requires its own execution and refusal tests.
 
 ## Choosing a tool for a task
 
-**Proposed.** A language provider understands a project. It discovers source,
-lockfiles and targets, proposes recipes, generates bindings and maps diagnostics.
+**Implemented for standalone checks.** Pass a complete project text map and
+an optional target (empty for the default) to
+[`loop_host::language_tasks::discover`](../crates/loop-host/src/language_tasks.rs).
+It returns a validated `TaskPlan`, the source digest, local dependency edges
+with aliases, lockfiles and conventional generated inputs. Discovery reads
+no disk and runs no configuration, generator or compiler. An ambiguous root,
+missing local manifest or unsupported target fails before tool selection.
+
+| Root | Supported project | Check |
+| --- | --- | --- |
+| `Cargo.toml` | Locked package with local path dependencies and default sources or a library path | Offline locked Cargo check for the tool host |
+| `moon.mod` | Literal name and optional version, empty `moon.pkg` or one local import block per package | MoonBit check for Wasm |
+| `tsconfig.json` | Strict JSON, explicit files, exact local paths aliases, ES2020 through ES2024 | TypeScript check without emit |
+
+The host supplies one bounded [source snapshot](../crates/loop-core/src/workspace.rs)
+without build output. The node includes every supplied file so indirect imports,
+hidden files and checked-in generator output affect action identity. Files under
+`generated/` or named `generated.*` or `*.generated.*` are labeled for review.
+This conservative closure can over-invalidate. It cannot detect omitted inputs
+or establish hermetic execution. Keep `out/` vacant for the host receipt.
+
+The [native proof](../crates/loop-host/tests/language_projects.rs) runs the
+same node interface against three local projects. Set `LOOP_CARGO`,
+`LOOP_MOON_HOME` (the prepared MoonBit directory), `LOOP_NODE` and
+`LOOP_TSC_JS` to approved absolute paths. Run
+`cargo test --locked -p loop-host --test language_projects -- --include-ignored`.
+The test driver supplies the tools and combines stdout and stderr. Pass that
+log and the compiler working directory to `Discovery::diagnostics` for one-based
+locations in declared files. Retain the raw log for messages without locations.
+The proof covers local checks only. It grants no execution rights and makes
+no browser compilation or routing claim.
+
+**Proposed composition.** Language providers can also generate bindings.
 A task provider composes those recipes. A toolchain provider resolves and leases
 exact tool bytes. An executor uses them in an admitted environment. These roles
 can ship together but have different contracts and grants. Adding a tool version
