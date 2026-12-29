@@ -2,6 +2,7 @@
 //! verifies package identity and grants before opening a session.
 #![forbid(unsafe_code)]
 
+mod abi;
 mod encode;
 mod program;
 mod readback;
@@ -10,6 +11,7 @@ mod revision;
 pub use revision::{ShaderBuild, ShaderRevision};
 pub mod shader;
 mod validate;
+pub(crate) use validate::limit;
 
 use anyhow::{Context, Result, ensure};
 use pollster::block_on;
@@ -78,6 +80,7 @@ impl Session {
         });
         let adapter = block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))
             .context("request Vulkan adapter")?;
+        program.validate_for(budget, &adapter.limits())?;
         let (device, queue) = block_on(adapter.request_device(&wgpu::DeviceDescriptor::default()))
             .context("open GPU device")?;
         Self::from_device(program, budget, device, queue)

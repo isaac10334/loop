@@ -8,7 +8,7 @@ use std::{cell::Cell, collections::BTreeMap, env};
 use anyhow::{Context, Result};
 use loop_host::{
     profile::Linked,
-    runtime::{GPU, Grants, Instance, LOOKUP},
+    runtime::{GPU, Grants, Instance, LOOKUP, Limits},
 };
 
 fn grants(exposure: u32) -> Grants {
@@ -65,6 +65,30 @@ fn scoped_grants_and_transactional_frames() -> Result<()> {
             "E_LOOKUP_GRANT",
         );
     }
+
+    let stock = Limits::default();
+    let plan = Instance::preflight(&linked, pin, &grants(17), stock, stock)?.unwrap();
+    let resident = plan.validate(Default::default())?;
+    let short = Limits {
+        resident_bytes: resident - 1,
+        ..stock
+    };
+    denied(
+        Instance::launch_with_limits(&linked, pin, grants(17), short, short),
+        "E_GPU_LIMIT: resident",
+    );
+    let tight = Limits {
+        commands: 3,
+        ..stock
+    };
+    let mut limited = Instance::launch_with_limits(&linked, pin, grants(17), tight, tight)?;
+    denied(
+        limited.frame(&limited.input()),
+        "E_GPU_LIMIT: commands requested=4 available=3",
+    );
+    committed(&limited, 0);
+    assert!(limited.cancellation().retired());
+    drop(limited);
 
     let mut old = launch(grants(17))?;
     let mut sibling = launch(grants(62))?;
