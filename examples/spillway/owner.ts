@@ -43,7 +43,7 @@ async function prepare() {
     ['/timeline.css', 'timeline.css', 'text/css'],
     ['/material.css', 'material.css', 'text/css'],
     ['/inspector.css', 'inspector.css', 'text/css'],
-    ['/kernel.wgsl', '../../crates/loop-cli/src/game_host/scene_gpu/atlas/pages.wgsl', 'text/plain'],
+    ['/kernel.wgsl', 'pages.wgsl', 'text/plain'],
   ] as const)
     assets.set(url, { data: await Bun.file(join(here, path)).text(), type: `${type}; charset=utf-8` });
   if (controls)

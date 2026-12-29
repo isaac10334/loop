@@ -91,5 +91,36 @@ reject a truncated log and compare an edit across a camera origin change with
 an unculled restart. Selection uses explicit `--restore-state` paths, not a
 replication or conflict-resolution service.
 
+## Replicate an edit locally
+
+Build the [filter](../composed-filter/README.md) with its default warm provider
+and normal shader. Review both profiles, their pinned files and the filter's
+exposure of 17. From this directory, supply the two reviewed SHA-256 values
+and a fresh results directory.
+
+```powershell
+python check_sessions.py --loop (Get-Command loop).Source --results out/sessions `
+  --volume out/volume.loop.toml --volume-pin $volumePin `
+  --filter ../composed-filter/out/filter.loop.toml --filter-pin $filterPin
+```
+
+[session.py](session.py) implements a trusted, single-writer example over stock
+Program v1. The caller pairs each reviewed profile digest with its supported
+options. The supervisor rejects a missing option or version before invoking Loop.
+
+| Option | What the supervisor does |
+| --- | --- |
+| `camera-keys@1` | Send an orbit key on the final frame. The guest owns rebasing. |
+| `logical-checkpoint@1` | Read or write a local VXL1 file selected by the caller. |
+| `snapshot-replica@1` | Forward a full reply with its profile digest and next revision to a fresh process. |
+
+The receiver stages bytes in a temporary directory and advances only after
+the guest returns identical bytes. The check compares rendered pixels after
+orbit and again after carving, rejects gaps, wrong profiles and stale revisions,
+then checks the filter against its CPU reference on the same executable.
+The revision counter lasts for one supervisor session. Peers are trusted local
+processes. Network transport, authentication and concurrent edits are outside
+this example.
+
 To refresh both vendored WIT files, run `python build.py --copy-wit-from DIR` with
 `composed-volume/wit/volume.wit` and `runtime/wit/runtime.wit` under `DIR`.

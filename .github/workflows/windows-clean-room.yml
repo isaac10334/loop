@@ -30,6 +30,7 @@ on:
       - 'loop.tasks.json'
       - 'packages/workspace/**'
       - 'examples/workbench/**'
+      - 'examples/spillway/pages.wgsl'
       # Exclude only known non-inputs. Some Markdown is embedded in Rust or
       # projected into the workbench; new docs and scripts stay covered.
       - '!contracts/README.md'

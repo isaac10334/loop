@@ -49,6 +49,26 @@ It uses the public instance API rather than a CLI subprocess. The
 and browser GPU services instead. Neither requires a development service in the
 frame loop. See [support](public/support.md) for the limits of these source builds.
 
+### Compose a GPU session
+
+Use Program v1 with [application and gpu @0.1.0](../contracts/runtime/wit/runtime.wit).
+The linked profile pins the Component graph and GPU program. Stock Loop checks
+the exact GPU importer and any lookup provider separately. The application owns
+the camera transform, buffer layout, shaders and meaning of the frame reply.
+
+The [local supervisor](../examples/composed-volume/README.md#replicate-an-edit-locally)
+matches each requested option against the reviewed application's offer and the
+operator's available options before launch. Camera input uses frame keys. A
+logical checkpoint persists the reply. A replica sends that reply to another
+instance as its first input. Each can run independently. These conventions add
+no host imports or permissions. The filter needs none of the three.
+
+Existing field-v1 projects still select the replay adapter. It embeds the
+[Spillway kernel](../examples/spillway/pages.wgsl) at build time so offline
+replay needs no external shader lookup. Its fixed page packing and CPU sample
+comparison remain specific to that wire format. Keep v1 scalar and v2 logical
+saves with their original Components and pins.
+
 ## Browser and desktop wiring
 
 The **two official kits** are our own **Rust desktop host** (Wasmtime execution,

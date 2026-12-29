@@ -110,3 +110,43 @@ impl GameComponentRuntime {
         Ok(())
     }
 }
+
+#[test]
+fn legacy_checkpoints_preserve_wire_bytes_and_scene_digests() -> Result<()> {
+    // Frozen replay files: pretty scalar v1 and compact logical v2.
+    let scalar = br#"{
+  "version": 1,
+  "scope": "sandbox",
+  "componentSha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "brushSha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+  "scene": {
+    "tick": 17,
+    "phaseMilli": 250,
+    "paused": false,
+    "speedMilli": 1000,
+    "markerOffsetMilli": -32,
+    "gain": 4,
+    "showDetails": true
+  },
+  "stateSha256": "927cbcec2c5e60454656aaa23b2b0cf099836b29113b55a60eab1fb28254f791"
+}"#;
+    let logical = concat!(
+        r#"{"version":2,"scope":"sandbox","#,
+        r#""componentSha256":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","#,
+        r#""brushSha256":"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc","#,
+        r#""scene":{"tick":17,"phaseMilli":250,"paused":false,"#,
+        r#""speedMilli":1000,"markerOffsetMilli":-32,"gain":4,"showDetails":true,"#,
+        r#""logical":{"schema":"sample:field","version":1,"bytes":[0,128,255]}},"#,
+        r#""stateSha256":"3bb86d205815825e477d9892915f2029c9413089750ab1c43fa8da70c2235a31"}"#,
+    );
+    for bytes in [scalar.as_slice(), logical.as_bytes()] {
+        let saved: super::ScopedCheckpoint = serde_json::from_slice(bytes)?;
+        assert_eq!(saved.version, saved.scene.checkpoint_version());
+        assert_eq!(
+            saved.state_sha256,
+            super::sha256_bytes(&serde_json::to_vec(&saved.scene)?)
+        );
+        assert_eq!(saved.encode()?, bytes);
+    }
+    Ok(())
+}
