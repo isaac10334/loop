@@ -132,15 +132,18 @@ recomputes light every frame. The trusted page owns its pipeline and bindings;
 canvas configuration, buffers and optional query set. No WIT import or guest
 GPU authority is added.
 
-### Windows receipt — 2026-12-29 local time
+### Windows receipt â€” 2026-12-29 local time
 
 Headless Chrome 159.0.8154.113 reported non-fallback NVIDIA Ampere for both
 timed sessions. Windows listed one GPU, a GeForce RTX 3060 with driver
 32.0.16.1742 (`Get-CimInstance Win32_VideoController | Select-Object Name,DriverVersion`).
 The run used the 0.3.0 browser host at c7b1468 and the shader above
-(SHA-256 `9e3b7d2c18647ea97474eb5d133ddcc907065f91b66130564bd7cbf79ac4ac8f`).
+(SHA-256 with CRLF as measured
+`9e3b7d2c18647ea97474eb5d133ddcc907065f91b66130564bd7cbf79ac4ac8f`,
+with LF in Git
+`2412126d8218ec8c6e4d0d6d1b5697b19b44a9e7c26f4617366466bb8a081ed9`).
 
-The first 1920×1080 frame took **388.9 ms** from the first real adapter request
+The first 1920Ã—1080 frame took **388.9 ms** from the first real adapter request
 through queue completion. Acquisition took 328.9 ms, renderer and simulation
 setup 49.8 ms, tick zero 1.3 ms, CPU submission 1.0 ms and the remaining wait
 7.9 ms. This single cold sample excludes browser launch and navigation.
@@ -149,13 +152,13 @@ remained intact.
 
 The [probe](../../experiments/browser-webgpu/page.mjs) destroys the active
 device directly and requires the session's loss handler to close it. A new
-device on the same canvas draws at 960×540 without timestamp support, resizes
+device on the same canvas draws at 960Ã—540 without timestamp support, resizes
 and passes both pixel checks. Aborting that session destroys its device.
 A third session starts the seeded replay from scratch and disposes twice
 after validation. This exercises intentional loss and reconstruction.
 A driver reset and uninterrupted state recovery remain untested.
 
-After 60 warm-up ticks, 600 samples at 1920×1080 gave these nearest ranks.
+After 60 warm-up ticks, 600 samples at 1920Ã—1080 gave these nearest ranks.
 
 | Milliseconds | p50 | p95 | p99 | Max |
 | --- | ---: | ---: | ---: | ---: |
