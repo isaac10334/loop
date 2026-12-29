@@ -1,7 +1,7 @@
 //! Cross-engine semantic document vectors through the public native host API.
 use loop_host::document_runtime::{
-    Cancellation, DocumentGrant, DocumentPort, DocumentRights, DocumentRuntime, Failure,
-    MemoryDocument, Profile, SurfacePort,
+    Cancellation, DocumentGrant, DocumentPort, DocumentRights, DocumentRuntime, DocumentScope,
+    Failure, MemoryDocument, Profile, SurfacePort,
 };
 use loop_host::native_kit::NativeSurface;
 use serde::Deserialize;
@@ -137,8 +137,23 @@ async fn semantic_document_vectors() {
         } else {
             DocumentRights::VIEWER
         };
-        let grant = DocumentGrant::new(storage.clone(), "principal".into(), rights, Duration::ZERO);
-        let lease = grant
+        let grant = DocumentGrant::new(
+            storage.clone(),
+            "principal".into(),
+            DocumentRights::EDITOR,
+            Duration::ZERO,
+        );
+        let expiry = tokio::time::Instant::now() + DEADLINE;
+        let scope = |rights, depth| DocumentScope {
+            principal: "principal".into(),
+            epoch: "epoch".into(),
+            rights,
+            expires_at: expiry,
+            depth,
+        };
+        let parent = grant.bind(scope(DocumentRights::EDITOR, 1)).unwrap();
+        let child = parent.delegate(scope(rights, 0)).unwrap();
+        let lease = child
             .issue("principal", "epoch".into(), Cancellation::default())
             .unwrap();
         let (surface, frames) = surface();
@@ -160,7 +175,7 @@ async fn semantic_document_vectors() {
             assert_eq!(frames.lock().unwrap().len(), 1);
             match v.before_activate.as_str() {
                 "none" => {}
-                "revoke" => grant.revoke(),
+                "revoke" => parent.revoke(),
                 "replace-generation" => grant.set_rights(DocumentRights::EDITOR),
                 other => panic!("unknown beforeActivate {other}"),
             }

@@ -208,15 +208,17 @@ async function semanticStart(id: string) {
   const vector = vectors.vectors.find(v => v.id === id);
   if (vectors.schemaVersion !== 1 || !vector || activeSemantic) throw new Error(`Invalid semantic vector start: ${id}`);
   const owner = createDocumentOwner({ source: vectors.initialSource, authorize: p => p === "author" });
-  const grant = owner.issue({ principal: "author", read: true, write: vector.write });
+  const scope = { principal: "author", read: true, write: true, epoch: id, expiresAt: performance.now() + 60_000, depth: 1 };
+  const parent = owner.issueBound(scope);
+  const child = owner.delegate(parent, { ...scope, write: vector.write, depth: 0 });
   const { dom, surface } = semanticCatalog(root);
   try {
     let catalogRejected = false;
     try { await surface.render({ revision: 0, root: h("input", { key: "not-reviewed" }) }); }
     catch (error) { catalogRejected = error instanceof TypeError && error.message === "Outside reviewed button/text catalog"; }
     assert(catalogRejected && root.childElementCount === 0 && dom.frame === undefined, "Unreviewed input reached presentation");
-    const session = await createPolyengineSession(semanticOptions(input, owner, grant, surface));
-    activeSemantic = { vector, owner, grant, dom, session, run: semanticRun(session) };
+    const session = await createPolyengineSession(semanticOptions(input, owner, child, surface));
+    activeSemantic = { vector, owner, grant: parent, dom, session, run: semanticRun(session) };
     return { sha256: input.artifact.sha256, vectorId: id, unreviewedDomSupportedInputRejected: true };
   } catch (error) { surface.dispose(); owner.dispose(); throw error; }
 }

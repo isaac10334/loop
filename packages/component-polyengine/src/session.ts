@@ -45,6 +45,8 @@ export async function createPolyengineSession(options: PolyengineSessionOptions)
   if (!!options.translation === !!options.translatorBytes) throw new TypeError("Supply exactly one reviewed translation or translator asset");
   if (options.translation && !/^[a-f0-9]{64}$/.test(options.artifact.translationSha256 ?? "")) throw new TypeError("Prepared translation requires reviewed translationSha256");
   if (options.artifact.profile === "semantic" && !options.surface) throw new TypeError("Semantic profile requires a dedicated surface");
+  // A retained worker must never redirect to a later binding on a reused options object.
+  const { owner, grant } = options.document;
   const worker = new Worker(options.workerUrl, { type: "module", name: "loop-component" });
   const controller = new AbortController();
   let closed = false, active = false, id = 0, hostCalls = 0;
@@ -115,8 +117,8 @@ export async function createPolyengineSession(options: PolyengineSessionOptions)
     const work = (async () => {
       try {
         let value: unknown;
-        if (request.operation === "read") value = await options.document.owner.read(options.document.grant, controller.signal);
-        else if (request.operation === "write") { checkSource(request.source); checkExpectedRevision(request.expectedRevision); const committed = await options.document.owner.write(options.document.grant, request.expectedRevision, request.source, controller.signal); committedRevision = committed.revision; value = committed; }
+        if (request.operation === "read") value = await owner.read(grant, controller.signal);
+        else if (request.operation === "write") { checkSource(request.source); checkExpectedRevision(request.expectedRevision); const committed = await owner.write(grant, request.expectedRevision, request.source, controller.signal); committedRevision = committed.revision; value = committed; }
         else if (request.operation === "nextEvent" && options.surface && options.artifact.profile === "semantic") { await renderCompletion; value = await options.surface.nextEvent(); }
         else throw new DocumentOperationError({ kind: "denied" });
         send({ type: "hostResult", id: request.id, value });

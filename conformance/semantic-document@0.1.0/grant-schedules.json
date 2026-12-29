@@ -1,0 +1,12 @@
+[
+  {
+    "steps": ["begin", "revoke", "denied", "sibling"],
+    "revision": "1",
+    "source": "sibling"
+  },
+  {
+    "steps": ["begin", "commit", "revoke"],
+    "revision": "1",
+    "source": "leaf"
+  }
+]

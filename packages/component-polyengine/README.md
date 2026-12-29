@@ -54,6 +54,20 @@ console.log((await owner.read(grant, signal)).source);
 owner.dispose();
 ```
 
+For delegation, start with `owner.issueBound({ principal, read, write, epoch,
+expiresAt, depth })`. Pass that ticket and a child scope to `owner.delegate`.
+The owner can name another principal. The document and nonempty epoch stay
+fixed, rights may only narrow, and the `performance.now()` deadline may only
+move earlier. Depth starts at 0–32 and must decrease on each edge. Bounded
+writes require read access because they return snapshots. Every ancestor's
+policy applies through commit. Legacy `issue` grants cannot delegate.
+
+Keep the owner in trusted host code. Revoking a ticket invalidates its subtree,
+aborts pending bounded work and leaves prior commits intact. A trusted
+`beforeOperation` callback must observe its signal for prompt cancellation.
+Work stays pending until the callback settles. Revoke unused grants or dispose
+the owner to release timers and invalidate all tickets.
+
 To run a Component, bundle a module worker that imports `installPolyengineWorker`
 from this public package root and calls it once. Call `createPolyengineSession`
 with its URL, verified `componentBytes`, expected artifact SHA-256/world digest,

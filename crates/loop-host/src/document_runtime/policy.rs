@@ -9,7 +9,7 @@ use std::{
     },
     time::Duration,
 };
-use tokio::sync::Notify;
+use tokio::{sync::Notify, time::Instant};
 
 /// Storage transaction port. Implementations must serialize the closure with all
 /// other readers/writers and commit only its successful result. No implicit retry.
@@ -89,7 +89,7 @@ struct Owner {
     principal: String,
     pending: AtomicUsize,
     handles: AtomicUsize,
-    revoked: Cancellation,
+    changed: Notify,
     delay: Duration,
 }
 /// Host-issued authorization owner; never exposed to Component imports.
@@ -112,14 +112,14 @@ impl DocumentGrant {
             principal,
             pending: AtomicUsize::new(0),
             handles: AtomicUsize::new(0),
-            revoked: Cancellation::default(),
+            changed: Notify::new(),
             delay,
         }))
     }
     /// Permanent revocation. All retained handles fail and pending work wakes.
     pub fn revoke(&self) {
         self.0.policy.lock().unwrap().revoked = true;
-        self.0.revoked.cancel();
+        self.0.changed.notify_waiters();
     }
     /// Rights changes invalidate all prior generations, including pending writes.
     pub fn set_rights(&self, rights: DocumentRights) {
@@ -129,6 +129,7 @@ impl DocumentGrant {
             .checked_add(1)
             .expect("grant generation exhausted");
         p.rights = rights;
+        self.0.changed.notify_waiters();
     }
     pub fn pending(&self) -> usize {
         self.0.pending.load(Ordering::SeqCst)
@@ -150,16 +151,160 @@ impl DocumentGrant {
         if p.revoked {
             return Err(Failure::Revoked);
         }
+        Ok(self.lease(p.generation, epoch, cancellation, None))
+    }
+    fn lease(
+        &self,
+        generation: u64,
+        epoch: String,
+        cancellation: Cancellation,
+        branch: Option<Arc<Node>>,
+    ) -> DocumentLease {
         self.0.handles.fetch_add(1, Ordering::SeqCst);
-        Ok(DocumentLease(Arc::new(Lease {
+        DocumentLease(Arc::new(Lease {
             owner: self.0.clone(),
-            generation: p.generation,
+            generation,
+            branch,
             epoch,
             cancellation,
-        })))
+        }))
+    }
+
+    /// Start a bounded tree for this document and principal. Only the host
+    /// retains the controller. Replacing root policy invalidates the whole tree.
+    pub fn bind(&self, scope: DocumentScope) -> Result<DocumentBranch, Failure> {
+        let policy = self.0.policy.lock().unwrap();
+        if policy.revoked {
+            return Err(Failure::Revoked);
+        }
+        if scope.principal != self.0.principal || scope.depth > 32 {
+            return Err(Failure::Denied);
+        }
+        scope.restrict(policy.rights)?;
+        Ok(DocumentBranch {
+            grant: self.clone(),
+            generation: policy.generation,
+            node: Arc::new(Node {
+                scope,
+                parent: None,
+                revoked: AtomicBool::new(false),
+            }),
+        })
+    }
+}
+
+/// Host input only. The deadline uses the local monotonic clock.
+#[derive(Clone, Debug)]
+pub struct DocumentScope {
+    pub principal: String,
+    pub epoch: String,
+    pub rights: DocumentRights,
+    pub expires_at: Instant,
+    pub depth: u8,
+}
+impl DocumentScope {
+    fn restrict(&self, ceiling: DocumentRights) -> Result<(), Failure> {
+        if self.principal.is_empty()
+            || self.epoch.is_empty()
+            || self.expires_at <= Instant::now()
+            || (self.rights.write && !self.rights.read)
+            || (self.rights.read && !ceiling.read)
+            || (self.rights.write && !ceiling.write)
+        {
+            return Err(Failure::Denied);
+        }
+        Ok(())
+    }
+}
+struct Node {
+    scope: DocumentScope,
+    parent: Option<Arc<Node>>,
+    revoked: AtomicBool,
+}
+
+// Caller holds the document policy mutex. Each child inherits the generation
+// and has an equal or earlier deadline, so only its own clock check is needed.
+fn validate(
+    policy: &GrantState,
+    generation: u64,
+    node: Option<&Node>,
+) -> Result<DocumentRights, Failure> {
+    if policy.revoked || generation != policy.generation {
+        return Err(Failure::Revoked);
+    }
+    let Some(leaf) = node else {
+        return Ok(policy.rights);
+    };
+    if Instant::now() >= leaf.scope.expires_at {
+        return Err(Failure::Revoked);
+    }
+    let mut cursor = Some(leaf);
+    while let Some(current) = cursor {
+        if current.revoked.load(Ordering::Relaxed) {
+            return Err(Failure::Revoked);
+        }
+        cursor = current.parent.as_deref();
+    }
+    Ok(leaf.scope.rights)
+}
+
+/// A trusted host controller. Clones share revocation. Only leases cross into
+/// the runtime, and no guest import can derive, redirect or reset a branch.
+#[derive(Clone)]
+pub struct DocumentBranch {
+    grant: DocumentGrant,
+    generation: u64,
+    node: Arc<Node>,
+}
+impl DocumentBranch {
+    pub fn delegate(&self, scope: DocumentScope) -> Result<Self, Failure> {
+        let policy = self.grant.0.policy.lock().unwrap();
+        let rights = validate(&policy, self.generation, Some(&self.node))?;
+        let parent = &self.node.scope;
+        if scope.depth >= parent.depth
+            || scope.epoch != parent.epoch
+            || scope.expires_at > parent.expires_at
+        {
+            return Err(Failure::Denied);
+        }
+        scope.restrict(rights)?;
+        Ok(Self {
+            grant: self.grant.clone(),
+            generation: self.generation,
+            node: Arc::new(Node {
+                scope,
+                parent: Some(self.node.clone()),
+                revoked: AtomicBool::new(false),
+            }),
+        })
+    }
+    pub fn issue(
+        &self,
+        principal: &str,
+        epoch: String,
+        cancellation: Cancellation,
+    ) -> Result<DocumentLease, Failure> {
+        let policy = self.grant.0.policy.lock().unwrap();
+        validate(&policy, self.generation, Some(&self.node))?;
+        if principal != self.node.scope.principal || epoch != self.node.scope.epoch {
+            return Err(Failure::Denied);
+        }
+        Ok(self.grant.lease(
+            self.generation,
+            epoch,
+            cancellation,
+            Some(self.node.clone()),
+        ))
+    }
+    pub fn revoke(&self) {
+        let owner = &self.grant.0;
+        let _policy = owner.policy.lock().unwrap();
+        self.node.revoked.store(true, Ordering::Relaxed);
+        owner.changed.notify_waiters();
     }
 }
 struct Lease {
+    branch: Option<Arc<Node>>,
     owner: Arc<Owner>,
     generation: u64,
     epoch: String,
@@ -223,26 +368,38 @@ impl DocumentLease {
             }
         }
         let _pending = Pending(owner.clone());
-        tokio::select! {
-            biased;
-            _ = self.0.cancellation.cancelled() => return Err(Failure::Cancelled),
-            _ = owner.revoked.cancelled() => return Err(Failure::Revoked),
-            _ = tokio::time::sleep(owner.delay) => {}
+        let branch = self.0.branch.as_deref();
+        let mut delay = tokio::time::sleep(owner.delay);
+        if let Some(node) = branch {
+            let deadline = delay.deadline().min(node.scope.expires_at);
+            delay = tokio::time::sleep_until(deadline);
+        }
+        tokio::pin!(delay);
+        loop {
+            // Subscribe before checking to avoid losing a concurrent revoke.
+            let changed = owner.changed.notified();
+            validate(&owner.policy.lock().unwrap(), self.0.generation, branch)?;
+            tokio::select! {
+                biased;
+                _ = self.0.cancellation.cancelled() => return Err(Failure::Cancelled),
+                _ = changed => continue,
+                _ = &mut delay => break,
+            }
         }
         // Authorization, generation, cancellation, CAS and commit share one
         // linearization section. Cancellation never purports to roll back a commit.
         let p = owner.policy.lock().unwrap();
         let _commit = self.0.cancellation.0.commit.lock().unwrap();
-        if p.revoked || p.generation != self.0.generation {
-            return Err(Failure::Revoked);
-        }
+        let rights = validate(&p, self.0.generation, branch)?;
         if self.0.cancellation.is_cancelled() {
             return Err(Failure::Cancelled);
         }
-        if !p.rights.read || (write.is_some() && !p.rights.write) {
+        if !rights.read || (write.is_some() && !rights.write) {
             return Err(Failure::Denied);
         }
         owner.storage.transact(&mut |current| {
+            // Storage may have waited for another transaction.
+            validate(&p, self.0.generation, branch)?;
             let mut portable: loop_core::document::Snapshot = current.clone().into();
             let result = loop_core::document::apply_document_cas(
                 &mut portable,

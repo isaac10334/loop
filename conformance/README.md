@@ -48,6 +48,14 @@ and a stale grant after advancing the generation. The last three leave the sourc
 and revision unchanged and do not present a result frame. Keys and catalog entries
 are data, not grants. Lifecycle checks also cover pending work and failed startup.
 
+Both hosts issue a child for the guest and revoke its parent in the revoke
+vector. The [grant schedules](semantic-document@0.1.0/grant-schedules.json)
+exercise the underlying host operations separately. Start a leaf write on
+revision zero, then either revoke its parent before commit and let a sibling
+write, or commit first and verify that revocation preserves the result.
+Replay with `cargo test --locked -p loop-host --test document_grants` and
+`bun test packages/component-polyengine/test/grants.test.ts`.
+
 With workspace dependencies installed, build the public packages and existing
 guests, then run the paired gate from the repository root:
 
