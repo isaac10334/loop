@@ -323,6 +323,7 @@ pub mod dag_host;
 pub mod desktop;
 /// Async nominal document execution, separate from legacy application dispatch.
 pub mod document_runtime;
+pub mod language_tasks;
 /// Native lifecycle/presentation through bounded semantic surface ports.
 pub mod native_kit;
 #[cfg(all(windows, feature = "presentation"))]
