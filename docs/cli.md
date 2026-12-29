@@ -76,7 +76,10 @@ accepts pinned read providers and the [offline check](#run-a-reviewed-offline-ch
 lowercase ASCII letter and contain at most 64 lowercase letters, digits or
 hyphens. Duplicate names, reserved names (`dev`, `build`, `run`, `inspect`),
 unknown providers, unexpected fields and unsupported arguments are errors.
-The TOML and task files each have a 64 KiB limit.
+The TOML and task files each have a 64 KiB limit. Literal task inputs must be
+regular files with one link. The planner's root digest probes `Cargo.toml`,
+`Cargo.lock` and `package.json` when present. Each must satisfy the same file
+rule and fit within 1 MiB.
 
 ### Preview a named check offline
 

@@ -20,9 +20,17 @@ const INTERFACE: &str = "loopkit:workspace-engine/preview-api@0.1.0";
 
 /// A digest-pinned workspace Component. Only compiled code is shared between calls.
 pub struct WorkspaceEngine {
-    engine: Engine,
-    component: Component,
+    prepared: bindings::WorkspaceEnginePre<StoreLimits>,
     sha256: String,
+}
+
+fn metered_engine() -> Result<Engine> {
+    let mut config = Config::new();
+    config
+        .consume_fuel(true)
+        .wasm_component_model_async(false)
+        .cranelift_opt_level(wasmtime::OptLevel::None);
+    Ok(Engine::new(&config)?)
 }
 
 impl WorkspaceEngine {
@@ -38,12 +46,7 @@ impl WorkspaceEngine {
             sha256 == expected_sha256,
             "workspace Component digest mismatch"
         );
-        let mut config = Config::new();
-        config
-            .consume_fuel(true)
-            .wasm_component_model_async(false)
-            .cranelift_opt_level(wasmtime::OptLevel::None);
-        let engine = Engine::new(&config)?;
+        let engine = metered_engine()?;
         let component = Component::from_binary(&engine, bytes)?;
         ensure!(
             component.component_type().imports(&engine).next().is_none(),
@@ -59,11 +62,11 @@ impl WorkspaceEngine {
                 .eq([INTERFACE]),
             "workspace Component must export only {INTERFACE}"
         );
-        Ok(Self {
-            engine,
-            component,
-            sha256,
-        })
+        // Resolve the required preview entry before instantiation. Loading
+        // typed functions in the fresh store also checks their signatures.
+        let prepared =
+            bindings::WorkspaceEnginePre::new(Linker::new(&engine).instantiate_pre(&component)?)?;
+        Ok(Self { prepared, sha256 })
     }
 
     /// Exact digest of the admitted binary.
@@ -78,12 +81,8 @@ impl WorkspaceEngine {
         if let Err(reason) = query.validate_size() {
             return Ok(Reply::Refused(reason));
         }
-        let mut store = preview_store(&self.engine)?;
-        let instance = bindings::WorkspaceEngine::instantiate(
-            &mut store,
-            &self.component,
-            &Linker::new(&self.engine),
-        )?;
+        let mut store = preview_store(self.prepared.engine())?;
+        let instance = self.prepared.instantiate(&mut store)?;
         let request = wit::Request {
             selection: query.selection.clone(),
             revision: query.revision.clone(),
@@ -190,21 +189,23 @@ mod tests {
         assert!(compile("(component)").is_err());
         let skew = r#"(component (instance $i) (export "loopkit:workspace-engine/preview-api@0.1.1" (instance $i)))"#;
         assert!(compile(skew).err().unwrap().to_string().contains(INTERFACE));
+        assert!(compile(&skew.replace("0.1.1", "0.1.0")).is_err());
     }
 
     #[test]
     fn constrains_start_functions_and_initial_memory() -> Result<()> {
+        let engine = metered_engine()?;
         for body in ["(memory 1025)", "(func $spin (loop br 0)) (start $spin)"] {
-            let engine = compile(&format!(
-                r#"(component (core module $m {body}) (core instance (instantiate $m))
-                   (instance $i) (export "{INTERFACE}" (instance $i)))"#
-            ))?;
-            let mut store = preview_store(&engine.engine)?;
+            let component = Component::new(
+                &engine,
+                format!("(component (core module $m {body}) (core instance (instantiate $m)))"),
+            )?;
+            let mut store = preview_store(&engine)?;
             // Shorten the loop case without changing Wasmtime's metering mode.
             assert!(store.get_fuel()? > 0);
             store.set_fuel(10_000)?;
-            let linker = Linker::new(&engine.engine);
-            assert!(linker.instantiate(&mut store, &engine.component).is_err());
+            let linker = Linker::new(&engine);
+            assert!(linker.instantiate(&mut store, &component).is_err());
         }
         Ok(())
     }

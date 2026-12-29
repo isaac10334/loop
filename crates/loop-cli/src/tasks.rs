@@ -84,24 +84,7 @@ struct Plan {
     dag: Option<serde_json::Value>,
 }
 pub(crate) fn literal(root: &Path, name: &str) -> Result<Option<Vec<u8>>> {
-    let path = root.join(name);
-    let meta = match fs::symlink_metadata(&path) {
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        other => other?,
-    };
-    ensure!(
-        meta.is_file(),
-        "E_TASK_INPUT: {name} must be a regular file"
-    );
-    let mut bytes = Vec::new();
-    fs::File::open(path)?
-        .take(MAX_CATALOG as u64 + 1)
-        .read_to_end(&mut bytes)?;
-    ensure!(
-        bytes.len() <= MAX_CATALOG,
-        "E_TASK_INPUT: {name} exceeds 64 KiB"
-    );
-    Ok(Some(bytes))
+    loop_host::dag_host::read_root_manifest(root, name, MAX_CATALOG)
 }
 
 struct Catalog {

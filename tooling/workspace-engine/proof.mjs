@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { proveChrome } from './chrome.mjs';
@@ -62,7 +62,14 @@ try {
   mkdirSync(join(directory, 'site/workbench'), { recursive: true });
   for (const path of inputs) copyFileSync(path, join(directory, path));
   const bytes = readFileSync(engine), sha256 = hash(bytes);
-  const denied = execFileSync('wasm-tools', ['parse', 'tooling/workbench-guests/denied.wat']);
+  // Preserve the actual preview export. Add only an unreferenced import that
+  // a translator may optimize away, and require denial before translation.
+  const wat = execFileSync('wasm-tools', ['print'], { input: bytes, encoding: 'utf8', maxBuffer: 32 << 20 });
+  const denied = execFileSync('wasm-tools', ['parse'], {
+    input: wat.trimEnd().slice(0, -1) + '(import "clock" (func (result u64))))', maxBuffer: 8 << 20,
+  });
+  const world = data => execFileSync('wasm-tools', ['component', 'wit'], { input: data, encoding: 'utf8' }).replace(/\s+/g, ' ');
+  assert.equal(world(denied).replace('import clock: func() -> u64; ', ''), world(bytes));
   const bad = join(directory, 'denied.wasm');
   writeFileSync(bad, denied);
   const plannerPin = hash(readFileSync(planner));
@@ -71,7 +78,18 @@ try {
   const catalogCheck = json(['task', 'list', '--json']).tasks.find(t => t.id === 'check');
   assert.equal(catalogCheck.provider, 'local:dag-check@1');
   assert.deepEqual(catalogCheck.grants, []);
-  const query = json(['task', 'capture', 'check', ...plannerArgs, '--profile', 'bun'], selection());
+  const capture = ['task', 'capture', 'check', ...plannerArgs, '--profile', 'bun'];
+  const lock = join(directory, 'Cargo.lock');
+  for (const linked of [false, true]) {
+    if (linked) linkSync(planner, lock);
+    else writeFileSync(lock, Buffer.alloc(1024 * 1024 + 1));
+    const refusal = cli(capture, selection());
+    assert.notEqual(refusal.status, 0);
+    assert.equal(refusal.stdout, '');
+    assert.match(refusal.stderr, /E_TASK_INPUT: Cargo\.lock/);
+    unlinkSync(lock);
+  }
+  const query = json(capture, selection());
   assert.equal(query.catalogRevision, hash(readFileSync(catalog)));
   assert.equal(JSON.parse(query.graph).planner, plannerPin);
   const original = readFileSync(join(directory, inputs[3]));

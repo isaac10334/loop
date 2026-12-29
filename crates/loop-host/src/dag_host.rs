@@ -22,7 +22,7 @@ use loop_core::toolchain::{
 mod snapshot;
 #[cfg(test)]
 use loop_core::toolchain::ToolchainRegistry;
-pub use snapshot::hash_task_inputs;
+pub use snapshot::{hash_task_inputs, read_root_manifest};
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
@@ -40,14 +40,14 @@ pub fn current_platform() -> &'static str {
     }
 }
 
-/// Compute a deterministic workspace root digest from `workspace_name` + optional
-/// root files (`Cargo.toml`, `package.json`, or sorted top-level entries).
+/// Hash the three optional root manifests. Each must be a regular file with a
+/// single link and at most 1 MiB. No unspecified files enter this identity.
 pub fn compute_workspace_root_digest(workspace: &Path) -> Result<String> {
     let mut summary = BTreeMap::new();
     for probe in ["Cargo.toml", "Cargo.lock", "package.json"] {
-        let p = workspace.join(probe);
-        if p.is_file() {
-            let bytes = fs::read(&p)?;
+        if let Some(bytes) =
+            read_root_manifest(workspace, probe, loop_core::workspace_preview::MAX_DOCUMENT)?
+        {
             summary.insert(probe.to_string(), bytes_digest(&bytes));
         }
     }

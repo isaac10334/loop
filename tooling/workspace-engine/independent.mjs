@@ -77,7 +77,7 @@ export function proveIndependent({ bytes, sha256, queries, directory, denied }) 
     writeFileSync(join(cwd, 'denied.wasm'), denied, { flag: 'wx' });
     writeFileSync(join(cwd, 'malformed.wasm'), bytes.subarray(0, 4), { flag: 'wx' });
     const first = preview(queries[0]);
-    rejects(run('denied.wasm', 'invoke-v1([1])'), /imports function .clock.*not found in the linker/);
+    rejects(run('denied.wasm', first), /imports function .clock.*not found in the linker/);
     rejects(run('malformed.wasm', first), /unexpected end-of-file/);
     rejects(run(file, first, 1), /all fuel consumed/);
     const call = query => {
