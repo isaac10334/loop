@@ -1,6 +1,7 @@
 {
   "schemaVersion": 1,
   "derived": [
+    { "source": "contracts/workspace-engine/wit/preview.wit", "copy": "crates/loop-host/wit/workspace-engine/preview.wit", "reason": "Import-free workspace preview bindgen input for the packaged Rust host" },
     { "source": "contracts/task-panel/wit/panel.wit", "copy": "tooling/task-inspector/requests/component/wit/contract.wit", "reason": "Standalone task inspector diagnostic project" },
     { "source": "contracts/checks/wit/contract.wit", "copy": "examples/moonbit-check/component/wit/contract.wit", "reason": "Standalone oracle project and embedded MoonBit starter" },
     { "source": "contracts/composed-volume/wit/volume.wit", "copy": "examples/composed-volume/wit/volume.wit", "reason": "Self-contained volume guest" },

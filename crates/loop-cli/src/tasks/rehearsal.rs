@@ -2,7 +2,7 @@
 use super::*;
 use serde_json::Value;
 
-pub(super) const PROVIDER: &str = "local:rehearsal@1";
+pub(super) use loop_core::workspace_preview::REHEARSAL as PROVIDER;
 const LIMIT: u64 = 128 * 1024 * 1024;
 
 #[cfg(test)]

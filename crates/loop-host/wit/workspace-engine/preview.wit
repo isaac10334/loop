@@ -1,0 +1,53 @@
+package loopkit:workspace-engine@0.1.0;
+
+/// Pure preview. Each revision is the sha256: digest of the corresponding
+/// UTF-8 document, supplied independently by the caller. No host imports.
+interface preview-api {
+  record request {
+    /// {workspace: WorkspaceGraph, selectedNodes: string[]} in strict JSON.
+    selection: string,
+    revision: string,
+    /// Exact loop.tasks.json bytes. Task names are local to this catalog.
+    catalog: string,
+    catalog-revision: string,
+    task: string,
+    /// Available tool IDs. They convey no permission to lease or run a tool.
+    profiles: list<string>,
+    /// {provider: string, planner: sha256, graph: TaskGraph} in strict JSON.
+    graph: string,
+    graph-revision: string,
+  }
+
+  record receipt {
+    /// Canonical TaskPlan, DerivedViewManifest and per-task file digests.
+    plan: string,
+    view: string,
+    inputs: string,
+    /// Binds task, revisions, available profiles and the resolved inputs.
+    fingerprint: string,
+  }
+
+  enum refusal {
+    invalid-input,
+    stale-revision,
+    invalid-catalog,
+    missing-task,
+    wrong-provider,
+    missing-capability,
+    invalid-graph,
+    cycle,
+    incomplete-selection,
+    limit,
+  }
+
+  variant reply {
+    planned(receipt),
+    refused(refusal),
+  }
+
+  preview: func(query: request) -> reply;
+}
+
+world workspace-engine {
+  export preview-api;
+}

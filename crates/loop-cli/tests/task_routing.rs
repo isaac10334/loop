@@ -318,6 +318,43 @@ fn custom_task_pins_the_proposal_and_rejects_shadowing() {
 }
 
 #[test]
+fn capture_never_runs_config_or_accepts_an_unpinned_planner() {
+    let work = tempfile::tempdir().unwrap();
+    let root = work.path();
+    fs::write(
+        root.join("loop.config.ts"),
+        "throw Error('must remain inert')",
+    )
+    .unwrap();
+    fs::write(
+        root.join("loop.tasks.json"),
+        r#"{"version":1,"tasks":[{"id":"check","provider":"local:dag-check@1"}]}"#,
+    )
+    .unwrap();
+    fs::write(root.join("untrusted.wasm"), b"invalid component").unwrap();
+    let result = cli(
+        root,
+        &[
+            "task",
+            "capture",
+            "check",
+            "--planner",
+            "untrusted.wasm",
+            "--planner-sha256",
+            "wrong",
+            "--js-runtime",
+            "bun-workbench",
+            "--profile",
+            "bun",
+        ],
+    );
+    assert!(!result.status.success());
+    assert!(result.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&result.stderr).contains("E_PLANNER_DIGEST_MISMATCH"));
+    assert!(!root.join("out").exists());
+}
+
+#[test]
 fn dag_check_requires_operator_inputs_and_explicit_review() {
     let work = tempfile::tempdir().unwrap();
     let root = work.path();

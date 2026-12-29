@@ -1,18 +1,17 @@
 //! Inert workspace bindings. A task name is never a shell command or a path.
 use super::*;
 use anyhow::ensure;
+use loop_core::workspace_preview::{
+    COMPONENT, DAG_CHECK, DAG_VERIFY, INSPECT, MAX_CATALOG, parse_catalog, read_provider,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sha2::{Digest, Sha256};
 use std::{fs, io::Read};
 
-const INSPECT: &str = "local:manifest@1";
-const DAG_VERIFY: &str = "local:dag-verify@1";
-const DAG_CHECK: &str = "local:dag-check@1";
 const WATCH: &str = "local:toml-watch@1";
 const TOML: &str = "local:toml@1";
 const KIT: &str = "local:host-kit@1";
-const COMPONENT: &str = "local:component@1";
 
 #[derive(Subcommand)]
 pub enum Task {
@@ -41,6 +40,10 @@ pub enum Task {
     },
     /// Preview one binding and its inputs without executing it.
     Plan(Selection),
+    /// Capture a portable query from a selection on stdin and a pinned graph planner.
+    Capture(portable::Capture),
+    /// Preview a captured query on stdin against the current literal catalog. No tools run.
+    Preview(portable::Preview),
     /// Execute an exact binding. Put provider options after --.
     Run(Selection),
 }
@@ -55,19 +58,6 @@ pub struct Selection {
     expect: Option<String>,
     #[arg(last = true)]
     args: Vec<String>,
-}
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Extension {
-    version: u32,
-    tasks: Vec<Binding>,
-}
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Binding {
-    id: String,
-    provider: String,
-    profile: Option<String>,
 }
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -104,8 +94,13 @@ pub(crate) fn literal(root: &Path, name: &str) -> Result<Option<Vec<u8>>> {
         "E_TASK_INPUT: {name} must be a regular file"
     );
     let mut bytes = Vec::new();
-    fs::File::open(path)?.take(65537).read_to_end(&mut bytes)?;
-    ensure!(bytes.len() <= 65536, "E_TASK_INPUT: {name} exceeds 64 KiB");
+    fs::File::open(path)?
+        .take(MAX_CATALOG as u64 + 1)
+        .read_to_end(&mut bytes)?;
+    ensure!(
+        bytes.len() <= MAX_CATALOG,
+        "E_TASK_INPUT: {name} exceeds 64 KiB"
+    );
     Ok(Some(bytes))
 }
 
@@ -203,43 +198,19 @@ impl Catalog {
             }
         }
         if let Some(bytes) = ext {
-            let ext: Extension = serde_json::from_slice(&bytes).context("parse loop.tasks.json")?;
-            ensure!(ext.version == 1, "E_TASK_SCHEMA: expected version 1");
-            for binding in ext.tasks {
-                let id = &binding.id;
-                ensure!(
-                    !matches!(id.as_str(), "dev" | "run" | "build" | "inspect"),
-                    "E_TASK_COLLISION: reserved intent {id}"
-                );
-                ensure!(
-                    id.as_bytes().first().is_some_and(u8::is_ascii_lowercase)
-                        && id.len() <= 64
-                        && id
-                            .bytes()
-                            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-'),
-                    "E_TASK_ID: invalid task name"
-                );
-                match (binding.provider.as_str(), binding.profile) {
-                    (provider, None) if read_provider(provider) || provider == DAG_CHECK => {
-                        add(id, provider, "loop.tasks.json", None, None)?
-                    }
-                    (COMPONENT, Some(name)) if name.ends_with(".loop.toml") => {
-                        loop_host::profile::check_filename(&name)?;
-                        add(
-                            id,
-                            COMPONENT,
-                            "loop.tasks.json",
-                            Some(name),
-                            Some(
-                                "inspect the profile with loop compose and supply --approve-plan"
-                                    .into(),
-                            ),
-                        )?;
-                    }
-                    _ => bail!(
-                        "E_TASK_PROVIDER: unknown provider or invalid profile; only {COMPONENT} accepts a flat .loop.toml profile; no fallback"
-                    ),
-                }
+            let bindings =
+                parse_catalog(std::str::from_utf8(&bytes)?).map_err(anyhow::Error::msg)?;
+            for binding in bindings {
+                let unavailable = (binding.provider == COMPONENT).then(|| {
+                    "inspect the profile with loop compose and supply --approve-plan".into()
+                });
+                add(
+                    &binding.id,
+                    &binding.provider,
+                    "loop.tasks.json",
+                    binding.profile,
+                    unavailable,
+                )?;
             }
         }
         Ok(Self { plans, manifest })
@@ -295,17 +266,11 @@ pub(crate) fn select(root: &Path, operation: &str, kit: &KitSelectors) -> Result
 }
 
 mod browser;
+mod portable;
 mod rehearsal;
 mod rollout;
 pub(crate) mod watch;
 pub use browser::browse;
-
-fn read_provider(provider: &str) -> bool {
-    matches!(
-        provider,
-        INSPECT | rehearsal::PROVIDER | rollout::PROVIDER | DAG_VERIFY
-    )
-}
 
 impl Plan {
     fn read_only(&self) -> bool {
@@ -519,6 +484,8 @@ impl Plan {
 
 pub fn execute(task: Task) -> Result<()> {
     let (selection, run) = match task {
+        Task::Capture(options) => return portable::capture(options),
+        Task::Preview(options) => return portable::preview(options),
         Task::Browse { root } => return browse(&root),
         Task::Panel {
             component,

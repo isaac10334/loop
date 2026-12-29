@@ -147,13 +147,27 @@ transaction across unrelated services.
 
 ## One engine, several hosts
 
-**Target.** Run the same pinned Wasm Component in a browser, in the CLI, in a
-resident Node and inside an independent host. The CLI translates flags and
-renders answers. It must not own a different planner or conflict algorithm.
-Start with one read-only command: given a pinned selection and available
-profiles, explain the graph and plan for a named task. Prove identical typed
-plans, refusal reasons and dependency fingerprints. Then route the real write,
-run and recovery paths through that same boundary and retire the old decisions.
+**Implemented for read-only checks.** The [preview interface](../contracts/workspace-engine/wit/preview.wit)
+accepts a partial selection, literal catalog, named task, tool profiles and the
+graph emitted by a pinned planner. The [CLI and browser proof](../docs/cli.md#preview-a-named-check-offline)
+also invokes the same binary from standalone Wasmtime. The old CLI-only
+catalog parser, reserved-name checks, binding checks and profile filename
+predicate moved into portable Rust. The guest reuses `plan_derived_view` and
+`plan_dag`. Its synthetic ingress event identifies the supplied snapshot.
+It makes no claim about authenticated history or the current disk.
+
+The selection and graph each have a 1 MiB limit. The catalog is at most
+64 KiB. At most 128 distinct tool IDs and 16,384 file or implied directory
+entries can participate. Repeated directory expansion counts against the same
+16,384-visit budget across tasks. Explicit empty directories cannot be
+represented. The receipt strings together may occupy at most 4 MiB. A trap
+or host budget failure is distinct from a typed refusal.
+
+The native host independently reconstructs the execution plan and checks the
+live inputs, grants, tool cache and approval. The object decision store owns
+transactional rechecks. The resident journal owns recovery. Routing these
+effects through a common portable interface remains a target. The existing
+graph planner still exports `plan(ctx)` and cannot start a process.
 
 The engine computes selections, proposals, impact, eligibility and task graphs.
 Prefer MoonBit for new portable logic. Keep a proven pure Rust implementation

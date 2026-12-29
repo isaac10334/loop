@@ -16,3 +16,4 @@ pub mod surface;
 pub mod task_dag;
 pub mod toolchain;
 pub mod workspace;
+pub mod workspace_preview;
