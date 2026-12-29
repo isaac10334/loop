@@ -158,7 +158,9 @@ loop workspace decisions --store fork.db review-after --parent "$PARENT_REVIEW" 
 ```
 
 Only a matching accepted receipt at the current generation and epoch opens
-a child review. Otherwise leave the file and its descendants aside. Reconcile
+a child review. Its ID binds the parent and request. It cannot be rebased,
+even if the child edits a disjoint object. If the head moves, leave the file
+and its descendants aside. Reconcile
 unknown replies first. If the parent changed, prepare a new child against the
 accepted successor. Private files and pending reviews stay outside exports.
 These local decisions never advance Git refs or authorize external effects.

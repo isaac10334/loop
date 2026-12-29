@@ -278,7 +278,20 @@ fn preview(
         is_valid_digest(evidence),
         "expected sha256: evidence reference"
     );
-    let op = decode_strict_json(operation)?;
+    let stored = decode_strict_json(operation)?;
+    // The adapter wraps dependent previews so even an identical ordinary
+    // review cannot erase the explicit prerequisite on replay.
+    let inner;
+    let (op, operation) = if stored["op"] == "after" {
+        ensure!(
+            stored["operation"]["op"] == "preview",
+            "invalid dependent review"
+        );
+        inner = serde_json::to_vec(&stored["operation"])?;
+        (&stored["operation"], inner.as_slice())
+    } else {
+        (&stored, operation)
+    };
     ensure!(
         matches!(op["op"].as_str(), Some("preview" | "recheck" | "pick")),
         "review requires a preview, recheck or pick operation"
@@ -300,6 +313,16 @@ fn preview(
         evidence,
         bytes_digest(&result),
     ))?);
+    let review = if stored["op"] == "after" {
+        bytes_digest(&serde_json::to_vec(&(
+            "loop-dependent-review-v1",
+            review,
+            &stored["parent"],
+            &stored["request"],
+        ))?)
+    } else {
+        review
+    };
     Ok((review, value))
 }
 
@@ -423,6 +446,10 @@ fn recheck(db: &Connection, state: &Head, review: &str, evidence: &str) -> Resul
             op["original"] = snapshot(db, &original.generation)?;
         }
         Some("recheck") => (),
+        Some("after") => {
+            return Ok(json!({"status":"quarantined","original_review":review,
+            "head":state.generation,"reason":"exact_parent_required"}));
+        }
         _ => anyhow::bail!("only closed replacement previews can be rechecked"),
     }
     match save_review(db, state, &serde_json::to_vec(&op)?, evidence, None) {
@@ -497,12 +524,14 @@ fn run(path: &Path, action: Action, input_bytes: &[u8]) -> Result<Value> {
                 json!({"status":"quarantined","parent":parent,"request":request,"head":state.generation,
                     "reason":if epoch!=state.epoch {json!("fenced")}else{prior["reason"].clone()}})
             } else {
-                let operation = input(std::fs::File::open(file)?)?;
+                let operation = decode_strict_json(&input(std::fs::File::open(file)?)?)?;
                 ensure!(
-                    decode_strict_json(&operation)?["op"] == "preview",
+                    operation["op"] == "preview",
                     "expected an exact-base preview"
                 );
-                save_review(&tx, &state, &operation, &evidence, None)?
+                let bound =
+                    json!({"op":"after","parent":parent,"request":request,"operation":operation});
+                save_review(&tx, &state, &serde_json::to_vec(&bound)?, &evidence, None)?
             }
         }
         Action::Fork { dest, authority } => archive::fork(&tx, &state, &dest, &authority)?,
@@ -532,6 +561,10 @@ fn run(path: &Path, action: Action, input_bytes: &[u8]) -> Result<Value> {
             } else {
                 input_bytes
             };
+            ensure!(
+                decode_strict_json(input_bytes)?["op"] != "after",
+                "use review-after to verify the prerequisite"
+            );
             save_review(&tx, &state, input_bytes, &evidence, choice.as_ref())?
         }
         Action::ShowReview { review } => {

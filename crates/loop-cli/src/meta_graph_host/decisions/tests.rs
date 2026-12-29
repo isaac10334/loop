@@ -716,3 +716,53 @@ fn recheck_refuses_changed_grant_schema_and_transitive_provider_reads() -> Resul
     assert!(review_site().is_err());
     Ok(())
 }
+
+#[test]
+fn explicit_prerequisite_survives_a_disjoint_child_and_restart() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("store.db");
+    let mut s = base();
+    s["objects"]["other"] = s["objects"]["label"].clone();
+    run(&path, Action::Init, s.to_string().as_bytes())?;
+    let parent = pin_edit(&path, &s, "label", "parent")?;
+    submit(&path, &parent, "first")?;
+    let now = &show(&path)["snapshot"];
+    let file = dir.path().join("child.json");
+    let op = json!({"op":"preview","proposals":[proposal(now,"other","child")]});
+    std::fs::write(&file, op.to_string())?;
+    let generic = pin_edit(&path, now, "other", "child")?;
+    let bound = run(
+        &path,
+        Action::ReviewAfter {
+            parent: parent.clone(),
+            request: "first".into(),
+            file,
+            evidence: bytes_digest(b"child"),
+        },
+        &[],
+    )?;
+    let id = bound["review"].as_str().unwrap();
+    assert_ne!(id, generic);
+    let saved = run(&path, Action::ShowReview { review: id.into() }, &[])?;
+    assert_eq!(saved["operation"]["parent"], parent);
+    assert!(
+        run(
+            &path,
+            Action::Review {
+                evidence: bytes_digest(b"child")
+            },
+            saved["operation"].to_string().as_bytes()
+        )
+        .is_err()
+    );
+    let changed = pin_edit(&path, now, "label", "replacement")?;
+    submit(&path, &changed, "replacement")?;
+    assert_eq!(submit(&path, id, "child")?["status"], "stale");
+    assert_eq!(refresh(&path, id)?["status"], "quarantined");
+    assert_eq!(refresh(&path, &generic)?["status"], "review");
+    assert_eq!(
+        show(&path)["snapshot"]["objects"]["other"]["source"],
+        "original"
+    );
+    Ok(())
+}
