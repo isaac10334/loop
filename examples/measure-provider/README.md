@@ -198,3 +198,96 @@ no samples. The consumer overwrote all 256 values with silence in 0.5 µs
 with zero allocations. The host discarded the instance. These single observations
 exclude scheduling, device jitter and inter-thread handoff. This sequential
 simulation establishes neither live latency nor a hard real-time guarantee.
+
+## Which audio clock should a host expose?
+
+Schedule ahead in integer frames. Keep device pacing, buffering and recovery in
+the host. Both Chromium gain paths reproduced every scheduled edge in the final
+run. The native render loop took at most 33 µs per block, yet a thread paced by
+Windows sleep missed most deadlines. Keep the Component cost measurement above
+separate from these scheduling results.
+
+### Reproduce the comparison
+
+Use an existing C++17 compiler, Node, Playwright Core and Chromium headless shell.
+Set PLAYWRIGHT_CORE to the absolute entry file if it is outside Node resolution
+and CHROMIUM to the headless executable if outside Playwright's default cache.
+From the repository root in PowerShell, use a fresh temporary output path.
+
+```powershell
+$ref = Join-Path $env:TEMP ("clock-" + [guid]::NewGuid() + ".exe")
+g++ -std=c++17 -Wall -Wextra -Werror -O2 examples/measure-provider/clock.cpp -o $ref
+if ($LASTEXITCODE) { throw "Reference build failed" }
+node examples/measure-provider/clock.cjs $ref
+```
+
+The [driver](clock.cjs) intercepts the loopback page in Playwright. It launches
+muted Chromium and requires a silent sink for live runs. The [reference](clock.cpp)
+writes memory only during rendering. No physical device participates.
+
+The mono source supplies ones from frame 129 up to but excluding 130951.
+Gain starts at unity and steps to 0.5, −0.25 and 0.75 at frames 256, 385
+and 128000. The driver checks the native transition list independently.
+It compares every browser sample against the corresponding plateau within
+1e-6 and each transition within one frame. Native paced output must equal
+offline output exactly. Chromium schedules a buffer source and automates
+either an a-rate worklet parameter or the built-in GainNode. The other stage
+runs at unity. Both paths use the worklet to capture live samples.
+
+During bring-up, scheduling at the initial context time produced a wrong first
+sample in one run and a step one frame late in another. The final probe allows
+4096 frames of live lead time and checks consecutive 128-frame blocks. This
+lead time is a fixture choice. The minimum safe lead remains unknown.
+
+### Observations on Windows x64, 2026-12-29
+
+With GCC 14.2, Node 25.9, Playwright Core 1.66.1 and Chromium 158.0.8127.18,
+all eight browser renders (offline and silent live) had zero edge offset and
+zero amplitude error. Each render covered 1024 blocks. Native output matched at
+both rates. Chromium's built-in engine runs inside the same browser. Standalone
+native Web Audio remains untested. Node exposed no AudioContext and the local
+dependencies lacked node-web-audio-api, LabSound and Rust web-audio-api.
+
+| Rate (Hz) | Path | p99.9 / worst (µs) | Misses | Drift (µs) |
+| ---: | --- | ---: | ---: | ---: |
+| 44100 | Native wake lateness | 24285 / 27187 | 770 | +20174 |
+| 48000 | Native wake lateness | 28610 / 28786 | 785 | +14122 |
+| 44100 | Worklet completion gap | 11500 / 11890 | 92 | −4784 |
+| 44100 | GainNode completion gap | 11050 / 11065 | 101 | −4689 |
+| 48000 | Worklet completion gap | 11475 / 11925 | 209 | −3258 |
+| 48000 | GainNode completion gap | 11070 / 11490 | 228 | −3063 |
+
+Read the two timing methods separately. Native counts completions later than
+the scheduled start plus one period (128 frames) out of 1024. Render cost
+alone at p99.9 / worst was 31.3 / 33 µs and 8.9 / 27.5 µs respectively.
+A dedicated busy worker publishes its microsecond clock to shared memory
+for Chromium. Each worklet block reads it once after capture. Worker stalls,
+contention and batched rendering affect this estimate. Of 1022 adjacent gaps,
+296 at 44100 and 272 at 48000 exceeded one period on each path. Browser misses
+count completions over one period behind a uniform timeline anchored at each
+segment's first completion. They do not measure hardware underruns. Both
+methods use nearest ranks. Drift sums elapsed minus nominal time between first
+and last observations in each segment, excluding the pause.
+
+Native paused dispatch at block 512. Chromium suspended after 481 or 482
+blocks. Frame position held through an 80 ms wait and playback continued
+through the last gain change. Native refused rendering after close. Browser
+nodes disconnected, ports closed and closed contexts held time and rejected
+resume. Forced close during a separate live graph stopped capture at block 33
+or 32 respectively for at least 80 ms. Fresh contexts then ran the full graph.
+This simulates teardown only. Physical loss, notification and hotplug remain
+untested.
+
+### Proposed minimum
+
+- Negotiate rate, channel layout and maximum frames per block. Lend planar
+  f32 buffers for one call. The fixture covers mono at 128 frames only.
+- Use a monotonic frame index per stream generation. Apply ordered gain steps
+  before their target sample. Convert to seconds only at the browser edge.
+  Freeze on suspension and reject stale events after close or rate change.
+- Let the host own lookahead, late-event policy, silence on starvation and
+  explicit restart after loss. Keep compilation, waits and I/O outside render.
+  Native writes directly into preallocated output. The worklet writes output
+  and one extra live capture copy with no explicit per-block allocation.
+  Engine copies, allocation and GC remain unmeasured. Require separate native
+  Web Audio and device evidence before promising cross-host timing.
