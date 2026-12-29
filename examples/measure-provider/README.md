@@ -64,6 +64,44 @@ a clock import and an incorrect artifact digest. Each accepted guest must
 return 42 for 21, pass all five [vectors](../../contracts/measure/vectors.json)
 on the same instance, and refuse calls after disposal. A trap fails the run.
 
+## Switch providers on a running consumer
+
+Use the same local build and trusted `artifacts.json` from the commands above.
+The standalone Cargo build produces a second binary alongside `measure_provider`.
+
+```powershell
+$bridge = (Resolve-Path "$hostTarget/release/bridge.exe").Path
+node examples/measure-provider/bridge.mjs $bridge $out
+```
+
+The [runner](bridge.mjs) compiles [one consumer](consumer.wat) with
+`wasm-tools` 1.263.0 and pins its SHA-256 to
+`403dba1b95786e4067c6cf50fb1fd57ca088154b925ac59fc594d2e57a1196c5`.
+Each host instantiates it once. Its `run` export calls the sole import,
+`sample:measure/scale@1.0.0.double`. Only the host can select `rust`,
+`typescript` or the built-in `trusted` implementation. The runner checks
+the actual dispatch name and all five tagged results per selection against
+the checked-in contract vectors. Hosts receive only the inputs.
+
+[Wasmtime](host/src/bin/bridge.rs) inspects Component types and uses a
+separate store and empty linker per guest provider. The
+[Chrome adapter](bridge-browser.mjs) validates each original Component and
+its extracted WIT before jco drops the version from the import key. It creates
+separate instances with empty provider imports in one offline worker. The
+runner exercises wrong versions, signed parameter substitution, an extra
+clock import and an incorrect artifact pin. The local receipt is trusted
+build input. This example makes no publisher or registry trust decision.
+
+Each host reserves at most one call, bound to its original input and provider.
+An ambiguous or missing selection and a [trap during startup](trap.wat)
+leave the current provider available. A successful switch lets the reserved
+call finish on the old instance and refuses further use of the old ticket.
+Closing cancels an unused reservation. Wasmtime drops stores and limits fuel.
+Chrome releases the dispatch functions and terminates the worker, with a
+30-second deadline for the whole worker. This synchronous example switches
+between admission and execution. It cannot interrupt an executing browser
+call independently or transfer state between providers.
+
 ## Developer timings
 
 On Windows x64 with 20 logical processors, the standalone release build

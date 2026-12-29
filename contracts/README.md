@@ -39,6 +39,9 @@ synchronous data example. Its [Rust and TypeScript guest matrix](../examples/mea
 separates compilation from warm calls and exercises typed overflow, contract
 skew, import refusal and disposal. The data profile explicitly pins the
 generator variant that orders independent MoonBit helper declarations.
+The [running consumer](../examples/measure-provider/README.md#switch-providers-on-a-running-consumer)
+imports that exact interface. Its hosts can change the selected implementation
+without adding imports to either provider.
 
 ## Conformance ownership
 

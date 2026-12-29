@@ -5,7 +5,7 @@ import { isDeepStrictEqual } from 'node:util';
 export const api = 'sample:measure/scale@1.0.0';
 export const digest = bytes => 'sha256:' + createHash('sha256').update(bytes).digest('hex');
 
-export function admit(bytes, sha256) {
+export function inspectComponent(bytes, sha256) {
   if (!(bytes instanceof Uint8Array) || bytes.byteLength > 32 * 1024 * 1024)
     throw Error('Invalid component bytes or size');
   const component = Buffer.from(bytes);
@@ -18,13 +18,17 @@ export function admit(bytes, sha256) {
     return result.stdout;
   }
   inspect(['validate']);
-  const wit = inspect(['component', 'wit']);
+  return {component, wit: normalize(inspect(['component', 'wit']))};
+}
+
+export const normalize = s => s.replace(/\/\/\/[^\n]*/g, '').replace(/\s+/g, ' ').trim();
+
+export function admit(bytes, sha256) {
+  const {component, wit: actual} = inspectComponent(bytes, sha256);
   const expected = `package root:component; world root { export ${api}; }
     package sample:measure@1.0.0 {
       interface scale { double: func(value: u32) -> result<u32, u32>; }
     }`;
-  const normalize = s => s.replace(/\/\/\/[^\n]*/g, '').replace(/\s+/g, ' ').trim();
-  const actual = normalize(wit);
   if (/\bimport /.test(actual)) throw Error('imports denied');
   const exported = actual.match(/\bexport ([^; ]+);/)?.[1];
   if (exported !== api) throw Error(`unexpected export ${exported}`);
@@ -69,7 +73,7 @@ function serve(instantiate, api, pin, isComponentError) {
   };
 }
 
-async function exercise({pin, inputs, hashes}) {
+async function exercise({pin, inputs, hashes, oneShot}) {
   if (navigator.onLine || await fetch('/blocked').then(() => true, () => false))
     throw Error('Offline check failed');
   const modules = globalThis.staged;
@@ -103,8 +107,9 @@ async function exercise({pin, inputs, hashes}) {
     worker = new Worker(url, {type: 'module'});
     worker.onerror = worker.onmessageerror = () => dispose(Error('Worker execution failed'));
     worker.onmessage = ({data}) => data.failure ? dispose(Error(data.failure)) : pending?.resolve(data);
-    const ready = await request({pin, modules}, Object.values(modules).map(m => m.buffer));
+    const ready = await request({pin, modules, inputs}, Object.values(modules).map(m => m.buffer));
     if (ready.ready !== pin) throw Error('Worker pin mismatch');
+    if (oneShot) return ready.receipt;
     const beforeCall = performance.now();
     const initial = await call(inputs[0]);
     const first = performance.now();
@@ -147,6 +152,15 @@ export async function browser({bytes, sha256, cases, chromium, executablePath, t
   files['scale.js'] = Buffer.from(`let proofErrorType;
 ${source.replace(marker, marker + ' static { proofErrorType = this; }')}
 ;(${serve})(instantiate, "${api}", "${sha256}", e => e instanceof proofErrorType);`);
+  const {proof, ...runtime} = await offlineWorker({
+    chromium, executablePath, files, pin: sha256, inputs: cases.map(c => c.input),
+  });
+  if (!isDeepStrictEqual(proof.initial, cases[0].expected) ||
+      !isDeepStrictEqual(proof.results, cases.map(c => c.expected))) throw Error('WIT results differ');
+  return {...proof, sha256, interface: api, translateMs, ...runtime};
+}
+
+export async function offlineWorker({chromium, executablePath, files, pin, inputs, oneShot = false}) {
   const chrome = await chromium.launch({
     ...(executablePath ? {executablePath} : {channel: 'chrome'}),
     headless: true, args: ['--disable-background-networking', '--no-first-run', '--no-default-browser-check'],
@@ -183,12 +197,9 @@ ${source.replace(marker, marker + ' static { proofErrorType = this; }')}
         }, {name, size: data.length, offset, base64: data.subarray(offset, offset + chunk).toString('base64')});
       }
     }
-    const proof = await page.evaluate(exercise, {pin: sha256, inputs: cases.map(c => c.input), hashes});
+    const proof = await page.evaluate(exercise, {pin, inputs, hashes, oneShot});
     await Promise.all(page.workers().map(worker => worker.waitForEvent('close', {timeout: 10000})));
     if (opened !== 1 || stopped !== 1 || page.workers().length) throw Error('Worker disposal unconfirmed');
-    if (!isDeepStrictEqual(proof.initial, cases[0].expected) ||
-        !isDeepStrictEqual(proof.results, cases.map(c => c.expected))) throw Error('WIT results differ');
-    return {...proof, sha256, interface: api, translateMs, hashes, opened, stopped,
-      disposed: true, offline: true, version: chrome.version()};
+    return {proof, hashes, opened, stopped, disposed: true, offline: true, version: chrome.version()};
   } finally { await chrome.close(); }
 }
