@@ -1,34 +1,45 @@
 {
-  "browser": "158.0.8127.108",
+  "browser": "159.0.8154.113",
   "vendor": "nvidia",
   "architecture": "ampere",
   "isFallbackAdapter": false,
   "width": 1920,
   "height": 1080,
+  "cold": {
+    "vendor": "nvidia",
+    "architecture": "ampere",
+    "isFallbackAdapter": false,
+    "acquireMs": 328.89999997615814,
+    "setupMs": 49.80000001192093,
+    "simulationMs": 1.300000011920929,
+    "cpuSubmitMs": 1,
+    "drainMs": 7.899999976158142,
+    "totalMs": 388.89999997615814
+  },
   "seed": 1280266064,
   "count": 8192,
   "edit": 360,
   "warmup": 60,
   "samples": 600,
   "rafMs": {
-    "p50": 4.199999999999818,
-    "p95": 4.200000000000273,
-    "p99": 4.300000000000068,
-    "max": 4.300000000000182
+    "p50": 6,
+    "p95": 6.100000000000364,
+    "p99": 6.100000000000364,
+    "max": 12
   },
   "simulationMs": {
-    "p50": 0.10000000894069672,
-    "p95": 0.20000000298023224,
-    "p99": 0.4000000059604645,
-    "max": 0.5
+    "p50": 0.5,
+    "p95": 0.5,
+    "p99": 0.6000000238418579,
+    "max": 0.800000011920929
   },
   "cpuSubmitMs": {
     "p50": 0.19999998807907104,
-    "p95": 0.29999999701976776,
-    "p99": 0.30000001192092896,
-    "max": 0.3999999910593033
+    "p95": 0.30000001192092896,
+    "p99": 0.3999999761581421,
+    "max": 0.7000000476837158
   },
-  "estimatedMissedCallbacks": 0,
+  "estimatedMissedCallbacks": 1,
   "displayedDrops": null,
   "uploadBytesPerTick": 131088,
   "sampledUploadBytes": 78652800,
@@ -39,9 +50,12 @@
       "p99": 0.065536,
       "max": 0.065536
     },
-    "zeroDeltas": 126
+    "zeroDeltas": 110
   },
-  "losses": [],
+  "losses": [
+    "destroyed"
+  ],
+  "recoveredAfterDestroy": true,
   "abortAndReopen": true,
   "disposed": true
 }

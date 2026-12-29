@@ -116,7 +116,7 @@ bun tooling/host-browser/gpu-smoke.ts --replay
 The runner serves a browser bundle on loopback and writes a successful run to
 `target/browser-webgpu/`. Compare the [receipt](../../experiments/browser-webgpu/receipt.json)
 and 1080p frames [before](../../experiments/browser-webgpu/before.png) and
-[after](../../experiments/browser-webgpu/after.png) the edit. The untimed probe
+[after](../../experiments/browser-webgpu/after.png) the edit. The recovery probe
 checks the orange rim at (707,490) then (949,719) in canvas pixels, allowing
 R > 240, 120 < G < 160 and B < 80. These are scene checks, not a cross-driver
 PNG identity requirement.
@@ -132,34 +132,53 @@ recomputes light every frame. The trusted page owns its pipeline and bindings;
 canvas configuration, buffers and optional query set. No WIT import or guest
 GPU authority is added.
 
-### Windows receipt — 2026-12-14 local time
+### Windows receipt — 2026-12-29 local time
 
-Headless Chrome 158.0.8127.108 reported non-fallback NVIDIA Ampere. Windows
-reported RTX 3060, driver 32.0.16.1742. After 60 warm-up ticks, 600 samples
-at 1920×1080 gave these nearest-rank intervals:
+Headless Chrome 159.0.8154.113 reported non-fallback NVIDIA Ampere for both
+timed sessions. Windows listed one GPU, a GeForce RTX 3060 with driver
+32.0.16.1742 (`Get-CimInstance Win32_VideoController | Select-Object Name,DriverVersion`).
+The run used the 0.3.0 browser host at c7b1468 and the shader above
+(SHA-256 with CRLF as measured
+`9e3b7d2c18647ea97474eb5d133ddcc907065f91b66130564bd7cbf79ac4ac8f`,
+with LF in Git
+`2412126d8218ec8c6e4d0d6d1b5697b19b44a9e7c26f4617366466bb8a081ed9`).
+
+The first 1920×1080 frame took **388.9 ms** from the first real adapter request
+through queue completion. Acquisition took 328.9 ms, renderer and simulation
+setup 49.8 ms, tick zero 1.3 ms, CPU submission 1.0 ms and the remaining wait
+7.9 ms. This single cold sample excludes browser launch and navigation.
+Playwright started a new browser with its own profile. Driver and OS caches
+remained intact.
+
+The [probe](../../experiments/browser-webgpu/page.mjs) destroys the active
+device directly and requires the session's loss handler to close it. A new
+device on the same canvas draws at 960×540 without timestamp support, resizes
+and passes both pixel checks. Aborting that session destroys its device.
+A third session starts the seeded replay from scratch and disposes twice
+after validation. This exercises intentional loss and reconstruction.
+A driver reset and uninterrupted state recovery remain untested.
+
+After 60 warm-up ticks, 600 samples at 1920×1080 gave these nearest ranks.
 
 | Milliseconds | p50 | p95 | p99 | Max |
 | --- | ---: | ---: | ---: | ---: |
-| Animation callback timestamp gap | 4.2 | 4.2 | 4.3 | 4.3 |
-| CPU simulation | 0.1 | 0.2 | 0.4 | 0.5 |
-| CPU upload, acquire, encode through submit | 0.2 | 0.3 | 0.3 | 0.4 |
+| Animation callback timestamp gap | 6.0 | 6.1 | 6.1 | 12.0 |
+| CPU simulation | 0.5 | 0.5 | 0.6 | 0.8 |
+| CPU upload, acquire, encode through submit | 0.2 | 0.3 | 0.4 | 0.7 |
 | GPU render pass only | 0.065536 | 0.065536 | 0.065536 | 0.065536 |
 
-GPU timestamps were coarse: 126 deltas were zero. Keep those samples; do not
-infer microsecond precision or a cache win. The runner resolves two timestamps
-per sampled frame and maps the 9,600-byte readback once afterward. Unsupported
-queries yield `gpuPass: null`, never a CPU substitute. At the observed median
-cadence, summing `max(0, round(gap / median) - 1)` estimated zero missed callbacks.
-An earlier run estimated five (16.7 ms maximum). Display drops and scanout latency
-are unavailable; neither run establishes a pacing guarantee.
+Each timed session allocated one 131,088-byte CPU array and an equal-sized
+GPU storage buffer. Timestamp queries added two slots, a 16-byte resolve
+buffer and a 9,600-byte readback buffer mapped once after sampling. Each draw
+creates an encoder, attachment view, pass and command buffer. These counts
+exclude browser and driver allocations.
 
-The [probe](../../experiments/browser-webgpu/page.mjs) injects adapter denial,
-masks optional features on a real device, draws at 960×540, drains, resizes,
-captures, aborts and checks destruction. A fresh session on the same canvas
-runs the timed replay and disposes twice. No unexpected loss occurred. Injected
-loss cleanup is covered by the package tests; reopening after intentional abort
-is not recovery from a hardware reset. A failed run exits nonzero; do not use
-leftover files from an earlier success.
+GPU timestamps were coarse, with 110 zero deltas retained. Unsupported
+queries yield `gpuPass: null`. Summing `max(0, round(gap / median) - 1)`
+estimated one missed callback. Headless Chrome cannot report displayed
+drops or scanout latency here. The [earlier run](https://github.com/isaac10334/loop/blob/c7b1468/experiments/browser-webgpu/receipt.json)
+used a different browser and cadence. Avoid inferring a regression from
+these samples. A failed run exits nonzero and can leave older files in place.
 
 ### Comparison and next experiments
 
