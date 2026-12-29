@@ -5,7 +5,7 @@ import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createSourceSnapshot } from "@loop-kit/workspace";
-import { inspectLocalRecipes, localBuildProof, pinLocalTools } from "./local-build-recipes.js";
+import { inspectLocalRecipes, localBuildProof, pinLocalTools, previewLocalRoute } from "./local-build-recipes.js";
 
 async function prove(pins: unknown, rust: string, typescript: string) {
   const plans = await inspectLocalRecipes(pins);
@@ -82,9 +82,18 @@ if (import.meta.main) {
     console.log(JSON.stringify(await pinLocalTools(args[0]!, args[1]!), null, 2));
   } else if (operation === "inspect" && args.length === 1) {
     console.log(JSON.stringify(await inspectLocalRecipes(JSON.parse(await readFile(args[0]!, "utf8"))), null, 2));
+  } else if (operation === "routes" && args.length === 2) {
+    const plans = await inspectLocalRecipes(JSON.parse(await readFile(args[0]!, "utf8")));
+    const plan = plans.find(p => p.manifest.kind === "typescript")!;
+    const { requirements, local, policy } = await previewLocalRoute(plan, args[1]!, tmpdir());
+    const request = { source: plan.source.digest, recipe: plan.recipe.digest, targetProfile: plan.targetProfile,
+      idempotencyKey: plan.source.digest };
+    const browser = { ...local, id: "browser", location: "browser", host: "browser", compiler: null, freeBytes: 0 };
+    const paired = { ...local, id: "paired", location: "paired", audience: "paired" };
+    console.log(JSON.stringify({ request, requirements, policy, offers: [browser, local, paired] }));
   } else if (operation === "prove" && args.length === 3) {
     console.log(JSON.stringify(await prove(JSON.parse(await readFile(args[0]!, "utf8")), args[1]!, args[2]!), null, 2));
   } else {
-    throw new Error("Usage: bun tooling/local-build-recipes-proof.ts pin <rustc> <bun> | inspect <pins.json> | prove <pins.json> <rustc> <bun>");
+    throw new Error("Usage: bun tooling/local-build-recipes-proof.ts pin <rustc> <bun> | inspect <pins.json> | routes <pins.json> <bun> | prove <pins.json> <rustc> <bun>");
   }
 }

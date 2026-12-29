@@ -24,6 +24,48 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Instant;
 
+// Existing pin names imply one supported process ABI per OS. Never alias a
+// different ABI (e.g. musl) to an existing cache or approval identity.
+fn platform_for(os: &str, arch: &str, abi: &str) -> Option<&'static str> {
+    match (os, arch, abi) {
+        ("windows", "x86_64", "msvc") => Some("windows-x86_64"),
+        ("windows", "aarch64", "msvc") => Some("windows-aarch64"),
+        ("linux", "x86_64", "gnu") => Some("linux-x86_64"),
+        ("linux", "aarch64", "gnu") => Some("linux-aarch64"),
+        ("macos", "x86_64", "") => Some("macos-x86_64"),
+        ("macos", "aarch64", "") => Some("macos-aarch64"),
+        _ => None,
+    }
+}
+
+/// The running host process's platform for planner context, never the
+/// artifact target. An unsupported context cannot lease or run a tool.
+pub fn current_platform() -> &'static str {
+    if !cfg!(all(target_pointer_width = "64", target_abi = "")) {
+        return "unsupported";
+    }
+    let abi = if cfg!(target_env = "msvc") {
+        "msvc"
+    } else if cfg!(target_env = "gnu") {
+        "gnu"
+    } else if cfg!(target_env = "") {
+        ""
+    } else {
+        "unsupported"
+    };
+    platform_for(std::env::consts::OS, std::env::consts::ARCH, abi).unwrap_or("unsupported")
+}
+
+pub(crate) fn check_tool_platform(platform: &str) -> Result<(), ToolchainError> {
+    let host = current_platform();
+    if host == "unsupported" || platform != host {
+        return Err(ToolchainError::InvalidPin(format!(
+            "tool platform '{platform}' is not eligible on host '{host}'"
+        )));
+    }
+    Ok(())
+}
+
 /// Compute `sha256:<64 hex>` of a file on disk.
 pub fn file_sha256(path: &Path) -> Result<String, ToolchainError> {
     let bytes = fs::read(path).map_err(|e| {
@@ -477,6 +519,7 @@ impl ExecutionContext for HostExecutionContext {
         grant: &ExecutionGrant,
         approvals: &ApprovalPolicy,
     ) -> Result<ToolchainLease, ToolchainError> {
+        check_tool_platform(&pin.platform)?;
         self.registry.lease_tool(pin, grant, approvals)
     }
 
@@ -488,6 +531,7 @@ impl ExecutionContext for HostExecutionContext {
     ) -> Result<ExecResult, ToolchainError> {
         // 1. Re-check OCap grant immediately before execution (fail closed on revocation).
         grant.check_active_for_pin(&lease.pin_digest)?;
+        check_tool_platform(&lease.platform)?;
         request.validate()?;
         if request.tool_id != lease.tool_id {
             return Err(ToolchainError::PolicyViolation(format!(
@@ -747,12 +791,19 @@ mod tests {
         (bin_path, archive_sha, bin_sha)
     }
 
-    fn current_platform() -> &'static str {
-        if cfg!(windows) {
-            "windows-x86_64"
-        } else {
-            "linux-x86_64"
-        }
+    #[test]
+    fn native_platform_requires_known_os_cpu_and_abi() {
+        assert_eq!(
+            platform_for("windows", "aarch64", "msvc"),
+            Some("windows-aarch64")
+        );
+        assert_eq!(platform_for("macos", "x86_64", ""), Some("macos-x86_64"));
+        assert_eq!(platform_for("linux", "x86_64", "gnu"), Some("linux-x86_64"));
+        assert_eq!(platform_for("other", "x86_64", "gnu"), None);
+        assert_eq!(platform_for("windows", "x86", "msvc"), None);
+        assert_eq!(platform_for("linux", "x86_64", "musl"), None);
+        assert_eq!(platform_for("windows", "x86_64", "gnu"), None);
+        assert!(check_tool_platform("unsupported").is_err());
     }
 
     #[test]
@@ -892,6 +943,17 @@ mod tests {
         approvals.approve_pin(&pin_a, "test-operator").unwrap();
         approvals.approve_pin(&pin_b, "test-operator").unwrap();
 
+        let mut foreign = pin_a.clone();
+        foreign.platform = "other-x86_64".into();
+        let mut foreign_approvals = ApprovalPolicy::default();
+        foreign_approvals
+            .approve_pin(&foreign, "test-operator")
+            .unwrap();
+        assert!(matches!(
+            ctx.lease_tool(&foreign, &online_grant, &foreign_approvals),
+            Err(ToolchainError::InvalidPin(_))
+        ));
+
         // Negative test 2: Missing offline tool fails closed.
         let offline_grant =
             ExecutionGrant::for_approved_policy("g-offline", ExecutionMode::Offline);
@@ -907,20 +969,21 @@ mod tests {
         assert!(!lease_b.cache_hit);
 
         // Execute both leased tools.
-        let res_a = ctx
-            .execute(
-                &lease_a,
-                &online_grant,
-                &ExecRequest {
-                    tool_id: "demo-tool".into(),
-                    args: vec!["hello".into()],
-                    working_dir: work_dir.to_string_lossy().into_owned(),
-                    env: BTreeMap::new(),
-                    timeout_ms: 10_000,
-                    network_allowed: false,
-                },
-            )
-            .unwrap();
+        let request = ExecRequest {
+            tool_id: "demo-tool".into(),
+            args: vec!["hello".into()],
+            working_dir: work_dir.to_string_lossy().into_owned(),
+            env: BTreeMap::new(),
+            timeout_ms: 10_000,
+            network_allowed: false,
+        };
+        let mut wrong_host = lease_a.clone();
+        wrong_host.platform = foreign.platform;
+        assert!(matches!(
+            ctx.execute(&wrong_host, &online_grant, &request),
+            Err(ToolchainError::InvalidPin(_))
+        ));
+        let res_a = ctx.execute(&lease_a, &online_grant, &request).unwrap();
         assert_eq!(res_a.exit_code, 0);
         assert!(res_a.stdout.contains("demo-tool-ok hello"));
 
