@@ -48,7 +48,7 @@ async function measure({ rate, builtin, live, loss, transitions, moduleSource })
   const url = blob(moduleSource);
   const timer = blob(`onmessage = ({data}) => {
     const start = performance.now();
-    while (Atomics.load(data, 1) < 1024 && performance.now() - start < 10000)
+    while (Atomics.load(data, 1) < 1024 && performance.now() - start < 15000)
       Atomics.store(data, 0, Math.round((performance.now() - start) * 1000));
   }`);
   let worker;
@@ -109,6 +109,7 @@ async function measure({ rate, builtin, live, loss, transitions, moduleSource })
         throw Error("clock moved or pause too late");
       await context.resume();
       await waitFor(1, 1024);
+      if (performance.now() > deadline) throw Error("timing window expired");
       const period = 128e6 / rate, gaps = [];
       let drift = 0, misses = 0;
       for (const [first, end] of [[0, split], [split, 1024]]) {
