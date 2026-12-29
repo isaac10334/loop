@@ -7,8 +7,16 @@ published compatibility](../RELEASING.md).
 
 ## Current run policy
 
-Publication is manual. TypeScript and knowledge checks also run on matching PRs
-and main pushes. The Windows clean room runs on matching PRs and seeds Rust
+Publication is manual. Knowledge checks run on matching PRs and main pushes.
+Keep a PR in draft while resolving local checks and review fixes. Matching
+TypeScript and Windows jobs show as skipped (deferred draft) during this time.
+Mark the PR ready once the candidate is stable. This triggers both applicable
+jobs even without a new commit. Further pushes to a ready PR rerun them.
+Before merging, confirm actual success for each applicable `verify` and
+`windows-clean-room` job on the final head. A skipped draft job provides
+no verification.
+
+TypeScript checks also run on matching main pushes. The Windows clean room seeds Rust
 dependencies on successful main pushes that touch its build metadata or workflow.
 PRs only restore. A cache miss runs the same build. The CLI, other workspace
 crates, ZIP, starters and receipts are rebuilt, never taken from an earlier run.

@@ -2,6 +2,17 @@ import { test, expect } from 'bun:test';
 import { affectsAllPackages, publishChecks, releaseRequirements, dryRunPublishArgs, registry } from './release';
 import { ordered, root } from './packages';
 import { join } from 'node:path';
+for (const [name, id] of [['typescript', 'verify'], ['windows-clean-room', 'windows-clean-room']]) {
+  test(`${name}: defer draft builds and start them when review opens`, async () => {
+    const workflow = Bun.YAML.parse(await Bun.file(join(root, `.github/workflows/${name}.yml`)).text()) as any;
+    expect(workflow.on.pull_request.types).toEqual(['opened', 'synchronize', 'reopened', 'ready_for_review']);
+    expect(workflow.on.push.branches).toEqual(['main']);
+    expect(workflow.on).toHaveProperty('workflow_dispatch');
+    expect(workflow.jobs[id].if).toBe("github.event_name != 'pull_request' || !github.event.pull_request.draft");
+    expect(workflow.jobs[id].name).toBe("${{ github.event.pull_request.draft && '" + id + " (deferred draft)' || '" + id + "' }}");
+  });
+}
+
 test('host publication is explicit and OIDC is isolated behind the protected environment',async()=>{
   const text=await Bun.file(join(root,'.github/workflows/publish-host.yml')).text();
   const workflow=Bun.YAML.parse(text) as any;

@@ -15,7 +15,7 @@ Start at the repository root on Windows x64 with the [contract authoring
 tools](../contract-author/README.md#run-the-proof), including the absolute
 `LOOP_MOONBIT_TOOLS` cache path. Install the locked Bun dependencies and
 prepare Node, stable Rust with `wasm32-unknown-unknown`, Playwright and Chrome.
-If needed, set `PLAYWRIGHT_MODULE` to Playwright's Node entry file and
+If needed, set `PLAYWRIGHT_MODULE` to Playwright's ESM entry (`index.mjs`) and
 `CHROME_EXECUTABLE` to the browser executable. Fetch the guest dependencies
 once with network access.
 
@@ -30,12 +30,25 @@ Use a fresh output path. The browser adapter also needs the pinned
 $env:PATH = (Join-Path $env:LOOP_MOONBIT_TOOLS 'wasm-tools-1.263.0-x86_64-windows') + ';' + $env:PATH
 $out = Join-Path ([IO.Path]::GetTempPath()) ("measure-" + [guid]::NewGuid())
 bun tooling/measure-provider.ts $out
-cargo build --locked --workspace --all-features --example measure_provider -j 4
-$hostExe = (Resolve-Path target/debug/examples/measure_provider.exe).Path
+$hostTarget = Join-Path $PWD 'target/measure-provider-host'
+cargo build --locked --release --manifest-path examples/measure-provider/host/Cargo.toml --target-dir $hostTarget
+if ($LASTEXITCODE) { throw 'Host build failed' }
+$hostExe = (Resolve-Path "$hostTarget/release/measure_provider.exe").Path
 node examples/measure-provider/run.mjs $hostExe $out
 ```
 
-If Cargo uses a custom target directory, resolve the executable there.
+Keep `$hostTarget` across runs. Set it to a different local cache directory
+if needed. The [standalone host](host/Cargo.toml) compiles the
+[same example](../../crates/loop-host/examples/measure_provider.rs)
+with optimized Wasmtime and parallel compilation. It skips Loop's desktop,
+transport and GPU dependencies. Each guest still starts with a fresh engine.
+The CLI and its build profiles are unchanged.
+
+For host-only changes, repeat the Cargo build and runner on the existing
+`$out` to compare identical input bytes. For a new guest, contract, generator,
+toolchain or release check, build fresh artifacts as above. Record the host
+profile when comparing times.
+
 The [builder](../../tooling/measure-provider.ts) packs one local release,
 builds `rust.wasm` and `typescript.wasm`, and records the release pin, tools,
 source, binding, vector and artifact digests in `artifacts.json`. The
@@ -51,7 +64,21 @@ a clock import and an incorrect artifact digest. Each accepted guest must
 return 42 for 21, pass all five [vectors](../../contracts/measure/vectors.json)
 on the same instance, and refuse calls after disposal. A trap fails the run.
 
-## One Windows x64 run
+## Developer timings
+
+On Windows x64 with 20 logical processors, the standalone release build
+took 3 min 23 s with a cold Cargo target and locally available dependencies.
+An unchanged build took 0.22–0.27 s. Keep this cache for repeated runs.
+
+With the guest bytes pinned below, one run of the full matrix took 8.22 s
+excluding artifact and host builds. Wasmtime compiled the 11,555,902-byte
+TypeScript Component in 1.753 s, instantiated it in 2.61 ms and completed
+the first call in 0.27 ms. A previous workspace debug run spent 214.807 s
+compiling those same bytes. These are single observations under different
+host profiles and machine loads. They measure Wasmtime compiling an existing
+Component, separate from TypeScript compilation and jco componentization.
+
+## Earlier Windows x64 debug run
 
 These are individual observations in milliseconds. Cold time includes
 instantiation and the first call. Warm time covers all five subsequent calls.
