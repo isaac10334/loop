@@ -17,7 +17,9 @@ use wasmtime::{
 };
 
 use graphics::{Budget, Command, Program, Session};
+mod admission;
 pub mod graphics;
+pub use admission::Limits;
 
 mod bindings {
     wasmtime::component::bindgen!({
@@ -73,6 +75,8 @@ struct State {
     entries: BTreeMap<String, u32>,
     active: bool,
     invalid: bool,
+    command_limit: usize,
+    refused_count: Option<usize>,
     pending: Option<Vec<gpu::Command>>,
 }
 
@@ -93,9 +97,14 @@ impl gpu::Host for State {
             || self.invalid
             || self.pending.is_some()
             || self.gate.retired.load(Ordering::Acquire)
-            || !(1..=4096).contains(&commands.len())
+            || commands.is_empty()
         {
             self.invalid = true;
+            return Err("E_FRAME_BATCH".into());
+        }
+        if commands.len() > self.command_limit {
+            self.invalid = true;
+            self.refused_count = Some(commands.len());
             return Err("E_FRAME_BATCH".into());
         }
         self.pending = Some(commands);
@@ -147,15 +156,39 @@ pub struct Instance {
     session: Option<Session>,
     size: [u32; 2],
     sequence: u64,
+    fuel: u64,
 }
 
 impl Instance {
     /// Approve the exact profile separately from issuing rights. Program and
     /// Component bytes have already been captured; no paths are reopened.
     pub fn launch(linked: &Linked, approved_sha256: &str, grants: Grants) -> Result<Self> {
-        Self::open(linked, approved_sha256, grants, |program| {
-            Session::new(program, Budget::default())
-        })
+        Self::launch_with_limits(
+            linked,
+            approved_sha256,
+            grants,
+            Limits::default(),
+            Limits::default(),
+        )
+    }
+
+    /// Consume the same immutable closure checked by preflight. Neither a
+    /// successful preview nor application metadata supplies importer grants.
+    pub fn launch_with_limits(
+        linked: &Linked,
+        approved_sha256: &str,
+        grants: Grants,
+        requested: Limits,
+        ceilings: Limits,
+    ) -> Result<Self> {
+        Self::open(
+            linked,
+            approved_sha256,
+            grants,
+            requested,
+            ceilings,
+            Session::new,
+        )
     }
 
     /// Share the presenter's device without exposing it to application code.
@@ -167,13 +200,18 @@ impl Instance {
         device: wgpu::Device,
         queue: wgpu::Queue,
     ) -> Result<Self> {
-        Self::open(linked, approved_sha256, grants, |program| {
-            Session::from_device(program, Budget::default(), device, queue)
-        })
+        Self::open(
+            linked,
+            approved_sha256,
+            grants,
+            Limits::default(),
+            Limits::default(),
+            |program, budget| Session::from_device(program, budget, device, queue),
+        )
     }
 
     /// Check selection and explicit grants before allocating platform resources.
-    pub fn check_grants(linked: &Linked, approved_sha256: &str, grants: &Grants) -> Result<()> {
+    fn check_ports(linked: &Linked, approved_sha256: &str, grants: &Grants) -> Result<()> {
         ensure!(
             linked.sha256() == approved_sha256,
             "E_PROFILE_APPROVAL: expected the independently reviewed profile SHA-256"
@@ -209,19 +247,12 @@ impl Instance {
         linked: &Linked,
         approved_sha256: &str,
         grants: Grants,
-        device: impl FnOnce(&Program) -> Result<Session>,
+        requested: Limits,
+        ceilings: Limits,
+        device: impl FnOnce(&Program, Budget) -> Result<Session>,
     ) -> Result<Self> {
-        Self::check_grants(linked, approved_sha256, &grants)?;
-        let program = linked
-            .program()
-            .map(serde_json::from_slice::<Program>)
-            .transpose()?;
-        let size = if let Some(p) = &program {
-            p.validate(Budget::default())?;
-            [p.width, p.height]
-        } else {
-            [0, 0]
-        };
+        let program = Self::preflight(linked, approved_sha256, &grants, requested, ceilings)?;
+        let size = program.as_ref().map_or([0, 0], |p| [p.width, p.height]);
         let mut config = Config::new();
         config
             .consume_fuel(true)
@@ -241,6 +272,12 @@ impl Instance {
         // Leave only validated WASI adapter members to be filled by trap stubs.
         bindings::Runner::add_to_linker::<_, HasSelf<_>>(&mut linker, |s| s)?;
         linker.define_unknown_imports_as_traps(&component)?;
+        let prepared = bindings::RunnerPre::new(linker.instantiate_pre(&component)?)?;
+        // Resolve adapter constraints before guest start functions can run.
+        let session = program
+            .as_ref()
+            .map(|p| device(p, requested.budget()))
+            .transpose()?;
         let gate = Arc::new(Gate {
             engine: engine.clone(),
             retired: AtomicBool::new(false),
@@ -254,7 +291,7 @@ impl Instance {
                     .map(|(_, entries)| entries)
                     .unwrap_or_default(),
                 limits: StoreLimitsBuilder::new()
-                    .memory_size(64 << 20)
+                    .memory_size(requested.memory_bytes)
                     .memories(32)
                     .instances(256)
                     .tables(64)
@@ -262,27 +299,30 @@ impl Instance {
                     .build(),
                 active: false,
                 invalid: false,
+                command_limit: requested.commands,
+                refused_count: None,
                 pending: None,
             },
         );
         store.limiter(|s| &mut s.limits);
         // Wasmtime charges the outer list slots as well as the upload bytes.
         store.set_hostcall_fuel(transfer::TRANSFER_BYTES + 4096 * size_of::<gpu::Command>());
-        store.set_fuel(FUEL)?;
+        store.set_fuel(requested.fuel)?;
         store.set_epoch_deadline(1);
-        let runner = bindings::Runner::instantiate(&mut store, &component, &linker)
+        let runner = prepared
+            .instantiate(&mut store)
             .context("E_PROFILE_START: link application")?;
         ensure!(
             !store.data().invalid,
             "E_PROFILE_START: work attempted before first frame"
         );
-        let session = program.as_ref().map(device).transpose()?;
         Ok(Self {
             store,
             runner,
             session,
             size,
             sequence: 0,
+            fuel: requested.fuel,
         })
     }
 
@@ -346,7 +386,7 @@ impl Instance {
         result
     }
     fn execute(&mut self, input: &Input, cancelled: impl Fn() -> bool) -> Result<Vec<u8>> {
-        self.store.set_fuel(FUEL)?;
+        self.store.set_fuel(self.fuel)?;
         self.store.data_mut().active = true;
         let answer = self
             .runner
@@ -355,6 +395,9 @@ impl Instance {
         let state = self.store.data_mut();
         state.active = false;
         let pending = state.pending.take();
+        if let Some(count) = state.refused_count {
+            graphics::limit("commands", count as u64, state.command_limit as u64)?;
+        }
         let response = answer
             .context("E_FRAME_TRAP")?
             .map_err(|e| anyhow::anyhow!("E_FRAME: {e}"))?;

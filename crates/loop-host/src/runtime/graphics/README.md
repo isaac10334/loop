@@ -44,6 +44,37 @@ trusted presenter. `read_rgba8()` synchronizes and removes row padding. Keep it
 off the normal presentation path. `request_summary` accepts one outstanding
 bounded copy; `poll_summary` returns `None` while it is pending.
 
+## Admit a reviewed application
+
+Run `loop compose PROFILE --output linked.wasm` when an artifact changes.
+Review the profile and pin the complete receipt independently. The linker checks
+every reachable Component digest and binding. The program digest covers inline
+WGSL, linked functions, layouts and selected entry points. Program v1 has no
+external shader resolver. Review source provenance at build time. The runtime
+can verify only the resulting bytes. The receipt's `gpu` field reports residency,
+entry points, fixed workgroup sizes and an empty required-feature list.
+
+Call `Instance::preflight` with the immutable `Linked` snapshot, approved profile
+digest, exact importer grants, requested `Limits` and host ceilings. Pass the
+same inputs to `Instance::launch_with_limits`. Launch checks them again and
+checks the selected adapter and device. A request above the smaller of stock
+and host ceilings fails with requested and available counts. A preview grants
+nothing.
+
+Both hosts admit core WebGPU only. They reject optional feature requests and
+limit group 0 to slots 0–15. Naga checks entry stages, transitive resource uses,
+access and minimum binding sizes. The browser checks the pinned reflection
+against the program and its own limits. Actual command and upload counts are
+known only at submission. Both hosts check the batch before encoding.
+
+Wasmtime checks initial memory and limits growth to 64 MiB per linear memory.
+Start and each frame receive up to 100 million fuel units each. Browser
+translation provides neither fuel metering nor an equivalent memory limiter.
+Review the application and shaders. Components receive only their granted
+ports. Approved WGSL reaches the driver. Logical bytes exclude driver overhead.
+Revocation prevents future work and cannot recall submitted commands. Drop
+the native instance or dispose the browser runtime after device loss.
+
 Default native limits: 256 MiB logical resident resources, 4,096 commands,
 4 MiB uploads, 256 MiB copies, 2²⁴ direct groups and 2²⁶ direct vertices per
 batch, three in-flight submissions. Guest ABI transfer limits can be tighter.

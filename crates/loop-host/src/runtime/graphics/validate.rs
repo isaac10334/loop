@@ -2,10 +2,22 @@ use super::program::*;
 use anyhow::{Context, Result, ensure};
 use std::collections::HashSet;
 
+pub(crate) fn limit(
+    label: &str,
+    requested: impl Into<u64>,
+    available: impl Into<u64>,
+) -> Result<()> {
+    let (requested, available) = (requested.into(), available.into());
+    ensure!(
+        requested <= available,
+        "E_GPU_LIMIT: {label} requested={requested} available={available}"
+    );
+    Ok(())
+}
+
 fn charge(remaining: &mut u64, amount: u64, label: &str) -> Result<()> {
-    *remaining = remaining
-        .checked_sub(amount)
-        .with_context(|| format!("{label} budget exceeded"))?;
+    limit(label, amount, *remaining)?;
+    *remaining -= amount;
     Ok(())
 }
 
@@ -18,21 +30,22 @@ fn unique<T: PartialEq>(items: &[T], max: usize) -> bool {
 }
 
 impl Program {
-    /// Structural and budget checks. Session creation also validates the WGSL and
-    /// pipeline layouts on the actual device before accepting commands.
+    /// Dry structural, budget and WGSL checks without device allocation. The
+    /// device still validates actual pipeline creation and driver support.
     pub fn validate(&self, budget: Budget) -> Result<u64> {
         self.validate_for(budget, &wgpu::Limits::default())
     }
 
-    pub(super) fn validate_for(&self, budget: Budget, limits: &wgpu::Limits) -> Result<u64> {
+    pub(crate) fn validate_for(&self, budget: Budget, limits: &wgpu::Limits) -> Result<u64> {
         ensure!(self.version == 1, "unsupported GPU program version");
         ensure!(
             budget.max_in_flight > 0,
             "in-flight budget must be positive"
         );
         let dim = limits.max_texture_dimension_2d.min(4096);
+        limit("color dimension", self.width.max(self.height), dim)?;
         ensure!(
-            (1..=dim).contains(&self.width) && (1..=dim).contains(&self.height),
+            self.width > 0 && self.height > 0,
             "invalid color target size"
         );
         ensure!(
@@ -48,22 +61,27 @@ impl Program {
             charge(&mut source, shader.len() as u64, "WGSL")?;
             ensure!(!shader.trim().is_empty(), "empty shader");
         }
-        let mut bytes = budget.max_resident_bytes;
         let size = u64::from(self.width) * u64::from(self.height) * 4;
-        charge(&mut bytes, size, "resident")?;
-        if self.has_depth() {
-            charge(&mut bytes, size, "resident")?;
-        }
+        // Offscreen readback pads each row to a 256-byte boundary.
+        limit(
+            "readback bytes",
+            u64::from((self.width * 4).next_multiple_of(256)) * u64::from(self.height),
+            limits.max_buffer_size,
+        )?;
+        let mut bytes = if self.has_depth() { size * 2 } else { size };
         for (i, b) in self.buffers.iter().enumerate() {
+            limit("buffer bytes", b.size, limits.max_buffer_size)?;
             ensure!(
-                b.size > 0 && b.size.is_multiple_of(4) && b.size <= limits.max_buffer_size,
+                b.size > 0 && b.size.is_multiple_of(4),
                 "invalid size of buffer {i}"
             );
             ensure!(
                 unique(&b.usage, 5),
                 "empty or duplicate usage on buffer {i}"
             );
-            charge(&mut bytes, b.size, "resident")?;
+            bytes = bytes
+                .checked_add(b.size)
+                .context("resident size overflow")?;
         }
         for (i, t) in self.textures.iter().enumerate() {
             let max = if t.size[2] > 1 {
@@ -71,21 +89,25 @@ impl Program {
             } else {
                 dim
             };
+            limit("texture dimension", *t.size.iter().max().unwrap(), max)?;
             ensure!(
-                t.size.iter().all(|n| (1..=max).contains(n)) && unique(&t.usage, 2),
+                !t.size.contains(&0) && unique(&t.usage, 2),
                 "invalid texture {i}"
             );
-            charge(
-                &mut bytes,
-                4 * t.size.map(u64::from).iter().product::<u64>(),
-                "resident",
-            )?;
+            bytes = bytes
+                .checked_add(4 * t.size.map(u64::from).iter().product::<u64>())
+                .context("resident size overflow")?;
         }
+        limit("resident", bytes, budget.max_resident_bytes)?;
         for (i, p) in self.pipelines.iter().enumerate() {
             self.layout(p, limits)
                 .with_context(|| format!("pipeline {i}"))?;
         }
-        Ok(budget.max_resident_bytes - bytes)
+        for shader in 0..self.shaders.len() {
+            self.validate_shader(shader, limits)
+                .with_context(|| format!("shader {shader}"))?;
+        }
+        Ok(bytes)
     }
 
     pub(super) fn has_depth(&self) -> bool {
@@ -104,13 +126,50 @@ impl Program {
             } => ensure!(name(vertex) && name(fragment), "invalid render entry"),
         }
         let compute = matches!(p, Pipeline::Compute { .. });
+        limit("bind groups", 1u32, limits.max_bind_groups)?;
+        if !compute {
+            limit("color attachments", 1u32, limits.max_color_attachments)?;
+            limit(
+                "color attachment bytes",
+                8u32,
+                limits.max_color_attachment_bytes_per_sample,
+            )?;
+        }
+        let mut counts = [0u32; 5];
         let mut slots = HashSet::new();
         let mut resources = HashSet::new();
         for binding in p.bindings() {
-            ensure!(
-                binding.slot() < 16 && slots.insert(binding.slot()),
-                "invalid or duplicate binding"
-            );
+            limit(
+                "binding slots",
+                u64::from(binding.slot()) + 1,
+                limits.max_bindings_per_bind_group.min(16),
+            )?;
+            ensure!(slots.insert(binding.slot()), "duplicate binding");
+            let (index, label, maximum) = match binding {
+                Binding::Uniform { .. } => (
+                    0,
+                    "uniform buffers",
+                    limits.max_uniform_buffers_per_shader_stage,
+                ),
+                Binding::Storage { .. } | Binding::ReadOnlyStorage { .. } => (
+                    1,
+                    "storage buffers",
+                    limits.max_storage_buffers_per_shader_stage,
+                ),
+                Binding::Texture { .. } => (
+                    2,
+                    "sampled textures",
+                    limits.max_sampled_textures_per_shader_stage,
+                ),
+                Binding::StorageTexture { .. } => (
+                    3,
+                    "storage textures",
+                    limits.max_storage_textures_per_shader_stage,
+                ),
+                Binding::Sampler { .. } => (4, "samplers", limits.max_samplers_per_shader_stage),
+            };
+            counts[index] += 1;
+            limit(label, counts[index], maximum)?;
             let resource = match *binding {
                 Binding::Uniform { buffer, .. }
                 | Binding::Storage { buffer, .. }
@@ -125,7 +184,7 @@ impl Program {
                         (Usage::Storage, limits.max_storage_buffer_binding_size)
                     };
                     let b = self.buffer(buffer, usage)?;
-                    ensure!(b.size <= max, "buffer {buffer} exceeds binding limit");
+                    limit("binding bytes", b.size, max)?;
                     (0, buffer)
                 }
                 Binding::Texture { texture, .. } | Binding::StorageTexture { texture, .. } => {
@@ -183,10 +242,12 @@ impl Program {
         budget: Budget,
         max_axis: u32,
     ) -> Result<Transfers> {
-        ensure!(
-            (1..=budget.max_commands).contains(&commands.len()),
-            "invalid command count"
-        );
+        limit(
+            "commands",
+            commands.len() as u64,
+            budget.max_commands as u64,
+        )?;
+        ensure!(!commands.is_empty(), "empty command batch");
         let mut remaining = budget;
         for (i, cmd) in commands.iter().enumerate() {
             self.command(cmd, &mut remaining, max_axis)
@@ -234,10 +295,12 @@ impl Program {
             }
             Command::Dispatch { pipeline, groups } => {
                 get(pipeline, true)?;
-                ensure!(
-                    groups.iter().all(|n| (1..=max_axis.min(65535)).contains(n)),
-                    "invalid dispatch dimensions"
-                );
+                limit(
+                    "dispatch axis",
+                    *groups.iter().max().unwrap(),
+                    max_axis.min(65535),
+                )?;
+                ensure!(!groups.contains(&0), "invalid dispatch dimensions");
                 charge(
                     &mut remaining.max_workgroups,
                     groups.map(u64::from).iter().product(),
@@ -296,6 +359,32 @@ pub(super) struct Transfers {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn adapter_tightens_stage_and_slot_limits() {
+        let p: Program = serde_json::from_value(json!({
+            "version":1,"width":1,"height":1,
+            "buffers":[{"size":16,"usage":["storage"]}],
+            "shaders":["@compute @workgroup_size(1) fn main(){}"],
+            "pipelines":[{"kind":"compute","shader":0,"entry":"main","bindings":[{"type":"storage","buffer":0,"binding":2}]}]
+        })).unwrap();
+        let mut limits = wgpu::Limits {
+            max_bindings_per_bind_group: 2,
+            ..Default::default()
+        };
+        let denied = |limits: &wgpu::Limits| {
+            format!(
+                "{:#}",
+                p.validate_for(Budget::default(), limits).unwrap_err()
+            )
+        };
+        assert!(denied(&limits).contains("binding slots requested=3 available=2"));
+        limits.max_bindings_per_bind_group = 3;
+        limits.max_storage_buffers_per_shader_stage = 0;
+        assert!(denied(&limits).contains("storage buffers requested=1 available=0"));
+        limits.max_storage_buffers_per_shader_stage = 1;
+        assert_eq!(p.validate_for(Budget::default(), &limits).unwrap(), 20);
+    }
 
     #[test]
     fn limits_are_cumulative_and_indirect_requires_explicit_usage() {

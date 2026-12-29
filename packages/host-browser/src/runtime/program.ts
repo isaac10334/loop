@@ -43,7 +43,25 @@ function at<T>(entries: T[], index: number): T {
   return entries[integer(index, entries.length - 1)];
 }
 
-export function parseProgram(bytes: Uint8Array): Program {
+export const defaults = { residentBytes: 256 << 20, commands: 4096, uploadBytes: 4 << 20, bindingSlots: 16 };
+
+export function limit(name: string, requested: number, available: number) {
+  check(requested <= available, `E_GPU_LIMIT: ${name} requested=${requested} available=${available}`);
+}
+
+export function ceilings(input: Partial<typeof defaults> = {}) {
+  const result = { ...defaults };
+  for (const key of Object.keys(result) as (keyof typeof defaults)[]) {
+    const value = input[key];
+    if (value !== undefined) {
+      limit(key, integer(value, Number.MAX_SAFE_INTEGER), defaults[key]);
+      result[key] = value;
+    }
+  }
+  return result;
+}
+
+export function parseProgram(bytes: Uint8Array, budget = defaults): Program & {residentBytes: number} {
   const p: Program = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
   if (p.textures === undefined) p.textures = [];
   if (p.samplers === undefined) p.samplers = [];
@@ -53,8 +71,9 @@ export function parseProgram(bytes: Uint8Array): Program {
   list(p.buffers, 64);
   for (const buffer of p.buffers) {
     fields(buffer, ["size", "usage"]);
-    resident += integer(buffer.size, 256 << 20, 4);
-    check(resident <= 256 << 20 && buffer.size % 4 === 0, "Oversize or unaligned allocation");
+    limit("residentBytes", integer(buffer.size, Number.MAX_SAFE_INTEGER, 4), budget.residentBytes);
+    resident += buffer.size;
+    check(buffer.size % 4 === 0, "Unaligned allocation");
     list(buffer.usage, 5, 1);
     check(buffer.usage.every(u => typeof u === "string" && Object.hasOwn(usageBits, u)) &&
       new Set(buffer.usage).size === buffer.usage.length, "Invalid buffer usage");
@@ -94,7 +113,8 @@ export function parseProgram(bytes: Uint8Array): Program {
     list(pipeline.bindings, 16);
     const slots = new Set<number>(), bound = new Set<string>();
     for (const entry of pipeline.bindings) {
-      check(!slots.has(integer(entry.binding, 15)), "Duplicate binding");
+      limit("bindingSlots", integer(entry.binding) + 1, budget.bindingSlots);
+      check(!slots.has(entry.binding), "Duplicate binding");
       slots.add(entry.binding);
       let resource: string;
       if (entry.type === "texture" || entry.type === "storage-texture") {
@@ -119,8 +139,8 @@ export function parseProgram(bytes: Uint8Array): Program {
     }
   }
   if (p.pipelines.some(v => v.kind === "render" && v.depth)) resident += p.width * p.height * 4;
-  check(resident <= 256 << 20, "Resident budget exceeded");
-  return p;
+  limit("residentBytes", resident, budget.residentBytes);
+  return { ...p, residentBytes: resident };
 }
 
 /** JCO's lifted variant shape. u64 offsets stay bigint until bounds have been checked. */
@@ -131,8 +151,9 @@ export type Command =
   | { tag: "draw-indirect" | "dispatch-indirect"; val: { pipeline: number; buffer: number; offset: bigint } }
   | { tag: "copy"; val: { src: number; dst: number; srcOffset: bigint; dstOffset: bigint; size: bigint } };
 
-export function stage(p: Program, commands: Command[]): Command[] {
-  list(commands, 4096, 1);
+export function stage(p: Program, commands: Command[], budget = defaults, dimension = 65535): Command[] {
+  check(Array.isArray(commands) && commands.length > 0, "Expected a nonempty batch");
+  limit("commands", commands.length, budget.commands);
   let uploads = 0, copies = 0, groups = 0, vertices = 0;
   function range(index: number, usage: Usage, offset: bigint, size: bigint) {
     const buffer = at(p.buffers, index);
@@ -144,7 +165,7 @@ export function stage(p: Program, commands: Command[]): Command[] {
       check(val.data instanceof Uint8Array, "Expected bytes");
       range(val.buffer, "copy-dst", val.offset, BigInt(val.data.length));
       uploads += val.data.length;
-      check(uploads <= 4 << 20, "Upload budget exceeded");
+      limit("uploadBytes", uploads, budget.uploadBytes);
     } else if (tag === "copy") {
       check(val.src !== val.dst, "Copy requires distinct buffers");
       range(val.src, "copy-src", val.srcOffset, val.size);
@@ -156,7 +177,8 @@ export function stage(p: Program, commands: Command[]): Command[] {
       const compute = tag === "dispatch" || tag === "dispatch-indirect";
       check(pipeline.kind === (compute ? "compute" : "render"), "Wrong pipeline kind");
       if (tag === "dispatch") {
-        groups += integer(val.x, 65535, 1) * integer(val.y, 65535, 1) * integer(val.z, 65535, 1);
+        for (const n of [val.x, val.y, val.z]) limit("maxComputeWorkgroupsPerDimension", integer(n, 0xffff_ffff, 1), dimension);
+        groups += val.x * val.y * val.z;
         check(groups <= 1 << 24, "Dispatch budget exceeded");
       } else if (tag === "draw") {
         vertices += integer(val.vertices, 0xffff_ffff, 1) * integer(val.instances, 0xffff_ffff, 1);

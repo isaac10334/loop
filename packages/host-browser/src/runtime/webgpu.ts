@@ -1,4 +1,5 @@
 /** Ordered, offscreen RGBA8 execution. No ambient device or implicit canvas. */
+import type { ProgramAdapter } from "./admission.js";
 import type { GpuAdapterResource, GpuDeviceResource, GpuSession } from "../gpu.js";
 import { usageBits, type Command, type Program } from "./program.js";
 
@@ -27,7 +28,7 @@ interface Encoder {
   };
   finish(): object;
 }
-export interface Device extends GpuDeviceResource {
+export interface Device extends GpuDeviceResource, ProgramAdapter {
   pushErrorScope(filter: "validation" | "internal" | "out-of-memory"): void;
   popErrorScope(): Promise<{ message: string } | null>;
   createBuffer(descriptor: { size: number; usage: number; mappedAtCreation?: boolean }): BufferResource;

@@ -1,6 +1,7 @@
 /** Pinned, explicitly granted loopkit:runtime@0.1.0 application sessions. */
 import { createGpuSession, type GpuAdapterResource, type GpuPlatform } from "../gpu.js";
-import { check, integer, parseProgram, stage, type Command } from "./program.js";
+import { admit, reviewed, type ProgramAdapter } from "./admission.js";
+import { ceilings, check, integer, limit, parseProgram, stage, type Command } from "./program.js";
 import { prepare, type Device } from "./webgpu.js";
 
 const application = "loopkit:runtime/application@0.1.0";
@@ -36,7 +37,11 @@ export interface BrowserComponentOptions {
   readonly program: Uint8Array;
   readonly gpu: {
     readonly importer: string;
-    readonly platform: GpuPlatform<GpuAdapterResource<Device>>;
+    readonly platform: GpuPlatform<GpuAdapterResource<Device> & ProgramAdapter>;
+    /** Program v1 accepts core WebGPU only. Required extensions are never silently downgraded. */
+    readonly requiredFeatures?: readonly string[];
+    /** Tighten the stock 256 MiB residency, 4096 commands, 4 MiB uploads and 16 group-zero slots. */
+    readonly ceilings?: Partial<Readonly<ReturnType<typeof ceilings>>>;
     /** Optional host-only allowlist of at most 64 reviewed, fully linked WGSL variants. A pin
      * grants only its module index in this session. Include the initial pin to allow rollback. */
     readonly shaderVariants?: readonly BrowserShaderPin[];
@@ -126,6 +131,10 @@ const maxU64 = (1n << 64n) - 1n;
 export async function createBrowserComponentRuntime(options: BrowserComponentOptions): Promise<BrowserComponentRuntime> {
   const { signal, translate, gpu: { platform, importer, shaderVariants = [] }, approvedProfileSha256 } = options;
   signal?.throwIfAborted();
+  const budget = ceilings(options.gpu.ceilings);
+  const features = options.gpu.requiredFeatures ?? [];
+  check(Array.isArray(features), "Invalid GPU feature requirements");
+  limit("requiredFeatures", features.length, 0);
   // Snapshot every caller-owned byte and grant before the first await.
   const component = snapshot(options.component, 68 << 20);
   const source = snapshot(options.program, 8 << 20);
@@ -142,11 +151,29 @@ export async function createBrowserComponentRuntime(options: BrowserComponentOpt
   }
   const receiptBytes = snapshot(options.receipt.bytes, 2 << 20);
   const receipt = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(await pinned(receiptBytes, options.receipt.sha256)));
-  const nodes: { id: string; bindings: Record<string, string> }[] = receipt.profile?.component;
+  const nodes: { id: string; sha256: string; bindings: Record<string, string> }[] = receipt.profile?.component;
   check(receipt.executed === false && receipt.profile?.version === 1 && Array.isArray(nodes) &&
     nodes.length > 0 && nodes.length <= 32 && new Set(nodes.map(n => n.id)).size === nodes.length &&
     /^[a-f0-9]{64}$/.test(approvedProfileSha256) && receipt.sha256 === approvedProfileSha256 &&
     receipt.bytes === component.length, "Invalid linker receipt or profile approval");
+  const providers = new Map(nodes.map(node => [node.id, node]));
+  const seen = new Set<string>(), visiting = new Set<string>();
+  function visit(id: string) {
+    if (seen.has(id)) return;
+    const node = providers.get(id);
+    check(node && typeof id === "string" && id.length && id !== "$host" && !visiting.has(id) &&
+      typeof node.sha256 === "string" && /^[a-f0-9]{64}$/.test(node.sha256) &&
+      node.bindings && typeof node.bindings === "object" && !Array.isArray(node.bindings), "Invalid provider closure or pin");
+    visiting.add(id);
+    for (const [port, target] of Object.entries(node.bindings)) {
+      if (target === "$host") check(port === gpu || port === lookup || wasi.includes(port), "Unsupported host import");
+      else visit(target);
+    }
+    visiting.delete(id);
+    seen.add(id);
+  }
+  visit(receipt.profile.root);
+  check(seen.size === nodes.length, "Unreachable provider");
   function owner(port: string) {
     const selected = nodes.filter(node => node.bindings[port] === "$host");
     check(selected.length <= 1 && selected.every(n => typeof n.id === "string" && n.id.length > 0), "Ambiguous grant");
@@ -159,7 +186,8 @@ export async function createBrowserComponentRuntime(options: BrowserComponentOpt
     pinned(component, receipt.componentSha256), pinned(source, receipt.profile.program?.sha256),
   ]);
   signal?.throwIfAborted();
-  const program = parseProgram(json);
+  const program = parseProgram(json, budget);
+  const groups = reviewed(program, receipt.profile.program.sha256, receipt.gpu);
   const { width, height } = program;
   check(approved.every(pin => pin.index < program.shaders.length), "Unknown shader index");
   const encoder = new TextEncoder();
@@ -179,9 +207,19 @@ export async function createBrowserComponentRuntime(options: BrowserComponentOpt
     check(wasi.includes(name), `Unexpected Component import: ${name}`);
     imports[name] = denyWasi(name);
   }
-  const session = await createGpuSession({ gpu: platform, signal });
+  let dimension = 65535;
+  function intersect({ limits }: ProgramAdapter) {
+    const bounds = admit(program, groups, limits);
+    dimension = Math.min(dimension, bounds.dimension);
+    budget.uploadBytes = Math.min(budget.uploadBytes, bounds.uploadBytes);
+  }
+  const session = await createGpuSession({ gpu: { async requestAdapter() {
+    const adapter = await platform.requestAdapter();
+    if (adapter) intersect(adapter);
+    return adapter;
+  } }, signal });
   let entering = false, busy = false, invalid = false, sequence = 0n;
-  let pending: Command[] | undefined;
+  let pending: Command[] | undefined, denial: unknown;
   if (entries) imports[lookup] = { get(key: string) {
     const value = entries.get(key);
     if (!entering || !session.active || byteLength(key) > 256 || value === undefined) throw "E_LOOKUP_DENIED";
@@ -190,13 +228,15 @@ export async function createBrowserComponentRuntime(options: BrowserComponentOpt
   imports[gpu] = { submit(commands: Command[]) {
     try {
       check(entering && session.active && !invalid && !pending, "Invalid submit");
-      pending = stage(program, commands);
-    } catch {
+      pending = stage(program, commands, budget, dimension);
+    } catch (error) {
+      denial ??= error;
       invalid = true;
       throw "E_FRAME_BATCH";
     }
   } };
   try {
+    intersect(session.device);
     const { submit, stageShader } = await prepare(session, program);
     session.assertActive();
     const exports = await translation.instantiate(imports) as Record<string, { frame(input: BrowserComponentInput): unknown }>;
@@ -253,7 +293,7 @@ export async function createBrowserComponentRuntime(options: BrowserComponentOpt
           return { response, commands, rgba };
         } catch (error) {
           session.dispose();
-          throw error;
+          throw denial ?? error;
         } finally {
           entering = busy = false;
           pending = undefined;

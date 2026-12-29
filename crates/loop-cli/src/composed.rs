@@ -94,14 +94,45 @@ fn create(path: &Path, data: &[u8]) -> Result<()> {
     Ok(())
 }
 
+// Bind browser reflection to the same immutable bytes that passed native
+// validation. The consumer independently pins the complete linker receipt.
+fn gpu_receipt(linked: &Linked) -> Result<Option<serde_json::Value>> {
+    use loop_host::runtime::graphics::{Budget, Pipeline, Program};
+    let Some(bytes) = linked.program() else {
+        return Ok(None);
+    };
+    let program: Program = serde_json::from_slice(bytes)?;
+    let resident = program.validate(Budget::default())?;
+    let pipelines: Vec<_> = program
+        .pipelines
+        .iter()
+        .zip(program.workgroup_sizes()?)
+        .map(|(pipeline, size)| match pipeline {
+            Pipeline::Compute { entry, .. } => {
+                json!({"kind":"compute","entry":entry,"workgroupSize":size})
+            }
+            Pipeline::Render {
+                vertex, fragment, ..
+            } => json!({"kind":"render","vertex":vertex,"fragment":fragment}),
+        })
+        .collect();
+    Ok(Some(json!({
+        "programSha256": linked.profile().program.as_ref().context("E_PROGRAM_PIN")?.sha256,
+        "requiredFeatures": [],
+        "residentBytes": resident,
+        "pipelines": pipelines,
+    })))
+}
+
 pub fn inspect(path: &Path, output: Option<&Path>) -> Result<()> {
     let linked = Linked::load(path)?;
+    let gpu = gpu_receipt(&linked)?;
     if let Some(path) = output {
         create(path, linked.component())?;
     }
     println!(
         "{}",
-        Decision::Inspected.report(json!({"profile":linked.profile(),"sha256":linked.sha256(),"componentSha256":linked.component_sha256(),"bytes":linked.component().len(),"executed":false,"hostPlans":crate::native::plans(&linked)?}))
+        Decision::Inspected.report(json!({"gpu":gpu,"profile":linked.profile(),"sha256":linked.sha256(),"componentSha256":linked.component_sha256(),"bytes":linked.component().len(),"executed":false,"hostPlans":crate::native::plans(&linked)?}))
     );
     Ok(())
 }

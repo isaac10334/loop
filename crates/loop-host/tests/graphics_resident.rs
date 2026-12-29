@@ -339,3 +339,78 @@ fn indirect_compute_writes_volume_and_draw_arguments() -> Result<()> {
     assert_eq!(session.stats().copy_bytes, 12);
     Ok(())
 }
+
+#[test]
+fn dry_validation_rejects_stale_entry() {
+    let mut p = program();
+    p.shaders[0] = p.shaders[0].replace("advance", "renamed");
+    let error = p.validate(Budget::default()).unwrap_err();
+    assert!(format!("{error:#}").contains("E_GPU_ENTRY"));
+}
+
+#[test]
+fn dry_validation_checks_used_bindings_and_workgroup_limits() -> Result<()> {
+    let p = program();
+    assert_eq!(p.workgroup_sizes()?, [Some([1, 1, 1]), None]);
+    for (from, to, denial) in [
+        ("@binding(2)", "@binding(1)", "E_GPU_ABI"),
+        ("@group(0)", "@group(1)", "E_GPU_ABI"),
+        ("array<u32>", "array<u32, 8>", "requested=32 available=28"),
+        (
+            "@workgroup_size(1)",
+            "@workgroup_size(32, 16)",
+            "requested=512 available=256",
+        ),
+        (
+            "@workgroup_size(1)",
+            "@workgroup_size(1, 1, 65)",
+            "requested=65 available=64",
+        ),
+        (
+            "@group(0)",
+            "enable f16; const h = 1.0h; @group(0)",
+            "E_GPU_WGSL",
+        ),
+    ] {
+        let mut candidate = p.clone();
+        candidate.shaders[0] = p.shaders[0].replace(from, to);
+        let error = candidate.validate(Budget::default()).unwrap_err();
+        assert!(
+            format!("{error:#}").contains(denial),
+            "{from} -> {to}: {error:#}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn dry_validation_links_render_interfaces() -> Result<()> {
+    let mut p = program();
+    let shader = "
+        struct Output { @builtin(position) position: vec4f, @location(0) color: vec4f }
+        @vertex fn vs() -> Output { return Output(vec4f(0.), vec4f(1.)); }
+        @fragment fn fs(@location(0) color: vec4f) -> @location(0) vec4f { return color; }";
+    p.shaders[1] = shader.to_owned();
+    p.validate(Budget::default())?;
+    for (from, to) in [
+        ("vs()", "vs(@location(0) attr: vec4f)"),
+        ("fs(@location(0)", "fs(@location(1)"),
+        (
+            "fs(@location(0) color: vec4f)",
+            "fs(@location(0) color: vec3f)",
+        ),
+        ("-> @location(0)", "-> @location(1)"),
+        ("vec4f { return color;", "vec4u { return vec4u(color);"),
+    ] {
+        p.shaders[1] = shader.replace(from, to);
+        if to.ends_with("vec3f)") {
+            p.shaders[1] = p.shaders[1].replace("return color;", "return vec4f(color, 1.);");
+        }
+        let error = p.validate(Budget::default()).unwrap_err();
+        assert!(
+            format!("{error:#}").contains("E_GPU_ABI"),
+            "{to}: {error:#}"
+        );
+    }
+    Ok(())
+}

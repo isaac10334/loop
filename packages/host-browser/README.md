@@ -127,7 +127,11 @@ relying on a particular browser or GPU.
 For **guest-authored GPU work**, use `createBrowserComponentRuntime` with the
 [composed application contract](../../contracts/runtime/wit/runtime.wit).
 The host approves the exact `loop compose` receipt, profile, importer IDs and
-program. It supplies a trusted translator and WebGPU platform. The guest passes
+program. Regenerate older receipts with the current CLI to include validated
+GPU entry points and workgroup sizes. The application profile accepts only core
+WebGPU. Set `gpu.ceilings` to tighten `residentBytes`, `bindingSlots`, `commands`
+or `uploadBytes`. See [stock limits and trust boundaries](../../crates/loop-host/src/runtime/graphics/README.md#admit-a-reviewed-application).
+The host supplies a trusted translator and WebGPU platform. The guest passes
 one batch per frame, never a device. See the [Chrome runner](../../tooling/composed-browser/run.ts)
 for real JCO instantiation without ambient WASI. A frame returns application bytes;
 request `readback: true` only for diagnostic RGBA8 copies. Dispose the runtime in
