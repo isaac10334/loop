@@ -1,9 +1,8 @@
 //! Native pluggable append-only Truth Store (`LocalTruthStore`) and partial
 //! Derived Workspace View host (`loop workspace {ingest, materialize, reconcile, log}`).
 //!
-//! Treats Git strictly as an ingress/sync view: the append-only hash-chained
-//! event log (`events.jsonl`) + content-addressed blob store (`blobs/`) is the
-//! primary Source of Truth.
+//! Local events and blobs record derived edits. Git-backed projects still
+//! require a confirmed Git commit to advance their authoritative source.
 
 mod decisions;
 
@@ -41,7 +40,7 @@ pub enum WorkspaceCommand {
     Decisions(decisions::Options),
     /// Reconcile pinned local Git and decision-store heads against strict JSON on stdin.
     SyncStatus(decisions::sync::Options),
-    /// Ingest a repository checkout into an append-only Truth Store (Git as ingress-only).
+    /// Ingest a repository checkout into an append-only Truth Store without advancing Git.
     Ingest {
         #[arg(long, default_value = ".")]
         repo: PathBuf,
@@ -209,6 +208,34 @@ impl TruthStore for LocalTruthStore {
     }
 }
 
+// These commands operate on a quiescent, operator-owned tree. Reject links
+// before descending, including Windows junctions which are not symlinks.
+fn plain_entry(path: &Path) -> Result<fs::Metadata> {
+    let metadata = fs::symlink_metadata(path)?;
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        ensure!(
+            metadata.file_attributes() & 0x400 == 0,
+            "reparse point in view"
+        );
+    }
+    ensure!(
+        metadata.is_file() || metadata.is_dir(),
+        "unexpected link or special file"
+    );
+    Ok(metadata)
+}
+
+fn check_ingress_path(root: &Path, relative: &str) -> Result<()> {
+    let mut path = root.to_owned();
+    for segment in relative.split('/') {
+        path.push(segment);
+        plain_entry(&path)?;
+    }
+    Ok(())
+}
+
 fn collect_relative_files(
     repo_root: &Path,
     subdir: &str,
@@ -219,6 +246,7 @@ fn collect_relative_files(
     if !dir.is_dir() {
         return Ok(());
     }
+    check_ingress_path(repo_root, subdir)?;
     let mut stack = vec![dir];
     while let Some(current) = stack.pop() {
         for entry in fs::read_dir(&current)? {
@@ -230,12 +258,13 @@ fn collect_relative_files(
                 || name_str == "target"
                 || name_str == "node_modules"
                 || name_str == "dist"
+                || name_str == "out"
             {
                 continue;
             }
-            if path.is_dir() {
+            if plain_entry(&path)?.is_dir() {
                 stack.push(path);
-            } else if path.is_file() {
+            } else {
                 let rel = path
                     .strip_prefix(repo_root)?
                     .to_string_lossy()
@@ -257,6 +286,7 @@ fn ingest_file_if_present(
 ) -> Result<()> {
     let path = repo_root.join(rel);
     if path.is_file() {
+        check_ingress_path(repo_root, rel)?;
         let bytes = fs::read(&path)?;
         let digest = store.put_blob(&bytes)?;
         out.insert(rel.to_string(), digest);
@@ -388,7 +418,14 @@ pub fn materialize_partial_view(
         .context("E_TRUTH_EMPTY: truth store has no events; run `loop workspace ingest` first")?;
     let manifest = plan_derived_view(&graph, &head, selected_nodes)?;
 
-    fs::create_dir_all(dest_dir)?;
+    if dest_dir.exists() {
+        ensure!(
+            plain_entry(dest_dir)?.is_dir() && fs::read_dir(dest_dir)?.next().is_none(),
+            "expected empty destination"
+        );
+    } else {
+        fs::create_dir_all(dest_dir)?;
+    }
     for (rel, digest) in &manifest.files {
         let bytes = store.get_blob(digest)?;
         let out_path = dest_dir.join(rel);
@@ -417,6 +454,8 @@ pub fn reconcile_view(
         .context("E_TRUTH_EMPTY: truth store has no events")?;
 
     let manifest_path = view_dir.join(DERIVED_VIEW_MANIFEST_FILE);
+    plain_entry(view_dir)?;
+    plain_entry(&manifest_path)?;
     let raw_manifest = fs::read_to_string(&manifest_path).with_context(|| {
         format!(
             "derived view manifest missing at {}",
@@ -435,14 +474,15 @@ pub fn reconcile_view(
             let name_str = name.to_string_lossy();
             if name_str.starts_with('.')
                 || name_str == "target"
+                || name_str == "dist"
                 || name_str == "out"
                 || name_str == "node_modules"
             {
                 continue;
             }
-            if path.is_dir() {
+            if plain_entry(&path)?.is_dir() {
                 stack.push(path);
-            } else if path.is_file() {
+            } else {
                 let rel = path
                     .strip_prefix(view_dir)?
                     .to_string_lossy()

@@ -1,5 +1,5 @@
 //! One trusted local operator per private store. SQLite serializes the final
-//! check, immutable decision and head advance. No plugin or effect runs here.
+//! check, immutable decision and head advance. Provider builds compile Wasm without instantiating it.
 use anyhow::{Context, Result, ensure};
 use clap::{Args, Subcommand};
 use loop_core::{
@@ -16,7 +16,9 @@ use std::{
     time::Duration,
 };
 
+mod archive;
 mod choices;
+mod provider;
 pub mod sync;
 #[cfg(test)]
 mod tests;
@@ -34,6 +36,53 @@ pub struct Options {
 enum Action {
     /// Create a new authority from one validated snapshot on stdin. Never overwrites.
     Init,
+    /// Create a private fork at the current generation in a new database.
+    Fork {
+        #[arg(long)]
+        dest: PathBuf,
+        #[arg(long)]
+        authority: String,
+    },
+    /// Export the entire authorized local project and accepted history.
+    Export {
+        #[arg(long)]
+        dest: PathBuf,
+    },
+    /// Reopen a pinned offline export as a fresh private database.
+    Restore {
+        #[arg(long)]
+        archive: PathBuf,
+        #[arg(long)]
+        digest: String,
+    },
+    /// Open a WAT provider and its declared dependencies in a new directory.
+    Materialize {
+        #[arg(long)]
+        object: String,
+        #[arg(long)]
+        dest: PathBuf,
+    },
+    /// Reopen a saved desk reference against the same store, head and epoch.
+    Reopen {
+        #[arg(long)]
+        reference: PathBuf,
+        #[arg(long)]
+        dest: PathBuf,
+    },
+    /// Compile the selected provider to a new Wasm file outside the view.
+    BuildView {
+        #[arg(long)]
+        view: PathBuf,
+        #[arg(long)]
+        output: PathBuf,
+    },
+    /// Rebuild the edited provider and pin a private proposal for explicit acceptance.
+    ReviewView {
+        #[arg(long)]
+        view: PathBuf,
+        #[arg(long)]
+        evidence: String,
+    },
     /// Read the current or a historical snapshot by generation digest.
     Show {
         #[arg(long)]
@@ -305,6 +354,9 @@ fn run(path: &Path, action: Action, input_bytes: &[u8]) -> Result<Value> {
     if matches!(action, Action::Init) {
         return initialize(path, input_bytes);
     }
+    if let Action::Restore { archive, digest } = &action {
+        return archive::restore(path, archive, digest);
+    }
     let choice = if let Action::ReviewChoice { choice, .. } = &action {
         Some(choices::load(choice)?)
     } else {
@@ -312,7 +364,12 @@ fn run(path: &Path, action: Action, input_bytes: &[u8]) -> Result<Value> {
     };
     let write = !matches!(
         action,
-        Action::Choices
+        Action::Fork { .. }
+            | Action::Export { .. }
+            | Action::Materialize { .. }
+            | Action::Reopen { .. }
+            | Action::BuildView { .. }
+            | Action::Choices
             | Action::Show { .. }
             | Action::Compare { .. }
             | Action::Receipt { .. }
@@ -325,11 +382,28 @@ fn run(path: &Path, action: Action, input_bytes: &[u8]) -> Result<Value> {
         TransactionBehavior::Deferred
     })?;
     let state = head(&tx)?;
+    let from_view = matches!(action, Action::ReviewView { .. });
+    let operation;
+    let (action, input_bytes) = if let Action::ReviewView { view, evidence } = action {
+        operation = provider::proposal(&tx, &state, &view)?;
+        (Action::Review { evidence }, operation.as_slice())
+    } else {
+        (action, input_bytes)
+    };
     let response = match action {
-        Action::Init => unreachable!(),
+        Action::Init | Action::Restore { .. } | Action::ReviewView { .. } => unreachable!(),
+        Action::Fork { dest, authority } => archive::fork(&tx, &state, &dest, &authority)?,
+        Action::Export { dest } => archive::export(&tx, &state, &dest)?,
+        Action::Materialize { object, dest } => provider::materialize(&tx, &state, &object, &dest)?,
+        Action::Reopen { reference, dest } => {
+            let object = provider::read_reference(&state, &reference)?;
+            provider::materialize(&tx, &state, &object, &dest)?
+        }
+        Action::BuildView { view, output } => provider::build(&tx, &state, &view, &output)?,
+
         Action::Show { generation } => {
             let id = generation.as_deref().unwrap_or(&state.generation);
-            json!({"status":"snapshot","head":state.generation,"epoch":state.epoch,"generation":id,"snapshot":snapshot(&tx,id)?})
+            json!({"status":"snapshot","upstream":archive::upstream(&tx)?,"head":state.generation,"epoch":state.epoch,"generation":id,"snapshot":snapshot(&tx,id)?})
         }
         Action::Compare { from, to } => {
             let original = snapshot_bytes(&tx, &from)?;
@@ -345,7 +419,7 @@ fn run(path: &Path, action: Action, input_bytes: &[u8]) -> Result<Value> {
             } else {
                 input_bytes
             };
-            let (review, candidate) = preview(&tx, &state, input_bytes, &evidence)?;
+            let (review, mut candidate) = preview(&tx, &state, input_bytes, &evidence)?;
             if let Some(choice) = choice {
                 ensure!(
                     candidate["selection"] == choice.selection
@@ -357,6 +431,10 @@ fn run(path: &Path, action: Action, input_bytes: &[u8]) -> Result<Value> {
                 "INSERT INTO reviews VALUES(?1,?2,?3,?4,?5) ON CONFLICT(id) DO NOTHING",
                 params![review, state.generation, state.epoch, evidence, input_bytes],
             )?;
+            if from_view {
+                // The full private candidate remains available through show-review.
+                candidate.as_object_mut().unwrap().remove("candidate");
+            }
             json!({"status":"review","review":review,"base":state.generation,"epoch":state.epoch,"evidence":evidence,"preview":candidate})
         }
         Action::ShowReview { review } => {
