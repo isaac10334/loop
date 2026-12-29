@@ -1,6 +1,6 @@
 //! Declared source trees are snapshots, not claims of hermetic execution.
 use super::{BTreeMap, Context, Path, Result, ensure, file_sha256, fs};
-use cap_fs_ext::{FollowSymlinks, MetadataExt, OpenOptionsFollowExt};
+use cap_fs_ext::{FollowSymlinks, MetadataExt, OpenOptionsFollowExt, OpenOptionsSyncExt};
 use cap_std::fs::{Dir, OpenOptions};
 use std::io::{ErrorKind, Read};
 
@@ -27,16 +27,24 @@ pub fn read_root_manifest(root: &Path, name: &str, limit: usize) -> Result<Optio
         metadata.is_file(),
         "E_TASK_INPUT: {name} must be a regular file"
     );
+    read_present_manifest(&dir, name, limit).map(Some)
+}
+
+fn read_present_manifest(dir: &Dir, name: &str, limit: usize) -> Result<Vec<u8>> {
+    // A FIFO substituted after the directory check must not block open on Unix.
     let file = dir
         .open_with(
             name,
-            OpenOptions::new().read(true).follow(FollowSymlinks::No),
+            OpenOptions::new()
+                .read(true)
+                .follow(FollowSymlinks::No)
+                .nonblock(true),
         )
         .with_context(|| format!("E_TASK_INPUT: cannot open {name}"))?;
     let metadata = file.metadata()?;
     ensure!(
         metadata.is_file() && metadata.nlink() == 1,
-        "E_TASK_INPUT: {name} must be an unlinked regular file"
+        "E_TASK_INPUT: {name} must be a regular file with a single link"
     );
     ensure!(
         metadata.len() <= limit as u64,
@@ -48,7 +56,7 @@ pub fn read_root_manifest(root: &Path, name: &str, limit: usize) -> Result<Optio
         bytes.len() <= limit,
         "E_TASK_INPUT: {name} exceeds {limit} bytes"
     );
-    Ok(Some(bytes))
+    Ok(bytes)
 }
 
 pub fn hash_task_inputs(root: &Path, inputs: &[String]) -> Result<BTreeMap<String, String>> {
@@ -123,6 +131,35 @@ fn visit(root: &Path, rel: &str, snapshot: &mut BTreeMap<String, String>) -> Res
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn fifo_substituted_after_inspection_does_not_wait_for_a_writer() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = Dir::open_ambient_dir(root.path(), cap_std::ambient_authority()).unwrap();
+        let path = root.path().join("Cargo.lock");
+        fs::write(&path, "ok").unwrap();
+        assert!(dir.symlink_metadata("Cargo.lock").unwrap().is_file());
+        fs::remove_file(&path).unwrap();
+        assert!(
+            std::process::Command::new("mkfifo")
+                .arg(&path)
+                .status()
+                .unwrap()
+                .success()
+        );
+        let (tx, rx) = std::sync::mpsc::channel();
+        let reader = std::thread::spawn(move || {
+            let _ = tx.send(read_present_manifest(&dir, "Cargo.lock", 4));
+        });
+        let result = rx.recv_timeout(std::time::Duration::from_secs(3));
+        if result.is_err() {
+            // Unstick a regressed blocking open so the test still joins the reader.
+            let _ = fs::OpenOptions::new().read(true).write(true).open(path);
+        }
+        reader.join().unwrap();
+        assert!(result.expect("blocked opening a FIFO").is_err());
+    }
 
     #[test]
     fn root_documents_reject_oversize_and_link_aliases() {
