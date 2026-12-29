@@ -228,6 +228,39 @@ show the actual generation, audit record, revocation and rollback afterward.
 Offer the same typed operations to agents without granting approval authority.
 Recovery must work without starting a broken plugin, planner or account service.
 
+### Local provider review and retry
+
+The [editor and history examples](../examples/host-kits/provider-review/app.ts)
+share one [Loop UI controller](../examples/host-kits/provider-review/review.ts).
+Review shows how far the next click will expand the panel. Apply checks the
+candidate before switching the local function. Escape or Cancel aborts that
+check. A late result cannot replace a newer attempt. Denial and failure leave
+the old function active. Retry runs a fresh check. Focus returns to Review on
+success or cancellation unless the user already moved outside the panel.
+
+The [workbench inspector](../examples/workbench/layout.ts) serializes commands.
+Holding its compile reply in Chrome left Discard and Escape unable to clear
+the busy state. Keep that write separate. The example borrows the
+[response table](../examples/workbench/cloud/table.ts) cancellation pattern
+for a read-only operation with a synchronous local commit. It cannot undo a
+remote write or authorize a provider.
+
+For the same two hosts, direct controller branches took 86 nonblank lines
+of `review.ts` at `2075927`. The typed preset took 92 at `c5e1b87`. Both
+passed the same Chrome journey at 390 and 1440 px. The extra six lines let
+TypeScript check every phase's action, label and failure copy together.
+Neither host needs its own retry logic. Keep the preset local.
+
+With workspace packages built, run
+`bun examples/host-kits/provider-review/serve.ts` and open `/editor` or
+`/history` on the printed loopback URL. Set `PLAYWRIGHT_MODULE` to an
+existing Playwright entry file and append `--check` to run the
+[browser check](../examples/host-kits/provider-review/browser-check.mjs)
+with Chrome. It compares 11 rendered states including focus and provider
+on replay through checked surface events. The test controls check replies
+only under `?trial`. The ordinary pages also verify the 10 to 20 px switch
+through their local checks.
+
 ### Web APIs are host capabilities
 
 **Proposed first test.** Pin a small WebIDL input, generate WIT plus an explicit
