@@ -39,7 +39,7 @@ supported promise or a passing unit test into installed-runtime evidence.
 2. **Autonomous work selection:** For open-ended prompts such as “choose issues/PRs
    and get to work” or “pick something useful,” perform the full loop without
    requiring the user to restate it. First unblock owned PRs; otherwise choose an
-   eligible task in [TASKS.tsv](../../TASKS.tsv). Check dependencies, ownership and
+   eligible [work issue](#planning-and-claims). Check dependencies, ownership and
    landed evidence before claiming it. Record gaps there, not in a parallel queue.
 3. **One checkout, one integration owner:** Start a fresh branch in the canonical
    checkout. Confirm ownership before switching branches. Preserve independent work;
@@ -79,20 +79,35 @@ supported promise or a passing unit test into installed-runtime evidence.
 6. **Before handoff:** Follow [approval and real blockers](#approval-and-real-blockers)
    and [Git closeout](#git-closeout-and-cleanup).
 
-## Planning records: link rather than mirror
+## Planning and claims
 
-Use [TASKS.tsv](../../TASKS.tsv) for work slices, ordering and ownership. Use
-GitHub for public problems, review, and delivery evidence. Use repository docs
-for maintained contracts, decisions, and instructions. Do not require all three
-for every change or duplicate descriptions, status, or test logs. Link to the
-owning record; update the board at a handoff, dependency change, or verified
-completion, not on every commit. Keep unstarted slices in backlog rather than
-creating parallel claims for everything.
+Use the GitHub issue as the work record. The Project shows its status.
+Use the issue linked by the requester or the maintainer’s configured queue.
+Public contributors can work directly from a public issue or a scoped PR.
+Keep private links, task text and customer context out of public changes.
+An old LK identifier is a lookup key. A bare `#N` refers to this repository.
 
-If reconciliation becomes repetitive, start with an on-demand read-only report
-of stale links, merged PRs and overdue handoffs. Suggest actions rather than
-syncing statuses: one merged PR need not finish a multi-PR slice. Do not set up
-recurring jobs or automatic mutations without explicit approval.
+1. **Choose.** Read the issue and discussion. Check actual dependencies,
+   current ownership, related PRs and landed evidence. Pick a ready Todo.
+   Capture unrelated ideas as Draft when authorized. Only the owner decides
+   what becomes Todo. Fix small adjacent problems within the current task.
+2. **Claim.** Record one identifiable owner or session and the branch, move
+   to In progress and read back before editing. If another claim appears,
+   coordinate before writing. A shared GitHub account alone cannot distinguish
+   two agents. Never take over a stale claim just because time has passed.
+3. **Deliver.** Put the PR link and concise evidence on the task at In review.
+   If blocked, record the missing decision or dependency and next action.
+   Use a dependency link only if work truly cannot proceed. On interruption
+   leave a short handoff with the last verified revision.
+4. **Finish.** Verify the change on the intended base. Record the merged
+   revision, result and remaining limitations on the issue. Only mark Done
+   when all acceptance criteria pass and closure is authorized. Check what
+   the result unblocks. A merged PR alone may cover only part of a task.
+
+Use an outcome with a plan artifact for a multi-step goal. Make sub-issues
+only for independently deliverable work. A slice groups tasks for dispatch
+when useful. Keep lasting contracts and decisions in the owning repository.
+Avoid status copies, per-commit updates and separate tracking PRs.
 
 ## Git closeout and cleanup
 
@@ -190,12 +205,11 @@ limits tests and Clippy to the edited crates and their transitive consumers.
 Cargo manifests and the lockfile run the repository boundary check and full
 Rust checks. Ambiguous Cargo graphs retain workspace coverage. Shared and
 unknown inputs run both gates. Handle links, UI, native smoke and task-specific
-proof separately. For a documentation or board edit check only the affected
-claims, links or rows.
+proof separately. For a documentation edit check only the affected claims and links.
 
 Local preflight keeps separate SDK and Rust fingerprints in
-`target/local-preflight`. It hashes tracked and non-ignored new inputs except
-the board, commands, tool versions, selected environment settings and built
+`target/local-preflight`. It hashes tracked and non-ignored new source inputs,
+commands, tool versions, selected environment settings and built
 SDK and CLI worker files. Rust source and manifest edits leave SDK package
 receipts intact. Each package's build, typecheck and tests require matching
 source and dist bytes for that package and its full prerequisite graph.
