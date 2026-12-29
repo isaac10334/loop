@@ -323,3 +323,74 @@ fn owner_drop_cancels_worker_before_releasing_lock() -> Result<()> {
     );
     Ok(())
 }
+
+#[test]
+fn reservations_protect_workers_and_rotate_on_renewal() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let open = |limit| Session::with_workers(dir.path(), Engine::default(), limit);
+    assert!(open(0).is_err() && open(9).is_err());
+    let session = open(2)?;
+    assert_eq!(session.epoch(), 1);
+    let reserve = Request::Reserve { ttl_ms: 60_000 };
+    for ttl_ms in [0, 60_001] {
+        assert!(session.call(Request::Reserve { ttl_ms }).is_err());
+    }
+    let Reply::Reservation { lease: first } = session.call(reserve.clone())? else {
+        panic!("missing lease")
+    };
+    let Reply::Reservation { lease } = session.call(Request::Renew {
+        lease: first,
+        ttl_ms: 60_000,
+    })?
+    else {
+        panic!("missing renewal")
+    };
+    assert!(session.call(Request::Release { lease: first }).is_err());
+    assert!(session.call(Request::Renew { lease, ttl_ms: 0 }).is_err());
+    session.call(execute("watch"))?;
+    assert!(session.call(reserve.clone()).is_err());
+    assert!(matches!(
+        session.call(Request::Inspect)?,
+        Reply::Capacity {
+            running: 1,
+            reserved: 1,
+            available: 0,
+            ..
+        }
+    ));
+    let submit = |id: &str| Request::ExecuteReserved {
+        id: id.into(),
+        lease,
+        input: json!("watch"),
+        approval: "reviewed-private".into(),
+    };
+    // Conflict preserves the hold. A successful claim consumes it exactly once.
+    assert!(session.call(submit("shared")).is_err());
+    session.call(submit("second"))?;
+    assert!(session.call(submit("third")).is_err());
+    assert!(session.call(Request::Release { lease }).is_err());
+    assert!(matches!(
+        session.call(Request::Inspect)?,
+        Reply::Capacity {
+            running: 2,
+            reserved: 0,
+            available: 0,
+            ..
+        }
+    ));
+    session.shutdown()?;
+    let next = open(2)?;
+    next.call(reserve.clone())?;
+    next.call(reserve)?;
+    assert!(next.call(Request::Release { lease }).is_err());
+    assert!(matches!(
+        next.call(Request::Inspect)?,
+        Reply::Capacity {
+            running: 0,
+            reserved: 2,
+            available: 0,
+            ..
+        }
+    ));
+    next.shutdown()
+}

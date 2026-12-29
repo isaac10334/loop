@@ -91,3 +91,43 @@ use a separately isolated machine. For a broken planner, use `assembly active`,
 `preview-rollback` and `rollback` with the original operator store, then update
 the policy generation after review. No project plugin or service needs to run
 for those recovery commands. Use a fresh slot if stored bytes are corrupt.
+
+## Reserve the personal Node
+
+Use `workspace once` for offline work without a listener. For a job that
+outlives its client, explicitly start `workspace serve` as above. Keep that
+console open. From another console with the same controller token, use the
+printed address and epoch and the reviewed input and approval from above.
+
+```powershell
+$peer = @('--addr', $addr, '--epoch', $epoch)
+function Invoke-WorkspaceRequest($body) {
+    $json = $body | ConvertTo-Json -Compress -Depth 8
+    & $cli workspace call @peer --request $json | ConvertFrom-Json
+    if ($LASTEXITCODE) { throw 'Inspect the job before retrying' }
+}
+Invoke-WorkspaceRequest @{op='inspect'}
+$hold = Invoke-WorkspaceRequest @{op='reserve'; ttlMs=30000}
+Invoke-WorkspaceRequest @{op='executeReserved'; lease=$hold.lease; id='held-check'; input=$inputData; approval=$review.plan.approval}
+Invoke-WorkspaceRequest @{op='observe'; id='held-check'}
+```
+
+`inspect` identifies the workspace service, epoch and worker counts. One policy
+has one writer. An idle watch still occupies it. A hold also protects a journal
+slot. Plain `execute` cannot take either reserved slot. All controller clients
+share the same authority. Browser observers cannot manage capacity.
+
+Before submission, use `renew` with the current `lease` and `ttlMs` (1 to
+60000) and replace the lease with the returned one, or `release` with just
+`lease`. Unused holds expire on the host's monotonic clock. Admission consumes
+the hold once and still checks the approved plan. The timer never terminates
+running work. After disconnect or a lost reply, use `observe` with the attempt
+ID. Use `cancel` with that ID and wait for termination before reserving again.
+Stop with Enter. After interruption reopen the same journal with a fresh
+token, address and epoch. Old holds expire and interrupted jobs remain
+`unknown`. Inspect outputs before deciding on a new attempt.
+
+On Windows, run the [relocated CLI proof](../../scripts/test-personal-node.py)
+with `python -B scripts/test-personal-node.py --loop target/debug/loop.exe --temp D:/`
+from the repository root. It uses the cached tools above, a disposable policy
+and journal, and a loopback server. It kills an idle watch host to test recovery.
