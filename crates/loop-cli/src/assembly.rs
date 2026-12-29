@@ -14,6 +14,8 @@ pub struct Assembly {
 }
 #[derive(clap::Subcommand)]
 enum Action {
+    /// Explain a pinned provider graph on stdin without loading a provider or touching a store.
+    Bindings,
     /// Capture only the manifest and its verified files into a new transport file.
     Pack { manifest: PathBuf, output: PathBuf },
     /// Verify and extract under a private directory without staging or selecting.
@@ -76,6 +78,20 @@ impl Assembly {
             })
         };
         let value = match self.action {
+            Action::Bindings => {
+                use std::io::Read;
+                let mut input = Vec::new();
+                std::io::stdin()
+                    .lock()
+                    .take(1_048_577)
+                    .read_to_end(&mut input)?;
+                anyhow::ensure!(
+                    input.len() <= 1_048_576,
+                    "E_BINDING_LIMIT: input exceeds 1 MiB"
+                );
+                let request = loop_core::json::decode_strict_json(&input)?;
+                loop_core::host_plan::bindings::preview(&request)?
+            }
             Action::Pack { manifest, output } => {
                 to_value(assembly::transport::pack_to(&manifest, &output)?)?
             }

@@ -84,3 +84,8 @@ view. Snapshots add readonly metadata; existing fields retain their meanings.
 Use TypeScript 5.5+ with disposable symbols supported by the runtime (or an
 application-installed standards-compatible symbol polyfill).
 
+Use `previewProviderBindings(request)` for an inert review of a verified
+target's provider choices. The host must supply observations from checked
+artifact bytes and current approval limits. Keep `state` to compare a later
+proposal. Neither a plan ID nor a grant delta gives access to a service.
+See the [binding example](../../examples/kit-workshop/README.md#compare-the-provider-graph-before-activation).

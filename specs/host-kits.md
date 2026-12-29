@@ -150,7 +150,7 @@ compatibility constraints; none should select the others by filename extension.
 
 ### Selecting and changing providers
 
-**0.4 target, not an installed plugin API.** A developer hosts the workspace
+**Read-only binding review is implemented.** A developer hosts the workspace
 engine in the **development host**. The engine can build a different **target
 host**. A browser preview, a second desktop executable and a candidate replacement
 for the development host are three different instances. A project may propose a
@@ -161,6 +161,39 @@ may register several providers (or just a renderer or hook). A **slot** is the
 consumer's rule for accepting contributions. A **binding** pins an implementation
 to that requirement. **Routing** selects among admitted bindings for a request;
 **placement** finds an eligible environment. None of these decisions issues a grant.
+
+The [binding resolver](../crates/loop-core/src/host_plan/bindings.rs) takes a
+verified HK1 target, an application root, explicit slots and candidate
+observations. The [CLI](../docs/cli.md#review-provider-bindings-without-activation)
+and `@loop-kit/host` use that same Rust implementation. The SDK runs its
+embedded import-free Wasm module. The runtime identifies the execution engine.
+Providers supply the named operations. A trusted plugin runs as host code.
+A guest receives only imports the host separately grants.
+
+- A single slot matches one unnamed implementation. A named slot matches
+  an exact service ID. A routed slot matches one explicit route. An unpinned
+  exclusive slot requires a unique eligible candidate. A stale explicit pin
+  fails even when another provider is available.
+- Collections and pipelines require a nonempty ordered pin list. They are
+  coordination data. Each actual Component import still needs one concrete
+  binding or a reviewed adapter. No slot supports automatic fallback.
+- A host inspects actual artifacts before supplying `observed`. The resolver
+  compares these facts with declarations, follows transitive requirements,
+  rejects cycles and checks each requested right against the recipient
+  plan, importer and artifact. Metadata never issues authority. The resolver
+  cannot authenticate the caller's provenance or observation claims.
+- Requests and replies are limited to 1 MiB. Discovery bounds the inventory
+  to 128 offers, 512 slots and 512 approvals. It rejects dependency depth
+  over 32 and more than 64 choices per slot. A refusal returns no partial
+  state. A prior digest is a comparison baseline, never approval.
+
+The result estimates the minimum work. A rights-free, explicitly stateless
+leaf Component is a candidate for a live change. A host, grant or stateful change
+requires restart. Changing the runtime, a compiled Cargo or npm adapter,
+or the target's build pins requires a rebuild. The [workshop](../examples/kit-workshop/README.md#compare-the-provider-graph-before-activation)
+compares the plan and refusal reasons across the native CLI, Node and Chrome.
+The following cutover rules remain requirements for a separately authorized
+activation.
 
 For example, a build slot selects a language recipe, which requests a compiler
 and an executor. The compiler can be a portable package. A different recipe may

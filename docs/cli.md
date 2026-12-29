@@ -304,6 +304,23 @@ status, rollback, same-candidate retry, fresh-directory recovery and cleanup.
 write a new chain. It does not attest to a probe, establish the current host
 state or authorize promotion.
 
+## Review provider bindings without activation
+
+`loop-dev assembly bindings < request.json` reads one bounded JSON request
+on stdin. It neither opens a store nor runs configuration, providers or tools.
+The [workshop](../examples/kit-workshop/README.md#compare-the-provider-graph-before-activation)
+builds requests from verified target plans, separately inspected artifacts
+and explicit importer approvals. The [request types](../packages/host/src/kits/bindings.ts)
+name the input fields and [the contract](../specs/host-kits.md#selecting-and-changing-providers)
+defines each choice. The development host remains independent of the selected
+target host and runtime.
+
+Review `state.locks` for ordered choices and `order` for dependencies. Supply
+a prior `state` as `previous` to see `lockDelta`, `grantDelta`, the proposed
+action and the rollback digest. Preserve the original reviewed files for
+rollback. A digest is an integrity check. The host still decides whether to
+activate any implementation and verifies authority at use.
+
 ## Check an import-free Component before running it (source build)
 
 ```powershell

@@ -15,6 +15,47 @@ The two trusted adapters observe commands; they do not render. The native
 provider and npm module are trusted code. Only the guest is confined. Neither
 adapter supplies ambient WASI services. The host supplies `exposure = 17`.
 
+## Compare the provider graph before activation
+
+The [binding proof](binding-proof.mjs) uses the guest digests from the
+[measurement example](../measure-provider/README.md) and two real starter
+plans. It selects Rust for the desktop project and TypeScript for the browser,
+then reverses each selection and restores it. The [fixture](binding-fixture.mjs)
+reads actual Component imports and exports with wasm-tools. Its two intermediate
+Components trap on startup. Discovery cannot rely on running either one.
+
+First prepare the SDK, CLI and measurement output as described in the
+[guest guide](../measure-provider/README.md). In PowerShell from the repository
+root, supply absolute paths for `PLAYWRIGHT_MODULE` and `CHROME_EXECUTABLE`.
+Run on a Windows desktop with WebView2 and PowerShell 7. Use a new private
+directory outside the checkout. The test opens actual Wry windows and only
+operates on its own processes.
+
+```powershell
+$cli = ./scripts/build-cli.ps1
+$stage = Join-Path ([IO.Path]::GetTempPath()) ("providers-" + [guid]::NewGuid())
+./scripts/test-provider-bindings.ps1 -Binary $cli -Measures $out -Output $stage
+```
+
+The test packs the built SDKs and extracts the local archives into disposable
+projects offline, with package scripts disabled. Only the native test gets
+the private bridge package. The [trusted status plugin](../../crates/loop-cli/templates/kits/status.ts)
+counts independently in each launched instance. Check `apps/wry/result.json`
+and `apps/browser-result.json` for profile contention, sibling survival,
+a fresh epoch and joined teardown. Chrome checks keyboard input at 390 px
+and pointer input at 1440 px. The browser and native plan files identify
+the registered service and module digests.
+
+`bindings.json` records the receipts compared in the native CLI, Node and
+offline Chrome. Inspect each project's `upgrade.lockDelta` and `rollback.lockDelta`
+for the two reversed dependency pins. Removing a right requires a restart
+(`restart.grantDelta`). Changing the runtime requires a rebuild. Application
+slots are explicit workshop policy on top of the observed starter modules.
+The trusted status provider runs in the actual applications. The measurement
+guests run separately in Wasmtime and Chrome. A successful binding preview
+neither loads them nor performs a live swap. Keep the private test directory
+until you have inspected the receipts, then discard that directory.
+
 ## Prepare and review
 
 Use Python 3.11+, Rust 1.98 with the locked Wasmtime crates cached, Node 24,
