@@ -61,6 +61,13 @@ fn relative(manifest: &str, path: &str) -> Result<String> {
 
 fn cargo(files: &Files, edges: &mut BTreeSet<Edge>) -> Result<()> {
     ensure!(files.contains_key("Cargo.lock"), "missing Cargo.lock");
+    ensure!(
+        !files
+            .keys()
+            .any(|path| path.eq_ignore_ascii_case(".cargo/config")
+                || path.eq_ignore_ascii_case(".cargo/config.toml")),
+        "project Cargo configuration can override the host target"
+    );
     let mut pending = vec!["Cargo.toml".to_owned()];
     let mut visited = BTreeSet::new();
     while let Some(manifest) = pending.pop() {
@@ -85,16 +92,17 @@ fn cargo(files: &Files, edges: &mut BTreeSet<Edge>) -> Result<()> {
             "expected standalone Cargo package"
         );
 
-        let lib = doc
-            .get("lib")
-            .and_then(|v| v.get("path"))
-            .and_then(|v| v.as_str())
-            .unwrap_or("src/lib.rs");
-        ensure!(
-            files.contains_key(&relative(&manifest, lib)?)
-                || files.contains_key(&relative(&manifest, "src/main.rs")?),
-            "missing sources for {manifest}"
-        );
+        let has_source = if let Some(lib) = doc.get("lib") {
+            let path = match lib.get("path") {
+                Some(path) => path.as_str().context("expected library path")?,
+                None => "src/lib.rs",
+            };
+            files.contains_key(&relative(&manifest, path)?)
+        } else {
+            files.contains_key(&relative(&manifest, "src/lib.rs")?)
+                || files.contains_key(&relative(&manifest, "src/main.rs")?)
+        };
+        ensure!(has_source, "missing sources for {manifest}");
         for section in ["dependencies", "build-dependencies", "dev-dependencies"] {
             if let Some(deps) = doc.get(section) {
                 for (alias, dep) in deps.as_table().context("expected Cargo dependencies")? {
@@ -191,9 +199,16 @@ fn typescript(files: &Files, edges: &mut BTreeSet<Edge>) -> Result<String> {
         "unsupported target {target}"
     );
     ensure!(
-        config.get("extends").is_none()
-            && config.get("references").is_none()
-            && options.get("baseUrl").is_none(),
+        config
+            .as_object()
+            .context("expected tsconfig")?
+            .keys()
+            .all(|k| matches!(k.as_str(), "files" | "compilerOptions"))
+            && options
+                .as_object()
+                .context("expected compilerOptions")?
+                .keys()
+                .all(|k| matches!(k.as_str(), "target" | "paths")),
         "expected standalone tsconfig"
     );
     let roots = config["files"]

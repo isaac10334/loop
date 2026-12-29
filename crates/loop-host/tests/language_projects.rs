@@ -186,6 +186,21 @@ fn discovery_tracks_transitive_generated_lock_and_hidden_inputs_without_running_
     missing.remove("leaf/Cargo.toml");
     assert!(discover(&missing, "host").is_err());
     assert!(discover(&files, "unknown").is_err());
+    for path in [".cargo/config", ".cargo/config.toml"] {
+        let mut changed = files.clone();
+        changed.insert(
+            path.into(),
+            "[build]\ntarget='wasm32-unknown-unknown'".into(),
+        );
+        assert!(discover(&changed, "host").is_err());
+    }
+    let mut missing = files.clone();
+    missing.insert("src/main.rs".into(), "fn main() {}".into());
+    missing
+        .get_mut("Cargo.toml")
+        .unwrap()
+        .push_str("\n[lib]\npath='missing.rs'");
+    assert!(discover(&missing, "host").is_err());
 }
 
 #[test]
@@ -204,6 +219,20 @@ fn strict_discovery_and_diagnostic_boundaries() {
     assert_eq!(diagnostics.len(), 1);
     assert_eq!(diagnostics[0].path, "generated.ts");
     assert_eq!(diagnostics[0].column, 5);
+    for extra in [
+        serde_json::json!({"include":["../outside/*.ts"]}),
+        serde_json::json!({"compilerOptions":{"target":"ES2022","noCheck":true}}),
+        serde_json::json!({"compilerOptions":{"target":"ES2022","incremental":true,"tsBuildInfoFile":"../x"}}),
+    ] {
+        let mut invalid = files.clone();
+        let mut config: serde_json::Value = serde_json::from_str(&files["tsconfig.json"]).unwrap();
+        config
+            .as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        invalid.insert("tsconfig.json".into(), config.to_string());
+        assert!(discover(&invalid, "").is_err(), "{config}");
+    }
     files.remove("generated.ts");
     assert!(discover(&files, "").is_err());
     files.insert(

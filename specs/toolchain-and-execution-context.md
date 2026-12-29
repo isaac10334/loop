@@ -39,9 +39,9 @@ missing local manifest or unsupported target fails before tool selection.
 
 | Root | Supported project | Check |
 | --- | --- | --- |
-| `Cargo.toml` | Locked package with local path dependencies and default sources or a library path | Offline locked Cargo check for the tool host |
+| `Cargo.toml` | Locked package, local path dependencies, default sources or a library path, no project Cargo config | Offline locked Cargo check for the tool host |
 | `moon.mod` | Literal name and optional version, empty `moon.pkg` or one local import block per package | MoonBit check for Wasm |
-| `tsconfig.json` | Strict JSON, explicit files, exact local paths aliases, ES2020 through ES2024 | TypeScript check without emit |
+| `tsconfig.json` | Strict JSON with only `files` and `compilerOptions`. Options are `target` (ES2020 through ES2024) and optional exact `paths` aliases | TypeScript check without emit |
 
 The host supplies one bounded [source snapshot](../crates/loop-core/src/workspace.rs)
 without build output. The node includes every supplied file so indirect imports,
