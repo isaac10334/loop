@@ -223,3 +223,59 @@ fn replay_cannot_roll_back_a_retained_pin_or_replace_pending_evidence() -> Resul
     assert_eq!(inventory(&replica)?, saved);
     Ok(())
 }
+
+#[test]
+fn old_evidence_cannot_renew_a_review_after_disjoint_advances() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let writer = dir.path().join("writer.db");
+    let replica = dir.path().join("replica.db");
+    let mut initial = base();
+    initial["objects"]["other"] = initial["objects"]["label"].clone();
+    run(&writer, Action::Init, initial.to_string().as_bytes())?;
+    exchange(&writer, &replica, None)?;
+    let tip = draft(&replica, "pending")?;
+    let share = |evidence: &str| {
+        run(
+            &writer,
+            Action::Exchange {
+                replica: replica.clone(),
+                object: "label".into(),
+                epoch: 1,
+                share: Some(tip.clone()),
+                evidence: Some(bytes_digest(evidence.as_bytes())),
+            },
+            &[],
+        )
+    };
+    let advance = |name: &str| -> Result<()> {
+        let id = pin_edit(&writer, &show(&writer)["snapshot"], "other", name)?;
+        assert_eq!(submit(&writer, &id, name)?["status"], "accepted");
+        Ok(())
+    };
+    let one = share("first")?;
+    advance("advance1")?;
+    let retry = share("first")?;
+    assert_eq!(retry["status"], "stale");
+    assert_eq!(retry["review"], one["review"]);
+    let two = share("second")?;
+    assert_eq!(two["status"], "review");
+    assert_ne!(two["review"], one["review"]);
+    advance("advance2")?;
+    for (evidence, original) in [("second", two), ("first", one)] {
+        let replay = share(evidence)?;
+        assert_eq!(replay["status"], "stale");
+        assert_eq!(replay["review"], original["review"]);
+    }
+    assert_eq!(
+        open(&writer, false)?
+            .query_row("SELECT count(*) FROM reviews", [], |r| r.get::<_, i64>(0))?,
+        4
+    );
+    let fresh = share("third")?;
+    assert_eq!(fresh["status"], "review");
+    assert_eq!(
+        submit(&writer, fresh["review"].as_str().unwrap(), "accepted")?["status"],
+        "accepted"
+    );
+    Ok(())
+}

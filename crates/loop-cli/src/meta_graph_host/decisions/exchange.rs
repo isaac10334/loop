@@ -12,7 +12,9 @@ CREATE TABLE blobs(id TEXT PRIMARY KEY, source TEXT NOT NULL) STRICT;
 CREATE TABLE pins(generation TEXT PRIMARY KEY, blob TEXT NOT NULL, predecessor TEXT) STRICT;
 CREATE TABLE cursor(singleton INTEGER PRIMARY KEY CHECK(singleton=1), generation TEXT NOT NULL REFERENCES pins) STRICT;
 CREATE TABLE drafts(id TEXT PRIMARY KEY, base TEXT NOT NULL REFERENCES pins, source TEXT NOT NULL,
- status TEXT NOT NULL, review TEXT) STRICT;";
+ status TEXT NOT NULL, review TEXT) STRICT;
+CREATE TABLE attempts(draft TEXT NOT NULL REFERENCES drafts, evidence TEXT NOT NULL, review TEXT NOT NULL,
+ PRIMARY KEY(draft,evidence)) STRICT;";
 
 fn check(db: &Connection) -> Result<()> {
     ensure!(
@@ -238,17 +240,36 @@ fn send(
     if status == "accepted" || status == "conflict" {
         return Ok(json!({"status":status,"review":prior}));
     }
-    if status == "review" {
-        let review = prior.context("missing review")?;
-        ensure!(
-            saved_review(writer, &review)?.2 == evidence,
-            "pending review already bound to other evidence"
-        );
-        return Ok(json!({"status":status,"review":review}));
+    // A delayed retry can arrive after several disjoint commits and rechecks.
+    // Never attach previously submitted evidence to a different candidate.
+    if let Some(review) = local
+        .query_row(
+            "SELECT review FROM attempts WHERE draft=?1 AND evidence=?2",
+            params![id, evidence],
+            |r| r.get::<_, String>(0),
+        )
+        .optional()?
+    {
+        let replay = if prior.as_ref() == Some(&review) {
+            status.as_str()
+        } else {
+            "stale"
+        };
+        return Ok(json!({"status":replay,"review":review}));
     }
+    ensure!(
+        status != "review",
+        "pending review already bound to other evidence"
+    );
     let op = operation(writer, state, object, &base, &source)?;
     let result = match save_review(writer, state, &op, evidence, None) {
-        Ok(value) => json!({"status":"review","review":value["review"]}),
+        Ok(value) => {
+            local.execute(
+                "INSERT INTO attempts VALUES(?1,?2,?3)",
+                params![id, evidence, value["review"].as_str()],
+            )?;
+            json!({"status":"review","review":value["review"]})
+        }
         Err(error) if error.is::<selection::Refusal>() => json!({"status":"conflict"}),
         Err(error) => return Err(error),
     };
