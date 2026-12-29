@@ -273,6 +273,16 @@ fn explicit_roots_do_not_search_parents_or_run_config() {
     assert!(!cli(&sub, &["task", "plan", "dev"]).status.success());
     let plan = json(&sub, &["task", "plan", "dev", "--root", "..", "--json"]);
     assert_eq!(plan["plan"]["provider"], "local:host-kit@1");
+    for args in [
+        vec!["dev", "--offline"],
+        vec!["task", "plan", "dev", "--", "--offline"],
+    ] {
+        let refused = cli(root, &args);
+        assert!(
+            String::from_utf8_lossy(&refused.stderr).contains("E_CONFIG_FLAGS"),
+            "{refused:?}"
+        );
+    }
     assert_eq!(cli(root, &["dev"]).status.code(), Some(3));
     assert!(!root.join("executed").exists());
     fs::write(sub.join("loop.toml"), "malformed!").unwrap();
@@ -481,15 +491,15 @@ fn terminal_and_json_share_discovery_approval_and_receipts() {
         .stdin
         .take()
         .unwrap()
-        .write_all(b"/explain\nplan explain\nstart\nlogs\nretry\ncancel\nstart\nquit\n")
+        .write_all(b"/explain\nplan inspect\nhelp explain\nstart\nplan explain\nstart\nlogs\nretry\ncancel\nstart\nquit\n")
         .unwrap();
     let out = child.wait_with_output().unwrap();
     assert!(out.status.success());
     let text = String::from_utf8(out.stdout).unwrap();
     assert!(text.contains("requested: read:manifest") && text.contains("granted: none"));
-    assert!(text.contains(&plan.to_string()));
+    assert_eq!(text.matches(&plan.to_string()).count(), 2);
     assert_eq!(text.matches(&receipt.to_string()).count(), 3, "{text}");
-    assert!(text.contains("Plan an available task first"));
+    assert_eq!(text.matches("Plan an available task first").count(), 2);
     assert_eq!(fs::read_dir(root).unwrap().count(), 2);
     let bare = cli(root, &[]);
     assert_eq!(bare.status.code(), Some(2));
@@ -561,6 +571,14 @@ fn typescript_dev_pins_the_generated_entry_without_running_the_compiler() {
     let root = work.path().join("sample");
     let plan = || json(&root, &["task", "plan", "dev", "--json", "--", "--once"]);
     let before = plan();
+    for id in ["dev", "build", "run"] {
+        let rejected = cli(&root, &["task", "plan", id, "--", "--offline"]);
+        assert!(!rejected.status.success());
+        assert!(
+            String::from_utf8_lossy(&rejected.stderr).contains("E_TASK_OFFLINE"),
+            "{rejected:?}"
+        );
+    }
     let entry = root.join("component/app.ts");
     assert!(entry.is_file());
     fs::write(entry, "throw Error('do not run');").unwrap();
@@ -591,6 +609,40 @@ fn toml_dev_selects_frozen_preview_and_excludes_config() {
     for mixed in [false, true] {
         if mixed {
             fs::write(root.join("loop.config.ts"), "throw Error('never load me')").unwrap();
+            let explicit = json(
+                &root,
+                &[
+                    "task",
+                    "plan",
+                    "dev",
+                    "--json",
+                    "--",
+                    "--config",
+                    "loop.config.ts",
+                    "--target",
+                    "service",
+                ],
+            );
+            assert_eq!(explicit["plan"]["provider"], "local:host-kit@1");
+            assert!(explicit["plan"]["unavailable"].is_string());
+            for flag in ["--offline", "--once"] {
+                let refused = cli(
+                    &root,
+                    &[
+                        "task",
+                        "plan",
+                        "dev",
+                        "--",
+                        "--config",
+                        "loop.config.ts",
+                        flag,
+                    ],
+                );
+                assert!(
+                    String::from_utf8_lossy(&refused.stderr).contains("cannot be used with"),
+                    "{refused:?}"
+                );
+            }
         }
         let proposal = json(
             &root,

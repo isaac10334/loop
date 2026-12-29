@@ -28,10 +28,13 @@ restrictions do not sandbox those build tools.
 Use a [development binary](../crates/loop-cli/WINDOWS.md#development-checkout-no-installed-loop-required).
 In an interactive terminal `loop-dev` opens the task browser for the current
 folder. With redirected input or output, no arguments prints usage and exits 2.
-`loop-dev task browse --root hello` selects another folder. Type `/inspect`,
+`loop-dev task browse --root hello` selects another folder. Type `help` to
+refresh the list or `help inspect` to see the same JSON and digest as
+`task plan inspect --json`. Help for a task clears the previous selection.
+To execute, type `/inspect`,
 `plan inspect`, `start`, then `logs`. `retry` repeats the selected plan; `cancel`
 stops the supervised process and clears the selection. `quit` exits. For a Rust
-build or headless run, the browser selects offline mode and requires the full
+build, dev watch or headless run, the browser selects offline mode and requires the full
 `start trusted-host` command. Stopping a build cannot undo writes.
 
 For scripts, select an explicit root. Discovery does not walk parents, import
@@ -57,6 +60,10 @@ frozen dependencies. It runs an application headlessly, checks a custom world,
 or builds a game with previously approved tools. Omit `--once` to repeat on
 source edits until Ctrl+C. Changes to the manifest require a restart. Build
 scripts have your account's permissions; offline Cargo is not a sandbox.
+Compare `help dev` with `task plan dev --json -- --offline`. For a single
+preview, include `--once` in both the plan and the pinned invocation.
+TypeScript TOML projects require online mode. Offline planning checks language
+support but execution still requires the prepared local tools and dependencies.
 Published 0.2.0 lacks the watcher; use `loop run hello --headless` for an app.
 Where both formats exist, use `--config
 loop.config.ts` to opt into a [trusted host kit](host-kits.md#configuration-is-executable-trusted-code).

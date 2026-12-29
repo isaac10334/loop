@@ -183,7 +183,7 @@ pub fn browse(root: &Path) -> Result<()> {
         catalog.plans[0].root
     );
     show(&catalog, "")?;
-    println!("/search · plan <id> · start · logs · cancel · retry · quit");
+    println!("/search · help <id> · plan <id> · start · logs · cancel · retry · quit");
     let mut preview = None;
     let mut run: Option<Run> = None;
     let input = io::stdin();
@@ -201,8 +201,12 @@ pub fn browse(root: &Path) -> Result<()> {
         }
         match key {
             "q" | "quit" => break,
-            search if search.starts_with('/') => show(&catalog, search[1..].trim())?,
-            s if s.starts_with("plan ") => {
+            search if search.starts_with('/') => {
+                show(&Catalog::discover(root)?, search[1..].trim())?
+            }
+            "help" => show(&Catalog::discover(root)?, "")?,
+            s if s.starts_with("plan ") || s.starts_with("help ") => {
+                let help = s.starts_with("help ");
                 preview = None;
                 let fresh = Catalog::discover(root)?;
                 let id = s[5..].trim();
@@ -211,9 +215,8 @@ pub fn browse(root: &Path) -> Result<()> {
                     continue;
                 };
                 if matches!(p.provider.as_str(), TOML | WATCH) {
-                    if let Some(manifest) = fresh.manifest.filter(|m| m.language.supports_offline())
-                    {
-                        if p.id == "run" && manifest.runtime.is_some() {
+                    if p.supports_offline {
+                        if p.id == "run" && fresh.manifest.is_some_and(|m| m.runtime.is_some()) {
                             println!(
                                 "Use loop run --offline --headless --wit-input <call.json> for a custom world"
                             );
@@ -237,7 +240,12 @@ pub fn browse(root: &Path) -> Result<()> {
                 }
                 p.bind()?;
                 println!("{}", p.preview()?);
-                if p.unavailable.is_none() {
+                if p.unavailable.is_some() {
+                    continue;
+                }
+                if help {
+                    println!("Preview only. Use plan {id} before start.");
+                } else {
                     if matches!(p.provider.as_str(), TOML | WATCH) {
                         println!(
                             "Build scripts have same-user authority. Type start trusted-host to execute offline."
@@ -284,7 +292,7 @@ pub fn browse(root: &Path) -> Result<()> {
                     println!("No run yet");
                 }
             }
-            _ => println!("Use /search, plan <id>, start, logs, cancel, retry or quit"),
+            _ => println!("Use /search, help <id>, plan <id>, start, logs, cancel, retry or quit"),
         }
     }
     Ok(())

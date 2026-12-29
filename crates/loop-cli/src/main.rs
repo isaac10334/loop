@@ -554,9 +554,7 @@ fn dispatch(command: Command) -> Result<()> {
             offline,
         } => {
             if tasks::select(&root, "dev", &kit)? == tasks::Source::Config {
-                if once || offline {
-                    bail!("E_CONFIG_FLAGS: --once and --offline require a TOML project");
-                }
+                tasks::check_config_dev_flags(once, offline)?;
                 execute_kit(request("dev", root, kit))
             } else {
                 tasks::watch::run(&root, once, offline)

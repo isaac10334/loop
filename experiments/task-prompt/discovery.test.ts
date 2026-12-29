@@ -21,12 +21,27 @@ test('real CLI discovery, custom read binding and one-use pinned approval', asyn
     const config=JSON.parse(raw.replaceAll('&quot;','"').replaceAll('&amp;','&'));
     const post=(path:string,body:unknown,headers:Record<string,string>={})=>fetch(origin+path,{method:'POST',headers:{origin,'content-type':'application/json','x-loop-view':config.view,...headers},body:JSON.stringify(body)});
     expect((await post('/list',{}, {origin:'http://evil.invalid'})).status).toBe(403);
+    const cli = async (...args:string[]) => {
+      const child = Bun.spawn([binary,...args],{cwd:root,stdout:'pipe',stderr:'pipe'});
+      const output = await new Response(child.stdout).text();
+      expect(await child.exited).toBe(0);
+      return output;
+    };
+    await cli('create','sample','--template','component','--language','rust','--yes');
+    await writeFile(join(root,'loop.toml'),await Bun.file(join(root,'sample','loop.toml')).text());
     const catalog=await (await post('/list',{})).json();
     expect(catalog.tasks.find((x:any)=>x.id==='explain').provenance).toBe('loop.tasks.json');
+    expect(catalog).toEqual(JSON.parse(await cli('task','list','--json')));
+    for (const id of ['dev','build','run']) {
+      expect(catalog.tasks.some((task:any)=>task.id===id)).toBe(true);
+      expect((await post('/plan',{id})).status).toBe(409);
+    }
     for(const id of ['--root','../inspect','missing']) expect((await post('/plan',{id})).status).toBe(409);
     const response=await post('/plan',{id:'explain'}); expect(response.status).toBe(200);
     const proposal=await response.json(); expect(proposal.plan.id).toBe('explain');
     expect((await post('/run',{...proposal,digest:'0'.repeat(64)})).status).toBe(409);
+    const {schemaVersion,plan,digest}=proposal;
+    expect({schemaVersion,plan,digest}).toEqual(JSON.parse(await cli('task','plan','explain','--json')));
     const receipt=await post('/run',proposal); expect(receipt.status).toBe(200);
     const result=await receipt.json();
     expect(result.plan).toEqual(proposal.plan);
@@ -39,6 +54,7 @@ test('real CLI discovery, custom read binding and one-use pinned approval', asyn
     await writeFile(join(root,'loop.tasks.json'),JSON.stringify({version:1,tasks:[{id:'explain',provider:'local:manifest@1'}]})+'\n');
     expect((await post('/run',stale)).status).toBe(409);
     expect((await post('/run',stale)).status).toBe(409);
+    await rm(join(root,'loop.toml'));
     await writeFile(join(root,'loop.config.ts'),"throw new Error('must not execute')");
     const catalog2=await (await post('/list',{})).json();
     expect(catalog2.tasks.find((x:any)=>x.id==='dev').provider).toBe('local:host-kit@1');
