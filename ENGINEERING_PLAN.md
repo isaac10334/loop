@@ -31,6 +31,18 @@ A compiler-free catalog check rejected ambiguous aliases. The same Rust
 consumer passed on both sides of the API extension. File symlink creation
 was unavailable on the Windows host.
 
+[Paired guests #203](https://github.com/isaac10334/loop/pull/203) merged
+as [88a361a](https://github.com/isaac10334/loop/commit/88a361a5d739d4f80c553bd0c00842d244bf3c0b).
+[One synchronous WIT world](examples/measure-provider/README.md) ran in
+Wasmtime 48 and offline Chrome 159. Rust and TypeScript each passed the
+five cases, including the first overflow. Both hosts rejected an extra
+import, a different version and an incorrect artifact pin. A shortened
+vector file failed before either host started. Repacking reproduced release
+`36bd4c9f042b756a5e5a11c74f6ad72d7a6e06ea39a14ae12bb2ff33dd0ed23f`.
+Compiling the TypeScript Component in the debug Wasmtime host took 88.7 s
+in the documented run and 224.9 s on the reviewed commit. The five warm calls
+took under 1 ms on that host in both runs.
+
 ## Local provider and workspace evidence — 2026-12-25
 
 On Windows x64 the [inspector](tooling/task-inspector/README.md) switched from
