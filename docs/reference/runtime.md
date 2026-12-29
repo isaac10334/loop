@@ -41,6 +41,26 @@ This exercise accepts no external bytes, paths, programs or registry references.
 Distributed artifacts require separate admission. It changes no saved project
 or host policy and performs no migration.
 
+## Recover one local fork
+
+Run `node tooling/foreground-wat/recovery-proof.mjs` with Node 22.13+ and the
+workspace package built. The [disposable host](../../tooling/foreground-wat/recovery.mjs)
+runs two measurement Components. It passes a copy of one counter in seconds
+to a digest-pinned Wasm function with no imports. Overflow traps before
+selection. The fork reads milliseconds and adds one before calling the provider.
+
+A SQLite transaction appends the definition digest, logical state, binding
+plan and host decision under the next instance generation. The writer exits
+immediately before or after commit. A fresh process opens generation 2 or 3
+respectively. Restoring a binding checks current policy and makes no provider
+call. The host can inspect and disable generation 3 without guest cooperation,
+then copy the saved generation 2 payload into generation 5 after a fresh check.
+The sibling keeps running throughout.
+
+This proves process interruption with a trusted local journal and fixed catalog.
+It covers neither power loss nor distributed writers. It changes no saved
+workspace, guest management authority or game checkpoint rules.
+
 ## Calls, composition and metadata
 
 UI, CLI and agents use the same operation policy. A command exposes a typed method

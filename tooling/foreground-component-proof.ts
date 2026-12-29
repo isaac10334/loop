@@ -176,6 +176,10 @@ export function proveGuestManagement() {
   return runGuest("./foreground-wat/management-proof.mjs");
 }
 
+export function proveForkRecovery() {
+  return runGuest("./foreground-wat/recovery-proof.mjs");
+}
+
 async function runGuest(fixture: string, draft?: string) {
   const node = Bun.which("node");
   if (!node) throw Error("The guest WAT proof requires Node 22+");

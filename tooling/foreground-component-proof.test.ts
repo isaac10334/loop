@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { proveGuestManagement, proveGuestWat } from "./foreground-component-proof";
+import { proveForkRecovery, proveGuestManagement, proveGuestWat } from "./foreground-component-proof";
 
 test("borrowed WIT builder quarantines only verified current output", async () => {
   const proof = await proveGuestWat();
@@ -17,4 +17,10 @@ test("borrowed manager previews, requests and joins only its own children", asyn
   expect(proof.active).toBe(42);
   expect(proof.draft.preview).toBe(43);
   expect(proof.outstanding).toBe(0);
+}, 35_000);
+
+test("one local fork survives interrupted promotion and offline rescue", async () => {
+  const proof = await proveForkRecovery();
+  expect(proof.generation).toBe(5);
+  expect(proof.effects).toBe(9);
 }, 35_000);
