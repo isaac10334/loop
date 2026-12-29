@@ -11,7 +11,11 @@ impl Guest for Suite {
             graph_id: "library-checks".into(),
             tasks: vec![TaskNode {
                 id: "examples".into(),
-                description: "Test the public examples".into(),
+                description: if cfg!(feature = "test-oversize") {
+                    "x".repeat(1024 * 1024)
+                } else {
+                    "Test the public examples".into()
+                },
                 tool_id: "bun".into(),
                 args: vec!["test".into(), "src/suite.test.ts".into()],
                 working_dir: ".".into(),

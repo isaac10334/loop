@@ -12,9 +12,13 @@ $binaryPath = (Resolve-Path -LiteralPath $Binary).Path
 $enginePath = (Resolve-Path -LiteralPath $Engine).Path
 $guest = Join-Path $repo 'examples/task-recipes/planner'
 $target = Join-Path $guest 'target'
+$compiled = Join-Path $target 'wasm32-wasip2/release/external_suite.wasm'
+& cargo build --offline --locked --manifest-path (Join-Path $guest 'Cargo.toml') --target-dir $target --target wasm32-wasip2 --release --features test-oversize
+if ($LASTEXITCODE) { throw 'Oversize control build failed' }
+$oversize = [IO.File]::ReadAllBytes($compiled)
 & cargo build --offline --locked --manifest-path (Join-Path $guest 'Cargo.toml') --target-dir $target --target wasm32-wasip2 --release
 if ($LASTEXITCODE) { throw 'External planner build failed' }
-$planner = (Resolve-Path -LiteralPath (Join-Path $target 'wasm32-wasip2/release/external_suite.wasm')).Path
+$planner = (Resolve-Path -LiteralPath $compiled).Path
 $pin = Get-RepoPin $planner
 
 function Get-RecipeOptions($Alias, $Manifest) {
@@ -66,6 +70,7 @@ New-Item -ItemType Directory -Path $stage | Out-Null
 try {
     $loopExe = Join-Path $stage 'loop.exe'
     Copy-Item -LiteralPath $binaryPath -Destination $loopExe
+    [IO.File]::WriteAllBytes((Join-Path $stage 'oversize.wasm'), $oversize)
     & node (Join-Path $repo 'tooling/workspace-engine/recipes.mjs') $stage $planner $enginePath
     if ($LASTEXITCODE) { throw 'Recipe parity failed' }
 

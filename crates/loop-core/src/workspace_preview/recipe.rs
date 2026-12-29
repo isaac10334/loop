@@ -1,6 +1,6 @@
 //! A recipe selects the output of an authored planner. It cannot name a host
 //! executable or add a tool grant. The operator supplies both independently.
-use super::Refusal;
+use super::{DAG_CHECK, MAX_DOCUMENT, Refusal};
 use crate::task_dag::{DagError, TaskGraph, TaskPlan, plan_dag};
 use crate::toolchain::validate_identifier;
 use crate::workspace::{is_valid_digest, validate_source_path};
@@ -45,6 +45,26 @@ impl Recipe {
     }
 }
 
+/// The graph envelope is bounded identically in capture and native review.
+/// This includes JSON escaping and the optional runtime selector.
+pub fn encode_check_graph(
+    graph: &TaskGraph,
+    planner_sha256: &str,
+    runtime: Option<&str>,
+) -> Result<String, Refusal> {
+    let mut envelope = serde_json::json!({
+        "provider": DAG_CHECK, "planner": planner_sha256, "graph": graph,
+    });
+    if let Some(runtime) = runtime {
+        envelope["runtime"] = runtime.into();
+    }
+    let document = envelope.to_string();
+    if document.len() > MAX_DOCUMENT {
+        return Err(Refusal::Limit);
+    }
+    Ok(document)
+}
+
 /// Shared by the workspace Component and the execution host. Check the raw
 /// declarations before DAG normalization and before any declared input I/O.
 pub fn plan_check_graph(
@@ -64,6 +84,7 @@ pub fn plan_check_graph(
     if let Some(pin) = recipe {
         pin.check_request(planner_sha256, runtime.ok_or(Refusal::WrongProvider)?)
             .map_err(|_| Refusal::WrongProvider)?;
+        encode_check_graph(&graph, planner_sha256, runtime)?;
     }
     let plan = plan_dag(graph).map_err(|err| match err {
         DagError::Cycle(_) => Refusal::Cycle,

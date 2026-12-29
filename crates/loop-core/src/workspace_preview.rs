@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 
 mod plan;
 mod recipe;
-pub use recipe::{Recipe, plan_check_graph};
+pub use recipe::{Recipe, encode_check_graph, plan_check_graph};
 
 pub const DAG_CHECK: &str = "local:dag-check@1";
 pub const DAG_VERIFY: &str = "local:dag-verify@1";
@@ -22,13 +22,23 @@ pub const MAX_RECEIPT: usize = 4 * 1024 * 1024;
 #[serde(deny_unknown_fields)]
 struct Catalog {
     version: u32,
-    tasks: Vec<Binding>,
+    tasks: Vec<DiscoveredBinding>,
 }
 
 /// A literal binding. Only the host can enable an implementation.
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Binding {
+    pub id: String,
+    pub provider: String,
+    pub profile: Option<String>,
+}
+
+/// A literal task or one of its local names. An alias carries the same recipe
+/// and never redirects through another alias.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DiscoveredBinding {
     pub id: String,
     pub provider: String,
     pub profile: Option<String>,
@@ -45,9 +55,27 @@ pub fn read_provider(provider: &str) -> bool {
     matches!(provider, INSPECT | REHEARSAL | ROLLOUT | DAG_VERIFY)
 }
 
+/// Preserve the original three-field API. An older caller must not silently
+/// discard recipe pins, even for an unselected binding.
+pub fn parse_catalog(source: &str) -> Result<Vec<Binding>, String> {
+    discover_catalog(source)?
+        .into_iter()
+        .map(|b| {
+            if b.recipe.is_some() {
+                return Err("E_TASK_SCHEMA: use discover_catalog for pinned recipes".into());
+            }
+            Ok(Binding {
+                id: b.id,
+                provider: b.provider,
+                profile: b.profile,
+            })
+        })
+        .collect()
+}
+
 /// Parse the common, inert catalog. Preserve the CLI's reserved intents and
 /// validate the entire namespace before selecting a task.
-pub fn parse_catalog(source: &str) -> Result<Vec<Binding>, String> {
+pub fn discover_catalog(source: &str) -> Result<Vec<DiscoveredBinding>, String> {
     if source.len() > MAX_CATALOG {
         return Err("E_TASK_INPUT: loop.tasks.json exceeds 64 KiB".into());
     }
@@ -112,7 +140,7 @@ pub fn parse_catalog(source: &str) -> Result<Vec<Binding>, String> {
         let primary = binding.id.clone();
         discovered.push(binding.clone());
         for id in aliases {
-            discovered.push(Binding {
+            discovered.push(DiscoveredBinding {
                 id,
                 alias_of: Some(primary.clone()),
                 ..binding.clone()

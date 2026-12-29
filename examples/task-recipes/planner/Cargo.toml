@@ -9,6 +9,9 @@ publish = false
 [lib]
 crate-type = ["cdylib"]
 
+[features]
+test-oversize = []
+
 [dependencies]
 wit-bindgen = "=0.61.1"
 

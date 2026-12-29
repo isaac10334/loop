@@ -28,6 +28,9 @@ Component, runtime selector, canonical graph digest and 1–512 distinct
 portable input roots. Up to 16 one-hop aliases share that binding. The
 [portable parser](../crates/loop-core/src/workspace_preview.rs) validates
 the entire namespace before selection. A redirect chain cannot be expressed.
+Use `discover_catalog` to retain the recipe and alias target. The original
+`parse_catalog` and three-field `Binding` remain available for legacy inputs.
+That API refuses new recipes because it cannot retain their review pins.
 
 Discovery uses the declaration alone. Capture runs the existing `plan(ctx)`
 export in the bounded planner host. Recipe captures include `runtime` in

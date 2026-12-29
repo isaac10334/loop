@@ -114,7 +114,9 @@ on capture, direct planning and the named check's provider arguments.
 runs configuration, a compiler or a planner. Use either name with
 [`task capture`](#preview-a-named-check-offline) or the
 [reviewed run](#run-a-reviewed-offline-check). Supply the planner file,
-independent digest and runtime again. A renamed alias, changed input or
+independent digest and runtime again. A recipe planner must be a regular file
+of at most 8 MiB. Capture and native review apply the same 1 MiB limit to
+the encoded graph, including its envelope. A renamed alias, changed input or
 edited catalog requires a fresh execution approval. A graph with missing or
 extra input roots fails before the host walks those roots. This check covers
 declarations. Trusted native tools can still observe files outside that set.

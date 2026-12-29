@@ -1,13 +1,13 @@
 //! Host observations in, read-only Component receipts out. These commands do
 //! not prepare a tool lease or issue the approval accepted by `task run`.
-use super::{DAG_CHECK, literal, parse_catalog};
+use super::{DAG_CHECK, discover_catalog, literal};
 use anyhow::{Context, Result, ensure};
 use clap::Args;
 use loop_core::{
     json::decode_strict_json,
     task_dag::WorkspaceContext,
     workspace::content_digest,
-    workspace_preview::{MAX_DOCUMENT, Refusal, Reply, Request},
+    workspace_preview::{MAX_DOCUMENT, Refusal, Reply, Request, encode_check_graph},
 };
 use loop_host::{
     dag_host::{compute_workspace_root_digest, current_platform},
@@ -67,7 +67,7 @@ fn catalog(root: &Path) -> Result<String> {
 pub(super) fn capture(options: Capture) -> Result<()> {
     let selection = String::from_utf8(bounded(stdin().lock(), MAX_DOCUMENT)?)?;
     let catalog = catalog(&options.root)?;
-    let binding = parse_catalog(&catalog)
+    let binding = discover_catalog(&catalog)
         .map_err(anyhow::Error::msg)?
         .into_iter()
         .find(|binding| binding.id == options.id)
@@ -81,20 +81,22 @@ pub(super) fn capture(options: Capture) -> Result<()> {
             .check_request(&options.planner_sha256, &options.js_runtime)
             .map_err(anyhow::Error::msg)?;
     }
-    let planner = TaskPlannerComponent::open_verified(&options.planner, &options.planner_sha256)?;
+    let planner = if binding.recipe.is_some() {
+        TaskPlannerComponent::open_verified(&options.planner, &options.planner_sha256)?
+    } else {
+        // Keep following an operator-selected symlink for original v1 captures.
+        let bytes = bounded(File::open(&options.planner)?, 8 * MAX_DOCUMENT)?;
+        TaskPlannerComponent::compile_verified(&bytes, &options.planner_sha256)?
+    };
     let graph = planner.plan(&WorkspaceContext {
         workspace_name: options.workspace_name,
         root_digest: compute_workspace_root_digest(&options.root)?,
         platform: current_platform().into(),
         js_runtime: options.js_runtime.clone(),
     })?;
-    let mut envelope = serde_json::json!({
-        "provider": DAG_CHECK, "planner": planner.sha256(), "graph": graph,
-    });
-    if binding.recipe.is_some() {
-        envelope["runtime"] = options.js_runtime.into();
-    }
-    let graph = envelope.to_string();
+    let runtime = binding.recipe.as_ref().map(|_| options.js_runtime.as_str());
+    let graph = encode_check_graph(&graph, planner.sha256(), runtime)
+        .map_err(|reason| anyhow::anyhow!("E_TASK_INPUT: preview graph refused ({reason:?})"))?;
     let request = Request {
         revision: content_digest(&selection),
         selection,

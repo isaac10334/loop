@@ -2,7 +2,7 @@
 // reviewed graph, but gives it a local name and a different source closure.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { hash, mutate, withClock } from './vectors.mjs';
 import { proveChrome } from './chrome.mjs';
@@ -18,7 +18,7 @@ const recipe = {
 const args = ['--planner', planner, '--planner-sha256', recipe.plannerSha256, '--js-runtime', recipe.runtime];
 
 function cli(cwd, argv, input = '', refused = false) {
-  const result = spawnSync(exe, argv, { input, cwd, encoding: 'utf8', timeout: 30_000,
+  const result = spawnSync(exe, argv, { input, cwd, encoding: 'utf8', timeout: 30_000, maxBuffer: 4 << 20,
     windowsHide: true, env: { ...process.env, PATH: directory, LOOP_HOST_SOURCE: '' } });
   if (result.error) throw result.error;
   assert.equal(result.signal, null);
@@ -82,10 +82,55 @@ for (const [edit, reason] of [
 ]) {
   // Give the edited envelope a fresh transport digest. The independent
   // project declaration must still reject the changed operation.
-  const q = mutate(a.query, 'graph', edit);
+  let q = mutate(a.query, 'graph', edit);
+  if (reason === 'incomplete-selection') {
+    // The file is present in the selection. Only the recipe omits this root.
+    q = mutate(q, 'selection', doc => {
+      doc.workspace.nodes.project.files['secret.txt'] = hash('available but undisclosed');
+    });
+  }
   const reply = cli(a.root, ['task', 'preview', '--engine', engine, '--sha256', sha256], JSON.stringify(q), true);
   assert.deepEqual(reply, { tag: 'refused', val: reason });
   vectors.push([q, reply]);
+}
+// A real planner emits a valid graph whose description overflows the wire
+// envelope. Neither capture nor native review may proceed with that graph.
+const limit = join(directory, 'limit'), large = join(directory, 'oversize.wasm');
+mkdirSync(limit);
+const largePin = hash(readFileSync(large));
+const oversized = ['--planner', large, '--planner-sha256', largePin, '--js-runtime', 'bun'];
+const largePlan = cli(limit, ['plan', ...oversized, '--json']);
+assert.equal(largePlan.plan.tasks.examples.description.length, 1024 * 1024);
+writeFileSync(join(limit, 'loop.tasks.json'), JSON.stringify({
+  version: 1, tasks: [{ id: 'review', provider: 'local:dag-check@1',
+    recipe: { ...recipe, plannerSha256: largePin, graphDigest: largePlan.plan.graphDigest } }],
+}));
+const captured = spawnSync(exe, ['task', 'capture', 'review', ...oversized], {
+  cwd: limit, input: a.query.selection, encoding: 'utf8', timeout: 30_000, windowsHide: true,
+});
+assert.notEqual(captured.status, 0);
+assert.equal(captured.stdout, '');
+assert.match(captured.stderr, /E_TASK_INPUT: preview graph refused .Limit./);
+const native = cli(limit, ['task', 'plan', 'review', '--json', '--', ...oversized,
+  '--manifest', 'absent', '--changed', 'src/index.ts', '--cache-dir', a.root], '', true);
+assert.equal(native.diagnostics[0].code, 'E_TASK_RECIPE');
+assert.match(native.diagnostics[0].message, /Limit/);
+
+// A v1 capture can still open a user-selected link. Creating file symlinks
+// requires an optional privilege on Windows, so state that limit explicitly.
+const legacy = join(directory, 'legacy'), linked = join(directory, 'linked.wasm');
+mkdirSync(legacy);
+writeFileSync(join(legacy, 'loop.tasks.json'), JSON.stringify({
+  version: 1, tasks: [{ id: 'review', provider: 'local:dag-check@1' }],
+}));
+try { symlinkSync(planner, linked, 'file'); }
+catch (error) {
+  if (process.platform !== 'win32' || error.code !== 'EPERM') throw error;
+  console.log('Legacy file symlink creation unavailable on this Windows host');
+}
+if (existsSync(linked)) {
+  const q = cli(legacy, ['task', 'capture', 'review', '--planner', linked, ...args.slice(2)], a.query.selection);
+  assert.equal(JSON.parse(q.graph).planner, recipe.plannerSha256);
 }
 const bundle = { directory, bytes, sha256, denied: withClock(bytes), queries: vectors.map(([q]) => q) };
 const expected = vectors.map(([, reply]) => reply);

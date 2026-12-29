@@ -1,4 +1,4 @@
-use super::{DAG_CHECK, Receipt, Refusal, Request, parse_catalog, plan_check_graph};
+use super::{DAG_CHECK, Receipt, Refusal, Request, discover_catalog, plan_check_graph};
 use crate::json::decode_strict_json;
 use crate::meta_graph::{TruthEventKind, WorkspaceGraph, create_truth_event, plan_derived_view};
 use crate::task_dag::{TaskGraph, TaskPlan};
@@ -41,7 +41,7 @@ pub(super) fn plan(query: &Request) -> Result<Receipt, Refusal> {
             return Err(Refusal::StaleRevision);
         }
     }
-    let binding = parse_catalog(&query.catalog)
+    let binding = discover_catalog(&query.catalog)
         .map_err(|_| Refusal::InvalidCatalog)?
         .into_iter()
         .find(|b| b.id == query.task)
@@ -400,6 +400,44 @@ mod tests {
             });
             assert_eq!(plan(&altered).err(), Some(refusal));
         }
+    }
+
+    #[test]
+    fn native_and_portable_reviews_apply_the_encoded_envelope_limit() {
+        use crate::workspace_preview::{MAX_DOCUMENT, Recipe, encode_check_graph};
+        let mut envelope: Envelope = serde_json::from_str(&request().graph).unwrap();
+        let pin = &envelope.planner;
+        let runtime = Some("bun");
+        let overhead = encode_check_graph(&envelope.graph, pin, runtime)
+            .unwrap()
+            .len();
+        envelope.graph.tasks[0].description = "x".repeat(MAX_DOCUMENT - overhead);
+        let expected = crate::task_dag::plan_dag(envelope.graph.clone()).unwrap();
+        let recipe = Recipe {
+            planner_sha256: pin.clone(),
+            runtime: "bun".into(),
+            graph_digest: expected.graph_digest.clone(),
+            inputs: vec!["src".into()],
+        };
+        assert_eq!(
+            encode_check_graph(&envelope.graph, pin, runtime)
+                .unwrap()
+                .len(),
+            MAX_DOCUMENT
+        );
+        assert_eq!(
+            plan_check_graph(envelope.graph.clone(), pin, runtime, Some(&recipe)),
+            Ok(expected)
+        );
+        envelope.graph.tasks[0].description.push('"');
+        assert_eq!(
+            encode_check_graph(&envelope.graph, pin, runtime),
+            Err(Refusal::Limit)
+        );
+        assert_eq!(
+            plan_check_graph(envelope.graph, pin, runtime, Some(&recipe)),
+            Err(Refusal::Limit)
+        );
     }
 
     #[test]

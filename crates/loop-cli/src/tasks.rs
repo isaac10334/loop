@@ -2,8 +2,8 @@
 use super::*;
 use anyhow::ensure;
 use loop_core::workspace_preview::{
-    Binding, COMPONENT, DAG_CHECK, DAG_VERIFY, INSPECT, MAX_CATALOG, Recipe, parse_catalog,
-    read_provider,
+    COMPONENT, DAG_CHECK, DAG_VERIFY, DiscoveredBinding, INSPECT, MAX_CATALOG, Recipe,
+    discover_catalog, read_provider,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -122,7 +122,7 @@ impl Catalog {
         let mut add = |id: &str,
                        provider: &str,
                        source: &str,
-                       binding: Option<&Binding>,
+                       binding: Option<&DiscoveredBinding>,
                        unavailable: Option<String>|
          -> Result<()> {
             ensure!(
@@ -191,7 +191,7 @@ impl Catalog {
         }
         if let Some(bytes) = ext {
             let bindings =
-                parse_catalog(std::str::from_utf8(&bytes)?).map_err(anyhow::Error::msg)?;
+                discover_catalog(std::str::from_utf8(&bytes)?).map_err(anyhow::Error::msg)?;
             for binding in bindings {
                 let unavailable = (binding.provider == COMPONENT).then(|| {
                     "inspect the profile with loop compose and supply --approve-plan".into()
