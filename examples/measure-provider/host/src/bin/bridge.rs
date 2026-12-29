@@ -132,6 +132,17 @@ struct Binding {
     name: &'static str,
     identity: Arc<()>,
     service: Service,
+    invoked: bool,
+}
+
+impl Binding {
+    fn invoke(&mut self, value: u32) -> wasmtime::Result<(Outcome,)> {
+        self.invoked = true;
+        match &mut self.service {
+            Service::Trusted => Ok((value.checked_mul(2).ok_or(value),)),
+            Service::Guest(store, call) => call.call(store, (value,)),
+        }
+    }
 }
 
 #[derive(Default)]
@@ -166,6 +177,7 @@ impl Route {
             name,
             identity,
             service,
+            invoked: false,
         });
         Ok(ticket)
     }
@@ -194,15 +206,14 @@ impl Route {
             .pending
             .as_mut()
             .ok_or_else(|| wasmtime::Error::msg("no admission"))?;
-        match &mut binding.service {
-            Service::Trusted => Ok((value.checked_mul(2).ok_or(value),)),
-            Service::Guest(store, call) => call.call(store, (value,)),
-        }
+        binding.invoke(value)
     }
 
     fn finish(&mut self) -> Result<&'static str> {
-        let binding = self.pending.take().context("missing admission")?;
+        let mut binding = self.pending.take().context("missing admission")?;
         ensure!(self.expected_input.is_none(), "consumer skipped service");
+        ensure!(binding.invoked, "reserved provider did not run");
+        binding.invoked = false;
         let name = binding.name;
         if !self.closed && self.selected.is_none() {
             self.selected = Some(binding);

@@ -46,7 +46,11 @@ function serveBridge(bindings, api, pin) {
         if (candidates.length !== 1) throw Error('ambiguous');
         const [name] = candidates;
         if (!['rust', 'typescript', 'trusted', 'trap'].includes(name)) throw Error('unknown');
-        const next = {name, double: await start(name)};
+        const invoke = await start(name);
+        const next = {name, double(value) {
+          active.invoked = next;
+          return invoke(value);
+        }};
         owners.add(next);
         const previous = selected;
         selected = next;
@@ -82,7 +86,8 @@ function serveBridge(bindings, api, pin) {
               result = {err: error.payload};
             }
             if (!active.called) throw Error('Consumer bypassed service');
-            return {name: active.owner.name, result};
+            if (active.invoked !== owner) throw Error('Reserved provider did not run');
+            return {name: active.invoked.name, result};
           } finally {
             active = pending = undefined;
             if (owner !== selected) release(owner);
