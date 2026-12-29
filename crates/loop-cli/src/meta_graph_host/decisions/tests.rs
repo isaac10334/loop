@@ -439,3 +439,330 @@ fn missing_foreign_and_corrupt_inputs_fail_closed() {
     .unwrap();
     assert!(run(&path, Action::Show { generation: None }, &[]).is_err());
 }
+
+#[test]
+fn concurrent_provider_edits_survive_both_orders() -> Result<()> {
+    for order in [["left", "right"], ["right", "left"]] {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("store.db");
+        let mut initial = base();
+        for key in order {
+            initial["objects"][key] =
+                json!({"source":"(module)","contract":bytes_digest(b"wat"),"requires":{}});
+        }
+        run(&path, Action::Init, initial.to_string().as_bytes())?;
+        for key in order {
+            let dest = dir.path().join(key);
+            run(
+                &path,
+                Action::Materialize {
+                    object: key.into(),
+                    dest: dest.clone(),
+                },
+                &[],
+            )?;
+            std::fs::write(
+                dest.join(format!("provider-{key}.wat")),
+                format!("(module (func ${key}))"),
+            )?;
+        }
+        for key in order {
+            let checked = run(
+                &path,
+                Action::ReviewView {
+                    view: dir.path().join(key),
+                    evidence: bytes_digest(key.as_bytes()),
+                },
+                &[],
+            )?;
+            let id = checked["review"].as_str().unwrap();
+            let result = submit(&path, id, key)?;
+            assert_eq!(result["status"], "accepted");
+            assert_eq!(submit(&path, id, key)?, result);
+        }
+        let current = show(&path);
+        for key in order {
+            assert_eq!(
+                current["snapshot"]["objects"][key]["source"],
+                format!("(module (func ${key}))")
+            );
+        }
+    }
+    Ok(())
+}
+
+fn pin_edit(path: &Path, snapshot: &Value, object: &str, source: &str) -> Result<String> {
+    let op = json!({"op":"preview","proposals":[proposal(snapshot,object,source)]});
+    Ok(run(
+        path,
+        Action::Review {
+            evidence: bytes_digest(source.as_bytes()),
+        },
+        op.to_string().as_bytes(),
+    )?["review"]
+        .as_str()
+        .unwrap()
+        .into())
+}
+
+fn refresh(path: &Path, id: &str) -> Result<Value> {
+    run(
+        path,
+        Action::RecheckReview {
+            review: id.into(),
+            evidence: bytes_digest(b"fresh checks"),
+        },
+        &[],
+    )
+}
+
+#[test]
+fn rechecked_pair_races_at_commit_and_cannot_overspend() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("store.db");
+    let mut s = base();
+    s["byte_limit"] = json!(10);
+    s["objects"] = json!({});
+    for key in ["grid", "labels", "shadows"] {
+        s["objects"][key] = json!({"source":"","contract":bytes_digest(b"text"),"requires":{}});
+    }
+    run(&path, Action::Init, s.to_string().as_bytes())?;
+    let grid = pin_edit(&path, &s, "grid", "1234")?;
+    let labels = pin_edit(&path, &s, "labels", "1234")?;
+    let shadows = pin_edit(&path, &s, "shadows", "1234")?;
+    assert_eq!(submit(&path, &grid, "grid")?["status"], "accepted");
+    let left = refresh(&path, &labels)?;
+    let right = refresh(&path, &shadows)?;
+    assert_eq!(left["preview"]["bytes"], 8);
+    assert_eq!(right["preview"]["bytes"], 8);
+    let gate = Barrier::new(2);
+    let race = |candidate: &Value, key: &str| {
+        gate.wait();
+        submit(&path, candidate["review"].as_str().unwrap(), key).unwrap()
+    };
+    let (a, b) = std::thread::scope(|scope| {
+        let worker = scope.spawn(|| race(&left, "left"));
+        let b = race(&right, "right");
+        (worker.join().unwrap(), b)
+    });
+    let (winner, loser) = if a["status"] == "accepted" {
+        (a, b)
+    } else {
+        (b, a)
+    };
+    assert_eq!(winner["status"], "accepted");
+    assert_eq!(loser["status"], "stale");
+    assert_eq!(loser["observed"], winner["generation"]);
+    let refused = refresh(&path, loser["review"].as_str().unwrap())?;
+    assert_eq!(refused["status"], "quarantined");
+    assert_eq!(
+        refused["reason"],
+        json!({"reason":"budget","bytes":12,"limit":10})
+    );
+    assert_eq!(show(&path)["head"], winner["generation"]);
+    let db = open(&path, false)?;
+    assert_eq!(
+        db.query_row("SELECT count(*) FROM generations", [], |r| r
+            .get::<_, i64>(0))?,
+        3
+    );
+    Ok(())
+}
+
+#[test]
+fn refused_parent_keeps_child_private_until_explicit_successor() -> Result<()> {
+    let (dir, path) = store();
+    let loser = review(&path, "draft", b"draft");
+    let winner = review(&path, "accepted", b"accepted");
+    let recorded = |id: &str| run(&path, Action::ShowReview { review: id.into() }, &[]);
+    let draft = recorded(&loser)?;
+    let child = dir.path().join("child.json");
+    let preview = |parent: &Value| {
+        json!({"op":"preview","proposals":[proposal(&parent["preview"]["candidate"],"label","child")]}).to_string()
+    };
+    let pending = preview(&draft);
+    std::fs::write(&child, &pending)?;
+    let after = |parent: &str, request: &str| {
+        run(
+            &path,
+            Action::ReviewAfter {
+                parent: parent.into(),
+                request: request.into(),
+                file: child.clone(),
+                evidence: bytes_digest(b"child"),
+            },
+            &[],
+        )
+    };
+    assert_eq!(submit(&path, &winner, "winner")?["status"], "accepted");
+    assert_eq!(submit(&path, &loser, "loser")?["status"], "stale");
+    assert_eq!(refresh(&path, &loser)?["status"], "quarantined");
+    assert_eq!(after(&loser, "loser")?["status"], "quarantined");
+    assert_eq!(std::fs::read_to_string(&child)?, pending);
+    assert!(after(&winner, "winner").is_err());
+    assert_eq!(recorded(&loser)?["operation"], draft["operation"]);
+    let current = show(&path);
+    // Explicitly restate both alternatives on the winning base. Neither
+    // historical proposal nor its approval can be transplanted there.
+    let now = &current["snapshot"];
+    let resolve = json!({"op":"resolve","source":"accepted + draft","conflicts":[
+        proposal(now,"label","accepted"),proposal(now,"label","draft")]});
+    let result =
+        selection::evaluate_stored(now.to_string().as_bytes(), resolve.to_string().as_bytes())?;
+    let op = json!({"op":"preview","proposals":[decode_strict_json(&result)?["proposal"]]});
+    let reviewed = run(
+        &path,
+        Action::Review {
+            evidence: bytes_digest(b"resolution"),
+        },
+        op.to_string().as_bytes(),
+    )?;
+    let resolved = reviewed["review"].as_str().unwrap().to_owned();
+    assert_eq!(
+        submit(&path, &resolved, "resolution")?["status"],
+        "accepted"
+    );
+    std::fs::write(&child, preview(&recorded(&resolved)?))?;
+    let successor = after(&resolved, "resolution")?;
+    assert_eq!(successor["status"], "review");
+    run(&path, Action::Revoke { epoch: 1 }, &[])?;
+    assert_eq!(after(&resolved, "resolution")?["status"], "quarantined");
+    let id = successor["review"].as_str().unwrap();
+    assert!(refresh(&path, id).is_err());
+    assert_eq!(submit(&path, id, "child")?["status"], "revoked");
+    assert_eq!(
+        show(&path)["snapshot"]["objects"]["label"]["source"],
+        "accepted + draft"
+    );
+    Ok(())
+}
+
+#[test]
+fn recheck_refuses_changed_grant_schema_and_transitive_provider_reads() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("store.db");
+    let mut s = base();
+    let pin = bytes_digest(b"wat");
+    for (key, requires) in [
+        ("api", json!({})),
+        ("panel", json!({"api":pin})),
+        ("site", json!({"panel":pin})),
+    ] {
+        s["objects"][key] = json!({"source":"(module)","contract":pin,"requires":requires});
+    }
+    run(&path, Action::Init, s.to_string().as_bytes())?;
+    for field in ["policy", "schema"] {
+        let mut old = s.clone();
+        if field == "policy" {
+            old["policy"] = json!(bytes_digest(b"other grants"));
+        } else {
+            old["objects"]["label"]["contract"] = json!(bytes_digest(b"other schema"));
+        }
+        let op = json!({"op":"recheck","original":old,"proposals":[proposal(&old,"site","(module (func))")]});
+        let err = run(
+            &path,
+            Action::Review {
+                evidence: bytes_digest(b"checks"),
+            },
+            op.to_string().as_bytes(),
+        )
+        .unwrap_err();
+        assert!(matches!(
+            err.downcast_ref::<selection::Refusal>(),
+            Some(selection::Refusal::Changed { .. })
+        ));
+    }
+    let view = dir.path().join("site");
+    run(
+        &path,
+        Action::Materialize {
+            object: "site".into(),
+            dest: view.clone(),
+        },
+        &[],
+    )?;
+    std::fs::write(view.join("provider-site.wat"), "(module (func))")?;
+    let review_site = || {
+        run(
+            &path,
+            Action::ReviewView {
+                view: view.clone(),
+                evidence: bytes_digest(b"site"),
+            },
+            &[],
+        )
+    };
+    let api = pin_edit(&path, &s, "api", "(module (memory 1))")?;
+    let accepted = submit(&path, &api, "api")?;
+    let blocked = review_site()?;
+    assert_eq!(blocked["status"], "quarantined");
+    assert_eq!(blocked["reason"]["object"], "api");
+    let original = run(
+        &path,
+        Action::ShowReview {
+            review: blocked["original_review"].as_str().unwrap().into(),
+        },
+        &[],
+    )?;
+    assert_eq!(
+        original["preview"]["candidate"]["objects"]["site"]["source"],
+        "(module (func))"
+    );
+    assert_eq!(show(&path)["head"], accepted["generation"]);
+    std::fs::remove_file(view.join("provider-panel.wat"))?;
+    assert!(review_site().is_err());
+    std::fs::write(view.join("provider-panel.wat"), "(module)")?;
+    run(&path, Action::Revoke { epoch: 1 }, &[])?;
+    assert!(review_site().is_err());
+    Ok(())
+}
+
+#[test]
+fn explicit_prerequisite_survives_a_disjoint_child_and_restart() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("store.db");
+    let mut s = base();
+    s["objects"]["other"] = s["objects"]["label"].clone();
+    run(&path, Action::Init, s.to_string().as_bytes())?;
+    let parent = pin_edit(&path, &s, "label", "parent")?;
+    submit(&path, &parent, "first")?;
+    let now = &show(&path)["snapshot"];
+    let file = dir.path().join("child.json");
+    let op = json!({"op":"preview","proposals":[proposal(now,"other","child")]});
+    std::fs::write(&file, op.to_string())?;
+    let generic = pin_edit(&path, now, "other", "child")?;
+    let bound = run(
+        &path,
+        Action::ReviewAfter {
+            parent: parent.clone(),
+            request: "first".into(),
+            file,
+            evidence: bytes_digest(b"child"),
+        },
+        &[],
+    )?;
+    let id = bound["review"].as_str().unwrap();
+    assert_ne!(id, generic);
+    let saved = run(&path, Action::ShowReview { review: id.into() }, &[])?;
+    assert_eq!(saved["operation"]["parent"], parent);
+    assert!(
+        run(
+            &path,
+            Action::Review {
+                evidence: bytes_digest(b"child")
+            },
+            saved["operation"].to_string().as_bytes()
+        )
+        .is_err()
+    );
+    let changed = pin_edit(&path, now, "label", "replacement")?;
+    submit(&path, &changed, "replacement")?;
+    assert_eq!(submit(&path, id, "child")?["status"], "stale");
+    assert_eq!(refresh(&path, id)?["status"], "quarantined");
+    assert_eq!(refresh(&path, &generic)?["status"], "review");
+    assert_eq!(
+        show(&path)["snapshot"]["objects"]["other"]["source"],
+        "original"
+    );
+    Ok(())
+}

@@ -127,6 +127,46 @@ consumers separately. Review recompiles the view and saves a private variant.
 Inspect the exact candidate with `show-review` before using `accept` as above.
 Keep unpublished views and reviews locally until you decide their fate.
 
+### Reconcile concurrent provider edits
+
+Two views can start at the same generation. After one edit lands, run
+`review-view` on the other directory with fresh evidence. Only review can
+use a historical view. Build and reopen still require the current reference.
+For a saved replacement review, use its ID instead of the directory.
+
+```sh
+loop workspace decisions --store fork.db recheck-review --review "$OLD_REVIEW" --evidence "$EVIDENCE"
+```
+
+The writer checks the original root and transitive reads, membership, contracts,
+bindings, policy and combined byte limit against the current snapshot. The
+operator supplies evidence for the new candidate and affected consumers. Inspect
+the returned review before accepting with a new request ID. A competing commit
+makes that review stale. Repeat the check if necessary. A changed epoch requires
+a new view. File-only reconciliation still refuses a moved head.
+
+A conflict exits nonzero with `quarantined`. Inspect `original_review` with
+`show-review` and compare it with `show`. Keep both versions. Materialize the
+current root, edit a successor and review it explicitly. For a text operation,
+you can restate both alternatives on the current base and use `resolve`.
+
+Keep a dependent edit in a private JSON file as a `preview` operation based
+on its parent's exact candidate. Check each link in order.
+
+```sh
+loop workspace decisions --store fork.db review-after --parent "$PARENT_REVIEW" --request "$PARENT_REQUEST" --file child.json --evidence "$EVIDENCE"
+```
+
+Only a matching accepted receipt at the current generation and epoch opens
+a child review. Its ID binds the parent and request. It cannot be rebased,
+even if the child edits a disjoint object. If the head moves, leave the file
+and its descendants aside. Reconcile
+unknown replies first. If the parent changed, prepare a new child against the
+accepted successor. Private files and pending reviews stay outside exports.
+These local decisions never advance Git refs or authorize external effects.
+
+### Transfer accepted history
+
 Export only if authorized to copy **all accepted source and history**,
 including unrelated objects and upstream generations. Keep the returned
 `digest` separately as `PIN`. Move the JSON to the offline host.

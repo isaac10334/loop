@@ -28,8 +28,22 @@ pub struct Options {
     /// Dedicated local decision database, not the v1 truth store or a Cloud database.
     #[arg(long)]
     store: PathBuf,
-    #[command(subcommand)]
+    #[command(flatten)]
     action: Action,
+}
+
+// As in cloud::private, build this parser only when selected. Eager
+// construction exhausts the Windows debug stack on unrelated CLI paths.
+impl Args for Action {
+    fn augment_args(cmd: clap::Command) -> clap::Command {
+        cmd.subcommand_required(true)
+            .arg_required_else_help(true)
+            .defer(Self::augment_subcommands)
+    }
+
+    fn augment_args_for_update(cmd: clap::Command) -> clap::Command {
+        cmd.defer(Self::augment_subcommands_for_update)
+    }
 }
 
 #[derive(Subcommand)]
@@ -107,6 +121,24 @@ enum Action {
     /// Pin a preview, recheck or selective upstream pick against the current head.
     Review {
         /// SHA-256 of operator-verified evidence. A reference, not verification by Loop.
+        #[arg(long)]
+        evidence: String,
+    },
+    /// Recompute a saved replacement on the current head with new evidence.
+    RecheckReview {
+        #[arg(long)]
+        review: String,
+        #[arg(long)]
+        evidence: String,
+    },
+    /// Review a private preview file only after its exact prerequisite was accepted.
+    ReviewAfter {
+        #[arg(long)]
+        parent: String,
+        #[arg(long)]
+        request: String,
+        #[arg(long)]
+        file: PathBuf,
         #[arg(long)]
         evidence: String,
     },
@@ -246,7 +278,20 @@ fn preview(
         is_valid_digest(evidence),
         "expected sha256: evidence reference"
     );
-    let op = decode_strict_json(operation)?;
+    let stored = decode_strict_json(operation)?;
+    // The adapter wraps dependent previews so even an identical ordinary
+    // review cannot erase the explicit prerequisite on replay.
+    let inner;
+    let (op, operation) = if stored["op"] == "after" {
+        ensure!(
+            stored["operation"]["op"] == "preview",
+            "invalid dependent review"
+        );
+        inner = serde_json::to_vec(&stored["operation"])?;
+        (&stored["operation"], inner.as_slice())
+    } else {
+        (&stored, operation)
+    };
     ensure!(
         matches!(op["op"].as_str(), Some("preview" | "recheck" | "pick")),
         "review requires a preview, recheck or pick operation"
@@ -268,6 +313,16 @@ fn preview(
         evidence,
         bytes_digest(&result),
     ))?);
+    let review = if stored["op"] == "after" {
+        bytes_digest(&serde_json::to_vec(&(
+            "loop-dependent-review-v1",
+            review,
+            &stored["parent"],
+            &stored["request"],
+        ))?)
+    } else {
+        review
+    };
     Ok((review, value))
 }
 
@@ -350,6 +405,64 @@ fn accept(db: &Connection, state: &Head, review: &str, request: &str) -> Result<
     Ok(result)
 }
 
+fn save_review(
+    tx: &Connection,
+    state: &Head,
+    input_bytes: &[u8],
+    evidence: &str,
+    choice: Option<&choices::Choice>,
+) -> Result<Value> {
+    let (review, candidate) = preview(tx, state, input_bytes, evidence)?;
+    if let Some(choice) = choice {
+        ensure!(
+            candidate["selection"] == choice.selection
+                && candidate["generation"] == choice.generation,
+            "choice does not match the reproduced selection and generation"
+        );
+    }
+    tx.execute(
+        "INSERT INTO reviews VALUES(?1,?2,?3,?4,?5) ON CONFLICT(id) DO NOTHING",
+        params![review, state.generation, state.epoch, evidence, input_bytes],
+    )?;
+    Ok(
+        json!({"status":"review","review":review,"base":state.generation,"epoch":state.epoch,"evidence":evidence,"preview":candidate}),
+    )
+}
+
+fn recheck(db: &Connection, state: &Head, review: &str, evidence: &str) -> Result<Value> {
+    let (base, epoch, old_evidence, operation) = saved_review(db, review)?;
+    ensure!(epoch == state.epoch, "review fenced");
+    let original = Head {
+        instance: state.instance.clone(),
+        generation: base,
+        epoch,
+    };
+    let (id, prior) = preview(db, &original, &operation, &old_evidence)?;
+    ensure!(id == review, "review no longer reproducible");
+    let mut op = decode_strict_json(&operation)?;
+    match op["op"].as_str() {
+        Some("preview") => {
+            op["op"] = json!("recheck");
+            op["original"] = snapshot(db, &original.generation)?;
+        }
+        Some("recheck") => (),
+        Some("after") => {
+            return Ok(json!({"status":"quarantined","original_review":review,
+            "head":state.generation,"reason":"exact_parent_required"}));
+        }
+        _ => anyhow::bail!("only closed replacement previews can be rechecked"),
+    }
+    match save_review(db, state, &serde_json::to_vec(&op)?, evidence, None) {
+        Err(error) if error.is::<selection::Refusal>() => {
+            let reason = error.downcast::<selection::Refusal>()?;
+            Ok(
+                json!({"status":"quarantined","original_review":review,"head":state.generation,"affected":prior["affected"],"reason":reason}),
+            )
+        }
+        result => result,
+    }
+}
+
 fn run(path: &Path, action: Action, input_bytes: &[u8]) -> Result<Value> {
     if matches!(action, Action::Init) {
         return initialize(path, input_bytes);
@@ -382,16 +495,45 @@ fn run(path: &Path, action: Action, input_bytes: &[u8]) -> Result<Value> {
         TransactionBehavior::Deferred
     })?;
     let state = head(&tx)?;
-    let from_view = matches!(action, Action::ReviewView { .. });
-    let operation;
-    let (action, input_bytes) = if let Action::ReviewView { view, evidence } = action {
-        operation = provider::proposal(&tx, &state, &view)?;
-        (Action::Review { evidence }, operation.as_slice())
-    } else {
-        (action, input_bytes)
-    };
     let response = match action {
-        Action::Init | Action::Restore { .. } | Action::ReviewView { .. } => unreachable!(),
+        Action::Init | Action::Restore { .. } => unreachable!(),
+        Action::ReviewView { view, evidence } => {
+            let (original, operation) = provider::proposal(&tx, &state, &view)?;
+            let saved = save_review(&tx, &original, &operation, &evidence, None)?;
+            let mut result = if original.generation == state.generation {
+                saved
+            } else {
+                recheck(&tx, &state, saved["review"].as_str().unwrap(), &evidence)?
+            };
+            // Keep private source behind show-review.
+            if let Some(preview) = result.get_mut("preview") {
+                preview.as_object_mut().unwrap().remove("candidate");
+            }
+            result
+        }
+        Action::RecheckReview { review, evidence } => recheck(&tx, &state, &review, &evidence)?,
+        Action::ReviewAfter {
+            parent,
+            request,
+            file,
+            evidence,
+        } => {
+            let prior = sync::prerequisite(&tx, &state, request.clone(), parent.clone())?;
+            let (_, epoch, _, _) = saved_review(&tx, &parent)?;
+            if prior["status"] != "accepted" || epoch != state.epoch {
+                json!({"status":"quarantined","parent":parent,"request":request,"head":state.generation,
+                    "reason":if epoch!=state.epoch {json!("fenced")}else{prior["reason"].clone()}})
+            } else {
+                let operation = decode_strict_json(&input(std::fs::File::open(file)?)?)?;
+                ensure!(
+                    operation["op"] == "preview",
+                    "expected an exact-base preview"
+                );
+                let bound =
+                    json!({"op":"after","parent":parent,"request":request,"operation":operation});
+                save_review(&tx, &state, &serde_json::to_vec(&bound)?, &evidence, None)?
+            }
+        }
         Action::Fork { dest, authority } => archive::fork(&tx, &state, &dest, &authority)?,
         Action::Export { dest } => archive::export(&tx, &state, &dest)?,
         Action::Materialize { object, dest } => provider::materialize(&tx, &state, &object, &dest)?,
@@ -419,23 +561,11 @@ fn run(path: &Path, action: Action, input_bytes: &[u8]) -> Result<Value> {
             } else {
                 input_bytes
             };
-            let (review, mut candidate) = preview(&tx, &state, input_bytes, &evidence)?;
-            if let Some(choice) = choice {
-                ensure!(
-                    candidate["selection"] == choice.selection
-                        && candidate["generation"] == choice.generation,
-                    "choice does not match the reproduced selection and generation"
-                );
-            }
-            tx.execute(
-                "INSERT INTO reviews VALUES(?1,?2,?3,?4,?5) ON CONFLICT(id) DO NOTHING",
-                params![review, state.generation, state.epoch, evidence, input_bytes],
-            )?;
-            if from_view {
-                // The full private candidate remains available through show-review.
-                candidate.as_object_mut().unwrap().remove("candidate");
-            }
-            json!({"status":"review","review":review,"base":state.generation,"epoch":state.epoch,"evidence":evidence,"preview":candidate})
+            ensure!(
+                decode_strict_json(input_bytes)?["op"] != "after",
+                "use review-after to verify the prerequisite"
+            );
+            save_review(&tx, &state, input_bytes, &evidence, choice.as_ref())?
         }
         Action::ShowReview { review } => {
             let (base, epoch, evidence, operation) = saved_review(&tx, &review)?;
@@ -483,7 +613,7 @@ pub fn execute(options: Options) -> Result<()> {
     let response = run(&options.store, options.action, &bytes)?;
     println!("{response}");
     ensure!(
-        !submitting || response["status"] == "accepted",
+        (!submitting || response["status"] == "accepted") && response["status"] != "quarantined",
         "not accepted; inspect the decision and review again"
     );
     Ok(())
