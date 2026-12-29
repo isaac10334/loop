@@ -1,0 +1,16 @@
+// Generated from event.webidl (SHA-256 422db5a01a898f4fc20fa35ad2abd5a85e672ebe0fc27d0e339f6659d39323cc)
+package example:scoped-event@0.1.0;
+
+interface events {
+  enum failure { denied, unsupported-overload, busy, revoked, unsupported-no-dom }
+  enum delivery { empty, click, revoked, disposed }
+  resource subscription {
+    poll: func() -> delivery;
+    dispose: func();
+  }
+  subscribe: func(target: string, event: string, options: string) -> result<subscription, failure>;
+}
+
+world consumer {
+  import events;
+}

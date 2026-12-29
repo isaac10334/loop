@@ -1,0 +1,39 @@
+{
+  "source": "https://dom.spec.whatwg.org/#interface-eventtarget",
+  "sha256": "422db5a01a898f4fc20fa35ad2abd5a85e672ebe0fc27d0e339f6659d39323cc",
+  "mappings": [
+    {
+      "signature": "undefined addEventListener(DOMString type, EventListener? callback, optional (AddEventListenerOptions or boolean) options = {});",
+      "wit": "subscribe",
+      "rule": "The host supplies a non-null listener. Only omitted options map to default."
+    },
+    {
+      "signature": "undefined removeEventListener(DOMString type, EventListener? callback, optional (EventListenerOptions or boolean) options = {});",
+      "wit": "dispose",
+      "rule": "The host removes the same callback on dispose or revocation."
+    }
+  ],
+  "handwritten": "host.ts",
+  "browser": "One trusted button click pending per host. Poll consumes it.",
+  "denied": [
+    "other event or target",
+    "null callback",
+    "boolean capture",
+    "options dictionary",
+    "extra arguments"
+  ],
+  "native": "unsupported-no-dom",
+  "errors": [
+    "denied",
+    "unsupported-overload",
+    "busy",
+    "revoked",
+    "unsupported-no-dom"
+  ],
+  "deliveries": [
+    "empty",
+    "click",
+    "revoked",
+    "disposed"
+  ]
+}
