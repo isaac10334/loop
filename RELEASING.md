@@ -16,6 +16,41 @@ component-polyengine. For Rust crates, `loop-core` precedes `loop-host`, and
 All public packages ship ESM JavaScript, declarations and maps with referenced
 source, README, dual licenses and repository metadata.
 
+## Runtime qualification
+
+For 0.4.0, [LK-207 depends on LK-216](TASKS.tsv). Before promotion, repeat
+the following checks on the frozen candidate. A changed binary, SDK, provider
+or shader pin invalidates the affected evidence. Record the exact hashes,
+commands, grants, adapter, driver, quality settings, route seed and raw timing
+series. Keep private consumer assets and traces outside the repository.
+
+1. Install outside the checkout. Compare the released 0.3.0 defaults and the
+   candidate on the same machine, with the same inputs and quality. Run two
+   independent applications through the stock host. Reject regressions in
+   default limits, grants, output, save compatibility, memory or frame pacing.
+   Establish repeat-run variance before comparing costs. Recheck rollback.
+2. Run a moving 1920×1080 desktop route on an RTX 3060 with a 100–200 MB
+   scene. Edit at 6.25 cm resolution, traverse changing visibility, separate
+   moving pieces and return. Save, restart and verify the edit. Replay the
+   same 120 Hz simulation inputs headlessly and compare checkpoints. Exercise
+   focus loss, controller removal, spatial sound, failed hot reload and
+   device recovery in separate fault runs.
+3. Measure at least three complete warm traversals. Each must meet p95
+   ≤16.7 ms and p99 ≤33.3 ms for presented frame intervals, including stalls.
+   Report missing frames, missed deadlines, CPU, fuel, upload, per-pass GPU
+   time where available, queue and present waits, peak memory and cold start
+   through first interaction. Keep capture off during timing. Record selected
+   frames separately. Offscreen throughput cannot establish presentation.
+4. Prove bounded fallback on a restricted adapter with reduced formats,
+   direct draws and stereo output, or a typed refusal for missing required
+   features. Verify denial, cleanup and unchanged defaults. Reduced quality
+   cannot substitute for the desktop trial. Browser visual parity, sustained
+   120 fps presentation and higher resolutions are stretch goals.
+
+Record the candidate receipt against LK-216 and recheck it at LK-207.
+Missing hardware, an unexplained regression or an incomplete route blocks
+qualification. This gate grants no permission to publish.
+
 ## Version-bump policy
 
 Bump versions when preparing a release, not for every development commit. During
