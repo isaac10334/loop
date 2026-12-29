@@ -20,6 +20,33 @@ Build and verification task graphs are authored in a real language (Rust compile
    - The full Windows check first runs each selected graph directly. After removing the tool fixtures it previews and runs the root `check` task against the same declared inputs, then verifies the fresh receipt against the **original** plan and current outputs. Neither the receipt nor a warm tool cache authorizes a new run.
    - Direct `cargo test --locked` and `bun run verify` commands remain completely intact as the repository's baseline and recovery path.
 
+## Project recipes
+
+The version 1 [literal task catalog](../docs/cli.md#share-a-recipe-and-give-it-a-local-name)
+accepts a pinned `recipe` on `local:dag-check@1`. A recipe binds the planner
+Component, runtime selector, canonical graph digest and 1–512 distinct
+portable input roots. Up to 16 one-hop aliases share that binding. The
+[portable parser](../crates/loop-core/src/workspace_preview.rs) validates
+the entire namespace before selection. A redirect chain cannot be expressed.
+Use `discover_catalog` to retain the recipe and alias target. The original
+`parse_catalog` and three-field `Binding` remain available for legacy inputs.
+That API refuses new recipes because it cannot retain their review pins.
+
+Discovery uses the declaration alone. Capture runs the existing `plan(ctx)`
+export in the bounded planner host. Recipe captures include `runtime` in
+the graph envelope. Older captures without recipes retain their original
+shape. The [shared check](../crates/loop-core/src/workspace_preview/recipe.rs)
+validates raw input declarations, canonicalizes the graph and checks tool
+policy before the execution host reads task input trees. A transport
+digest cannot substitute for the separately reviewed recipe. The actual
+planner graph and the requested name remain part of host approval.
+
+The [two-project proof](../scripts/test-task-recipes.ps1) uses one external
+planner. It compares the plan in a relocated CLI, Chrome and standalone
+Wasmtime. Each project retains its own source fingerprint and execution
+receipt. A catalog cannot supply an executable path, approve tools or
+transfer another name's execution approval.
+
 ## Executable Acceptance
 
 - `wasm-tools component wit contracts/workspace-dag/wit`

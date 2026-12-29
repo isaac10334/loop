@@ -81,6 +81,52 @@ regular files with one link. The planner's root digest probes `Cargo.toml`,
 `Cargo.lock` and `package.json` when present. Each must satisfy the same file
 rule and fit within 1 MiB.
 
+### Share a recipe and give it a local name
+
+Two projects can select the same planner and name its task differently. For
+example, put this binding in the `tasks` array of each project's version 1
+`loop.tasks.json`. Change `quick` to a local name in the second project. The
+following digest placeholders must be replaced with reviewed values.
+
+```json
+{
+  "id": "review",
+  "provider": "local:dag-check@1",
+  "aliases": ["quick"],
+  "recipe": {
+    "plannerSha256": "sha256:<planner file digest>",
+    "graphDigest": "sha256:<reviewed graph digest>",
+    "runtime": "bun",
+    "inputs": ["package.json", "src"]
+  }
+}
+```
+
+Use an existing planner or [author one](../examples/task-recipes/planner/src/lib.rs)
+against [the planner world](../contracts/workspace-dag/wit/task-dag.wit).
+Before pinning a new recipe, run `loop-dev plan --planner "$PLANNER" --planner-sha256 "$PIN" --workspace . --js-runtime bun --json`.
+Inspect each node's arguments, dependencies, declared paths, outputs and
+network flag, then copy `plan.graphDigest` and the union of the input roots.
+A planner that depends on the workspace name can take `--workspace-name`
+on capture, direct planning and the named check's provider arguments.
+
+`task list` shows `quick -> review` even when the planner is absent. It never
+runs configuration, a compiler or a planner. Use either name with
+[`task capture`](#preview-a-named-check-offline) or the
+[reviewed run](#run-a-reviewed-offline-check). Supply the planner file,
+independent digest and runtime again. A recipe planner must be a regular file
+of at most 8 MiB. Capture and native review apply the same 1 MiB limit to
+the encoded graph, including its envelope. A renamed alias, changed input or
+edited catalog requires a fresh execution approval. A graph with missing or
+extra input roots fails before the host walks those roots. This check covers
+declarations. Trusted native tools can still observe files outside that set.
+
+Run `./scripts/test-task-recipes.ps1` after building the preview engine below.
+The proof uses Bun 1.3.14, a temporary local tool cache and a separate
+[locked planner](../examples/task-recipes/planner/Cargo.toml). It exercises
+two projects with a throwing config, compares both names across three hosts
+and runs the approved checks offline. No command changes the installed CLI.
+
 ### Preview a named check offline
 
 Use `task capture` on a host with the graph planner, then take the resulting

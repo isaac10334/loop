@@ -13,7 +13,8 @@ interface preview-api {
     task: string,
     /// Available tool IDs. They convey no permission to lease or run a tool.
     profiles: list<string>,
-    /// {provider: string, planner: sha256, graph: TaskGraph} in strict JSON.
+    /// Strict JSON with provider, planner digest and TaskGraph under graph.
+    /// A catalog recipe also requires the exact planner runtime selector.
     graph: string,
     graph-revision: string,
   }
