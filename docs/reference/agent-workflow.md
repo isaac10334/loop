@@ -173,28 +173,40 @@ For Windows clean-room verification, use three tiers:
 
 ## Validation and review
 
-Use the smallest relevant checks first. Package work uses
-`bun run repo context <package>`, `bun run repo check` and
-`bun run repo verify <package>`. Before pushing changes to packages, tooling,
-skills or embedded CLI assets, run `bun run verify` once on the final inputs.
-It builds SDK packages and host tools, checks package and automation types, runs
-package, tooling and conformance tests, then verifies packed consumers. Do not
-prebuild or repeat standalone conformance in the same job. Use
-`bun run repo affected --base origin/main` to plan focused iterations, not as proof that a full gate can
-be skipped. Record the revision, dirty input changes, tool versions, target,
-commands, durations, outcomes and artifact digests for reviewers. Reuse build
-outputs only when inputs and trust match; rerun affected gates on changes and
-fall back to a full run if uncertain. A cache hit is not a fresh measurement.
-Use `bun run typecheck:tooling` for standalone automation types; Markdown lint
-and link validation use `bun run docs:check`. Rust formatting and lint checks use
-`bun run rust:fmt` and `bun run rust:clippy`, with full workspace tests documented
-in the [root README](../../README.md#rust-host-and-cli). Documentation-only changes need
-affected-link and source-claim checks, not an automatic full build.
-The [TypeScript CI workflow](../../.github/workflows/typescript.yml) and
-[knowledge CI workflow](../../.github/workflows/knowledge.yml) run on pushes to
-`main`, pull requests matching their path filters, and manual `workflow_dispatch`.
-Release and deployment workflows remain manual `workflow_dispatch` only. Do not
-claim CI passed without checking the actual run (e.g., via `gh run list`).
+Start with one focused reproduction. Use `bun run repo affected --base origin/main`
+and `bun run repo verify <package>` for SDK edits, or a filtered Cargo test for Rust.
+Keep Cargo's target directory, toolchain, features and profile stable. Build the
+CLI only when needed. Prefer MoonBit for new portable coordination where its
+world is supported. Keep native integration and tested portable algorithms in
+their existing implementations.
+
+Run **`bun run repo preflight`** once on the composed change before push.
+Use `--plan` to see the checks, `--base origin/<branch>` for stacked work and
+`--fresh` to rerun selected checks. It compares the merge base with working
+files, including new files and both sides of renames. Package and tooling
+changes run `bun run verify`. Workspace Rust source changes run formatting,
+locked all-feature tests and Clippy. Shared and unknown inputs run both.
+Handle links, UI, native smoke and task-specific proof separately. For a
+documentation or board edit check only the affected claims, links or rows.
+
+The local command keeps one successful input fingerprint per check in
+`target/local-preflight`. It hashes tracked and non-ignored new files except
+the board, command, tool versions, selected environment settings and built
+SDK and CLI worker files. It stores no build outputs. Keep the install and
+checkout trusted and stable. Use `--fresh` after changing ignored inputs,
+dependencies on disk, external tools or machine settings. A hit only reuses
+local evidence. Report reused checks separately. Use direct commands for a
+fresh full run or release qualification. CI never consumes these fingerprints.
+
+The SDK gate builds independent packages concurrently and packs the resulting
+files in the same run. It includes automation types, tooling, conformance and
+packed consumers. Do not run those again separately. Keep the PR in draft
+while fixing review findings. Mark it ready once the head is stable, then
+watch the [applicable jobs](../../.github/WORKFLOWS.md#current-run-policy)
+once. A deferred draft check does not count. Pages deploys on selected main
+pushes. Check those paths before staging. After merging, compare the reviewed
+and integrated trees. Reuse evidence for identical inputs and recheck changes
+introduced by integration. A new merge SHA alone needs no rebuild.
 
 Review `git diff --check`, the final diff and status for scope, accidental generated
 files, secrets, compatibility and failure/resource behavior. Add a bounded second

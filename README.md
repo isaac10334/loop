@@ -152,9 +152,12 @@ Contributions, design critiques, and bug reports are welcome — especially arou
    bun run repo check
    bun run repo verify <package>
    ```
-3. Before opening a PR that touches packages, tooling, `skills/`, or embedded CLI assets, run the full verification gate:
+3. Before pushing, run the [local preflight](docs/reference/agent-workflow.md#validation-and-review).
+   It selects the Rust and SDK checks from the diff against `origin/main` and
+   reuses unchanged local results. Use `--plan` to preview or `--fresh` after
+   changing the local installation. Run `bun run verify` for a fresh SDK gate.
    ```powershell
-   bun run verify
+   bun run repo preflight
    ```
 4. If you edit docs or knowledge pointers, check links with `bun run knowledge links` (and `bun run knowledge check` for vault edits).
 

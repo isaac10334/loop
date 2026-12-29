@@ -11,6 +11,7 @@ on:
       - '.cargo/config.toml'
       - '.github/workflows/windows-clean-room.yml'
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - 'crates/**'
       - 'scripts/**'
@@ -51,6 +52,8 @@ concurrency:
 
 jobs:
   windows-clean-room:
+    name: ${{ github.event.pull_request.draft && 'windows-clean-room (deferred draft)' || 'windows-clean-room' }}
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: windows-latest
     defaults:
       run:

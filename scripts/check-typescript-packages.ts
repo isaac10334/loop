@@ -4,11 +4,16 @@ import { tmpdir } from 'node:os';
 import { join,resolve,posix,dirname } from 'node:path';
 import { ordered } from '../tooling/packages';
 import { forbiddenResolutions } from '../tooling/architecture';
+import { packCommand } from '../tooling/pack-command';
 const names=ordered().map(pkg=>pkg.directory);
 const root=resolve(import.meta.dir,'..'),output=join(root,'target/npm-pack');await mkdir(output,{recursive:true});
 for(const file of await readdir(output)) if(file.endsWith('.tgz')) {const target=resolve(output,file);if(dirname(target)!==output)throw new Error('Pack cleanup target escaped artifact directory');await rm(target);}
 async function run(args:string[],cwd:string){const child=Bun.spawn(args,{cwd,stdout:'pipe',stderr:'pipe'});const [out,err,code]=await Promise.all([new Response(child.stdout).text(),new Response(child.stderr).text(),child.exited]);if(code)throw new Error(args.join(' ')+'\n'+out+'\n'+err);return out;}
-for(const name of names)await run(['bun','pm','pack','--destination',output],join(root,'packages',name));
+const alreadyBuilt=process.argv.length===3 && process.argv[2]==='--already-built';
+for(const name of names) {
+ const cwd=join(root,'packages',name);
+ await run(packCommand(cwd,output,alreadyBuilt),cwd);
+}
 // Directory enumeration is not ordered: host-browser can precede host on Linux.
 const dependencies: Record<string,string> = {};
 for (const pkg of ordered()) {
