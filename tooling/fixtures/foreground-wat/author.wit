@@ -1,0 +1,13 @@
+package local:foreground;
+
+interface builds {
+    resource builder {
+        submit: func(revision: u32, draft: string) -> bool;
+    }
+}
+
+world author {
+    import builds;
+    use builds.{builder};
+    export propose: func(handle: borrow<builder>, revision: u32, draft: string) -> bool;
+}
