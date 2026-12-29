@@ -57,7 +57,7 @@ const review = mountReview(root, check, value => { activate(value); active = val
 }, () => {
   if (trial) frames.push(JSON.stringify([root.innerText, document.activeElement?.getAttribute('data-loop-key'), active]));
 });
-window.addEventListener('pagehide', review.dispose, { once: true });
+window.addEventListener('pagehide', event => { if (!event.persisted) review.dispose(); });
 
 // Controlled completions deliberately ignore abort. No production port or remote input.
 if (trial) {

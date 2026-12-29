@@ -101,6 +101,13 @@ try {
     await button('Cancel').click();
     await focused('Review change');
     await assert.rejects(page.evaluate(event => window.trial.replay([event]), receipt.trace[0]), /Stale UI event/);
+    // Also exercise the ordinary host check, without the controlled completion port.
+    await page.goto(new URL('/' + host, base).href);
+    await button('Review change').click();
+    await button('Apply change').click();
+    await focused('Review change');
+    await expand.click();
+    assert.equal(await height(), before + 20);
     assert.deepEqual(errors, []);
     await page.close();
     console.log(host, width, 'keyboard, stale reply, denial, retry, replay and disposal passed');
