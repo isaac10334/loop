@@ -57,7 +57,15 @@ impl Pages {
         });
         let shader = device.create_shader_module(gpu::ShaderModuleDescriptor {
             label: Some("trusted page field"),
-            source: gpu::ShaderSource::Wgsl(include_str!("pages.wgsl").into()),
+            // Freeze field-v1 at build time for offline replay. Never resolve
+            // shader paths from a legacy guest or checkpoint.
+            source: gpu::ShaderSource::Wgsl(
+                include_str!(concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/../../examples/spillway/pages.wgsl"
+                ))
+                .into(),
+            ),
         });
         let compute = device.create_compute_pipeline(&gpu::ComputePipelineDescriptor {
             label: Some("generate dirty pages"),

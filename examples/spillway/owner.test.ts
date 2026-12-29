@@ -54,3 +54,16 @@ test('operator preview is read only; a changed preview cannot take ownership', (
     live.close();
   }
 });
+
+test('owner serves the packaged field-v1 kernel without a CLI source checkout', async () => {
+  const { start } = await import('./owner.js');
+  const dir = mkdtempSync(join(tmpdir(), 'field-owner-'));
+  const owner = await start(join(dir, 'state.db'), 0);
+  try {
+    const response = await fetch(`${owner.origin}/kernel.wgsl`);
+    expect(response.status).toBe(200);
+    expect(await response.text()).toBe(await Bun.file(join(import.meta.dir, 'pages.wgsl')).text());
+  } finally {
+    await owner.close();
+  }
+});
