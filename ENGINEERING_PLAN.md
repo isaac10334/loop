@@ -1,5 +1,36 @@
 # Engineering plan
 
+## Portable checks and contract releases — 2026-12-29
+
+[Workspace preview #200](https://github.com/isaac10334/loop/pull/200) merged
+as [18fc551](https://github.com/isaac10334/loop/commit/18fc5518c077ade7b6b0a2445845a987163ef00a).
+The [twelve-case proof](scripts/test-workspace-engine.ps1) matched the
+relocated Windows CLI, two fresh offline Chrome profiles and standalone
+Wasmtime. The Component SHA-256 was
+`a91e848915fbdcb8ef6d33f15808ec1fa272113798ebdc452ce834fd27365609`.
+Changing a selected input changed its fingerprint. Wrong revisions,
+undeclared imports and missing tools were refused. The separate repository
+check rejected stale approval, then ran both reviewed tasks offline.
+
+[Local contract releases #201](https://github.com/isaac10334/loop/pull/201)
+merged as [c8a37e3](https://github.com/isaac10334/loop/commit/c8a37e3d597f6fcbcaf320dd6390e8b76d4e7f2b).
+The [upgrade proof](tooling/contract-release/proof.ts) replayed the original
+Rust and MoonBit clients against pinned releases, then a reviewed adapter.
+Both returned 84, 42 and bridged 84. Six interrupted runs left zero handles.
+The clean store reproduced release
+`478779fb36e1fb8411aceca6ec6f44da3015f628b4095c9b0a93d6439166bdb9`.
+The provider was trusted Node code. The store stayed local.
+
+[Project recipes #202](https://github.com/isaac10334/loop/pull/202) merged
+as [351a398](https://github.com/isaac10334/loop/commit/351a3980d3c3b45577fe1f93ff8398e2e30ff539).
+[Two projects](scripts/test-task-recipes.ps1) shared a pinned planner and
+graph, with independent aliases, inputs and execution receipts. Nine recipe
+cases and the original twelve cases matched using engine SHA-256
+`ba0c87c6e5f3a2cf6ca0ace0647b10e49d78b7013577d1c35e73518903fc9842`.
+A compiler-free catalog check rejected ambiguous aliases. The same Rust
+consumer passed on both sides of the API extension. File symlink creation
+was unavailable on the Windows host.
+
 ## Local provider and workspace evidence — 2026-12-25
 
 On Windows x64 the [inspector](tooling/task-inspector/README.md) switched from

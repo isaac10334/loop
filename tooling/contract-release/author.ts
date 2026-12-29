@@ -15,6 +15,17 @@ const DIALECTS = {
   rust: 'wit-bindgen@0.64.1', moonbit: 'wit-bindgen@0.64.1',
   typescript: '@bytecodealliance/jco@1.15.2', parser: 'wasm-tools@1.263.0',
 };
+const ORDERED_FFI = { ...DIALECTS, moonbit: 'wit-bindgen@0.64.1+ordered-ffi.1' };
+
+// The generator emits independent extern helper declarations in hash-map
+// order. Sort only those complete declarations in their existing positions.
+// Preserve the bodies and every other block, including the exported function.
+export function orderedFfi(source: string): string {
+  const helper = /\n\/\/\/\|\nextern "wasm" fn mbt_ffi_[a-z0-9_]+\([^\n]+\n(?:#\|[^\n]*\n)+/g;
+  const declarations = Array.from(source.matchAll(helper), match => match[0]).sort();
+  let next = 0;
+  return source.replace(helper, () => declarations[next++]);
+}
 
 /** The prepared Windows generator profile checks every executable against
  * the existing repository pins. No download, PATH discovery or activation. */
@@ -140,8 +151,11 @@ export async function author(directory: string, mode: 'lint' | 'generate' | 'pac
   const snapshot = inventory(directory, roots);
   const config = strictJson(snapshot['contract.json']);
   requireThat(canonical(Object.keys(config).sort()) === canonical(['dependencies', 'generators', 'profile', 'world']) &&
-    typeof config.world === 'string' && /^[a-z][a-z0-9-]*$/.test(config.world) && canonical(config.generators) === canonical(DIALECTS),
+    typeof config.world === 'string' && /^[a-z][a-z0-9-]*$/.test(config.world),
     'E_CONTRACT_CONFIG: expected a named world and pinned generators');
+  const requested = canonical(config.generators);
+  const generators = [DIALECTS, ORDERED_FFI].find(pins => requested === canonical(pins));
+  requireThat(generators, 'E_CONTRACT_CONFIG: expected pinned generators');
   const files = { ...snapshot };
   delete files['contract.json'];
   const witEntries = Object.entries(files).filter(([key]) => key.startsWith('wit/'));
@@ -163,9 +177,14 @@ export async function author(directory: string, mode: 'lint' | 'generate' | 'pac
         '--out-dir', join(generated, language), wit]);
     }
     const bindings = inventory(scratch, ['generated']);
+    if (generators === ORDERED_FFI) {
+      for (const path of Object.keys(bindings)) {
+        if (path.startsWith('generated/moonbit/') && path.endsWith('/ffi.mbt')) bindings[path] = orderedFfi(bindings[path]);
+      }
+    }
     for (const [path, data] of Object.entries(ts.files)) bindings['generated/typescript/' + path] = utf8(data);
     const bundle = packageRelease({ world: ts.receipt.world, profile: config.profile, resolved,
-      dependencies, generators: DIALECTS, files: { ...files, ...bindings } });
+      dependencies, generators, files: { ...files, ...bindings } });
     bindings['generated/receipt.json'] = decodeRelease(bundle.bytes, bundle.pin).files['generated/receipt.json'];
     requireThat(canonical(snapshot) === canonical(inventory(directory, roots)), 'E_CONTRACT_DRIFT');
     if (mode === 'generate') {

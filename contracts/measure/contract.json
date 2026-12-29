@@ -1,0 +1,1 @@
+{"dependencies":{},"generators":{"moonbit":"wit-bindgen@0.64.1+ordered-ffi.1","parser":"wasm-tools@1.263.0","rust":"wit-bindgen@0.64.1","typescript":"@bytecodealliance/jco@1.15.2"},"profile":"sync-data@1","world":"provider"}
