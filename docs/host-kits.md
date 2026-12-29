@@ -302,6 +302,7 @@ owns the broader acceptance requirements.
 
 ## Implementation and evidence
 
+- [Run the trusted provider check in Chrome and Wry](../tooling/host-kit-verification/README.md#check-one-trusted-provider-in-chrome-and-wry) to inspect the generated starters' plans, reject a mismatched service and verify independent stops and restarts. The [custom counter](../examples/host-kits/custom-provider/README.md) covers a separate browser factory and its coordinator hooks.
 - [Canonical host-kit contract](../specs/host-kits.md): typed identities/keys, lifecycle, protocol, boundaries and compatibility.
 - [Existing implementation lane and cards](development-alpha/execution-plan.md#host-kit-implementation-lane): required integrated mission, not completion after HK-01.
 - Archived disposable feasibility receipt (`experiments/host-kits-2026-11-03`, pruned in v0.1 cleanup; summary retained in [host-kits evidence](development-alpha/host-kits-evidence.md)): actual same-byte Chrome and Rust desktop tests, compiler gap and production limits.
