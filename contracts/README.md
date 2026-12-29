@@ -9,6 +9,7 @@ metadata never grants access. Existing identities remain compatibility contracts
 | [Native application](application/wit/application.wit) | Implemented scoped Rust host/starter profile; not a generic TypeScript host adapter. |
 | [Composed application](runtime/wit/runtime.wit) | Candidate frame, scoped lookup and batched GPU imports. See [profile and limits](../specs/host-kits.md). |
 | [Palette](composed-filter/wit/tones.wit) and [volume](composed-volume/wit/volume.wit) | Project-owned example contracts. Neither is built into the runtime. |
+| [Swatch client](contract-author/wit/palette.wit) | Local [contract authoring and upgrade](../examples/contract-author/README.md) with pinned dependencies and independent Rust and MoonBit importers. |
 | [Scripting engine](scripting/engine/world.wit) | Fixed engine imports/exports; dynamic script methods use this engine ABI. |
 | [Scripting services](scripting/wit/services.wit) | Engine service bridge; concrete hosts enforce access. |
 | [UI surfaces](ui/wit/surfaces.wit) | Surface protocol; support depends on the actual host/profile. |
@@ -46,20 +47,18 @@ Passing those vectors does not qualify a new guest world or migration.
 
 ## Evolving a contract
 
-**0.4 target.** A capability shape includes its exact WIT imports, exports and
-resource identities **and** the semantics a caller relies on: effects, errors,
-limits, cancellation, who owns each result and what revocation does. A versioned
-contract release should resolve without loading a provider. Pin its source and
-dependency closure, resolved interface, supported profiles, generator versions,
-documentation and executable vectors. The local copy map above is not that service.
+Use the [local release workflow](../examples/contract-author/README.md) to
+scaffold, lint, generate bindings, pack, resolve and compare two pinned versions.
+The [store](../tooling/contract-release/store.ts) reads self-contained records
+without loading a provider. The copy map above still checks repository packaging.
+The store has no network service, publisher authentication or upload operation.
 
-An external author should be able to scaffold, validate, compare, generate
-bindings, test and package a contract, then resolve it from a Registry or offline
-bundle. Change a borrowed input to an owned one as a negative control. Report
-impacted importers, regenerate affected bindings and refuse a silent replacement.
-Keep old consumers on their original pin. Test a new consumer and a deliberately
-incompatible one. A reviewed bridge must separately prove semantics and rights;
-matching fields or a higher version number are insufficient.
+Review the effects, errors, limits, cancellation rules, resource ownership
+and revocation semantics alongside the exact WIT imports and exports. A
+borrow-to-own change can leave the TypeScript parameter looking identical.
+Compare the resolved WIT, list affected importers and retain both closures.
+Even a structurally identical interface needs its own explicit binding.
+An adapter needs a separate review of its code, direction, semantics and rights.
 
 Use the [release policy](../RELEASING.md#version-bump-policy) per published
 artifact. Before 1.0, features and breaking changes both move the minor version;

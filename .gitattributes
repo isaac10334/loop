@@ -14,6 +14,8 @@
 /examples/kit-workshop/native/Cargo.lock text eol=lf
 /examples/kit-workshop/web/** text=auto eol=lf
 /contracts/host-kit-protocol-golden.json text eol=lf
+/contracts/contract-author/vectors.json text eol=lf
+/examples/contract-author/*.mjs text eol=lf
 /crates/loop-cli/templates/** text=auto eol=lf
 /crates/loop-cli/host-tools/**/*.ts text eol=lf
 /crates/loop-cli/assets/*.json text eol=lf
