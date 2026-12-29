@@ -1,8 +1,8 @@
 # ExecutionContext, Multi-Plugin ToolchainProvider, and Pinned Bootstrap
 
 **Implemented:** a native host can lease an approved, pinned executable and
-reject a missing, revoked or tampered tool. Browser and remote providers are
-[targets](#choosing-a-tool-for-a-task), not evidence from the native fixtures.
+reject a missing, revoked or tampered tool. The [offline validator](#offline-moonbit-validator) has a separate browser proof.
+General browser and remote providers remain [targets](#choosing-a-tool-for-a-task).
 
 ## Observable Outcome
 
@@ -77,14 +77,37 @@ and offline builds, missing and tampered bytes. Record whether the adapter
 verified the archive, the executable or both. Reject a requested guarantee the
 provider cannot supply.
 
-For a portable MoonBit build, package the [compiler](https://cdn.jsdelivr.net/npm/@moonbit/moonc-worker@0.1.202611201/moonc-web.d.ts) and standard library
-with the binding generator, target metadata, [Component assembly tools](https://docs.moonbitlang.com/en/latest/toolchain/wasm/component-model-tutorial.html)
-and licenses. A type declaration is only a feasibility lead. Prove the whole
-pipeline in a network-disabled browser worker: edit multiple files, generate,
-check, link core Wasm (no GC requirement), embed metadata, componentize, inspect
-and execute. Verify the same output in Wasmtime. Prove which compiler stages
-can run unchanged outside JavaScript and name any host glue. Do not promise
-browser-native Rust or TypeScript compilers as a consequence.
+### Offline MoonBit validator
+
+The [local provider](../tooling/offline-moonbit/provider.mjs) builds one
+[validator world](../contracts/checks/wit/contract.wit) from two editable
+MoonBit files. It accepts a trusted worker digest separately from browser
+storage. Each build owns a dedicated worker with a 30-second deadline.
+Cancellation, completion and failure terminate it. Dispose the lease to abort
+outstanding work and revoke its blob URL.
+
+| Stage | Required host and inputs |
+| --- | --- |
+| Prepare a private kit | Windows x64, Bun, the [prepared example cache](../examples/moonbit-check/prepare.ps1) and locally supplied [moonc-worker 0.1.202611201](https://cdn.jsdelivr.net/npm/@moonbit/moonc-worker@0.1.202611201/moonc-web.d.ts) (build 124d61d05). The [packager](../tooling/offline-moonbit/run.mjs) checks the compiler file, runs wit-bindgen 0.64.1 and bundles the locked Jco 1.15.2 browser tools in memory. |
+| Check and link | Chrome with Cache Storage, Web Crypto, module workers and Wasm. The [worker](../tooling/offline-moonbit/worker.mjs) pins the WIT, generated scalar wrapper, builtin and prelude interfaces and builtin core from MoonBit 1.0.0-rc3+59b6157b9. It compiles the files together for target `wasm` and exports `wasmExportCheck` as `check`. |
+| Assemble and execute | The worker rejects core imports, embeds the validator metadata, creates the Component, checks its exact exported signature and rejects translated imports before instantiation. Jco supplies the Wasm tools and JavaScript bindings. |
+| Replay | Node, wasm-tools 1.263.0 with GC disabled and Wasmtime 33.0.0. The native process hashes the saved browser bytes and invokes the Component directly. No compiler or JavaScript adapter runs in Wasmtime. |
+
+From the repository root with existing Playwright and Chrome, run
+`bun tooling/offline-moonbit/run.mjs <moonc-web.cjs> <prepared-cache>`.
+Set `PLAYWRIGHT_MODULE` to an existing module entry if needed. The
+[trial](../tooling/offline-moonbit/chrome.mjs) seeds a disposable offline
+context, closes the page and reopens the cached kit. Only the empty document
+is supplied by Playwright. No server or guest artifact is supplied. It checks
+a line diagnostic, edits both files, compares two executions and challenges
+the worker pin, library, world, imports and cancellation. Timings cover work
+inside the worker. The heap sample measures the page after disposal, not peak
+worker memory.
+
+This is a private local qualification. The npm archive supplies no license
+file or license field. Keep the compiler and generated kit out of releases
+pending confirmation of redistribution terms. Other worlds need their own
+bindings and ABI checks. Changing WIT requires preparing a new kit.
 
 ## Preview executor routes
 
