@@ -7,9 +7,10 @@
 //! supports cancellation with joined cleanup, and emits/verifies `DagReceipt`s.
 
 use crate::task_dag::TaskPlannerComponent;
-use crate::toolchain_host::file_sha256;
+pub use crate::toolchain_host::current_platform;
 #[cfg(test)]
 use crate::toolchain_host::{HermeticFixtureToolchainProvider, HostExecutionContext};
+use crate::toolchain_host::{check_tool_platform, file_sha256};
 use anyhow::{Context, Result, bail, ensure};
 use loop_core::task_dag::{
     CancellationToken, DagReceipt, TaskPlan, TaskReceipt, WorkspaceContext, compute_task_cache_key,
@@ -29,17 +30,6 @@ use std::fs;
 use std::path::Path;
 #[cfg(test)]
 use std::path::PathBuf;
-
-/// Detect canonical platform string for `WorkspaceContext`.
-pub fn current_platform() -> &'static str {
-    if cfg!(windows) {
-        "windows-x86_64"
-    } else if cfg!(target_os = "macos") {
-        "macos-aarch64"
-    } else {
-        "linux-x86_64"
-    }
-}
 
 /// Hash the three optional root manifests. Each must be a regular file with a
 /// single link and at most 1 MiB. No unspecified files enter this identity.
@@ -156,6 +146,19 @@ pub(crate) fn execute_checked(
     let mut task_receipts = Vec::with_capacity(plan.order.len());
     let mut outputs_by_task: BTreeMap<String, BTreeMap<String, String>> = BTreeMap::new();
 
+    // Refuse an incompatible later node before any earlier task can run.
+    for task_id in &plan.order {
+        let node = &plan.tasks[task_id];
+        let Some(pin) = manifest.tools.get(&node.tool_id) else {
+            bail!(
+                "E_TOOLCHAIN_INVALID_PIN: task '{}' requires tool '{}' which is not pinned in toolchain manifest",
+                task_id,
+                node.tool_id
+            );
+        };
+        check_tool_platform(&pin.platform)?;
+    }
+
     // Freeze all declared inputs before the first action. An earlier node
     // must not replace a later node's inputs after the user inspected them.
     let initial = if cancel.is_cancelled() {
@@ -170,13 +173,7 @@ pub(crate) fn execute_checked(
     };
     for task_id in &plan.order {
         let node = &plan.tasks[task_id];
-        let Some(pin) = manifest.tools.get(&node.tool_id) else {
-            bail!(
-                "E_TOOLCHAIN_INVALID_PIN: task '{}' requires tool '{}' which is not pinned in toolchain manifest",
-                task_id,
-                node.tool_id
-            );
-        };
+        let pin = &manifest.tools[&node.tool_id];
         let pin_digest = pin.pin_digest()?;
 
         if cancel.is_cancelled() {

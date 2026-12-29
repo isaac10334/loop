@@ -117,3 +117,4 @@ export async function submitChangeRequest(request: ChangeRequest, port: GitHubCh
   if (!seen.size) throw new Error("No source changes");
   return port.createRequest(request, `codex/loop-${id.slice(7, 31)}`, signal);
 }
+export * from "./executor-routing.js";

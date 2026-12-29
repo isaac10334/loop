@@ -1,20 +1,22 @@
 /** Fixed, trusted-local proof executor. Not a sandbox or a general tool resolver. */
 import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
-import { mkdtemp, readFile, readdir, realpath, rm, stat, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, readdir, realpath, rm, stat, statfs, writeFile } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join } from "node:path";
 import { contentDigest, createBuildRecipe, createPinnedBuildProvider, createSourceSnapshot,
-  type BuildProvider, type Digest, type SourceSnapshot } from "@loop-kit/workspace";
+  routeExecutors, type ExecutorOffer, type ExecutorRequirements, type BuildProvider, type Digest, type SourceSnapshot } from "@loop-kit/workspace";
 
 export const kinds = ["rust", "typescript"] as const;
 type Kind = typeof kinds[number];
-type Pins = { readonly host: string; readonly rust: Digest; readonly typescript: Digest };
+type NativeHost = "x86_64-pc-windows-msvc" | "x86_64-unknown-linux-gnu";
+type Pins = { readonly host: NativeHost; readonly rust: Digest; readonly typescript: Digest };
 type Tools = Partial<Record<Kind, string>>;
 
-function hostTarget() {
+function hostTarget(): NativeHost {
   if (process.arch === "x64" && process.platform === "win32") return "x86_64-pc-windows-msvc";
-  if (process.arch === "x64" && process.platform === "linux") return "x86_64-unknown-linux-gnu";
-  throw new Error("E_TOOL_HOST: this proof supports Windows and Linux x64 only");
+  if (process.arch === "x64" && process.platform === "linux"
+    && (process.report?.getReport() as { header?: { glibcVersionRuntime?: string } })?.header?.glibcVersionRuntime) return "x86_64-unknown-linux-gnu";
+  throw new Error("E_TOOL_HOST: this proof supports Windows and glibc Linux x64 only");
 }
 
 function sha256(bytes: Uint8Array): Digest {
@@ -36,8 +38,16 @@ async function inventory(kind: Kind, executable: string, host: string, signal?: 
   const entry = await realpath(executable);
   const bin = dirname(entry), sysroot = dirname(bin);
   const files: [string, Digest][] = [["compiler", await fileDigest(entry, signal)]];
+  // A digest of an arbitrary file does not establish that it can run Bun's bundler.
+  if (kind === "typescript" && files[0][1] !== await fileDigest(process.execPath, signal)) {
+    throw new Error("E_TOOL_PIN_MISMATCH: the bundler must match the running Bun executable");
+  }
   if (kind === "rust") {
     if (!/^rustc(?:\.exe)?$/.test(basename(entry))) throw new Error("Expected the installed rustc executable");
+    const manifests = (await readdir(join(sysroot, "lib/rustlib"))).filter(n => n.startsWith("manifest-rustc-"));
+    if (manifests.length !== 1 || manifests[0] !== `manifest-rustc-${host}`) {
+      throw new Error("E_TOOL_HOST: Rust distribution does not match the execution host");
+    }
     const groups = [["bin", /\.dll$/i], ["lib", /\.so(?:\..*)?$/],
       [`lib/rustlib/${host}/lib`, /\.(?:rlib|rmeta|dll|so)(?:\..*)?$/]] as const;
     // Windows installs the driver in bin; Linux installs it in lib.
@@ -84,11 +94,45 @@ export async function inspectLocalRecipes(pins: unknown) {
       offline: true, source: source.digest, argv, bunConfig: rust ? null : '[install]\nauto = "disable"\n' });
     const recipe = await createBuildRecipe({ toolchain: await contentDigest(JSON.stringify(manifest)),
       task: rust ? "compile-rust-ir" : "bundle-typescript", outputs: [output] });
-    return Object.freeze({ manifest, recipe, source, output, targetProfile: `loop:local-proof/${kind}/${host}` });
+    return Object.freeze({ manifest, recipe, source, output, targetProfile: profile(kind, host).targetProfile });
   }));
 }
 
 type Plan = Awaited<ReturnType<typeof inspectLocalRecipes>>[number];
+
+// These two adapters describe the existing pinned fixtures. No peer can supply
+// argv, a path, or a binding. The output comes from the actual compiler flags.
+function profile(kind: Kind, host: NativeHost) {
+  return kind === "rust"
+    ? { targetProfile: host, sdk: "rust-core", runtime: "rustc" }
+    : { targetProfile: "browser-js", sdk: "bun-bundler", runtime: "bun" };
+}
+
+async function localRoute(plan: Plan, root: string, inventoryDigest: Digest) {
+  const { kind, host, argv } = plan.manifest;
+  const requirements: ExecutorRequirements = {
+    source: plan.source.digest, recipe: plan.recipe.digest, toolchain: plan.recipe.toolchain,
+    toolHost: host, ...profile(kind, host), bytes: 1024 * 1024,
+  };
+  const actual = hostTarget();
+  const targetProfile = kind === "rust" ? argv[argv.indexOf("--target") + 1]
+    : argv.includes("--target=browser") ? "browser-js" : undefined;
+  if (inventoryDigest !== plan.manifest.inventory) throw new Error(`E_TOOL_PIN_MISMATCH: ${kind} tool bytes differ`);
+  const disk = await statfs(root);
+  const local: ExecutorOffer = {
+    version: 1, id: "local", location: "local", host: actual, audience: "local", available: true,
+    freeBytes: disk.bavail * disk.bsize, cost: 0,
+    compiler: { ...profile(kind, actual), targetProfile: targetProfile ?? "", toolchain: plan.recipe.toolchain },
+  };
+  const policy = { trusted: ["local"], audiences: ["local"], maxCost: 0 };
+  return { requirements, local, policy };
+}
+
+/** Inspect a provisioned binding without spawning. Return only routing data. */
+export async function previewLocalRoute(plan: Plan, executable: string, root: string) {
+  const tool = await inventory(plan.manifest.kind, executable, hostTarget());
+  return localRoute(plan, root, tool.digest);
+}
 
 type ProcessEvent = "spawned" | "joined";
 
@@ -145,10 +189,14 @@ export function localBuildProof(plans: readonly Plan[], tools: Tools, root: stri
           if (!candidate) throw new Error(`E_TOOL_MISSING: no approved ${kind} tool binding`);
           const tool = await inventory(kind, candidate, host, signal).catch(cause => {
             signal?.throwIfAborted();
+            if (cause instanceof Error && cause.message.startsWith("E_TOOL_PIN_MISMATCH:")) throw cause;
             throw new Error(`E_TOOL_OFFLINE: approved ${kind} tool is unavailable locally; nothing was installed`, { cause });
           });
           signal?.throwIfAborted();
-          if (tool.digest !== plan.manifest.inventory) throw new Error(`E_TOOL_PIN_MISMATCH: ${kind} tool bytes differ`);
+          const { requirements, local, policy } = await localRoute(plan, root, tool.digest);
+          const review = routeExecutors(input, requirements, policy, [local]);
+          if (!review.eligible.length) throw new Error(`E_NO_EXECUTOR: ${review.excluded[0].reasons.join(", ")}`);
+          signal?.throwIfAborted();
           const stage = await mkdtemp(join(root, "build-"));
           try {
             for (const [name, text] of Object.entries(source.files)) await writeFile(join(stage, name), text);

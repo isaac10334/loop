@@ -86,7 +86,44 @@ and execute. Verify the same output in Wasmtime. Prove which compiler stages
 can run unchanged outside JavaScript and name any host glue. Do not promise
 browser-native Rust or TypeScript compilers as a consequence.
 
-Separate the platform running the tool from its output target. Match OS, CPU,
+## Preview executor routes
+
+The [workspace router](../packages/workspace/src/executor-routing.ts) compares
+a build request with a trusted adapter's reviewed source digest, recipe digest,
+toolchain, tool host, output profile, SDK, runtime and required working space.
+A version 1 offer describes one binding. Hosts must establish its identity,
+location, audience and inventory independently. A peer cannot vouch for itself.
+Supported outputs are the listed native triples, `browser-js` and `wasm32-wasip2`.
+An unknown host, a duplicate ID or a mismatched request excludes the binding.
+
+Review every exclusion before committing. Eligible IDs sort by cost, with
+input order breaking ties. Stop if none qualify. A paired candidate requires
+an explicit ID, trust and a permitted source audience even when local tools
+are missing. No route grants access, transfers source or starts a job.
+
+The local proof rechecks pins, compiler arguments and free disk space
+(1 MiB minimum for these fixtures) before staging. Rust emits IR for the
+pinned host. Bun emits browser JavaScript. The native DAG separately checks
+the process OS, CPU and ABI against tool pins before running the first task
+and rechecks the lease before spawn. Its existing platform names assume MSVC
+on Windows and GNU on Linux. Unsupported hosts cannot execute those pins.
+
+After [pinning local tools](../packages/workspace/README.md), use the same
+Bun executable and a preinstalled Playwright and Chrome. Set
+`PLAYWRIGHT_MODULE` to an absolute module path if needed.
+
+```sh
+bun tooling/local-build-recipes-proof.ts routes pins.json "$BUN" > routes.json
+node tooling/executor-routing-proof.mjs routes.json
+```
+
+Both hosts evaluate identical module and request bytes. The browser lacks
+a compiler. The paired offer simulates the local inventory under a different
+audience. Only the separate local proof executes builds. The
+[denial matrix](../packages/workspace/test/executor-routing.test.ts) also
+mutates the lock, hidden configuration and transitive source independently.
+
+**Future adapters.** Separate the platform running the tool from its output target. Match OS, CPU,
 ABI, SDK, runtime profile, device limits, isolation, trust, connectivity and
 budget before ranking eligible providers. Reject unknown architectures rather
 than guessing Linux x64. A Windows executable requires a compatible builder or
