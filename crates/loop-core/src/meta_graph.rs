@@ -3,7 +3,7 @@
 //! (`loop-meta-graph-v1`, `loop-derived-view-v1`, `loop-reconcile-receipt-v1`).
 //!
 //! `wasm32`-clean: zero OS, filesystem, or Git dependencies. Git is modeled
-//! strictly as an optional ingress/sync view rather than the authoritative store.
+//! as optional provenance. A derived edit never advances a Git ref.
 
 use crate::toolchain::validate_identifier;
 use crate::workspace::{content_digest, is_valid_digest, validate_source_path};
@@ -77,6 +77,7 @@ impl WorkspaceGraph {
         }
         validate_identifier("workspace_id", &self.workspace_id)
             .map_err(|e| MetaGraphError::Invalid(e.to_string()))?;
+        let mut paths = BTreeSet::new();
         for (key, node) in &self.nodes {
             if key != &node.id || node.id.is_empty() || node.id.len() > 128 {
                 return Err(MetaGraphError::Invalid(format!(
@@ -95,11 +96,24 @@ impl WorkspaceGraph {
             for (path, digest) in &node.files {
                 validate_source_path(path)
                     .map_err(|e| MetaGraphError::Invalid(format!("invalid path '{path}': {e}")))?;
+                if !paths.insert(path.to_ascii_lowercase()) {
+                    return Err(MetaGraphError::Invalid("ambiguous file ownership".into()));
+                }
                 if !is_valid_digest(digest) {
                     return Err(MetaGraphError::Invalid(format!(
                         "invalid digest for '{path}': {digest}"
                     )));
                 }
+            }
+        }
+        // Check after collecting every file so node and path order cannot hide
+        // a file that would also have to be a directory on a case-folding host.
+        for path in &paths {
+            if path
+                .match_indices('/')
+                .any(|(end, _)| paths.contains(&path[..end]))
+            {
+                return Err(MetaGraphError::Invalid("file shadows a directory".into()));
             }
         }
         Ok(())
@@ -406,9 +420,46 @@ struct ReconcileReceiptPayload<'a> {
     changes: &'a [GraphFileChange],
 }
 
+// Only the repository adapter's explicit crate and package namespaces support
+// additions. A dependency or a split directory cannot implicitly acquire files.
+fn addition_owner<'a>(
+    graph: &'a WorkspaceGraph,
+    manifest: &DerivedViewManifest,
+    path: &str,
+) -> Result<&'a WorkspaceNode, MetaGraphError> {
+    let refusal = || MetaGraphError::ReconcileConflict("unmapped or ambiguous addition".into());
+    let mut parts = path.splitn(3, '/');
+    let (prefix, kind) = match parts.next() {
+        Some("crates") => ("crate", NodeKind::Crate),
+        Some("packages") => ("package", NodeKind::Package),
+        _ => return Err(refusal()),
+    };
+    let name = parts.next().ok_or_else(refusal)?;
+    let tail = parts.next().ok_or_else(refusal)?;
+    let directory = &path[..path.len() - tail.len()];
+    let directory_lower = directory.to_ascii_lowercase();
+    let id = format!("{prefix}:{name}");
+    let owner = graph.nodes.get(&id).ok_or_else(refusal)?;
+    if owner.kind != kind
+        || !manifest.selected_nodes.contains(&id)
+        || !owner.files.keys().any(|file| file.starts_with(directory))
+        || graph.nodes.values().any(|node| {
+            node.id != id
+                && node
+                    .files
+                    .keys()
+                    .any(|file| file.to_ascii_lowercase().starts_with(&directory_lower))
+        })
+    {
+        return Err(refusal());
+    }
+    Ok(owner)
+}
+
 /// Diff `observed_files` (path -> SHA-256) in a derived view against `manifest`,
 /// update `graph` in place for changed files within the materialized slice, and
 /// produce a new hash-chained `TruthEvent` + verifiable `ReconcileReceipt`.
+/// Missing observations and unmapped additions fail without mutating the graph.
 pub fn reconcile_derived_view(
     graph: &mut WorkspaceGraph,
     head_event: &TruthEvent,
@@ -434,90 +485,60 @@ pub fn reconcile_derived_view(
             "derived manifest does not match its source".into(),
         ));
     }
+    if manifest
+        .files
+        .keys()
+        .any(|path| !observed_files.contains_key(path))
+    {
+        return Err(MetaGraphError::ReconcileConflict(
+            "incomplete file coverage".into(),
+        ));
+    }
+    // Stage changes until the entire observation and resulting event validate.
+    let mut candidate = graph.clone();
     let mut changes = Vec::new();
-    // Detect modified and deleted files.
-    for (path, base_sha) in &manifest.files {
-        match observed_files.get(path) {
-            Some(obs_sha) if obs_sha != base_sha => {
-                changes.push(GraphFileChange {
-                    path: path.clone(),
-                    kind: FileChangeKind::Modify,
-                    before_sha256: Some(base_sha.clone()),
-                    after_sha256: Some(obs_sha.clone()),
-                });
-            }
-            None => {
-                changes.push(GraphFileChange {
-                    path: path.clone(),
-                    kind: FileChangeKind::Delete,
-                    before_sha256: Some(base_sha.clone()),
-                    after_sha256: None,
-                });
-            }
-            _ => {}
+    for (path, digest) in observed_files {
+        let before = manifest.files.get(path);
+        if before == Some(digest) {
+            continue;
         }
+        let (kind, owner) = if before.is_some() {
+            (
+                FileChangeKind::Modify,
+                graph
+                    .nodes
+                    .values()
+                    .find(|node| node.files.contains_key(path))
+                    .unwrap(),
+            )
+        } else {
+            validate_source_path(path).map_err(|e| MetaGraphError::Invalid(e.to_string()))?;
+            (FileChangeKind::Add, addition_owner(graph, manifest, path)?)
+        };
+        candidate
+            .nodes
+            .get_mut(&owner.id)
+            .unwrap()
+            .files
+            .insert(path.clone(), digest.clone());
+        changes.push(GraphFileChange {
+            path: path.clone(),
+            kind,
+            before_sha256: before.cloned(),
+            after_sha256: Some(digest.clone()),
+        });
     }
-    // Detect added files within the derived view.
-    for (path, obs_sha) in observed_files {
-        if !manifest.files.contains_key(path) {
-            validate_source_path(path).map_err(|e| {
-                MetaGraphError::Invalid(format!("invalid added path '{path}': {e}"))
-            })?;
-            changes.push(GraphFileChange {
-                path: path.clone(),
-                kind: FileChangeKind::Add,
-                before_sha256: None,
-                after_sha256: Some(obs_sha.clone()),
-            });
-        }
-    }
-    changes.sort_by(|a, b| a.path.cmp(&b.path));
     if changes.is_empty() {
         return Err(MetaGraphError::ReconcileConflict(
             "derived view has no changes to reconcile".into(),
         ));
     }
 
-    // Apply reconciled digests to owning nodes inside the materialized slice.
-    let default_target_node = manifest
-        .selected_nodes
-        .first()
-        .cloned()
-        .ok_or_else(|| MetaGraphError::Invalid("derived view has no selected nodes".into()))?;
-
-    for ch in &changes {
-        match ch.kind {
-            FileChangeKind::Modify => {
-                let after = ch.after_sha256.clone().unwrap();
-                for node_id in &manifest.resolved_nodes {
-                    if let Some(node) = graph.nodes.get_mut(node_id)
-                        && node.files.contains_key(&ch.path)
-                    {
-                        node.files.insert(ch.path.clone(), after.clone());
-                    }
-                }
-            }
-            FileChangeKind::Delete => {
-                for node_id in &manifest.resolved_nodes {
-                    if let Some(node) = graph.nodes.get_mut(node_id) {
-                        node.files.remove(&ch.path);
-                    }
-                }
-            }
-            FileChangeKind::Add => {
-                let after = ch.after_sha256.clone().unwrap();
-                if let Some(node) = graph.nodes.get_mut(&default_target_node) {
-                    node.files.insert(ch.path.clone(), after);
-                }
-            }
-        }
-    }
-
     let event = create_truth_event(
         Some(head_event),
         TruthEventKind::PartialReconcile,
         actor,
-        graph,
+        &candidate,
         manifest.resolved_nodes.clone(),
         changes.clone(),
     )?;
@@ -543,6 +564,7 @@ pub fn reconcile_derived_view(
         changes,
         receipt_digest,
     };
+    *graph = candidate;
     Ok((event, receipt))
 }
 
@@ -594,6 +616,106 @@ mod tests {
                 branch: Some("main".into()),
             }),
             nodes,
+        }
+    }
+
+    #[test]
+    fn added_file_reopens_under_its_package_in_either_order() {
+        for first in [0, 1] {
+            let mut graph = sample_graph();
+            let package = "package:workspace";
+            graph.nodes.insert(
+                package.into(),
+                WorkspaceNode {
+                    id: package.into(),
+                    kind: NodeKind::Package,
+                    deps: vec![],
+                    files: BTreeMap::from([(
+                        "packages/workspace/index.ts".into(),
+                        bytes_digest(b"index"),
+                    )]),
+                },
+            );
+            let base = create_truth_event(
+                None,
+                TruthEventKind::IngressSnapshot,
+                "author",
+                &graph,
+                graph.nodes.keys().cloned().collect(),
+                vec![],
+            )
+            .unwrap();
+            let mut roots = vec!["crate:loop-core".into(), package.into()];
+            roots.swap(0, first);
+            let view = plan_derived_view(&graph, &base, roots).unwrap();
+            let path = "packages/workspace/new.ts";
+            let mut observed = view.files.clone();
+            observed.insert(path.into(), bytes_digest(b"new"));
+            let (next, _) =
+                reconcile_derived_view(&mut graph, &base, &view, &observed, "author").unwrap();
+            let reopened = plan_derived_view(&graph, &next, vec![package.into()]).unwrap();
+            assert_eq!(reopened.files[path], bytes_digest(b"new"));
+            assert!(!graph.nodes["crate:loop-core"].files.contains_key(path));
+        }
+    }
+
+    #[test]
+    fn additions_cannot_shadow_a_directory_or_descend_through_a_file() {
+        let mut graph = sample_graph();
+        let base = create_truth_event(
+            None,
+            TruthEventKind::IngressSnapshot,
+            "author",
+            &graph,
+            graph.nodes.keys().cloned().collect(),
+            vec![],
+        )
+        .unwrap();
+        let view = plan_derived_view(&graph, &base, vec!["crate:loop-core".into()]).unwrap();
+        for path in ["crates/loop-core/SRC", "crates/loop-core/src/lib.rs/new.rs"] {
+            let mut observed = view.files.clone();
+            observed.insert(path.into(), bytes_digest(b"new"));
+            assert!(reconcile_derived_view(&mut graph, &base, &view, &observed, "author").is_err());
+            assert_eq!(graph.state_digest().unwrap(), base.state_digest);
+        }
+    }
+
+    #[test]
+    fn missing_or_unowned_files_refuse_the_whole_edit() {
+        let mut graph = sample_graph();
+        graph
+            .nodes
+            .get_mut("package:unrelated")
+            .unwrap()
+            .files
+            .insert("crates/loop-core/shared.rs".into(), bytes_digest(b"shared"));
+        let base = create_truth_event(
+            None,
+            TruthEventKind::IngressSnapshot,
+            "author",
+            &graph,
+            graph.nodes.keys().cloned().collect(),
+            vec![],
+        )
+        .unwrap();
+        let view = plan_derived_view(&graph, &base, vec!["crate:loop-core".into()]).unwrap();
+        for path in [
+            None,
+            Some("../outside"),
+            Some("other.rs"),
+            Some("packages/unrelated/new.ts"),
+            Some("crates/loop-core/new.rs"),
+            Some("crates/loop-core/shared.rs"),
+        ] {
+            let mut observed = view.files.clone();
+            observed.insert("Cargo.toml".into(), bytes_digest(b"changed"));
+            if let Some(path) = path {
+                observed.insert(path.into(), bytes_digest(b"new"));
+            } else {
+                observed.remove("crates/loop-core/src/lib.rs");
+            }
+            assert!(reconcile_derived_view(&mut graph, &base, &view, &observed, "author").is_err());
+            assert_eq!(graph.state_digest().unwrap(), base.state_digest);
         }
     }
 

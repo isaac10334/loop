@@ -1,9 +1,9 @@
 # Workspace engine: object revisions, derived views and change
 
-**Implemented separately:** [partial file views](#implemented-local-baseline),
+**Implemented locally:** [partial file views](#implemented-local-baseline),
 [bounded text-object selection and single-operator decisions](../docs/portable-development.md#accept-named-objects-locally)
 and [local development jobs](../examples/development-host/README.md). **Proposed:**
-connecting them through one portable engine and selective multiplayer sync.
+selective multiplayer sync and a common engine for all workspaces.
 For selection, sharing, conflict handling and authoritative replay, use the
 [variant protocol](workspace/variant-protocol.md). See also
 [architecture](../ARCHITECTURE.md#workspace-engine) and
@@ -229,15 +229,21 @@ uncertain effects before retrying. See [cloud jobs](cloud-build.md#jobs-and-pers
 file digests, `TruthStore`, `MemoryTruthStore` and `verify_truth_chain`.
 `plan_derived_view` selects a transitive closure (`loop-derived-view-v1`).
 `reconcile_derived_view` rejects **any** changed base event digest with
-`E_RECONCILE_CONFLICT`. It compares observed files with the manifest, including
-deletions of previously listed files, and produces sorted `GraphFileChange`
-records, a `PartialReconcile` event and `ReconcileReceipt`. This is not yet an
-object merge. A hash chain alone does not authenticate a writer.
+`E_RECONCILE_CONFLICT`. Missing observations refuse the entire edit. An
+addition needs an explicitly selected crate or package with an existing,
+unambiguous directory matching its ID. The reconciler stages the sorted
+changes before replacing the graph and returns a `PartialReconcile` event
+and `ReconcileReceipt`. It never advances a Git ref.
 
-Separately, [`selection`](../crates/loop-core/src/selection.rs) checks named
-UTF-8 payload replacements against explicit bases. The [decision adapter](../crates/loop-cli/src/meta_graph_host/decisions.rs)
-uses local SQLite. `selection`, `decisions` and `sync-status` do not make
-`reconcile` object-aware, synchronize projects or authorize multiple users.
+The [provider adapter](../crates/loop-cli/src/meta_graph_host/decisions/provider.rs)
+maps a validated SQLite text snapshot to the same graph closure resolver.
+Each object has one WAT file. Only the selected root can change. The adapter
+checks import names against direct edges and sends the replacement through
+[`selection`](../crates/loop-core/src/selection.rs) and explicit review.
+[Offline transfer](../docs/portable-development.md#edit-one-webassembly-provider-offline)
+retains accepted snapshots and fork bases for one trusted operator. It
+does not merge concurrent edits, admit other writers or export a subset
+of a partially authorized database.
 
 The [CLI adapter](../crates/loop-cli/src/meta_graph_host.rs) uses a local JSONL
 event log and SHA-256 blobs independent of `.git`. `loop workspace` exposes

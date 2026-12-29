@@ -29,7 +29,9 @@ Three local paths answer different questions:
 - **Can these proposals coexist?** [Object selection](crates/loop-core/src/selection.rs)
   previews replacements in a closed text graph. A [separate SQLite store](docs/portable-development.md#accept-named-objects-locally)
   lets one trusted operator recheck, accept and replay decisions. `sync-status`
-  compares local Git and decision receipts. It does not move data between peers.
+  compares local Git and decision receipts. [WAT provider views](docs/portable-development.md#edit-one-webassembly-provider-offline)
+  use the file closure resolver to project a SQLite generation. The operator
+  can review a root edit and transfer the accepted history offline.
 - **What can I run?** A [Component planner](specs/code-defined-task-dag.md)
   returns a graph; the native host checks the policy, snapshot and tools. The
   [resident client](examples/workspace-client/README.md) can detach. Its browser

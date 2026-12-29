@@ -90,6 +90,60 @@ head, renew a review or authorize skipping checks outside the declared graph.
 Acceptance changes only this store. It does not run the source, update a checkout,
 publish to Cloud or modify existing `workspace log` history.
 
+### Edit one WebAssembly provider offline
+
+Use a private local database you can read in full. For a native project,
+`init` takes the snapshot described above. Each selected object and its
+transitive requirements must contain WebAssembly text (WAT). Name each
+import module after a direct key in `requires`. Unrelated objects stay in
+the database and can contain other text.
+
+To keep the upstream unchanged, fork its current generation into a new
+database. Pick a distinct authority name and new paths in a private directory.
+
+```sh
+loop workspace decisions --store objects.db fork --authority personal --dest fork.db
+loop workspace decisions --store fork.db materialize --object widget --dest work > desk.json
+```
+
+Keep `desk.json` as a personal reference. Use `reopen --reference desk.json
+--dest second` on the same store for another view of the pinned generation.
+It contains no source or edits. A changed head, epoch or store instance
+requires a new reference. Keep the directory free of other writers during
+each operation.
+
+Edit only `work/provider-widget.wat`. Leave the dependencies and
+`.loop-provider.json` intact. Missing files, links, extra entries, edited
+dependencies and undeclared imports stop the build and review.
+
+```sh
+loop workspace decisions --store fork.db build-view --view work --output widget.wasm
+loop workspace decisions --store fork.db review-view --view work --evidence "$EVIDENCE"
+```
+
+The build checks each module with Wasmtime and emits the selected Wasm
+without linking or executing it. Verify binding compatibility and affected
+consumers separately. Review recompiles the view and saves a private variant.
+Inspect the exact candidate with `show-review` before using `accept` as above.
+Keep unpublished views and reviews locally until you decide their fate.
+
+Export only if authorized to copy **all accepted source and history**,
+including unrelated objects and upstream generations. Keep the returned
+`digest` separately as `PIN`. Move the JSON to the offline host.
+
+```sh
+loop workspace decisions --store fork.db export --dest history.json
+loop workspace decisions --store offline.db restore --archive history.json --digest "$PIN"
+loop workspace decisions --store offline.db show
+```
+
+Restore checks the pin and replays the generation chain into a new store.
+Use `show --generation` with the returned `upstream` digest to inspect the
+fork base. Materialize and build again with fresh local evidence. The
+64 MiB archive excludes desk references, reviews, request receipts and
+live grants. A digest checks integrity only. Git-backed projects still
+require confirmation of the authoritative Git ref.
+
 ## Check delivery across local authorities
 
 After a delayed or lost reply, run `loop workspace sync-status` with your
