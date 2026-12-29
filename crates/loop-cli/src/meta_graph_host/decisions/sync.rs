@@ -103,11 +103,29 @@ fn observe_store(path: &Path, name: &str, pin: &Target) -> Result<Value> {
     let tx = db.transaction()?;
     let state = head(&tx)?;
     let current = snapshot(&tx, &state.generation)?;
-    let report = |status: &str, reason: &str| json!({"status":status,"reason":reason,"observed":state.generation});
     if current["authority"] != name {
         return Ok(json!({"status":"unknown","reason":"wrong_authority"}));
     }
-    let prior = receipt(&tx, &pin.request)?;
+    observe_decision(&tx, &state, pin)
+}
+
+pub(super) fn prerequisite(
+    db: &Connection,
+    state: &Head,
+    request: String,
+    review: String,
+) -> Result<Value> {
+    let pin = Target {
+        request,
+        review,
+        generation: state.generation.clone(),
+    };
+    observe_decision(db, state, &pin)
+}
+
+fn observe_decision(db: &Connection, state: &Head, pin: &Target) -> Result<Value> {
+    let report = |status: &str, reason: &str| json!({"status":status,"reason":reason,"observed":state.generation});
+    let prior = receipt(db, &pin.request)?;
     if let Some(record) = &prior {
         if record["request"] != pin.request || record["review"] != pin.review {
             return Ok(report("rejected", "request_conflict"));
@@ -118,13 +136,13 @@ fn observe_store(path: &Path, name: &str, pin: &Target) -> Result<Value> {
     }
     // A head alone never confirms delivery. Rebuild the original review, even
     // after an epoch fence, before relying on its immutable acceptance receipt.
-    let (base, epoch, evidence, operation) = saved_review(&tx, &pin.review)?;
+    let (base, epoch, evidence, operation) = saved_review(db, &pin.review)?;
     let original = Head {
         instance: state.instance.clone(),
         generation: base,
         epoch,
     };
-    let (id, candidate) = preview(&tx, &original, &operation, &evidence)?;
+    let (id, candidate) = preview(db, &original, &operation, &evidence)?;
     ensure!(id == pin.review, "review integrity failure");
     if candidate["generation"] != pin.generation {
         return Ok(report("rejected", "candidate_mismatch"));

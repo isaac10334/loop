@@ -31,7 +31,10 @@ Three local paths answer different questions:
   lets one trusted operator recheck, accept and replay decisions. `sync-status`
   compares local Git and decision receipts. [WAT provider views](docs/portable-development.md#edit-one-webassembly-provider-offline)
   use the file closure resolver to project a SQLite generation. The operator
-  can review a root edit and transfer the accepted history offline.
+  can review a root edit and transfer the accepted history offline. A moved
+  provider view can yield a fresh review only after the closed graph passes
+  [reconciliation](docs/portable-development.md#reconcile-concurrent-provider-edits).
+  SQLite still accepts only the exact reviewed head and epoch.
 - **What can I run?** A [Component planner](specs/code-defined-task-dag.md)
   returns a graph; the native host checks the policy, snapshot and tools. The
   [resident client](examples/workspace-client/README.md) can detach. Its browser

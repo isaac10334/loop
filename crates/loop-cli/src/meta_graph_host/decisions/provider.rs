@@ -157,7 +157,22 @@ pub(super) fn build(db: &Connection, state: &Head, view: &Path, output: &Path) -
     )
 }
 
-pub(super) fn proposal(db: &Connection, state: &Head, view: &Path) -> Result<Vec<u8>> {
+pub(super) fn proposal(db: &Connection, current: &Head, view: &Path) -> Result<(Head, Vec<u8>)> {
+    // Only review can look back. Compile revalidates the entire reference and
+    // file closure against this immutable generation, including instance and epoch.
+    ensure!(plain_entry(view)?.is_dir(), "expected a provider directory");
+    let path = view.join(REF);
+    ensure!(plain_entry(&path)?.is_file(), "expected a desk reference");
+    let desk = decode_strict_json(&input(fs::File::open(path)?)?)?;
+    let original = Head {
+        instance: current.instance.clone(),
+        epoch: current.epoch,
+        generation: desk["generation"]
+            .as_str()
+            .context("missing generation")?
+            .into(),
+    };
+    let state = &original;
     let result = compile(db, state, view)?;
     let op = json!({"op":"propose","object":result.object,"source":result.source});
     let proposed = selection::evaluate_stored(
@@ -165,9 +180,10 @@ pub(super) fn proposal(db: &Connection, state: &Head, view: &Path) -> Result<Vec
         &serde_json::to_vec(&op)?,
     )?;
     let proposal = decode_strict_json(&proposed)?;
-    Ok(serde_json::to_vec(
-        &json!({"op":"preview","proposals":[proposal["proposal"]]}),
-    )?)
+    Ok((
+        original,
+        serde_json::to_vec(&json!({"op":"preview","proposals":[proposal["proposal"]]}))?,
+    ))
 }
 
 #[cfg(test)]
@@ -286,7 +302,7 @@ mod tests {
         )?;
         assert_eq!(receipt["status"], "accepted");
         assert!(reopen().unwrap_err().to_string().contains("stale"));
-        assert!(review().is_err());
+        assert_eq!(review()?["status"], "quarantined");
         assert_eq!(show(&native)?["head"], origin["generation"]);
         let file = dir.path().join("project.json");
         let export = run(&fork, Action::Export { dest: file.clone() }, &[])?;
