@@ -2,7 +2,7 @@
  * closure, never a project entry point or an extension selected by it. */
 import { execFileSync } from 'node:child_process';
 import { closeSync, constants, fstatSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync,
-  readdirSync, readSync, rmSync, writeFileSync } from 'node:fs';
+  readdirSync, readSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { strictJson } from '../../crates/loop-cli/host-tools/protocol';
@@ -90,12 +90,41 @@ function parse(wit: string, wasmTools: string) {
   return JSON.parse(run(wasmTools, ['component', 'wit', '--json', wit]));
 }
 
+// The resolver returns packages in dependency order but not their source
+// directories. Resolve each directory as the root of a temporary package,
+// with the previously verified dependencies available. A matching set of
+// names alone cannot detect two packages placed in one another's folders.
+function verifiedDependencies(files: Files, resolved: unknown, wasmTools: string) {
+  const pins = dependencyPins(files, resolved);
+  const probe = mkdtempSync(join(tmpdir(), 'loop-wit-deps-'));
+  try {
+    for (const identity of Object.keys(pins)) {
+      const folder = identity.split(':')[1].split('@')[0];
+      const prefix = 'wit/deps/' + folder + '/';
+      const paths = Object.keys(files).filter(path => path.startsWith(prefix));
+      for (const path of paths) {
+        writeFileSync(join(probe, path.slice(prefix.length)), files[path], { flag: 'wx' });
+      }
+      const actual = parse(probe, wasmTools).packages.at(-1).name;
+      requireThat(actual === identity, 'E_CONTRACT_DEPENDENCY: expected ' + identity + ' in ' + prefix);
+      const checked = join(probe, 'deps', folder);
+      mkdirSync(checked, { recursive: true });
+      for (const path of paths) {
+        const name = path.slice(prefix.length);
+        renameSync(join(probe, name), join(checked, name));
+      }
+    }
+    return pins;
+  } finally { rmSync(probe, { recursive: true, force: true }); }
+}
+
 export function scaffold(directory: string) {
   const template = join(ROOT, 'contracts/contract-author');
   const files = inventory(template, ['wit', 'effects.md', 'vectors.json']);
-  const resolved = parse(join(template, 'wit'), tools().wasmTools);
+  const { wasmTools } = tools();
+  const resolved = parse(join(template, 'wit'), wasmTools);
   const config = { world: 'client', profile: 'sync-resource@1', generators: DIALECTS,
-    dependencies: dependencyPins(files, resolved) };
+    dependencies: verifiedDependencies(files, resolved, wasmTools) };
   writeTree(directory, { ...files, 'contract.json': canonical(config) + '\n' });
 }
 
@@ -123,7 +152,7 @@ export async function author(directory: string, mode: 'lint' | 'generate' | 'pac
     const wit = join(scratch, 'wit');
     writeTree(wit, Object.fromEntries(witEntries.map(([key, data]) => [key.slice(4), data])));
     const resolved = parse(wit, wasmTools);
-    const dependencies = dependencyPins(files, resolved);
+    const dependencies = verifiedDependencies(files, resolved, wasmTools);
     requireThat(canonical(dependencies) === canonical(config.dependencies),
       'E_CONTRACT_DEPENDENCY: review the vendored WIT before changing contract.json. Observed ' + canonical(dependencies));
     const ts = await generateWitContract(wit, config.world);

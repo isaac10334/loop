@@ -5,13 +5,13 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { strictJson } from '../crates/loop-cli/host-tools/protocol';
 import { author, readBounded, restore, scaffold, tools, writeTree } from './contract-release/author';
-import { canonical, decodeRelease, MAX_BUNDLE, type ReleasePin, requireThat, sha, utf8 } from './contract-release/schema';
+import { canonical, decodeRelease, MAX_BUNDLE, MAX_PIN, type ReleasePin, requireThat, sha, utf8 } from './contract-release/schema';
 import { exportRelease, importRelease, resolveExact } from './contract-release/store';
 import { compareContracts } from './contract-release/surface';
 import { adapterReview } from './contract-release/selection.mjs';
 
 const example = resolve(import.meta.dir, '../examples/contract-author');
-const readPin = (path: string): ReleasePin => strictJson(utf8(readBounded(path, 4096)));
+const readPin = (path: string): ReleasePin => strictJson(utf8(readBounded(path, MAX_PIN)));
 const summary = ({ files, resolved, ...rest }: Awaited<ReturnType<typeof resolveExact>>) =>
   ({ ...rest, files: Object.keys(files).sort() });
 

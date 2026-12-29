@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto';
 import { strictJson } from '../../crates/loop-cli/host-tools/protocol';
 
 export const MAX_BUNDLE = 16 * 1024 * 1024;
+export const MAX_PIN = 4096;
 export type Files = Record<string, string>;
 export type ReleasePin = { release: string; world: string; profile: string };
 export type Inputs = Omit<ReleasePin, 'release'> & {
@@ -123,7 +124,9 @@ export function packageRelease({ world, profile, generators, files, dependencies
     source, contract, bindings, files: { ...files, 'generated/receipt.json': receipt } };
   const bytes = new TextEncoder().encode(canonical(record));
   requireThat(bytes.length <= MAX_BUNDLE, 'E_CONTRACT_SIZE');
-  return { bytes, pin: { world, profile, release: sha(bytes) } };
+  const pin = { world, profile, release: sha(bytes) };
+  requireThat(Buffer.byteLength(canonical(pin) + '\n') <= MAX_PIN, 'E_CONTRACT_PIN_SIZE');
+  return { bytes, pin };
 }
 
 export function decodeRelease(bytes: Uint8Array, expected: ReleasePin): Release {

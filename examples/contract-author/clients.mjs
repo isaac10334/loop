@@ -109,8 +109,30 @@ export async function exerciseClients({ directory, tools, v1, v2, select }) {
     assert.equal(route, adapter ? 'adapter' : 'direct');
     loads++;
     const { createProvider } = await loadModule(source);
+    const expected = vectors[client.version - 1].expected;
     const provider = createProvider(offered, route === 'adapter');
-    return runClient(client, provider, offered, vectors[client.version - 1].expected);
+    try {
+      const normal = await runClient(client, provider, offered, expected);
+      // Revoke after acquisition, before the real guest's first read. A
+      // trapped caller can no longer perform its normal resource drop.
+      const interrupted = createProvider(offered, route === 'adapter');
+      const open = interrupted.imports.open;
+      interrupted.imports.open = key => {
+        const handle = open(key);
+        interrupted.revoke();
+        return handle;
+      };
+      try {
+        await assert.rejects(runClient(client, interrupted, offered, expected), /palette grant revoked/);
+      } finally {
+        interrupted.dispose();
+        interrupted.dispose();
+      }
+      const aborted = interrupted.report();
+      assert.equal(aborted.live, 0);
+      assert.deepEqual(aborted.drops, client.version === 1 ? { client: 1, provider: 0 } : { client: 0, provider: 1 });
+      return { ...normal, aborted };
+    } finally { provider.dispose(); }
   }
 
   const clients = [];

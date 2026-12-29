@@ -16,6 +16,7 @@ export function createProvider(version, adapter) {
   function palette(owner) {
     class Swatch {
       constructor(key) {
+        check(key);
         this.key = key;
         live.add(this);
       }
@@ -66,6 +67,12 @@ export function createProvider(version, adapter) {
     return {
       imports,
       revoke() { granted = false; },
+      // Only finalize after guest entry has returned or trapped. A normal
+      // borrow stays valid until the client drops it.
+      dispose() {
+        granted = false;
+        for (const handle of live) handle[Symbol.dispose]();
+      },
       report() { return { calls: calls.slice(), drops: { ...drops }, live: live.size }; },
     };
   }

@@ -26,8 +26,10 @@ The [proof](../../tooling/contract-release/proof.ts) creates two independent
 author directories. It compares the actual imports before jco strips version
 suffixes, tests stale code, moves both releases into a second store and removes
 the originals. It runs each client directly, denies the wrong pin before
-provider load, exercises the reviewed bridge, revokes access and replays both
-original binaries. The receipt reports release and artifact digests, observed
+provider load, exercises the reviewed bridge and replays both original binaries.
+The host also revokes access between open and read. A trapped borrower cannot
+drop its remaining swatch, so host teardown releases it once. The receipt
+reports release and artifact digests, observed
 calls, drops and remaining live handles. The trusted provider runs in Node.
 The Rust and MoonBit clients are real Components.
 
@@ -103,6 +105,7 @@ bundle into a fresh store. A digest cannot identify a publisher.
   declarations and MoonBit signatures use the same visible argument type
   for both. MoonBit callers must follow the documented ownership rule.
   TypeScript declarations alone do not qualify a TypeScript guest.
-- Each UTF-8 input is bounded to 2 MiB. A release has at most 512 files and
+- Each UTF-8 input is bounded to 2 MiB. A pin must fit in 4 KiB including its
+  trailing newline. A release has at most 512 files and
   16 MiB of encoded data. Keep records, generated workspaces and build
   outputs separate. No command publishes a release or changes an installed kit.

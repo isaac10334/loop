@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import { link, mkdtemp, readFile, readdir, rm, symlink, truncate, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { decodeRelease, MAX_BUNDLE, packageRelease, sha, utf8 } from './schema';
+import { canonical, decodeRelease, MAX_BUNDLE, MAX_PIN, packageRelease, sha, utf8 } from './schema';
 import { exportRelease, importRelease, resolveExact } from './store';
 
 function sample(profile = 'sync@1') {
@@ -32,6 +32,15 @@ async function fixture(run: (store: string, root: string) => Promise<void>) {
     await rm(root, { recursive: true, force: true });
   }
 }
+
+test('the largest emitted pin round-trips within the command reader limit', () => {
+  const overhead = Buffer.byteLength(canonical(sample('p@1').pin) + '\n') - 1;
+  const name = 'p'.repeat(MAX_PIN - overhead);
+  const { pin, bytes } = sample(name + '@1');
+  expect(Buffer.byteLength(canonical(pin) + '\n')).toBe(MAX_PIN);
+  expect(decodeRelease(bytes, pin).profile).toBe(pin.profile);
+  expect(() => sample(name + 'p@1')).toThrow('E_CONTRACT_PIN_SIZE');
+});
 
 test('a fresh transport hash cannot disguise malformed records or stale bindings', () => {
   const { bytes, pin } = sample();
