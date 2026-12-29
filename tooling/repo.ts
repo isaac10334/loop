@@ -5,7 +5,7 @@ import { inspectContractDrift } from './contract-drift';
 import { resolve } from 'node:path';
 import { watch } from 'node:fs';
 import { packageJobs } from './package-jobs';
-import { changedFiles, preflight } from './preflight';
+import { changedFiles, incrementalPackages, preflight } from './preflight';
 const root=resolve(import.meta.dir,'..');
 const policy=await Bun.file(resolve(import.meta.dir,'architecture-policy.json')).json() as Policy;
 const args=process.argv.slice(2),command=args[0],json=args.includes('--json');
@@ -41,11 +41,14 @@ try{
   };
   if (full) for (const pkg of graph.packages) add(pkg.name);
   else add(selected(args[1]).name);
-  await packageJobs(ordered(names), async pkg => {
+  const verifyPackage = async (pkg: typeof graph.packages[number]) => {
    for (const task of ['build', 'typecheck', 'test']) {
     if (task in pkg.scripts) await run(['bun', 'run', task], resolve(root, pkg.path));
    }
-  });
+  };
+  const refresh = args.includes('--refresh-packages');
+  if (full && !process.env.CI && (refresh || args.includes('--incremental'))) await incrementalPackages(root, ordered(names), verifyPackage, refresh);
+  else await packageJobs(ordered(names), verifyPackage);
   if (full) {
    await run(['bun', 'crates/loop-cli/host-tools/build.ts']);
    await run(['bun', 'run', 'typecheck:tooling']);

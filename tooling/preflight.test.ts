@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { builtFiles, cachedCheck, changedFiles, checksFor, fingerprint, localKey } from './preflight';
+import { incrementalPackages, builtFiles, cachedCheck, changedFiles, checksFor, fingerprint, localKey } from './preflight';
 import { packageJobs } from './package-jobs';
 
 test('path selection keeps unknown inputs and embedded assets covered', () => {
@@ -11,8 +11,12 @@ test('path selection keeps unknown inputs and embedded assets covered', () => {
   expect(checksFor(['tooling/foo.ts', 'packages/host/test/a.ts'])).toEqual(['sdk']);
   expect(checksFor(['crates/loop-core/src/lib.rs'])).toEqual(all.slice(1));
   for (const file of ['contracts/example.wit', 'crates/loop-cli/assets/skills.mjs',
-    'Cargo.lock', 'docs/public/cli.md', 'new-file', 'README.md.ts']) {
+    'docs/public/cli.md', 'new-file', 'README.md.ts']) {
     expect(checksFor([file])).toEqual(all);
+  }
+  for (const path of ['Cargo.lock', 'Cargo.toml', 'crates/loop-host/Cargo.toml']) {
+    expect(checksFor([path])).toEqual(['boundary', 'fmt', 'rust', 'clippy']);
+    expect(checksFor([path, 'packages/foo/index.ts'])).toContain('sdk');
   }
   expect(checksFor(['tooling/foo.ts', 'crates/loop-host/tests/b.rs'])).toEqual(all);
 });
@@ -104,3 +108,48 @@ test('package waves honor dependencies and drain running peers before reporting 
   }, 2)).rejects.toThrow('stop');
   expect(seen).toEqual(['c']);
 });
+
+test('individual package checks bind transitive sources, complete dist trees and successful exits', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'loop-packages-'));
+  const packages = ['base', 'mid', 'leaf', 'other'].map((name, i) => ({
+    name, path: 'packages/' + name, allows: [[], ['base'], ['mid'], []][i]!,
+  }));
+  const write = (file: string, body = 'ok') => writeFileSync(join(root, file), body);
+  const calls: string[] = [];
+  async function verify(fail = false) {
+    calls.length = 0;
+    await incrementalPackages(root, packages, async pkg => {
+      calls.push(pkg.name);
+      if (fail) throw Error('seeded failure');
+      write(pkg.path + '/dist/out.js');
+    });
+    return calls.sort();
+  }
+  try {
+    expect(Bun.spawnSync(['git', 'init', '--quiet'], { cwd: root }).exitCode).toBe(0);
+    write('.gitignore', 'target/\nnode_modules/\ndist/\n');
+    mkdirSync(join(root, 'node_modules/typescript/bin'), { recursive: true });
+    write('node_modules/typescript/bin/tsc', 'console.log("fixture")');
+    for (const pkg of packages) {
+      mkdirSync(join(root, pkg.path, 'dist'), { recursive: true });
+      write(pkg.path + '/src.ts');
+    }
+    const all = ['base', 'leaf', 'mid', 'other'];
+    expect(await verify()).toEqual(all);
+    expect(await verify()).toEqual([]);
+    write('Cargo.toml', '[dependencies]');
+    expect(await verify()).toEqual([]);
+    write('packages/leaf/src.ts', 'changed');
+    expect(await verify()).toEqual(['leaf']);
+    write('packages/base/src.ts', 'changed');
+    expect(await verify()).toEqual(['base', 'leaf', 'mid']);
+    rmSync(join(root, 'packages/mid/dist/out.js'));
+    expect(await verify()).toEqual(['mid']);
+    write('packages/other/dist/out.js', 'corrupt');
+    await expect(verify(true)).rejects.toThrow('seeded failure');
+    write('packages/other/dist/out.js');
+    expect(await verify()).toEqual(['other']);
+    write('bun.lock', 'changed');
+    expect(await verify()).toEqual(all);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+}, 30000);

@@ -77,6 +77,12 @@ jobs:
           cache-on-failure: 'false'
           cache-bin: 'false'
           cache-workspace-crates: 'false'
+          # On a partial hit v2.9.3 prunes files older than seven days under
+          # the workspace target, even with cache-targets off. A read-only PR
+          # has nothing to prune for upload. Keep its explicit release paths
+          # outside that sweep and let Cargo check dependency fingerprints.
+          # Main still prunes the real target before saving dependencies.
+          workspaces: . -> ${{ github.event_name == 'push' && 'target' || 'target/uncached' }}
           # Never archive the whole target tree: it also contains ZIPs and receipts.
           cache-targets: 'false'
           cache-directories: |
