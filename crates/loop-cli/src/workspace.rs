@@ -23,7 +23,7 @@ pub enum Development {
         #[arg(long)]
         request: String,
     },
-    /// Authenticated development host on IPv4 loopback. Stop on newline, EOF or Ctrl-C.
+    /// Start a personal Node with one workspace worker on authenticated IPv4 loopback. Stop on newline, EOF or Ctrl-C.
     Serve {
         #[arg(long)]
         policy: PathBuf,
@@ -44,6 +44,11 @@ pub enum Development {
         request: String,
     },
 }
+// Workspace holds one writer lock per policy, including idle watches.
+fn open(journal: PathBuf, policy: PathBuf) -> Result<Session> {
+    Session::with_workers(journal, Workspace::open(&policy)?, 1)
+}
+
 fn parse(s: &str) -> Result<Request> {
     Ok(serde_json::from_value(decode_strict_json(s.as_bytes())?)?)
 }
@@ -69,7 +74,17 @@ impl Development {
                 request,
             } => {
                 let request = parse(&request)?;
-                let session = Session::open(journal, Workspace::open(&policy)?)?;
+                ensure!(
+                    !matches!(
+                        request,
+                        Request::Reserve { .. }
+                            | Request::Renew { .. }
+                            | Request::Release { .. }
+                            | Request::ExecuteReserved { .. }
+                    ),
+                    "E_RESIDENT_LEASE: reservations require workspace serve"
+                );
+                let session = open(journal, policy)?;
                 let mut reply = session.call(request)?;
                 while let Reply::Job { job } = &reply {
                     if !job.summary.status.active() {
@@ -110,12 +125,7 @@ impl Development {
                         )
                     })
                     .transpose()?;
-                let server = Server::bind(
-                    Session::open(journal, Workspace::open(&policy)?)?,
-                    port,
-                    &token()?,
-                    browser,
-                )?;
+                let server = Server::bind(open(journal, policy)?, port, &token()?, browser)?;
                 println!(
                     "{}",
                     serde_json::json!({"addr":server.addr(),"epoch":server.epoch()})

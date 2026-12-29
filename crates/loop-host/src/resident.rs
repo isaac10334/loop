@@ -36,11 +36,46 @@ pub trait Handler: Send + Sync + 'static {
     fn execute(&self, input: Value, approval: String, job: Job) -> Result<Value>;
 }
 
+/// Single-use hold within one journal epoch. Renewal replaces the serial.
+/// This identifies capacity only. Authentication and plan approval still apply.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Lease {
+    epoch: u64,
+    serial: u64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Service {
+    Workspace,
+}
+
 /// Request IDs are 1–96 ASCII letters, digits, `-`, `_` or `.`. They are public
 /// metadata: never include credentials, private paths or input values in them.
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "camelCase", deny_unknown_fields)]
 pub enum Request {
+    /// Look up this endpoint's service and current worker capacity.
+    Inspect,
+    Reserve {
+        #[serde(rename = "ttlMs")]
+        ttl_ms: u64,
+    },
+    Renew {
+        lease: Lease,
+        #[serde(rename = "ttlMs")]
+        ttl_ms: u64,
+    },
+    Release {
+        lease: Lease,
+    },
+    ExecuteReserved {
+        lease: Lease,
+        id: String,
+        input: Value,
+        approval: String,
+    },
     Plan {
         input: Value,
     },
@@ -61,9 +96,26 @@ pub enum Request {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
 pub enum Reply {
-    Plan { plan: Value },
-    Job { job: Snapshot },
-    List { jobs: Vec<Summary> },
+    Capacity {
+        service: Service,
+        epoch: u64,
+        limit: usize,
+        running: usize,
+        reserved: usize,
+        available: usize,
+    },
+    Reservation {
+        lease: Lease,
+    },
+    Plan {
+        plan: Value,
+    },
+    Job {
+        job: Snapshot,
+    },
+    List {
+        jobs: Vec<Summary>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

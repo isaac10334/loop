@@ -79,6 +79,8 @@ impl Host {
                     "E_RESIDENT_EPOCH" => "E_RESIDENT_EPOCH",
                     "E_RESIDENT_CONFLICT" => "E_RESIDENT_CONFLICT",
                     "E_RESIDENT_MISSING" => "E_RESIDENT_MISSING",
+                    "E_RESIDENT_LEASE" => "E_RESIDENT_LEASE",
+                    "E_RESIDENT_TTL" => "E_RESIDENT_TTL",
                     "E_RESIDENT_BUSY" => "E_RESIDENT_BUSY",
                     "E_RESIDENT_FULL" => "E_RESIDENT_FULL",
                     "E_RESIDENT_STORAGE" => "E_RESIDENT_STORAGE",

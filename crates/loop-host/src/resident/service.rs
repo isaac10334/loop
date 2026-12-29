@@ -1,5 +1,5 @@
 use super::{
-    CancellationToken, Handler, Reply, Request, Snapshot, Status, Summary, bounded,
+    CancellationToken, Handler, Lease, Reply, Request, Service, Snapshot, Status, Summary, bounded,
     journal::{Journal, LIMIT},
     valid_id,
 };
@@ -12,6 +12,7 @@ use std::{
     path::Path,
     sync::{Arc, Mutex, RwLock, Weak},
     thread::{self, JoinHandle},
+    time::{Duration, Instant},
 };
 
 const MAX_WORKERS: usize = 8;
@@ -67,11 +68,64 @@ impl Entry {
 
 struct State {
     entries: BTreeMap<String, Entry>,
+    limit: usize,
+    serial: u64,
+    holds: BTreeMap<u64, Instant>,
     workers: Vec<JoinHandle<()>>,
     journal: Option<Journal>,
     fault: bool,
 }
 impl State {
+    // All changes to holds and worker admission share this lock. Expiry
+    // needs no background thread and cannot reclaim an executing job.
+    fn reap(&mut self, now: Instant) {
+        self.holds.retain(|_, deadline| *deadline > now);
+        self.workers.retain(|h| !h.is_finished());
+    }
+    fn available(&self) -> usize {
+        if self.fault {
+            return 0;
+        }
+        // A worker also needs space for its durable claim. Protect the last
+        // journal slot from competing reservations and plain submissions.
+        (self.limit - self.workers.len()).min(LIMIT - self.entries.len()) - self.holds.len()
+    }
+    fn capacity(&self, epoch: u64) -> Reply {
+        Reply::Capacity {
+            service: Service::Workspace,
+            epoch,
+            limit: self.limit,
+            running: self.workers.len(),
+            reserved: self.holds.len(),
+            available: self.available(),
+        }
+    }
+    fn consume(&mut self, epoch: u64, lease: Lease) -> Result<()> {
+        ensure!(
+            lease.epoch == epoch && self.holds.remove(&lease.serial).is_some(),
+            "E_RESIDENT_LEASE"
+        );
+        Ok(())
+    }
+    fn reserve(&mut self, epoch: u64, previous: Option<Lease>, ttl_ms: u64) -> Result<Reply> {
+        ensure!((1..=60_000).contains(&ttl_ms), "E_RESIDENT_TTL");
+        ensure!(!self.fault, "E_RESIDENT_STORAGE");
+        ensure!(self.entries.len() < LIMIT, "E_RESIDENT_FULL");
+        let now = Instant::now();
+        self.reap(now);
+        let serial = self.serial.checked_add(1).context("E_RESIDENT_LEASE")?;
+        if let Some(lease) = previous {
+            self.consume(epoch, lease)?;
+        } else {
+            ensure!(self.available() > 0, "E_RESIDENT_BUSY");
+        }
+        self.serial = serial;
+        self.holds
+            .insert(serial, now + Duration::from_millis(ttl_ms));
+        Ok(Reply::Reservation {
+            lease: Lease { epoch, serial },
+        })
+    }
     fn summaries(&self) -> Vec<Summary> {
         self.entries
             .values()
@@ -109,6 +163,15 @@ pub struct Session {
 }
 impl Session {
     pub fn open(journal_dir: impl AsRef<Path>, handler: impl Handler) -> Result<Self> {
+        Self::with_workers(journal_dir, handler, MAX_WORKERS)
+    }
+    /// Limit concurrent jobs and unconsumed reservations together to 1 to 8.
+    pub fn with_workers(
+        journal_dir: impl AsRef<Path>,
+        handler: impl Handler,
+        limit: usize,
+    ) -> Result<Self> {
+        ensure!((1..=MAX_WORKERS).contains(&limit), "E_RESIDENT_LIMIT");
         let (journal, jobs) = Journal::open(journal_dir.as_ref())?;
         let entries = jobs
             .into_iter()
@@ -119,6 +182,9 @@ impl Session {
             handler: Arc::new(handler),
             state: Arc::new(Mutex::new(State {
                 entries,
+                limit,
+                serial: 0,
+                holds: BTreeMap::new(),
                 workers: Vec::new(),
                 journal: Some(journal),
                 fault: false,
@@ -137,6 +203,29 @@ impl Session {
         let closed = self.closed.read().unwrap();
         ensure!(!*closed, "E_RESIDENT_CLOSED");
         match request {
+            Request::Inspect | Request::Release { .. } => {
+                let mut state = self.state.lock().unwrap();
+                state.reap(Instant::now());
+                if let Request::Release { lease } = request {
+                    state.consume(self.epoch, lease)?;
+                }
+                Ok(state.capacity(self.epoch))
+            }
+            Request::Reserve { ttl_ms } => {
+                self.state.lock().unwrap().reserve(self.epoch, None, ttl_ms)
+            }
+            Request::Renew { lease, ttl_ms } => {
+                self.state
+                    .lock()
+                    .unwrap()
+                    .reserve(self.epoch, Some(lease), ttl_ms)
+            }
+            Request::ExecuteReserved {
+                lease,
+                id,
+                input,
+                approval,
+            } => self.start(id, input, approval, Some(lease)),
             Request::Plan { mut input } => {
                 bounded(&input, MAX_DATA)?;
                 input.sort_all_objects();
@@ -151,7 +240,7 @@ impl Session {
                 id,
                 input,
                 approval,
-            } => self.start(id, input, approval),
+            } => self.start(id, input, approval, None),
             Request::List => Ok(Reply::List {
                 jobs: self.state.lock().unwrap().summaries(),
             }),
@@ -169,7 +258,13 @@ impl Session {
         }
     }
 
-    fn start(&self, id: String, mut input: Value, approval: String) -> Result<Reply> {
+    fn start(
+        &self,
+        id: String,
+        mut input: Value,
+        approval: String,
+        lease: Option<Lease>,
+    ) -> Result<Reply> {
         ensure!(
             valid_id(&id) && !approval.trim().is_empty() && approval.len() <= 4096,
             "E_RESIDENT_INPUT"
@@ -186,12 +281,17 @@ impl Session {
                 existing.snapshot.summary.digest == digest,
                 "E_RESIDENT_CONFLICT"
             );
+            ensure!(lease.is_none(), "E_RESIDENT_CONFLICT");
             return Ok(existing.reply());
         }
         ensure!(!state.fault, "E_RESIDENT_STORAGE");
         ensure!(state.entries.len() < LIMIT, "E_RESIDENT_FULL");
-        state.workers.retain(|h| !h.is_finished());
-        ensure!(state.workers.len() < MAX_WORKERS, "E_RESIDENT_BUSY");
+        state.reap(Instant::now());
+        if let Some(lease) = lease {
+            state.consume(self.epoch, lease)?;
+        } else {
+            ensure!(state.available() > 0, "E_RESIDENT_BUSY");
+        }
         let entry = Entry::new(Summary {
             id: id.clone(),
             epoch: self.epoch,
@@ -245,6 +345,7 @@ impl Session {
         *self.closed.write().unwrap() = true;
         let workers = {
             let mut state = self.state.lock().unwrap();
+            state.holds.clear();
             for entry in state.entries.values() {
                 if entry.snapshot.summary.status.active() {
                     entry.token.cancel();
