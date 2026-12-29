@@ -88,6 +88,11 @@ test('review distinguishes a live swap from changed authority and build inputs',
   const replacement = fixture(digest('a'));
   const swap = previewProviderBindings({ ...replacement, previous });
   expect(swap.action).toBe('live');
+  const changedRules = [{ ...replacement.slots[0]!, kind: 'collection' as const }];
+  expect(previewProviderBindings({ ...replacement, previous, slots: changedRules }).action).toBe('restart');
+  expect(previewProviderBindings({
+    ...replacement, previous, slots: changedRules, runtime: { ...request.runtime, version: '2.0.0' },
+  }).action).toBe('rebuild');
   const stateful = replacement.providers.map(p => ({ ...p, stateless: false }));
   expect(previewProviderBindings({ ...replacement, providers: stateful, previous }).action).toBe('restart');
   expect(swap.rollback).toBe(previous.digest);

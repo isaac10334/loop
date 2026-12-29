@@ -149,6 +149,11 @@ try {
       importer, slot: 'scale', before: [pin(provider(request, leaf))], after: [pin(provider(request, replacement))],
     }));
     assert.deepEqual(upgrade.lockDelta, changes);
+    const combined = structuredClone(next);
+    slot(combined, 'reports').kind = 'pipeline';
+    const changedRules = await compare('slot rule plus leaf swap', combined);
+    assert.equal(changedRules.action, 'restart');
+    assert.deepEqual(changedRules.lockDelta, changes);
     const rollback = await compare('rollback', { ...request, previous: upgrade.state });
     assert.equal(rollback.action, 'live');
     assert.deepEqual(rollback.state, state);
@@ -170,7 +175,7 @@ try {
     assert.equal(rebuild.action, 'rebuild');
     assert.deepEqual(rebuild.grantDelta, { added: [], removed: [] });
     assert.deepEqual(rebuild.lockDelta, []);
-    results.push({ target: request.target.targetId, leaf, initial, repeat, upgrade, rollback, restart, rebuild });
+    results.push({ target: request.target.targetId, leaf, initial, repeat, upgrade, changedRules, rollback, restart, rebuild });
   }
   for (const [label, denial, mutate] of probes) {
     const request = structuredClone(desktop);

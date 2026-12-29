@@ -390,7 +390,18 @@ fn action(before: Option<&State>, after: &State) -> &'static str {
             }
         }
     }
-    if restart || (old.slots != after.slots && old.locks == after.locks) {
+    // Both lists are sorted by importer and key. A live leaf swap must
+    // never mask an independent change to the rules of a slot.
+    let rules_changed = old.slots.len() != after.slots.len()
+        || old.slots.iter().zip(&after.slots).any(|(a, b)| {
+            a.importer != b.importer
+                || a.key != b.key
+                || a.contract != b.contract
+                || a.kind != b.kind
+                || a.selector != b.selector
+                || a.choices.is_empty() != b.choices.is_empty()
+        });
+    if restart || rules_changed {
         "restart"
     } else {
         "live"

@@ -32,8 +32,8 @@
       "sha256": "10b2a7a20ecc0bfbb7e8860565332fe7e1a7b60abb4a15730c13985ae67d2be0"
     },
     "host-tools/dist/worker.js": {
-      "bytes": 1536417,
-      "sha256": "3c63b846cf26400acfc1f0ec34278128f7af485b242ee21643167a3e6500b253"
+      "bytes": 1537521,
+      "sha256": "146dbb30054d234c70ce5e41bf86959215bd09cd15c097882beb1e2ac8be49bf"
     },
     "templates/kits/app.ts": {
       "bytes": 1098,
@@ -259,9 +259,9 @@
     "packages/host/dist/kits/headless.js": "3005a2adaf4ab2036b5ac484588a58f3384bceea75e68ce40d775f1fba9b362f",
     "packages/host/dist/kits/headless.js.map": "bc7ba32d82f71b5fda1e205a84cdcc9b81627c98c8c0d664811b4a327e5cadf1",
     "packages/host/dist/kits/plan.generated.d.ts": "488956cb3c3554bd0550da06ee40f8cd0d34e332f5cc58eaea496d91bf3d3e3c",
-    "packages/host/dist/kits/plan.generated.d.ts.map": "22eb333ba3dfdfa841e11eeded1efb45266a4406005f30f535c676a7215f6062",
-    "packages/host/dist/kits/plan.generated.js": "01ccd86e408ffd571a7c8f51f6a072442ae5653d5fdf424215c5741d55ed70bc",
-    "packages/host/dist/kits/plan.generated.js.map": "9298c968ed998f7acd6ce3a167565ff231e77d875fb3989ef9f55169940579bd",
+    "packages/host/dist/kits/plan.generated.d.ts.map": "824b972d446a7f6c8cf8f8020dcfa17b16bf3183b317f33c370574e15ab5304a",
+    "packages/host/dist/kits/plan.generated.js": "8d5abafa087f3cc53c79b2a716c6ba87d4ca05f313bd0c4b9789bdf82a3061a1",
+    "packages/host/dist/kits/plan.generated.js.map": "855ad34c2b479cc0af3bac5f4abe3c74991e0f37cd0103bcfa00cb04953417e3",
     "packages/host/dist/kits/resolve.d.ts": "94785b4d09a96dc5569ffdbb26b691ae674c413d8ceeeb60f8aefc6809b2f64b",
     "packages/host/dist/kits/resolve.d.ts.map": "ff4bd2cf712d9bc15f1124bfc55e2cb63aec7ff0bf79e810dcbf81b04705c004",
     "packages/host/dist/kits/resolve.js": "4c2012e0170aff9f1c10bb8144635b17e89a10468872551f6c6e4c81f4e16d54",
