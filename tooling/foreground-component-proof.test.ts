@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { proveGuestWat } from "./foreground-component-proof";
+import { proveGuestManagement, proveGuestWat } from "./foreground-component-proof";
 
 test("borrowed WIT builder quarantines only verified current output", async () => {
   const proof = await proveGuestWat();
@@ -10,3 +10,11 @@ test("borrowed WIT builder quarantines only verified current output", async () =
   expect(denied.diagnostic).toBe("imports forbidden");
   expect(denied.receipt).toBeUndefined();
 }, 30_000);
+
+test("borrowed manager previews, requests and joins only its own children", async () => {
+  const proof = await proveGuestManagement();
+  expect(proof.review).toMatchObject({ preview: 0, add: "scale.double", generation: 0 });
+  expect(proof.active).toBe(42);
+  expect(proof.draft.preview).toBe(43);
+  expect(proof.outstanding).toBe(0);
+}, 35_000);

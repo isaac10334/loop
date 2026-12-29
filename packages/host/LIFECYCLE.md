@@ -6,6 +6,20 @@ handle or binding never authorizes a caller. Check operations and resource grant
 at the application's boundary. UI owns semantic descriptions/rendering contracts;
 scripting owns execution and guest bindings. Neither responsibility moves here.
 
+## Borrowed guest management
+
+The [local management example](../../docs/reference/runtime.md#local-guest-management)
+keeps approval outside the guest world. Each manager owns one staged copy and
+one child. Stop drops the instance and pending decision. Remove also discards
+the copy. Neither operation takes a target ID. Only a current, single-use
+request can advance the selected generation. A refusal consumes the request.
+
+Nested scopes share the host's child budget. A start reserves capacity before
+instantiation. Revocation blocks calls immediately and joins startup before
+returning capacity. The fixed children have no background tasks or management
+imports. Cleanup drops the last callable reference and leaves memory reclamation
+to the engine.
+
 ## Ownership and cancellation
 
 - `host.scope({ parent })` and `scope.scope()` require an active same-host parent.
