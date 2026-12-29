@@ -123,8 +123,11 @@ for (const route of ['registry', 'offline'] as const) {
     const copy = { ...input, proof: await sign(other, south) };
     await assert.rejects(check(input, sibling));
     await assert.rejects(check(copy));
-    let state: 'active' | 'withdrawn' = 'active', now = 100;
-    const host = { ...policy, status: () => ({ state, checkedAt: 100 }), now: () => now };
+    const host = {
+      ...policy, state: 'active' as 'active' | 'withdrawn', clock: 100,
+      status() { return { state: this.state, checkedAt: 100 }; },
+      now() { return this.clock; },
+    };
     await assert.rejects(check(input, { ...host, status: () => { throw Error('no status'); } }), /no status/);
     const mutable = bytes.slice();
     const pending = check({ ...input, bytes: mutable }, host);
@@ -133,13 +136,13 @@ for (const route of ['registry', 'offline'] as const) {
     assert.deepEqual(held.forExecution(), bytes);
     held.forExecution().fill(0);
     assert.deepEqual(held.forExecution(), bytes);
-    now += 86_400_000;
+    host.clock += 86_400_000;
     assert.throws(held.forExecution, /E_STALE/);
     await assert.rejects(check(input, host), /E_STALE/);
-    now = 99;
+    host.clock = 99;
     await assert.rejects(check(input, host), /E_STALE/);
-    now = 101;
-    state = 'withdrawn';
+    host.clock = 101;
+    host.state = 'withdrawn';
     assert.throws(held.forExecution, /E_WITHDRAWN/);
     await assert.rejects(check(input, host), /E_WITHDRAWN/);
     assert.deepEqual((await check(copy, sibling)).forExecution(), bytes);

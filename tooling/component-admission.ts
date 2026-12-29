@@ -42,7 +42,13 @@ export function inspectDraft(bytes: Uint8Array) {
 /** The host chooses a single immutable policy for the selected tenant and release.
  * No guest bytes are returned by inspection. A host grant is checked at handoff. */
 export function admission(host: PublisherPolicy, grant: () => boolean) {
-  const policy = { ...host, contract: { ...host.contract } };
+  // Snapshot pins, while preserving the live receiver for time and withdrawal.
+  const policy: PublisherPolicy = {
+    tenant: host.tenant, publisher: host.publisher, key: host.key,
+    releaseId: host.releaseId, manifestDigest: host.manifestDigest,
+    contract: { ...host.contract }, witDigest: host.witDigest,
+    status: () => host.status(), now: () => host.now(),
+  };
 
   async function verify(input: Distribution) {
     const { proof } = input;
