@@ -165,11 +165,25 @@ fn load(name: &str) -> Result<Receipt> {
     Ok(receipt)
 }
 impl Action {
+    pub fn reports_guest(&self) -> bool {
+        matches!(
+            self,
+            Self::Preview(_)
+                | Self::Approve { .. }
+                | Self::Inspect { .. }
+                | Self::Revoke { .. }
+                | Self::Replay { .. }
+        )
+    }
+
     pub fn run(self) -> Result<()> {
         match self {
             #[cfg(windows)]
             Self::Stage(build) => return build.run(),
-            Self::Preview(request) => println!("{}", serde_json::to_string(&capture(request)?.0)?),
+            Self::Preview(request) => println!(
+                "{}",
+                Decision::Inspected.report(serde_json::to_value(capture(request)?.0)?)
+            ),
             Self::Approve { request, approve } => {
                 let (receipt, _) = capture(request)?;
                 ensure!(
@@ -185,15 +199,18 @@ impl Action {
                     .context("E_NAMED_CREATE: revoke an existing name before replacing it")?;
                 println!(
                     "{}",
-                    json!({"approved":receipt.request.name,"executed":false})
+                    Decision::Approved.report(json!({"approved":receipt.request.name,"executed":false,"approval":receipt.approval}))
                 );
             }
-            Self::Inspect { name } => println!("{}", serde_json::to_string(&load(&name)?)?),
+            Self::Inspect { name } => println!(
+                "{}",
+                Decision::Inspected.report(serde_json::to_value(load(&name)?)?)
+            ),
             Self::Revoke { name } => {
                 let path = location(&name)?;
                 regular(&path)?;
                 fs::remove_file(path)?;
-                println!("{}", json!({"revoked":name}));
+                println!("{}", Decision::Revoked.report(json!({"revoked":name})));
             }
             #[cfg(windows)]
             Self::Develop {

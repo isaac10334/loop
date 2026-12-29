@@ -51,6 +51,20 @@ fn checked_build(root: &Path, preview: &serde_json::Value) -> Output {
 }
 
 #[test]
+fn stale_read_only_task_keeps_its_failure_contract() {
+    let work = tempfile::tempdir().unwrap();
+    let output = cli(
+        work.path(),
+        &["task", "run", "inspect", "--json", "--expect", "invalid"],
+    );
+    assert_eq!(output.status.code(), Some(5));
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["status"], "failed");
+    assert_eq!(report["diagnostics"][0]["code"], "E_TASK_STALE");
+    assert!(report.get("invoked").is_none());
+}
+
+#[test]
 fn moonbit_default_is_inspectable_without_tools_and_pins_the_source() {
     let work = tempfile::tempdir().unwrap();
     let create = cli(

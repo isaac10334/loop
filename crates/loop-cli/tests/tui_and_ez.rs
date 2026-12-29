@@ -1,3 +1,6 @@
+#[path = "../src/decision.rs"]
+#[allow(dead_code)]
+mod decision;
 #[path = "../src/ez.rs"]
 mod ez;
 #[path = "../src/tui.rs"]

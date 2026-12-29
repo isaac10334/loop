@@ -97,13 +97,13 @@
       },
       "digest": {
         "algorithm": "sha256",
-        "value": "750e1c6512108d943bd3e9649bd1c8ada089b2f77575290eeacd9a94f464cf74"
+        "value": "e7a6b999cc4f137eee6bf806c5e41579cf136b54c71f5ecbafb99d4093956bf7"
       },
       "inventory": [
         {
           "path": "SKILL.md",
-          "bytes": 950,
-          "sha256": "2cbb24147da1853442365164aa20e88311267cad46282d1a2e2520b54c615b39"
+          "bytes": 2574,
+          "sha256": "558b32f99c34f75991f1fc81dc29efb7c5073f5ce1402c21bf44846c185a0c5a"
         }
       ],
       "destinations": [

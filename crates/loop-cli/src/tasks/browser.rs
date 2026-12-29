@@ -73,7 +73,7 @@ impl Run {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        if plan.read_only() {
+        if plan.read_only() || plan.provider == COMPONENT {
             cmd.arg("--json");
         }
         if !plan.args.is_empty() {
@@ -179,8 +179,12 @@ fn show(catalog: &Catalog, query: &str) -> Result<()> {
 pub fn browse(root: &Path) -> Result<()> {
     let catalog = Catalog::discover(root)?;
     println!(
-        "Workspace {:?} · recommended: inspect",
+        "Binary {:?} / Workspace {:?} · recommended: inspect",
+        std::env::current_exe()?,
         catalog.plans[0].root
+    );
+    println!(
+        "Review: loop ez FILE --inspect --json or loop compose APP.loop.toml. Offline help: loop skills show loop-component"
     );
     show(&catalog, "")?;
     println!("/search · help <id> · plan <id> · start · logs · cancel · retry · quit");
@@ -209,11 +213,38 @@ pub fn browse(root: &Path) -> Result<()> {
                 let help = s.starts_with("help ");
                 preview = None;
                 let fresh = Catalog::discover(root)?;
-                let id = s[5..].trim();
+                let (id, options) = s[5..]
+                    .trim()
+                    .split_once(" -- ")
+                    .unwrap_or((s[5..].trim(), ""));
                 let Some(mut p) = fresh.plans.into_iter().find(|p| p.id == id) else {
                     println!("No matching task");
                     continue;
                 };
+                if !options.is_empty() {
+                    // No shell quoting, paths, writes or arbitrary host flags.
+                    let mut args = options.split_ascii_whitespace();
+                    let mut valid = !help && p.provider == COMPONENT;
+                    while let Some(flag) = args.next() {
+                        match flag {
+                            "--headless" => (),
+                            "--approve-plan" | "--lookup" => {
+                                valid &= args.next().is_some_and(|v| !v.starts_with('-'))
+                            }
+                            _ => valid = false,
+                        }
+                    }
+                    if !valid || !options.split_ascii_whitespace().any(|s| s == "--headless") {
+                        println!(
+                            "Use plan <component-id> -- --headless --approve-plan SHA [--lookup NODE:KEY=VALUE]"
+                        );
+                        continue;
+                    }
+                    p.args = options
+                        .split_ascii_whitespace()
+                        .map(str::to_owned)
+                        .collect();
+                }
                 if matches!(p.provider.as_str(), TOML | WATCH) {
                     if p.supports_offline {
                         if p.id == "run" && fresh.manifest.is_some_and(|m| m.runtime.is_some()) {
@@ -238,15 +269,28 @@ pub fn browse(root: &Path) -> Result<()> {
                     );
                     continue;
                 }
-                p.bind()?;
+                if let Err(error) = p.bind() {
+                    println!("{}", decision::Decision::failure(&error));
+                    continue;
+                }
                 println!("{}", p.preview()?);
                 if p.unavailable.is_some() {
+                    if p.provider == COMPONENT {
+                        println!(
+                            "Review loop compose {:?}, then plan {id} -- --headless --approve-plan SHA [--lookup NODE:KEY=VALUE]",
+                            p.target
+                        );
+                    }
                     continue;
                 }
                 if help {
                     println!("Preview only. Use plan {id} before start.");
                 } else {
-                    if matches!(p.provider.as_str(), TOML | WATCH) {
+                    if p.provider == COMPONENT {
+                        println!(
+                            "Check the profile pin and lookup values. Type start trusted-host or cancel."
+                        );
+                    } else if matches!(p.provider.as_str(), TOML | WATCH) {
                         println!(
                             "Build scripts have same-user authority. Type start trusted-host to execute offline."
                         );

@@ -1,4 +1,5 @@
 //! CLI adapter for a pinned, local Component assembly. Never consult executable config.
+use crate::decision::Decision;
 use anyhow::{Context, Result, ensure};
 use loop_host::{
     profile::Linked,
@@ -56,6 +57,14 @@ pub struct Options {
     write_state: Option<PathBuf>,
 }
 
+impl Options {
+    /// Preview the existing launch policy without instantiating or saving consent.
+    pub(super) fn check_bindings(&self, linked: &Linked, pin: &str) -> Result<()> {
+        let policy = grants(self.gpu_for.clone(), self.lookup.clone())?;
+        Instance::check_grants(linked, pin, &policy)
+    }
+}
+
 pub fn is_profile(path: &Path) -> bool {
     path.file_name()
         .and_then(|n| n.to_str())
@@ -92,7 +101,7 @@ pub fn inspect(path: &Path, output: Option<&Path>) -> Result<()> {
     }
     println!(
         "{}",
-        json!({"profile":linked.profile(),"sha256":linked.sha256(),"componentSha256":linked.component_sha256(),"bytes":linked.component().len(),"executed":false,"hostPlans":crate::native::plans(&linked)?})
+        Decision::Inspected.report(json!({"profile":linked.profile(),"sha256":linked.sha256(),"componentSha256":linked.component_sha256(),"bytes":linked.component().len(),"executed":false,"hostPlans":crate::native::plans(&linked)?}))
     );
     Ok(())
 }
@@ -171,13 +180,13 @@ fn launch(
                 report.exit != "cancelled" && !crate::dev::cancellation_requested(),
                 "E_FRAME_CANCELLED"
             );
+            ensure!(report.presented != 0, "E_FRAME_EMPTY: no presented frame");
             if let Some(output) = options.write_state {
-                ensure!(report.presented != 0, "E_STATE_EMPTY: no presented frame");
                 create(&output, &report.last_response)?;
             }
             println!(
                 "{}",
-                json!({"hostPlanId":plan.plan_id,"sha256":linked.sha256(),"componentSha256":linked.component_sha256(),"presentation":report})
+                Decision::Invoked.report(json!({"hostPlanId":plan.plan_id,"sha256":linked.sha256(),"componentSha256":linked.component_sha256(),"presentation":report}))
             );
             return Ok(());
         }
@@ -217,7 +226,7 @@ fn launch(
     }
     println!(
         "{}",
-        json!({"hostPlanId":plan.plan_id,"sha256":linked.sha256(),"componentSha256":linked.component_sha256(),"frames":frames,"response":response,"gpu":instance.graphics().map(|g|json!({"adapter":g.adapter(),"stats":g.stats()}))})
+        Decision::Invoked.report(json!({"hostPlanId":plan.plan_id,"sha256":linked.sha256(),"componentSha256":linked.component_sha256(),"frames":frames,"response":response,"gpu":instance.graphics().map(|g|json!({"adapter":g.adapter(),"stats":g.stats()}))}))
     );
     Ok(())
 }

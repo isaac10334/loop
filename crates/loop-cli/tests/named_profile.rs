@@ -97,7 +97,7 @@ fn named_consent_is_local_exact_and_revocable() {
             .contains("E_NAMED_STALE")
     );
     let receipt = user.join(".loop-user/linked-v1/profile-demo.json");
-    let mut changed = v;
+    let mut changed: Value = serde_json::from_slice(&fs::read(&receipt).unwrap()).unwrap();
     changed["request"]["headless"] = true.into();
     fs::write(receipt, serde_json::to_vec(&changed).unwrap()).unwrap();
     assert!(
