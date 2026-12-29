@@ -766,3 +766,5 @@ fn explicit_prerequisite_survives_a_disjoint_child_and_restart() -> Result<()> {
     );
     Ok(())
 }
+
+mod exchange;

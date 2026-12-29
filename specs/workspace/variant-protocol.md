@@ -111,6 +111,13 @@ proposal. A running service needs a separate, authorized activation or migration
 
 ## Sharing and offline synchronization
 
+The [local text exchange](../../docs/portable-development.md#sync-one-text-object-offline)
+implements a bounded case under one trusted operator. One replica tracks
+one object's accepted source from enrollment, plus private replacement tips.
+The writer evaluates the complete graph. The replica receives generation
+links, content pins and the outcome of its shared proposals. Multi-user
+authorization, remote transport and shared mutable draft heads remain proposals.
+
 A share link identifies a selection, not a grant. After authorization, exchange
 missing immutable records and blobs by digest, verify them locally and retain
 references for the advertised lifetime. Fetching a selection never evaluates

@@ -35,6 +35,8 @@ Three local paths answer different questions:
   provider view can yield a fresh review only after the closed graph passes
   [reconciliation](docs/portable-development.md#reconcile-concurrent-provider-edits).
   SQLite still accepts only the exact reviewed head and epoch.
+  A [local text replica](docs/portable-development.md#sync-one-text-object-offline)
+  pulls accepted pins and submits explicitly shared drafts to that same writer.
 - **What can I run?** A [Component planner](specs/code-defined-task-dag.md)
   returns a graph; the native host checks the policy, snapshot and tools. The
   [resident client](examples/workspace-client/README.md) can detach. Its browser
