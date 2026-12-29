@@ -106,6 +106,16 @@ impl WorkspaceGraph {
                 }
             }
         }
+        // Check after collecting every file so node and path order cannot hide
+        // a file that would also have to be a directory on a case-folding host.
+        for path in &paths {
+            if path
+                .match_indices('/')
+                .any(|(end, _)| paths.contains(&path[..end]))
+            {
+                return Err(MetaGraphError::Invalid("file shadows a directory".into()));
+            }
+        }
         Ok(())
     }
 
@@ -646,6 +656,27 @@ mod tests {
             let reopened = plan_derived_view(&graph, &next, vec![package.into()]).unwrap();
             assert_eq!(reopened.files[path], bytes_digest(b"new"));
             assert!(!graph.nodes["crate:loop-core"].files.contains_key(path));
+        }
+    }
+
+    #[test]
+    fn additions_cannot_shadow_a_directory_or_descend_through_a_file() {
+        let mut graph = sample_graph();
+        let base = create_truth_event(
+            None,
+            TruthEventKind::IngressSnapshot,
+            "author",
+            &graph,
+            graph.nodes.keys().cloned().collect(),
+            vec![],
+        )
+        .unwrap();
+        let view = plan_derived_view(&graph, &base, vec!["crate:loop-core".into()]).unwrap();
+        for path in ["crates/loop-core/SRC", "crates/loop-core/src/lib.rs/new.rs"] {
+            let mut observed = view.files.clone();
+            observed.insert(path.into(), bytes_digest(b"new"));
+            assert!(reconcile_derived_view(&mut graph, &base, &view, &observed, "author").is_err());
+            assert_eq!(graph.state_digest().unwrap(), base.state_digest);
         }
     }
 
