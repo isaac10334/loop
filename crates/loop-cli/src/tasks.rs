@@ -66,6 +66,8 @@ struct Plan {
     schema_version: u32,
     #[serde(skip)]
     embedded: bool,
+    #[serde(skip)]
+    supports_offline: bool,
     root: PathBuf,
     id: String,
     target: String,
@@ -133,6 +135,9 @@ impl Catalog {
             plans.push(Plan {
                 schema_version: 1,
                 embedded: manifest.as_ref().is_some_and(|m| m.replay_adapter()),
+                supports_offline: manifest
+                    .as_ref()
+                    .is_some_and(|m| m.language.supports_offline()),
                 root: root.clone(),
                 id: id.into(),
                 provider: provider.into(),
@@ -257,6 +262,14 @@ pub(crate) fn select(root: &Path, operation: &str, kit: &KitSelectors) -> Result
     Ok(Source::Project)
 }
 
+pub(crate) fn check_config_dev_flags(once: bool, offline: bool) -> Result<()> {
+    ensure!(
+        !once && !offline,
+        "E_CONFIG_FLAGS: --once and --offline require a TOML project"
+    );
+    Ok(())
+}
+
 mod browser;
 mod portable;
 mod rehearsal;
@@ -326,6 +339,24 @@ impl Plan {
             Command::Run { kit, .. } | Command::Dev { kit, .. } | Command::Build { kit, .. } => kit,
             _ => bail!("E_TASK_PROVIDER: not a workspace operation"),
         };
+        if let Command::Dev { once, offline, .. } = &cmd
+            && self.provider == KIT
+        {
+            check_config_dev_flags(*once, *offline)?;
+        }
+        if matches!(self.provider.as_str(), WATCH | TOML)
+            && matches!(
+                cmd,
+                Command::Dev { offline: true, .. }
+                    | Command::Build { offline: true, .. }
+                    | Command::Run { offline: true, .. }
+            )
+        {
+            ensure!(
+                self.supports_offline,
+                "E_TASK_OFFLINE: TOML --offline requires Rust or MoonBit sources"
+            );
+        }
         if let Some(config) = &kit.config {
             ensure!(
                 config == Path::new("loop.config.ts") && self.root.join(config).is_file(),
