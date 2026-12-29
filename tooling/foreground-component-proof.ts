@@ -167,23 +167,34 @@ export async function proveForegroundComponent(cli: string, verifyBrowser?: (can
 
 /** Separate from preview. Only the trusted local fixture runs in Node. */
 export async function proveGuestWat(draft?: string) {
-  const node = Bun.which("node");
-  if (!node) throw Error("The guest WAT proof requires Node 22+");
   if (draft !== undefined && Buffer.byteLength(draft) > 4096) throw Error("transport quota");
   const fixture = draft === undefined ? "./foreground-wat/proof.mjs" : "./foreground-wat/submit.mjs";
+  return runGuest(fixture, draft);
+}
+
+export function proveGuestManagement() {
+  return runGuest("./foreground-wat/management-proof.mjs");
+}
+
+async function runGuest(fixture: string, draft?: string) {
+  const node = Bun.which("node");
+  if (!node) throw Error("The guest WAT proof requires Node 22+");
   const entry = fileURLToPath(new URL(fixture, import.meta.url));
   const job = run(node, [entry], {
     env: {}, windowsHide: true, timeout: 30_000, maxBuffer: 64 * 1024,
   });
   job.child.stdin!.end(draft);
-  return JSON.parse((await job).stdout);
+  const { stdout, stderr } = await job;
+  if (stderr) process.stderr.write(stderr);
+  return JSON.parse(stdout);
 }
 
 if (import.meta.main) {
   const [cli, ...args] = process.argv.slice(2);
   if (!cli || args.length > (cli === "--guest-wat" ? 1 : 0)) {
-    throw Error("Usage: bun tooling/foreground-component-proof.ts <built-loop-binary>|--guest-wat [expression]");
+    throw Error("Usage: bun tooling/foreground-component-proof.ts <built-loop-binary>|--guest-wat [expression]|--guest-manager");
   }
-  const report = cli === "--guest-wat" ? await proveGuestWat(args[0]) : await proveForegroundComponent(resolve(cli));
+  const report = cli === "--guest-manager" ? await proveGuestManagement()
+    : cli === "--guest-wat" ? await proveGuestWat(args[0]) : await proveForegroundComponent(resolve(cli));
   console.log(JSON.stringify(report, null, 2));
 }

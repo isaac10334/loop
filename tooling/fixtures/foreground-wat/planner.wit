@@ -1,0 +1,20 @@
+package local:foreground;
+
+interface management {
+    resource manager {
+        stage: func(artifact: u32) -> bool;
+        start: func() -> bool;
+        request: func(generation: u32, binding: u32, grants: u32) -> bool;
+        stop: func() -> bool;
+        remove: func() -> bool;
+    }
+}
+
+world planner {
+    import management;
+    use management.{manager};
+    export preview: func(handle: borrow<manager>, artifact: u32) -> bool;
+    export propose: func(handle: borrow<manager>, generation: u32, binding: u32, grants: u32) -> bool;
+    export stop: func(handle: borrow<manager>) -> bool;
+    export remove: func(handle: borrow<manager>) -> bool;
+}

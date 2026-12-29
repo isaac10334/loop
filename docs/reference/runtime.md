@@ -20,6 +20,27 @@ Keep Service as a useful role for a running instance. A provider package does no
 need a parallel Plugin lifecycle. Native provider installation has a stronger
 trust path than Component or web-content activation.
 
+## Local guest management
+
+Run `bun tooling/foreground-component-proof.ts --guest-manager` after building the
+host and workspace packages. The [planner](../../tooling/fixtures/foreground-wat/planner.wit)
+borrows one manager from a disposable Node host. Its only artifact choice is
+the one assigned to that handle. Slot 1 runs the checked-in measurement consumer.
+Slot 2 runs a current [local builder](../../tooling/foreground-wat/builder.mjs)
+output. The host checks the exact bytes, versioned world and linked imports.
+
+The measurement preview returns 0 through a substitute. The guest requests
+binding 1 with grant bit 1 (`scale.double`). The host prints the delta and
+approves that exact request in memory. The same instance then doubles 21.
+The import-free draft accepts only binding 0 and grants 0. Its preview returns
+43 and the host withholds promotion.
+
+Only the [host](../../tooling/foreground-wat/manager.mjs) can decide a request.
+See [lifetime and cleanup](../../packages/host/LIFECYCLE.md#borrowed-guest-management).
+This exercise accepts no external bytes, paths, programs or registry references.
+Distributed artifacts require separate admission. It changes no saved project
+or host policy and performs no migration.
+
 ## Calls, composition and metadata
 
 UI, CLI and agents use the same operation policy. A command exposes a typed method
