@@ -29,6 +29,10 @@ fn run(op: u32, bytes: &[u8]) -> Result<Vec<u8>, HostPlanError> {
         decode_strict_json(bytes).map_err(|e| HostPlanError::new("E_JSON", e.to_string()))?;
     match op {
         0 => canonical_host_json(&value).map(String::into_bytes),
+        4 => {
+            let report = loop_core::host_plan::bindings::preview(&value)?;
+            serde_json::to_vec(&report).map_err(|e| HostPlanError::new("E_ENCODE", e.to_string()))
+        }
         3 => {
             loop_core::host_plan::verify_resolved_host_plan(&value)?;
             Ok(b"null".to_vec())

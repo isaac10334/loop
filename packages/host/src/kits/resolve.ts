@@ -1,5 +1,6 @@
 /** HK1 data extraction and lazy, import-free Rust planner. No module loading or hook activation. */
 import type { HostKit, HostPlugin, InertConfig, Json, LoopConfig, ResolutionInputs, ResolvedHostPlan, TargetKind } from './contracts.js';
+import type { BindingRequest, BindingReview } from './bindings.js';
 import { binary } from './plan.generated.js';
 
 /** A stable diagnostic code; an error never authorizes a fallback plan. */
@@ -22,7 +23,7 @@ function instantiate() {
 let instance: ReturnType<typeof instantiate> | undefined;
 function invoke(op: number, data: Json): string {
   const bytes = new TextEncoder().encode(JSON.stringify(data));
-  if (bytes.length > limit) fail('E_INPUT_BYTES', 'HK1 request exceeds 1 MiB');
+  if (bytes.length > limit) fail(op === 4 ? 'E_BINDING_LIMIT' : 'E_INPUT_BYTES', 'HK1 request exceeds 1 MiB');
   try {
     const { memory, offset, call, decoder } = instance ??= instantiate();
     new Uint8Array(memory.buffer, offset, limit).set(bytes);
@@ -139,4 +140,13 @@ export function resolveHostPlan(config: InertConfig, inputs: ResolutionInputs, s
     if (sha256(canonicalHostJson(projection)) !== planId) fail('E_PLAN_DIGEST', 'Independent HK1 digest mismatch');
   }
   return plan;
+}
+
+/**
+ * Review a verified HK1 target and the caller's static observations. This
+ * invokes no provider. Inspect explicit lock and grant changes before deciding
+ * whether to authorize any work. Throws HostPlanError on drift or ambiguity.
+ */
+export function previewProviderBindings(request: BindingRequest): BindingReview {
+  return JSON.parse(invoke(4, hostPlanData(request)));
 }
