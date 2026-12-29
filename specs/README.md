@@ -35,5 +35,5 @@ mutation probe can establish that an important denial test would detect a missin
 check; a blanket mutation-percentage target would not prove runtime correctness.
 
 The [alpha plan](../docs/development-alpha/execution-plan.md) explains the original
-gate numbers above. For current prerequisites filter [the board](../TASKS.tsv)
-by release label and follow `BlockedBy`. Keep open decisions in [QUESTIONS](../QUESTIONS.md).
+gate numbers above. For current prerequisites follow the dependencies on the
+[release work issues](../docs/reference/agent-workflow.md#planning-and-claims). Keep open decisions in [QUESTIONS](../QUESTIONS.md).

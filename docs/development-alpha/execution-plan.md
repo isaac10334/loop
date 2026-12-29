@@ -1,7 +1,7 @@
 # Development alpha execution plan
 
 Historical gates proposed October 30, 2026. Scheduling depended on the async
-toolchain proof in G1. See the [task board](../../TASKS.tsv) for current work.
+toolchain proof in G1. See the [planning workflow](../reference/agent-workflow.md#planning-and-claims) for current work.
 
 | Gate | Exit evidence |
 | --- | --- |

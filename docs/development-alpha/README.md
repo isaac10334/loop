@@ -1,7 +1,7 @@
 # Loop development alpha
 
 Historical proposal, October 30, 2026. The [acceptance gates](execution-plan.md)
-record what the proposal required, not what shipped. See the [task board](../../TASKS.tsv)
+record what the proposal required, not what shipped. See the [planning workflow](../reference/agent-workflow.md#planning-and-claims)
 for current work and the [architecture](../../ARCHITECTURE.md) for implemented boundaries.
 
 The proposed document tool would run the same Component bytes in browser and

@@ -18,7 +18,7 @@ source, README, dual licenses and repository metadata.
 
 ## Runtime qualification
 
-For 0.4.0, [LK-207 depends on LK-216](TASKS.tsv). Before promotion, repeat
+For 0.4.0, LK-207 depends on the runtime evidence in LK-216. Before promotion, repeat
 the following checks on the frozen candidate. A changed binary, SDK, provider
 or shader pin invalidates the affected evidence. Record the exact hashes,
 commands, grants, adapter, driver, quality settings, route seed and raw timing
