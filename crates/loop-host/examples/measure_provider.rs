@@ -162,7 +162,7 @@ fn main() -> Result<()> {
         .instantiate(&mut store, &component)
         .map_err(runtime)?;
     let double: Double = instance
-        .get_typed_func(&mut store, &index)
+        .get_typed_func(&mut store, index)
         .map_err(runtime)?;
     let mut session = Session(Some((store, double)));
     let instantiate_ms = ms(cold);
