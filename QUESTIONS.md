@@ -25,6 +25,20 @@ object identity, proposed edits and the set accepted together. Still open:
   to a variant the user can join. Allow direct edits only by explicit policy on
   selected objects. Editing does not itself authorize publication or deployment.
 
+## Personal hosts and connections
+
+- **Offline access:** How long may a disconnected Node continue after it last
+  checked membership? Start with short, explicit leases, no new remote effects
+  while unreachable and a live policy check before committing. Already disclosed
+  bytes cannot be revoked. Keep local-only work independent of Cloud.
+- **Private sync:** Who can read account-synchronized drafts, logs and backups,
+  and for how long? Default to local-only drafts. Explain recipients, operator
+  access, retention and export before opt-in. Do not promise end-to-end privacy
+  from encryption in transit or content hashes.
+- **Connector trust:** What does a verified listing mean? Distinguish Loop review,
+  verified publisher identity and service-owner endorsement. Require evidence for
+  each. Start with scoped host-brokered operations, not raw credentials in guests.
+
 ## Host-kit follow-up choices
 
 - Should operators be able to add new artifact pins to a running inspector?

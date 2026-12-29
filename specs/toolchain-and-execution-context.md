@@ -1,33 +1,74 @@
 # ExecutionContext, Multi-Plugin ToolchainProvider, and Pinned Bootstrap
 
-Status: **Implemented & Verified (PR 1 vertical slice)** — aligns with `VISION.md`, `LK-40`, and `LK-49`.
+**Implemented:** a native host can lease an approved, pinned executable and
+reject a missing, revoked or tampered tool. Browser and remote providers are
+[targets](#choosing-a-tool-for-a-task), not evidence from the native fixtures.
 
 ## Observable Outcome
 
-Portable workspace kernels (`crates/loop-core`, `wasm32`-clean) plan, validate, and authorize native or remote tool executions strictly behind typed `ExecutionContext` and `ToolchainProvider` capabilities (`contracts/workspace-toolchain/wit/toolchain.wit`). Native tools (`proto`, Cargo, Bun, Node/pnpm, or hermetic local fixtures) are pinned by exact version + platform SHA-256 digests, explicitly approved by the host, cached content-addressed under `.loop/cache/toolchains/cas/`, and executed without ambient `PATH` fallback, shell wrappers, or global machine mutation.
+The native path uses the Rust traits below. The separate
+[`loop:workspace-toolchain` contract](../contracts/workspace-toolchain/wit/toolchain.wit)
+describes the consumer's execution resource, not a generated implementation or
+an interface for authoring a new toolchain provider. A native guest binding
+requires its own execution and refusal tests.
 
 ## Authority & Trust Boundaries
 
-1. **Portable Core (`crates/loop-core/src/toolchain.rs`):**
-   - Owns `ToolPin`, `ToolchainManifest`, `ApprovalPolicy`, `ExecutionGrant`, `ToolchainLease`, `ExecRequest`, `ExecResult`, `ToolchainProvider`, `ExecutionContext`, and `ToolchainRegistry`.
-   - Zero OS/process/filesystem/PATH assumptions (`wasm32`-clean).
+1. **Portable Rust core ([`loop-core/src/toolchain.rs`](../crates/loop-core/src/toolchain.rs)):**
+   - Owns `ToolPin`, `ToolchainManifest`, `ApprovalPolicy`, `ExecutionGrant`, `ToolchainLease`, `ExecRequest`, `ExecResult`, the Rust `ToolchainProvider` and `ExecutionContext` traits, and `ToolchainRegistry`.
+   - Has no OS/process/filesystem/PATH assumptions (`wasm32`-clean).
    - Rejects `"latest"`, wildcards, semver ranges (`^`, `~`, `>`, `<`, `=`), and invalid SHA-256 digests.
-   - Enforces OCap grant revocation (`ExecutionGrant::revoke()`), explicit host approval (`ApprovalPolicy::require_approved()`), `ExecutionMode::Offline` fail-closed checks, and exact archive + binary SHA-256 verification before issuing any `ToolchainLease`.
-2. **Native Host Adapters (`crates/loop-cli/src/toolchain_host.rs`):**
-   - `ProtoCliToolchainProvider` (`provider_id = "proto"`): thin adapter invoking an explicitly pinned and SHA-256-verified `proto` binary with an isolated `PROTO_HOME` under `.loop/cache/toolchains/proto-home`. Uses that directory as its working directory and restricts config discovery to the isolated global mode. Never mutates global `$HOME/.proto` or machine `PATH`. Where a reviewed plugin needs Git, `toolchain check --proto-bin <absolute> --proto-sha256 <pin> --git-bin <absolute> --git-sha256 <pin>` rechecks both executables and exposes only Git's installation directory on the child path. Trust includes Git's supporting binaries, proto's plugin code, and the local cache owner: executable pins are not a sandbox. Offline cached leases need no discovery.
-   - `HermeticFixtureToolchainProvider` (`provider_id = "local-fixture"`): hermetic local-fixture adapter for offline/CI verification proving multiple plugins behind one `ToolchainProvider` contract.
-   - `HostExecutionContext`: re-checks `ExecutionGrant` revocation and cached binary SHA-256 immediately before spawning, clears ambient environment (`env_clear()`), and spawns binaries directly without a shell.
-3. **Pinned CLI Bootstrap (`scripts/bootstrap-loop.ps1`, `scripts/cli-pin.json`):**
+   - Enforces grant revocation, explicit approval, `ExecutionMode::Offline` fail-closed checks, and archive/binary SHA-256 verification before issuing a lease.
+2. **Native host implementation ([`loop-host/src/toolchain_host.rs`](../crates/loop-host/src/toolchain_host.rs)) and CLI orchestration ([`loop-cli/src/dag_host.rs`](../crates/loop-cli/src/dag_host.rs))**
+   - `ProtoCliToolchainProvider` (`provider_id = "proto"`) invokes the explicitly pinned and SHA-256-verified `proto` executable with isolated `PROTO_HOME` under the cache's `toolchains/proto-home`; it does not use ambient `PATH` to locate proto or mutate global `$HOME/.proto`. Where a reviewed plugin needs Git, `loop toolchain check --proto-bin <absolute> --proto-sha256 <pin> --git-bin <absolute> --git-sha256 <pin>` rechecks both executables and exposes only Git's installation directory on the child path. Trust includes Git's supporting binaries, proto's plugin code, and the local cache owner: executable pins are not a sandbox. A warm cached lease can be used offline.
+   - `HermeticFixtureToolchainProvider` (`provider_id = "local-fixture"`) is a local-file fixture provider for verification; it checks supplied archive and binary digests and caches the binary. Tests use generated fixture executables and a stub `proto` CLI, not actual external tool provisioning.
+   - `HostExecutionContext` re-checks grant revocation and the cached binary SHA-256 before spawning, clears inherited environment with `env_clear()` (then restores selected Windows system/temp variables and explicit request values), and directly spawns without a shell. This is process hygiene, not OS-level containment; `network_allowed` does not itself restrict online process networking.
+3. **Pinned CLI bootstrap ([`scripts/bootstrap-loop.ps1`](../scripts/bootstrap-loop.ps1), [`scripts/cli-pin.json`](../scripts/cli-pin.json)):**
    - On Windows x64, `$loop = & ./scripts/bootstrap-loop.ps1` checks the published ZIP and executable against separate pins. Run `& $loop dag run --help` without Bun, Cargo or an installed `loop`. The default cache is `%LOCALAPPDATA%/Loop/cache/cli/<version>/<sha256>/loop.exe`; `-CacheDir` selects a private alternative. `-Offline` checks cached bytes and never downloads. Review the script and pin together before running either from a checkout.
-   - Direct Bun/Cargo commands (`scripts/build-cli.ps1`, `cargo test --locked`, `bun run verify`) remain intact as the baseline and recovery route.
+   - Direct Bun/Cargo commands ([`scripts/build-cli.ps1`](../scripts/build-cli.ps1), `cargo test --locked`, `bun run verify`) remain the baseline and recovery route.
+
+## Choosing a tool for a task
+
+**Proposed.** A language provider understands a project. It discovers source,
+lockfiles and targets, proposes recipes, generates bindings and maps diagnostics.
+A task provider composes those recipes. A toolchain provider resolves and leases
+exact tool bytes. An executor uses them in an admitted environment. These roles
+can ship together but have different contracts and grants. Adding a tool version
+must not require editing the engine. A compiler is not the runtime for its output.
+
+Use [moon toolchains](https://moonrepo.dev/docs/config/toolchain) as a reference
+for language integration. [Proto plugins](https://moonrepo.dev/docs/proto/plugins)
+manage tools. Neither plugin format automatically satisfies Loop WIT. Proto's
+[asdf backend](https://moonrepo.dev/docs/proto/tool-spec) emulates an environment
+for third-party scripts, not every asdf installation. Admit those scripts as
+executable dependencies. Qualify pinned examples with actual downloads, cold
+and offline builds, missing and tampered bytes. Record whether the adapter
+verified the archive, the executable or both. Reject a requested guarantee the
+provider cannot supply.
+
+For a portable MoonBit build, package the [compiler](https://cdn.jsdelivr.net/npm/@moonbit/moonc-worker@0.1.202611201/moonc-web.d.ts) and standard library
+with the binding generator, target metadata, [Component assembly tools](https://docs.moonbitlang.com/en/latest/toolchain/wasm/component-model-tutorial.html)
+and licenses. A type declaration is only a feasibility lead. Prove the whole
+pipeline in a network-disabled browser worker: edit multiple files, generate,
+check, link core Wasm (no GC requirement), embed metadata, componentize, inspect
+and execute. Verify the same output in Wasmtime. Prove which compiler stages
+can run unchanged outside JavaScript and name any host glue. Do not promise
+browser-native Rust or TypeScript compilers as a consequence.
+
+Separate the platform running the tool from its output target. Match OS, CPU,
+ABI, SDK, runtime profile, device limits, isolation, trust, connectivity and
+budget before ranking eligible providers. Reject unknown architectures rather
+than guessing Linux x64. A Windows executable requires a compatible builder or
+proven cross-toolchain, not necessarily a Windows editor. Missing tools should
+offer an explicit local repair or paired route, never an implicit upload.
 
 ## Failure Semantics (Fail-Closed)
 
 | Condition | Error Code | Behavior |
 | --- | --- | --- |
 | Floating version (`"latest"`, `^1.0.0`, etc.) | `E_TOOLCHAIN_INVALID_PIN` | Rejected before provider lookup or approval |
-| Missing explicit host approval | `E_TOOLCHAIN_UNAPPROVED` | Rejected before any download/install |
-| Missing tool under `ExecutionMode::Offline` | `E_TOOLCHAIN_OFFLINE_MISSING` | Fails closed with zero network/provider spawn |
+| Missing explicit host approval | `E_TOOLCHAIN_UNAPPROVED` | Rejected before any acquisition |
+| Missing tool under `ExecutionMode::Offline` | `E_TOOLCHAIN_OFFLINE_MISSING` | Fails closed without acquisition |
 | Revoked `ExecutionGrant` (at lease or execute) | `E_TOOLCHAIN_GRANT_REVOKED` | Fails closed immediately |
 | Tampered archive, cached binary, or `proto` binary | `E_TOOLCHAIN_DIGEST_MISMATCH` | Fails closed before caching or spawning |
 | Tampered CLI pin or cached CLI in bootstrap | `E_BOOTSTRAP_DIGEST_MISMATCH` | Fails closed before execution |
@@ -37,5 +78,5 @@ Portable workspace kernels (`crates/loop-core`, `wasm32`-clean) plan, validate, 
 - `wasm-tools component wit contracts/workspace-toolchain/wit`
 - `cargo check --locked -p loop-core --target wasm32-wasip2`
 - `cargo test --locked -p loop-core toolchain`
-- `cargo test --locked -p loop-cli toolchain_host`
+- `cargo test --locked -p loop-host toolchain_host`
 - `pwsh -File scripts/test-pinned-bootstrap.ps1 -Binary target/debug/loop.exe`

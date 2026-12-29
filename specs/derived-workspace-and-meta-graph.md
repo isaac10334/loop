@@ -1,10 +1,11 @@
 # Workspace engine: object revisions, derived views and change
 
-**Implemented:** local graph ingestion, partial filesystem views and file-level
-reconciliation against one event head. **Design direction:** the object model
-below. The proposed algorithms and acceptance cases are not v1 behavior or a
-new wire format. For selection, sharing, conflict handling and authoritative
-replay, use the [variant protocol](workspace/variant-protocol.md). See also
+**Implemented separately:** [partial file views](#implemented-local-baseline),
+[bounded text-object selection and single-operator decisions](../docs/portable-development.md#accept-named-objects-locally)
+and [local development jobs](../examples/development-host/README.md). **Proposed:**
+connecting them through one portable engine and selective multiplayer sync.
+For selection, sharing, conflict handling and authoritative replay, use the
+[variant protocol](workspace/variant-protocol.md). See also
 [architecture](../ARCHITECTURE.md#workspace-engine) and
 [open choices](../QUESTIONS.md#workspace-change-policy).
 
@@ -45,19 +46,51 @@ update or review. Files can be payloads of one object. Finer-grained field or
 operation merges require a schema that defines their meaning. Don't assign a
 public identity to every line, or assume a text merge preserves an invariant.
 
-| State | Owner and transfer rule |
-| --- | --- |
-| Shared intent, selected revisions, bindings and accepted changes | Versioned workspace records. Export the pinned closure with its provenance. |
-| Source and artifact bytes | Digest-checked storage. Authorize reads independently of knowledge of a digest. |
-| Unpublished changes, drafts and layout | Personal or shared by explicit choice. Record what is local-only before discarding a view. |
-| Tool paths, trust decisions, keys and live handles | Host-local. Never inherit them through import, restore, fork or enrollment. |
-| Durable runs and checkpoints | Workspace run history with separately authorized payloads. Presence and advisory editing claims expire. |
+The **meta-graph** connects objects across projects. It does not require one
+world database. A **desk** arranges a person's views, queries and preferences
+across workspaces. Opening a second desk should not duplicate the project.
+Record what is local-only before discarding a view. Never inherit machine paths,
+trust decisions, keys or live handles through import, restore, fork or enrollment.
 
 A view records its base revisions, projection rules, covered paths or fields and
 write mapping. Translate edits through that mapping. Reject ambiguous ownership,
 missing observations and unmapped additions until resolved. An omitted object
 is not a deletion. A rename can preserve identity. An explicit deletion must
 check incoming references. Keep unpublished edits recoverable before rematerializing.
+
+### Storage and selective sync
+
+A selection names the roots. Its **closure** includes the dependencies needed
+for a specific operation. Editing a panel might need source and WIT; running it
+might need only a verified binary and its imports. Ask for missing, authorized
+records by digest. Offer a full offline export when requested. Never assume that
+an object ID, content hash or shared link authorizes a read. Report incomplete
+availability without naming hidden dependencies.
+
+| State | Proposed store and sharing boundary |
+| --- | --- |
+| Accepted generation, typed edges, immutable revisions, review decisions | Transactional project store with one accepted writer per set. A Loop-owned project can run on a personal machine or Cloud. A Git-owned project records the confirmed commit and mapping. |
+| Source, checkpoints and outputs | Content-addressed blobs with separately authorized references. Local files or managed object storage. Keep reviewed bases and rollback inputs reachable; collect only after retention and reference checks. |
+| Private variant, shared draft | Local journal first. Opt in to account sync or explicitly share with selected project members. Retain parents, both concurrent tips and unsent operations. A shared draft is not accepted history. |
+| Desk, saved filters, personal bindings | Per-user preferences, optionally synchronized. Reference object and variant IDs. A shared change to a required binding goes through review. A stale desk must not resurrect access. |
+| Members, devices, connections, runs and audit | Access-controlled service records. Link decisions and receipts to graph revisions. Keep secrets in the broker and live handles in the owning host. Presence expires; it is not a lock. |
+| Releases | Separate Registry namespace, visibility, provenance and retention. Publish selected immutable inputs explicitly. Never expose drafts, personal settings or other blobs sharing the same backing store. |
+
+**Example.** Alice opens just the panel and edits its label offline. Bob edits
+an unrelated test. On reconnect, fetch accepted decisions since Alice's cursor,
+verify the base, then recheck her recorded reads, writes, dependencies, policy
+and combined invariants. If still valid, propose her edit against the new head,
+keeping Bob's test. Recompute the review and commit only against that checked
+head. If Bob changed the panel contract, retain both tips, explain the affected
+consumer and require a reviewed successor. If the adapter lacks read coverage,
+refuse rather than guessing. A lost commit reply is resolved by request ID.
+
+Use the [variant protocol](workspace/variant-protocol.md#sharing-and-offline-synchronization)
+for cursor gaps, replay and fencing. A pinned, bounded Component may propose
+resolutions or migrations. The writer independently validates the complete
+selection; a proposal cannot authorize itself. Test disjoint edits that break
+a joint constraint as well as independent edits that commute. Real-time text
+editing can be added by an editor without changing the acceptance protocol.
 
 ## Updating a fork
 
@@ -112,6 +145,44 @@ track pending, accepted and rejected proposals separately. Do not activate a
 selection requiring an unconfirmed external revision or promise a distributed
 transaction across unrelated services.
 
+## One engine, several hosts
+
+**Target.** Run the same pinned Wasm Component in a browser, in the CLI, in a
+resident Node and inside an independent host. The CLI translates flags and
+renders answers. It must not own a different planner or conflict algorithm.
+Start with one read-only command: given a pinned selection and available
+profiles, explain the graph and plan for a named task. Prove identical typed
+plans, refusal reasons and dependency fingerprints. Then route the real write,
+run and recovery paths through that same boundary and retire the old decisions.
+
+The engine computes selections, proposals, impact, eligibility and task graphs.
+Prefer MoonBit for new portable logic. Keep a proven pure Rust implementation
+when it can be compiled into the portable path. One canonical decision matters
+more than one language. A runtime provider instantiates Components under budgets;
+a host owns instances, services, policy, I/O and disposal. It must independently
+check actual effects against current grants and the preview digest. Never make
+the planner its own installer, authority or sole means of recovery.
+
+| Provider family | First operation to prove |
+| --- | --- |
+| Language | Infer inputs, dependencies and diagnostics for a small MoonBit, Rust or TypeScript project. |
+| Toolchain | Acquire and verify a pinned tool or offline compiler bundle. |
+| Task | Compose a reusable check and a project rule without extending the CLI. |
+| Execution | Run that plan with a bounded browser worker or a consenting native executor. |
+| Infrastructure | Reserve capacity, enforce a limit and release an existing worker. |
+| Runtime | Load the same guest through Wasmtime and a browser adapter. |
+| Storage | Resolve an authorized revision and retrieve its payload locally or remotely. |
+| Integration | Propose a change to a selected GitHub repository and reconcile its result. |
+| Identity and connection | Select an account and bind a scoped session without exporting a secret. |
+| Application | Open a pinned project with an editor or preview implementation. |
+| UI contribution | Replace one diagnostic panel without resetting its parent or sibling. |
+
+These are roles, not one plugin interface or eleven compulsory packages. Reuse
+[existing contracts](../contracts/README.md). Require one runnable provider and
+an independent consumer for each advertised role, including a denial and cleanup
+case. Show unsupported targets explicitly. See [binding changes](host-kits.md#selecting-and-changing-providers)
+and [execution placement](toolchain-and-execution-context.md#choosing-a-tool-for-a-task).
+
 ## Tasks, hosts and Harness
 
 The [task DAG](code-defined-task-dag.md) and [toolchain](toolchain-and-execution-context.md)
@@ -148,6 +219,11 @@ file digests, `TruthStore`, `MemoryTruthStore` and `verify_truth_chain`.
 deletions of previously listed files, and produces sorted `GraphFileChange`
 records, a `PartialReconcile` event and `ReconcileReceipt`. This is not yet an
 object merge. A hash chain alone does not authenticate a writer.
+
+Separately, [`selection`](../crates/loop-core/src/selection.rs) checks named
+UTF-8 payload replacements against explicit bases. The [decision adapter](../crates/loop-cli/src/meta_graph_host/decisions.rs)
+uses local SQLite. `selection`, `decisions` and `sync-status` do not make
+`reconcile` object-aware, synchronize projects or authorize multiple users.
 
 The [CLI adapter](../crates/loop-cli/src/meta_graph_host.rs) uses a local JSONL
 event log and SHA-256 blobs independent of `.git`. `loop workspace` exposes

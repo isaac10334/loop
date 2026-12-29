@@ -12,7 +12,12 @@ metadata never grants access. Existing identities remain compatibility contracts
 | [Scripting engine](scripting/engine/world.wit) | Fixed engine imports/exports; dynamic script methods use this engine ABI. |
 | [Scripting services](scripting/wit/services.wit) | Engine service bridge; concrete hosts enforce access. |
 | [UI surfaces](ui/wit/surfaces.wit) | Surface protocol; support depends on the actual host/profile. |
-| [Async document runtime](../specs/async-document-runtime.md) | Proposed new profile; requires parser, resource and real-host acceptance. |
+| [Validator](checks/wit/contract.wit) | [MoonBit byte oracle](../examples/moonbit-check/README.md); not proof of portable compilation. |
+| [Document tool](document-tool/wit/document.wit) | [Semantic guest conformance](../conformance/README.md#semantic-document-component) is narrower than the [async proposal](../specs/async-document-runtime.md). |
+| [Task planner](workspace-dag/wit/task-dag.wit) | Component exports a graph. It cannot spawn the tools it names. |
+| [Toolchain](workspace-toolchain/wit/toolchain.wit) | Consumer-side lease and execution resources; the [provider registry](../crates/loop-core/src/toolchain.rs) is a Rust API, not a guest plugin ABI. |
+| [Task panel](task-panel/wit/panel.wit) and [parent](task-panel/wit/parent.wit) | [Local inspector](../tooling/task-inspector/README.md) with a bounded child slot, not arbitrary extension management. |
+| [CapTP](captp/wit/captp.wit) | [Protocol and native transport evidence](../crates/loop-captp/README.md); not a deployed remote execution service. |
 
 Root `contracts/` is the single canonical owner for shared/published WIT and
 wire schemas. Consumers use pinned, generated or vendored copies, never independent
@@ -34,9 +39,35 @@ capability-host vectors and a public-export TypeScript runner. It owns
 language-neutral versioned fixtures and expected behavior: positive cases,
 denial/revocation/disposal cases, and migration cases when specified. The contract
 owner/integrator reviews vectors; TypeScript and Rust runtime owners own harnesses.
-Host policy and I/O remain in adapters. Rust execution and cross-runtime parity
-remain follow-up work; the current runner is TypeScript-only. Adapter-local unit
-tests remain useful.
+The [Rust runner](../crates/loop-core/tests/capability_host_conformance.rs)
+executes the same counter vectors. Host policy and I/O remain in adapters.
+Passing those vectors does not qualify a new guest world or migration.
+
+## Evolving a contract
+
+**0.4 target.** A capability shape includes its exact WIT imports, exports and
+resource identities **and** the semantics a caller relies on: effects, errors,
+limits, cancellation, who owns each result and what revocation does. A versioned
+contract release should resolve without loading a provider. Pin its source and
+dependency closure, resolved interface, supported profiles, generator versions,
+documentation and executable vectors. The local copy map above is not that service.
+
+An external author should be able to scaffold, validate, compare, generate
+bindings, test and package a contract, then resolve it from a Registry or offline
+bundle. Change a borrowed input to an owned one as a negative control. Report
+impacted importers, regenerate affected bindings and refuse a silent replacement.
+Keep old consumers on their original pin. Test a new consumer and a deliberately
+incompatible one. A reviewed bridge must separately prove semantics and rights;
+matching fields or a higher version number are insufficient.
+
+Use the [release policy](../RELEASING.md#version-bump-policy) per published
+artifact. Before 1.0, features and breaking changes both move the minor version;
+consumers still need the actual compatibility report. A fix need not change the
+WIT identity. Changing a contract, upgrading an implementation and migrating
+its saved data are separate decisions. For stateful changes follow the [cutover rules](../specs/host-kits.md#selecting-and-changing-providers).
+Keep the old closure available for rollback. CI should catch stale generated
+code, altered test vectors and unsupported claims. Show verified, failed,
+experimental and untested combinations separately.
 
 ## Contract workflow
 

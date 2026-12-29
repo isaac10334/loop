@@ -20,13 +20,24 @@ five terms. A **graph** relates versioned objects. A **workspace** selects and
 composes them. A **view** exposes a projection, such as a directory. A **host**
 provides granted operations. A **variant** proposes changes to selected objects.
 
-Today `loop-core::meta_graph` computes partial views and reconciles file changes
-against one event head. `loop-cli` persists local events and blobs independently
-of Git. A moved head rejects reconciliation even when edits are disjoint. The
-[task planner](specs/code-defined-task-dag.md) and [toolchain contracts](specs/toolchain-and-execution-context.md)
-provide a local execution path. Object-level merging, cross-host resumption and
-a unified task interface across all clients are design targets, not implied by
-these local proofs.
+Three local paths answer different questions:
+
+- **Which files can I edit?** `loop-core::meta_graph` computes partial views.
+  `loop-cli` persists events and blobs independently of Git. File reconciliation
+  rejects a moved event head even for disjoint edits. This protects an adapter
+  that cannot prove which other objects the edit depended on.
+- **Can these proposals coexist?** [Object selection](crates/loop-core/src/selection.rs)
+  previews replacements in a closed text graph. A [separate SQLite store](docs/portable-development.md#accept-named-objects-locally)
+  lets one trusted operator recheck, accept and replay decisions. `sync-status`
+  compares local Git and decision receipts. It does not move data between peers.
+- **What can I run?** A [Component planner](specs/code-defined-task-dag.md)
+  returns a graph; the native host checks the policy, snapshot and tools. The
+  [resident client](examples/workspace-client/README.md) can detach. Its browser
+  observer cannot submit work. The [Rust host-plan resolver](specs/host-kits.md#resolved-plan-data-only-boundary)
+  also runs in browser Wasm; that resolves kit composition, not workspace jobs.
+
+The [portable engine target](specs/derived-workspace-and-meta-graph.md#one-engine-several-hosts)
+connects these paths. It is not yet a single shipped service.
 
 The source candidate separates installation, planning and live authority:
 
@@ -110,16 +121,16 @@ for the scope of its browser and fake-platform checks.
 
 ## Proposed CLI host-kit composition
 
-[HK1](specs/host-kits.md) specifies typed trusted-local configuration, versioned
-kits/plugins, independent instances and optional bundled agent skills. The
-November 7 scope selects only the official browser and Rust/Wasmtime native Wry
-host kits. External ecosystems, including Electrobun, are optional compatibility
-examples through public ports, never official dependencies or release gates;
-see [desktop evidence](docs/reference/desktop-hosts.md). The existing Rust host/CLI
-and host application Electrobun packaging remain active. The proposal reuses
-portable host/UI/workspace contracts. It does not implement a unified runtime,
-replace host application React UI or turn kit selection into isolation. See the
-[November audit and probe limits](docs/development-alpha/host-kits-evidence.md).
+[HK1](specs/host-kits.md) separates the trusted kit that assembles a host from
+providers that implement its imports. The [kit workshop](examples/kit-workshop/README.md)
+exercises local assembly. It does not make every host dependency replaceable
+at runtime. A linked provider can require a rebuild; a compatible guest can
+use an existing slot. See [change modes](specs/host-kits.md#selecting-and-changing-providers).
+
+The initial official targets are the browser and Rust/Wasmtime with Wry.
+Third-party desktop integrations such as Electrobun use public ports; they
+are not official dependencies or release gates. See [desktop evidence](docs/reference/desktop-hosts.md).
+Choosing a kit does not isolate trusted code or replace a downstream product's UI.
 
 ## Shared vocabulary and product direction
 

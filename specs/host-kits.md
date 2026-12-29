@@ -1,16 +1,15 @@
 # CLI host kits
 
-Status: **proposed contract HK1**, November 3, 2026. No API, command, package or
-schema introduced below exists until its implementation tests pass. This run owns
-design and disposable probes, not production migration. The observable outcome is:
-**create two independently owned hosts from typed configuration, start either by
-explicit target, and stop/restart one without affecting the other's resources.**
+**Target:** create two hosts from typed configuration. Start either one by
+name and restart it without affecting the other's resources.
 
-[Audit and runtime evidence](../docs/development-alpha/host-kits-evidence.md) records
-the dirty baselines, source references and limits. [Examples](host-kits-examples.md)
-contain proposed help and two complete source projects. The existing
-[execution plan](../docs/development-alpha/execution-plan.md#host-kit-implementation-lane)
-own sequencing. [Architecture](../ARCHITECTURE.md) describes implemented software.
+HK1 is a proposed contract. [Local assembly](#author-build-activate-revert)
+and the [composed application](#composed-application-profile-candidate) have
+narrower implementations. [Provider management](#selecting-and-changing-providers)
+and [example commands](host-kits-examples.md) are proposals unless backed by
+specific tests. See [architecture](../ARCHITECTURE.md) for current ownership
+and the [original audit](../docs/development-alpha/host-kits-evidence.md) for
+historical evidence.
 
 ## Author, build, activate, revert
 
@@ -148,6 +147,72 @@ those official defaults. An explicitly selected Polyengine-in-WebView profile ne
 separate acceptance; passing Chrome does not prove Bun or every WebView supports it.
 Language, renderer, Component engine and packaging platform have separate IDs and
 compatibility constraints; none should select the others by filename extension.
+
+### Selecting and changing providers
+
+**0.4 target, not an installed plugin API.** A developer hosts the workspace
+engine in the **development host**. The engine can build a different **target
+host**. A browser preview, a second desktop executable and a candidate replacement
+for the development host are three different instances. A project may propose a
+kit for any of them; it cannot replace the host deciding whether to trust it.
+
+A **provider** implements a contract. A **host plugin** is trusted code that
+may register several providers (or just a renderer or hook). A **slot** is the
+consumer's rule for accepting contributions. A **binding** pins an implementation
+to that requirement. **Routing** selects among admitted bindings for a request;
+**placement** finds an eligible environment. None of these decisions issues a grant.
+
+For example, a build slot selects a language recipe, which requests a compiler
+and an executor. The compiler can be a portable package. A different recipe may
+require a native SDK that only one paired Node can supply. Resolve dependencies
+recursively before activation. Inspect actual imports, versioned contracts,
+locks, executable dependencies and per-importer authority. Show the path to a
+missing provider or cycle. A parent cannot pass its permissions down by default.
+
+| Binding change | Minimum safe action to show before applying |
+| --- | --- |
+| Stateless Component in an existing slot | Stage and check the instance, fence old calls, then swap and dispose. Retain the current binding if staging fails. |
+| Stateful provider | Checkpoint logical data under a schema pin. Run a reviewed, bounded migration on a copy. Commit state and binding together, reissue handles under current grants. |
+| Paired service | Rebind to a verified endpoint under fresh authority. Reconcile outstanding requests by ID. Never redirect an old handle. |
+| Startup-only adapter or newly required import | Restart the affected host under a reviewed plan. Keep a known-good launch path. |
+| Linked Cargo provider, bundled JS dependency or changed runtime | Rebuild and test a separate target; switch only after review. The running guest cannot admit its successor. |
+
+The concrete host advertises the permitted change modes. An artifact's language
+does not determine its mode. If state cannot be restored, say so before cutover.
+A rollback is a new decision; it cannot recall disclosures or undo external writes.
+
+Use a named or single binding for one service, ordered fan-in for diagnostics,
+an explicit pipeline for transforms and constrained routes for executors. Refuse
+ambiguous exclusive choices. Never convert a failure into permission for a new
+recipient, fee or operation. The CLI, Loop UI and agents should explain the same
+selection and show rejected alternatives, recovery, running attempts and grants.
+The official provider manager should be a themeable Loop UI surface shared by
+applications. Start from a missing capability and show compatible installed,
+obtainable and connected providers, including why an option is unavailable.
+Separate acquisition, configuration, binding, authorization and activation.
+Preview the lock diff, source transfer, cost, account, restart and migration;
+show the actual generation, audit record, revocation and rollback afterward.
+Offer the same typed operations to agents without granting approval authority.
+Recovery must work without starting a broken plugin, planner or account service.
+
+### Web APIs are host capabilities
+
+**Proposed first test.** Pin a small WebIDL input, generate WIT plus an explicit
+coverage report and exercise an event subscription in a real browser. Distinguish
+mapped types, handwritten adapters, unavailable hosts and denied operations.
+A generated declaration proves neither API support nor isolation. Fail on an
+unhandled overload, callback lifetime or nullable conversion. Revoke a listener
+with events queued and prove disposal. Run the same consumer on another host,
+with either a verified adapter or a precise unsupported result.
+
+Keep direct DOM access in the trusted web host. A mediated subtree needs an
+allowlist for elements, properties, events and URLs, plus limits, input routing
+and teardown. Compare [streamed DOM](https://github.com/polymorph-components/polymorph-stream-dom)
+against the semantic renderer for a bounded control before adding a dependency.
+A webview, CEF or Servo embeds an engine; none by itself proves containment of
+untrusted pages, navigation, storage or native bridges. Test isolated web content
+separately before offering it to guests. Likewise, native wgpu and browser WebGPU
+share concepts, not an automatic device grant or guaranteed feature parity.
 
 ## 2. Existing formats, discovery and compatibility
 

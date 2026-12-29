@@ -1,12 +1,12 @@
 # WIT-First CapTP over `polymorph:iroh/endpoint` (`LK-1`)
 
-> **Status:** Proposed RFC + Verified Spike Prototype (`crates/loop-captp`, deterministic loopback transport, `wasm32`-clean state machine). Live `polymorph:iroh/endpoint` QUIC/WebRTC transport binding and Wasmtime Component-Model bridge codegen are follow-up slices, not current support claims.
+> **Status:** Proposed RFC and implemented native Rust CapTP prototype. The `wasm32`-clean protocol core has deterministic loopback tests; an optional native `iroh` QUIC adapter has live loopback integration tests, including a two-process Wasmtime resource-lease fixture in `loop-host`. These are test/runtime components, not a generated WIT-to-CapTP bridge or a product transport. Browser/WebRTC, relay operation, general network deployment, and product integration remain unimplemented.
 >
-> **Related:** [VISION.md](../../VISION.md), [ARCHITECTURE.md](../../ARCHITECTURE.md), [contracts/captp/wit/captp.wit](../../contracts/captp/wit/captp.wit), `crates/loop-captp`, Taskboard `LK-1` (related: `LK-45`, `LK-54`, `LK-64`).
+> **Related:** [VISION.md](../../VISION.md), [ARCHITECTURE.md](../../ARCHITECTURE.md), [contracts/captp/wit/captp.wit](../../contracts/captp/wit/captp.wit), [crates/loop-captp](../../crates/loop-captp/Cargo.toml), [live native iroh tests](../../crates/loop-captp/tests/iroh_live.rs), [two-process Wasmtime fixture](../../crates/loop-host/tests/remote_resource.rs), Taskboard `LK-1` (related: `LK-45`, `LK-54`, `LK-64`).
 
 ## 1. Observable Outcome & Scope
 
-This specification defines Loop's **WIT-first CapTP / Level-3 Capability-RPC protocol** over `polymorph:iroh/endpoint` so any Loop node—browser, desktop, home PC, or cloud microVM—can export narrowly attenuated, revocable capabilities to remote peers with:
+This specification proposes Loop's **WIT-first CapTP / Level-3 Capability-RPC protocol** and its intended `polymorph:iroh/endpoint` boundary. The Rust prototype currently demonstrates native loopback RPC over `iroh`; it does not establish browser, relay, cloud, or product support. The target protocol is intended to let a Loop node export narrowly attenuated, revocable capabilities to remote peers with:
 
 1. **Zero-RTT-waste promise pipelining:** Dependent calls (`db = auth.login(); rows = db.query()`) batch onto one network round-trip instead of N sequential round-trips.
 2. **Causal E-order preservation via embargoes:** Capabilities that bounce back to their originating vat short-circuit locally without overtaking in-flight network calls.
@@ -15,13 +15,13 @@ This specification defines Loop's **WIT-first CapTP / Level-3 Capability-RPC pro
 
 ### Owned Boundaries & Non-Goals
 
-- **Owned by this RFC & spike:**
-  - Canonical WIT contract draft: [`contracts/captp/wit/captp.wit`](../../contracts/captp/wit/captp.wit).
-  - Pure `wasm32`-clean CapTP protocol state machine and transport trait: [`crates/loop-captp`](../../crates/loop-captp/Cargo.toml).
-  - Deterministic loopback proof of 4-table routing, reference-counted GC, 1-RTT pipelining, embargoed local short-circuiting, 3rd-party handoff, and fail-closed security tests.
-- **Explicit non-goals for this slice:**
-  - Adopting Cap'n Proto's `.capnp` schema compiler or literal `capnp-rpc` crate (WIT is Loop's sole interface definition language).
-  - Bundling live `iroh` UDP/WebRTC/relay networking or Wasmtime component lifting into `crates/loop-captp` yet (isolated behind `Transport` / `PeerStream` traits for the next slice).
+- **Implemented Rust prototype:**
+  - [`contracts/captp/wit/captp.wit`](../../contracts/captp/wit/captp.wit) is the proposed WIT contract; it is not yet wired to generated bindings or a Wasmtime component bridge.
+  - [`crates/loop-captp`](../../crates/loop-captp/Cargo.toml) contains the `wasm32`-clean Rust protocol state machine and transport seam. Its deterministic loopback tests cover the protocol invariants below.
+  - With the optional `iroh-transport` feature, [`iroh_transport.rs`](../../crates/loop-captp/src/iroh_transport.rs) supplies a native QUIC adapter. [`iroh_live.rs`](../../crates/loop-captp/tests/iroh_live.rs) exercises native loopback endpoint connections and security behavior; [`remote_resource.rs`](../../crates/loop-host/tests/remote_resource.rs) launches two test processes, each with a Wasmtime store and its own iroh identity, and tests a lease resource fixture. That fixture is test WAT plus Rust host callbacks, not the proposed WIT bridge or real tool provisioning.
+- **Explicit non-goals / not established by this slice:**
+  - Adopting Cap'n Proto's `.capnp` schema compiler or literal `capnp-rpc` crate (WIT is the intended interface definition language).
+  - Browser/WebRTC or relay transport, general remote-network deployment, production endpoint/key management, product integration, or generated WIT-to-CapTP resource shims.
   - Ambient node discovery, global capability registries, or unauthenticated RPC.
 
 ---
@@ -46,16 +46,16 @@ This specification defines Loop's **WIT-first CapTP / Level-3 Capability-RPC pro
                  | contracts/captp/wit/captp.wit (transport)
                  v
 +-------------------------------------------------------------------+
-| Bottom Layer: polymorph:iroh/endpoint (Host / Platform Adapter)   |
-|   - Cryptographic node identity (32-byte Ed25519 EndpointID)      |
-|   - Non-extractable Ed25519 key in polymorph:webcrypto / OS store |
-|   - Mutual-TLS QUIC streams (UDP native, WebRTC+relay browser)    |
+| Proposed boundary: polymorph:iroh/endpoint (Host / Platform)     |
+|   - Intended endpoint identity and transport abstraction           |
+|   - Native Rust adapter currently uses iroh QUIC on loopback      |
+|   - Browser WebRTC/relay and product adapter are not implemented  |
 +-------------------------------------------------------------------+
 ```
 
 ### Non-Extractable Identity Keys
 
-`polymorph:iroh/endpoint` holds each node's long-term Ed25519 private key inside a non-extractable `polymorph:webcrypto` handle (in browsers) or trusted host keystore (on native/microVM). The CapTP Vat Component and Guest Components **only ever observe the 32-byte public `EndpointID`** (`endpoint-id` in WIT). Even a fully compromised guest Component or Vat Component cannot exfiltrate or clone the host's long-term Ed25519 signing key.
+The proposed `polymorph:iroh/endpoint` contract keeps endpoint signing keys behind the platform adapter; the WIT draft exposes a public `endpoint-id`. This is a design goal, not an implemented browser/WebCrypto or host-keystore guarantee. The native `iroh` adapter derives its CapTP endpoint ID from iroh's endpoint identity; its tests do not prove the proposed WIT bridge's key-isolation properties.
 
 ---
 
@@ -181,9 +181,11 @@ Alice                          Carol (hosts file F)               Bob
   |                                    |<== Direct F.read() =======|
 ```
 
-### Security Properties
+### Intended Security Properties
 
-- **Zero-trust introduction:** Carol's `polymorph:iroh/endpoint` cryptographically verifies Bob's `EndpointID` during the QUIC/TLS handshake using Bob's non-extractable Ed25519 key. Carol binds the minted `HandoffNonce` to `(local_cap_id, expected_recipient_endpoint, contract_key)`. Alice can only delegate authority she *already holds* (`F`), and Carol never trusts Alice's claim of who Bob is—Carol verifies Bob's `EndpointID` directly and enforces the single-use secret nonce.
+The following are protocol goals; the WIT bridge and proposed platform adapters are not implemented, so this RFC does not claim their end-to-end guarantees. The native Rust iroh tests cover live loopback authentication, handoff and revocation behavior, but do not verify browser key isolation or production deployment.
+
+- **Zero-trust introduction:** The intended adapter authenticates Bob's endpoint identity during the transport handshake. The protocol binds a minted `HandoffNonce` to `(local_cap_id, expected_recipient_endpoint, contract_key)`. Alice can only delegate authority she *already holds* (`F`); a completed implementation must ensure Carol independently verifies Bob's identity and enforces the single-use nonce.
 - **No byte proxying:** After `Accept` succeeds, Bob holds a direct `ImportId` on the Bob↔Carol `PeerSession`. Every subsequent `F.read()` flows exclusively between Bob and Carol; Alice sees **0 frames and 0 bytes**.
 - **Fail-closed nonce validation:**
   - Unknown/forged nonces return `RpcError::InvalidHandoff` (constant-time comparison).
@@ -228,15 +230,15 @@ The CapTP Vat Component bridges WIT resources to CapTP handles as follows:
 
 ## 9. Prototype Verification & Acceptance Evidence
 
-The spike crate [`crates/loop-captp`](../../crates/loop-captp/Cargo.toml) implements this state machine with zero OS/network dependencies in its core modules (`wasm32`-clean) and verifies every invariant in `crates/loop-captp/tests/captp_protocol.rs`:
+The `loop-captp` protocol core has no OS/network dependency and is `wasm32`-clean. The deterministic in-memory protocol suite [`captp_protocol.rs`](../../crates/loop-captp/tests/captp_protocol.rs) verifies the listed protocol invariants. Separate native integration coverage is in [`iroh_live.rs`](../../crates/loop-captp/tests/iroh_live.rs); the two-process Wasmtime resource fixture is [`remote_resource.rs`](../../crates/loop-host/tests/remote_resource.rs). The latter two use native loopback QUIC, not browser, relay, or product networking. The `rtts == 1` assertion below is from the deterministic loopback fabric, not a measured public-network RTT.
 
 - **4-table routing & refcounted GC:** Verified export/import creation, multi-reference sharing, `Finish` + `Release` teardown returning all 4 tables to zero entries.
-- **Promise pipelining (1 RTT):** `auth.login() -> db.query()` completes in **1 measured network round-trip** (`rtts == 1`) vs. 2 RTTs without pipelining.
+- **Promise pipelining:** The deterministic transport counts one round trip for `auth.login() -> db.query()` (`rtts == 1`), compared with two without pipelining.
 - **Embargoed E-order short-circuit:** Capability bounced from Alice -> Bob -> Alice with an in-flight pipelined call `first` and a post-resolution local call `second` executes strictly in `["first", "second"]` order via `Disembargo` loopback.
 - **Zero-trust 3rd-party handoff:** Alice introduces Bob to Carol's scoped file capability via `(CarolEndpointId, nonce)`; Bob dials Carol directly and reads the file while asserting Alice proxies **0 frames** of Bob↔Carol traffic.
 - **Negative/security suite:** Forged nonce rejected, replayed nonce rejected, wrong-recipient nonce rejected, revoked export rejects direct and pipelined calls, `borrow<T>` handoff denied, and dropped peer deterministically cleans up all 4 tables.
 
 ### Next Follow-Up Slices (Out of Scope Here)
 
-1. Bind `contracts/captp/wit/captp.wit` `transport` interface to live `polymorph:iroh/endpoint` streams (native `iroh` + browser WebRTC/relay).
-2. Generate WIT-to-CapTP resource bridge shims for `loop:document-tool` and future `ExecutionContext` (`LK-45`) / Workspace Engine (`LK-64`) worlds.
+1. Implement the proposed WIT `transport` binding and generated WIT-to-CapTP resource bridge shims for domain worlds such as `loop:document-tool` and future `ExecutionContext` (`LK-45`) / Workspace Engine (`LK-64`). The existing native Rust iroh adapter is not this bridge.
+2. Implement and verify browser/WebRTC and relay adapters, plus any intended product integration; native loopback tests do not establish those capabilities.

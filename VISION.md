@@ -31,9 +31,9 @@ ecosystem (`loop-core`, `loop-kit`, `loop-cloud`, `loop-harness`—conceptual
 layers today, not a mandate for premature package renames):
 
 1. **Minimal Rust-first capability micro-kernel:** Keep the trusted core small,
-   sharp and relentlessly verified. Core kernel, capability/OCap machinery,
-   meta-graph and CLI logic lean **Rust-first** (standing on the Rust Wasmtime,
-   Bytecode Alliance and `iroh` ecosystem), while **TypeScript** remains
+   sharp and relentlessly verified. Rust owns the kernel, native host and CLI
+   adapters (Wasmtime, Bytecode Alliance and `iroh`). Put portable decisions in
+   shared Components, not a second engine per client. **TypeScript** remains
    first-class as a supported guest/application language SDK and as the browser
    host/platform adapter where JS/TS is required. Application, tool and agent
    logic talks exclusively to typed WIT contracts and explicit object-capabilities
@@ -114,15 +114,47 @@ layers today, not a mandate for premature package renames):
    verification suites—focusing Loop's own code on the minimal capability seams,
    meta-graph, change engine and orchestration glue.
 
+## The 0.4 development target
+
+Open a small part of Loop Kit in a browser, change a provider and build it
+without uploading source. Open the same selection in the CLI. For a Windows
+build, explicitly lease a compatible personal Node. Share a variant with a
+second contributor, reconcile their edits and recover the workspace on an
+independent self-host. Neither opening a workspace nor publishing a package
+should silently move work, disclose source or grant execution.
+
+Use [one portable engine](specs/derived-workspace-and-meta-graph.md#one-engine-several-hosts)
+across these hosts. Prefer MoonBit Components for new portable coordination and
+provider logic. Keep proven portable Rust algorithms behind the same boundary
+rather than translating them into a second implementation. The host owns
+admission, I/O, credential custody and enforcement. A host must be able to
+refuse the very engine it runs. Make [changing providers](specs/host-kits.md#selecting-and-changing-providers)
+a normal, inspectable operation.
+
+The first shared workspaces use variants, review and expiring presence. Text
+co-editing belongs in an optional editor. Loop Cloud and a personal host should
+both serve them. Managed compiler VMs and Fleet scheduling can follow personal
+Nodes. Loop Kit builds itself first; using Harness to develop Loop Kit and
+Harness is a 0.5 goal, not a condition for shipping 0.4.
+
 ## How Loop should develop itself
 
-A contributor starts from a verified, released CLI, not the binary under test.
+The previous release builds the next one. A contributor starts from a verified,
+released CLI, not the binary under test. Only advance the [seed pin](scripts/cli-pin.json)
+after independently verifying the published replacement. This does not make the
+old CLI a runtime dependency of the new one.
 The repository is the reference workspace. Task discovery, the terminal UI,
 agent commands and CI should resolve the same named task to the same inspectable
 plan. Run that plan with the released bootstrap and the candidate. Keep Bun,
 Cargo and other pinned tools as executors and as a recovery route. A partial
 workspace must build a real deliverable and reconcile an edit, not just render a
 dependency graph.
+
+Build the candidate into an isolated directory with the seed. Have the candidate
+build a successor there and compare both against independent Bun/Cargo results.
+Record exact inputs and observable differences, including nonreproducible bytes.
+Never overwrite the running executable. If a planner or upgrade fails, return to
+the verified seed and last good workspace without loading the broken extension.
 
 A fast check must still catch a newly added failing test. Reuse pure results
 only when the full input set, toolchain, target, policy and dependency outputs
@@ -262,10 +294,12 @@ Loop plans capabilities for describing, leasing and driving heterogeneous
   restore locally with disposable services now. Require fencing before replicas.
   Defer broad cost and latency simulation until measured staging runs exist.
 
-A **Loop Node** offers bounded execution contexts. A browser workspace can
-lease a build on its owner's desktop, on a friend's opt-in machine or on a
-managed worker. The portable plan names inputs, toolchain, limits and expected
-outputs; the node decides whether to accept it. The caller also decides which
+A **Loop Node** is a host that offers selected services, including bounded
+execution contexts. Bundle the local Node with the CLI. Listening, remaining
+resident and advertising to paired devices are separate choices. Start with
+a browser workspace leasing a build on its owner's desktop. A friend's opt-in
+machine or managed worker can follow. The portable plan names inputs,
+toolchain, limits and expected outputs. The Node decides whether to accept it. The caller also decides which
 node may see source and which results it trusts. A narrow lease is not remote
 shell access. Isolate native compilers and build scripts separately from the
 Component they produce. Keep deployment credentials outside the build.
@@ -468,3 +502,6 @@ problem. These guardrails keep the codebase from decaying into spaghetti:
   retaining Rust for hosts and the kernel and explicit guest language choices.
 - **2026-12-26:** Separated replaceable sign-in from Loop-owned authorization
   and made resuming work without repeating the brief a Harness acceptance goal.
+- **2026-12-28:** Prioritized one portable workspace engine, reversible providers,
+  browser builds, personal Nodes, shared variants and Kit self-build for 0.4.
+  Moved Harness-led self-development to 0.5.
