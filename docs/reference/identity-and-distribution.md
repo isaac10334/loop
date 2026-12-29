@@ -241,6 +241,37 @@ from audit. Each includes the destination label and full parent pin, not the
 artifact. Only attempts from the past 24 hours under the current binding are
 eligible. A new 503 gets a new review. Other operations have no automatic replay.
 
+## Verify a distributed Component before execution
+
+Run `bun test tooling/component-admission.test.ts` for the isolated Node proof.
+The [admission adapter](../../tooling/component-admission.ts) accepts a Registry
+catalog response and selected blob, or a saved JSON record containing the raw
+row, compact JWS and base64 bytes. Both use the workbench catalog parser and the
+same verifier. The live desk, CLI transfer commands and site retain their existing
+behavior. No publisher keys ship with Loop.
+
+The trusted host selects one tenant, publisher Ed25519 public key, release ID
+and immutable SHA-256 manifest pin. It supplies the exact contract release,
+world, profile and expected WIT surface independently. The publisher signs a
+`loop-component-v1` payload covering the tenant, publisher, entire Registry row
+(including the blob digest and requested capabilities), contract pin, WIT digest,
+import names and build provenance digest. The host pins the exact payload bytes.
+`jose` 6.3.1 verifies the signature. `jco` 1.15.2 extracts WIT and generates
+bindings to compare imports without instantiating the guest. The digest links a
+build receipt. Verifying the build itself is outside this check.
+
+Use a trusted clock and a host status record scoped to that tenant and release,
+kept separately from the artifact cache. Both paths refuse known withdrawals,
+future observations and observations **24 hours old or older**. A disconnected
+host can miss a new withdrawal until the next refresh or expiry. Missing status
+fails closed. Never refresh status from a cache hit.
+
+Unsigned local drafts have a separate inspection label. Verified inspection
+grants no imports. The host checks its separate grant and release status again
+before handing a fresh byte copy to an executor. The host still controls
+instantiation, calls, activation and revocation of running instances. Publisher
+verification conveys no service-owner endorsement.
+
 ## Accounts and credentials
 
 **Proposed connection model.** Give a GitHub integration an operation such as
