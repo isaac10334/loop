@@ -98,6 +98,37 @@ async function measure(scene) {
   };
 }
 
+// First real adapter request in this page. Include completion here only.
+async function firstFrame(canvas, optionalFeatures, losses) {
+  const start = performance.now();
+  const session = await createGpuSession({ gpu: navigator.gpu, optionalFeatures,
+    onLost: info => losses.push(info.reason) });
+  const acquired = performance.now();
+  const { device } = session;
+  try {
+    device.pushErrorScope('validation');
+    const scene = await renderer(session, canvas);
+    const ready = performance.now();
+    scene.step(0);
+    const simulated = performance.now();
+    scene.draw();
+    const submitted = performance.now();
+    await device.queue.onSubmittedWorkDone();
+    const completed = performance.now();
+    const error = await device.popErrorScope();
+    check(!error, error?.message);
+    session.assertActive();
+    // Destroy outside session.dispose() so the actual lost handler must close it.
+    device.destroy();
+    await device.lost;
+    check(!session.active && losses.length === 1 && losses[0] === 'destroyed', 'Loss cleanup failed');
+    const { vendor, architecture, isFallbackAdapter } = session.adapter.info;
+    return { vendor, architecture, isFallbackAdapter, acquireMs: acquired - start,
+      setupMs: ready - acquired, simulationMs: simulated - ready, cpuSubmitMs: submitted - simulated,
+      drainMs: completed - submitted, totalMs: completed - start };
+  } finally { session.dispose(); }
+}
+
 async function run() {
   await createGpuSession({ gpu: { requestAdapter: async () => null } }).then(session => {
     session.dispose();
@@ -105,8 +136,8 @@ async function run() {
   }, error => check(error.message === 'No WebGPU adapter', String(error)));
 
   const canvas = document.body.appendChild(document.createElement('canvas'));
-  canvas.width = 960;
-  canvas.height = 540;
+  canvas.width = 1920;
+  canvas.height = 1080;
   const stop = new AbortController();
   const losses = [];
   const onLost = info => losses.push(info.reason);
@@ -116,6 +147,9 @@ async function run() {
     return adapter && { requestDevice: descriptor => adapter.requestDevice(descriptor) };
   } };
   const optionalFeatures = ['timestamp-query'];
+  const cold = await firstFrame(canvas, optionalFeatures, losses);
+  canvas.width = 960;
+  canvas.height = 540;
   const probe = await createGpuSession({ gpu, optionalFeatures, onLost, signal: stop.signal });
   const captures = {};
   try {
@@ -163,7 +197,7 @@ async function run() {
     session.dispose();
     check(!session.active && (await device.lost).reason === 'destroyed', 'Disposal failed');
     return { captures, result: { vendor, architecture, isFallbackAdapter, width: canvas.width, height: canvas.height,
-      ...metrics, losses, abortAndReopen: true, disposed: true } };
+      cold, ...metrics, losses, recoveredAfterDestroy: true, abortAndReopen: true, disposed: true } };
   } finally { session.dispose(); }
 }
 
