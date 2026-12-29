@@ -2,6 +2,43 @@
 
 Owned scripts do not edit shared manifests, locks, policy, runtime source or downstream applications.
 
+## Check one trusted provider in Chrome and Wry
+
+Use an interactive Windows desktop with WebView2, PowerShell 7, Bun, Node,
+Windows tar and the prepared checkout. Set `PLAYWRIGHT_MODULE` to an existing
+absolute Playwright or Playwright Core entry module and `CHROME_EXECUTABLE`
+to the absolute Chrome executable. From the checkout root run
+
+```powershell
+$cli = ./scripts/build-cli.ps1
+$out = Join-Path $env:TEMP ([guid]::NewGuid().ToString())
+bun tooling/host-kit-verification/provider-pair.ts $cli $out
+```
+
+The check copies the CLI, packs the built SDK locally and prepares two fresh
+starters outside the checkout. It evaluates their trusted configs and opens
+real Wry windows. Inspect `browser-plan.json` and `native-plan.json` under
+`$out` for the kit, profile, coordinator, provider source hash and named
+`example:hello/status@1` service `main`. Each launch must match its target's
+plan. These TypeScript factories run with host privileges. The private native
+pack stays separate. This check covers neither guest isolation nor publication.
+
+Compare `browser-result.json` and `wry/result.json`. A advances alone, B
+advances after A stops, and a fresh A starts at 1 while B stays at 2.
+Each successful launch must finish delayed provider cleanup once before
+Chrome acknowledges disposal or Wry publishes its terminal record.
+Both targets refuse an unsupported profile, a busy profile and a provider
+that registers `other` instead of `main`.
+
+On that last refusal, both providers finish cleanup. Native releases its
+reservations. Chrome reports failure before returning a runtime, so the
+supervisor receives no disposal acknowledgement and retains the failed
+epoch's instance and profile locks. The test checks those locks separately
+from successful shutdowns. Keep the output local for inspection and use a
+fresh directory for each run.
+
+## Other verification commands
+
 - `bun test tooling/rust-boundaries.test.ts`: declared local Cargo graph fixtures. Optional, inactive target, build/dev/proc-macro, alias and workspace-inherited edges count. Feature defaults and strong/weak forwarding are interpreted without asking Cargo for an active target graph. Unknown local owners, source overrides, path escapes, cycles and inward native reachability fail.
 - `bun tooling/rust-boundaries.ts [--json]`: current workspace graph. Current desktop CLI → host and optional Windows Tao/Wry are intentional positives. Native-default prohibition applies to library roots, not the explicitly desktop CLI. Normal Wasmtime dependencies remain legal in the existing concrete host; pure plan consumers are portable and cannot reach Wasmtime even through an inactive edge.
 - `bun tooling/host-kit-verification/packed-consumer.ts <tarball-directory>`: independently consumes already-produced public tarballs outside the checkout in Bun and Node. No source copies/private imports, builds, publishing or global installs. Verifies custom third-party kit resolution, inert coordinator hooks, plain-data rejection, public provider lifecycle/instance independence and private export denial. Temporary consumer is retained and printed for review. Install scripts are disabled. All local workspace dependencies must already be available as tarballs; this is not a production registry availability claim.
