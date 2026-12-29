@@ -165,6 +165,45 @@ unknown replies first. If the parent changed, prepare a new child against the
 accepted successor. Private files and pending reviews stay outside exports.
 These local decisions never advance Git refs or authorize external effects.
 
+### Sync one text object offline
+
+Use two trusted local files under one operator. Choose a text object you
+may share and read the current epoch with `show`. The first exchange creates
+a replica at the current generation. It pins the writer instance, epoch and
+object. It copies only that object's source. The replica also learns when
+the project advances, including generation digests for unrelated changes.
+
+```sh
+loop workspace decisions --store objects.db exchange --replica peer.db --object label --epoch 1
+loop workspace decisions --store peer.db inventory
+loop workspace decisions --store peer.db draft < replacement.txt
+```
+
+Keep inventory output private. It includes the current source, retained pins,
+predecessors, blob digests and all local drafts. Each offline `draft` saves
+UTF-8 text against the last pulled generation. Copy the returned `draft`
+digest into `TIP`. Reconnect with both files available. Omit both optional
+flags to pull without sending a draft.
+
+```sh
+loop workspace decisions --store objects.db exchange --replica peer.db --object label --epoch 1 --share "$TIP" --evidence "$EVIDENCE"
+```
+
+Inspect the returned review on the writer with `show-review`. Only the
+writer's separate `accept` can advance the project. Retry an uncertain
+acceptance with the same request ID. Pull again to see the result. A pending
+review binds its evidence. For a `stale` tip, check the new candidate and
+share again with fresh evidence. A `conflict` preserves the old tip and
+base. Draft a successor against the current source. Unsent drafts stay local.
+
+Exchange follows accepted predecessors since the saved cursor. Losing the
+cursor replays from enrollment. Missing or damaged payloads are fetched by
+digest. If the writer lacks a required snapshot, the replica stays unchanged.
+Restore the writer data before retrying. Revocation fences further exchange
+in both directions. Already copied bytes remain readable offline. Protect
+both files with local access controls. This path assumes trusted databases
+and never reads Git, applies a migration or opens a network connection.
+
 ### Transfer accepted history
 
 Export only if authorized to copy **all accepted source and history**,

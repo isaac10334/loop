@@ -133,7 +133,7 @@ fn verify_step(previous: &Revision, next: &Revision) -> Result<bool> {
     Ok(false)
 }
 
-fn temporary(dest: &Path) -> Result<tempfile::NamedTempFile> {
+pub(super) fn temporary(dest: &Path) -> Result<tempfile::NamedTempFile> {
     let parent = dest
         .parent()
         .filter(|p| !p.as_os_str().is_empty())

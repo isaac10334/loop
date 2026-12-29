@@ -18,6 +18,7 @@ use std::{
 
 mod archive;
 mod choices;
+mod exchange;
 mod provider;
 pub mod sync;
 #[cfg(test)]
@@ -48,6 +49,23 @@ impl Args for Action {
 
 #[derive(Subcommand)]
 enum Action {
+    /// Pull one text object into a private replica and optionally send one pinned draft for review.
+    Exchange {
+        #[arg(long)]
+        replica: PathBuf,
+        #[arg(long)]
+        object: String,
+        #[arg(long)]
+        epoch: i64,
+        #[arg(long, requires = "evidence")]
+        share: Option<String>,
+        #[arg(long, requires = "share")]
+        evidence: Option<String>,
+    },
+    /// Save stdin as a private text replacement in an offline replica.
+    Draft,
+    /// Read local replica source, pins and private drafts.
+    Inventory,
     /// Create a new authority from one validated snapshot on stdin. Never overwrites.
     Init,
     /// Create a private fork at the current generation in a new database.
@@ -464,6 +482,27 @@ fn recheck(db: &Connection, state: &Head, review: &str, evidence: &str) -> Resul
 }
 
 fn run(path: &Path, action: Action, input_bytes: &[u8]) -> Result<Value> {
+    match &action {
+        Action::Draft => return exchange::draft(path, input_bytes),
+        Action::Inventory => return exchange::inventory(path),
+        Action::Exchange {
+            replica,
+            object,
+            epoch,
+            share,
+            evidence,
+        } => {
+            return exchange::exchange(
+                path,
+                replica,
+                object,
+                *epoch,
+                share.as_deref(),
+                evidence.as_deref(),
+            );
+        }
+        _ => (),
+    }
     if matches!(action, Action::Init) {
         return initialize(path, input_bytes);
     }
@@ -496,7 +535,11 @@ fn run(path: &Path, action: Action, input_bytes: &[u8]) -> Result<Value> {
     })?;
     let state = head(&tx)?;
     let response = match action {
-        Action::Init | Action::Restore { .. } => unreachable!(),
+        Action::Draft
+        | Action::Inventory
+        | Action::Exchange { .. }
+        | Action::Init
+        | Action::Restore { .. } => unreachable!(),
         Action::ReviewView { view, evidence } => {
             let (original, operation) = provider::proposal(&tx, &state, &view)?;
             let saved = save_review(&tx, &original, &operation, &evidence, None)?;
@@ -603,7 +646,11 @@ pub fn execute(options: Options) -> Result<()> {
     // Never hold a write lock while waiting for stdin or a reviewer's decision.
     let bytes = if matches!(
         options.action,
-        Action::Init | Action::Choices | Action::ReviewChoice { .. } | Action::Review { .. }
+        Action::Draft
+            | Action::Init
+            | Action::Choices
+            | Action::ReviewChoice { .. }
+            | Action::Review { .. }
     ) {
         input(std::io::stdin().lock())?
     } else {
