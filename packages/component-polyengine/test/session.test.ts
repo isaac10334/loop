@@ -129,3 +129,22 @@ test("serialized entry and unsolicited result fail closed", async () => {
     await expect(first).rejects.toThrow("Unsolicited"); await session.dispose(); expect(worker.terminated).toBe(1);
   } finally { globalThis.Worker = original; }
 });
+test("a retained worker cannot redirect a revoked grant to its live sibling", async () => {
+  const original = globalThis.Worker; globalThis.Worker = FakeWorker as never;
+  const owner = createDocumentOwner({ source: "seed", authorize: () => true });
+  const scope = { principal: "author", read: true, write: true, epoch: "e1", expiresAt: performance.now() + 60_000, depth: 1 };
+  const root = owner.issueBound(scope);
+  const binding = { owner, grant: owner.delegate(root, { ...scope, depth: 0 }) };
+  try {
+    const session = await createPolyengineSession({ workerUrl: "worker.js", componentBytes: new Uint8Array([0]), translation: { plan: {} as never, adapters: new Map() }, artifact, document: binding });
+    owner.revoke(binding.grant);
+    binding.grant = owner.delegate(root, { ...scope, depth: 0 });
+    const worker = FakeWorker.created.at(-1)!, result = session.replaceText("a", "b").catch(error => error);
+    worker.onmessage!({ data: { type: "host", id: 1, operation: "write", expectedRevision: "0", source: "bad" } });
+    await new Promise(resolve => setTimeout(resolve, 0));
+    await session.dispose(); await result;
+    expect(worker.sent).toContainEqual({ type: "hostResult", id: 1, error: { kind: "revoked" } });
+    expect(owner.snapshot.revision).toBe("0");
+    expect(session.inspect().pendingHostCalls).toBe(0);
+  } finally { owner.dispose(); globalThis.Worker = original; }
+});

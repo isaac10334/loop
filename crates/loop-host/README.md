@@ -106,6 +106,21 @@ matching a UI key does not grant document access. See the repository's semantic
 document conformance runner for this public composition path. The Windows CLI kit
 owns its own grant and does not expose live grant changes through its static config.
 
+For bounded delegation, call `DocumentGrant::bind` with the owner's principal,
+an epoch, rights, a monotonic deadline and a depth from 0 to 32. Keep the
+returned `DocumentBranch` in trusted host code. Its `delegate` method can name
+a new principal. Each child retains the document and epoch, takes a subset of
+the rights, expires no later and has strictly less depth. Writes require read
+access because the result can include a snapshot.
+
+Call `branch.issue` with the child's principal and epoch and pass only the
+lease to the runtime. Clones share the same checks. `branch.revoke()` wakes
+pending calls and invalidates descendants while siblings remain usable.
+Changing root rights invalidates every existing branch. Revocation serializes
+with storage transactions and leaves earlier commits intact. Drop all lease
+copies after joining work. The original `DocumentGrant::issue` path remains
+available for direct host issuance without delegation or expiry.
+
 [Documentation and examples](https://github.com/isaac10334/loop)
 
 Licensed under MIT OR Apache-2.0.
