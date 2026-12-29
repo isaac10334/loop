@@ -1,0 +1,18 @@
+package sample:palette@1.0.0;
+
+interface colors {
+  use sample:identity/keys@1.0.0.{key};
+  resource swatch;
+  open: func(id: key) -> swatch;
+  /// V1 callers retain the swatch and drop it after the final read.
+  value: func(s: borrow<swatch>) -> u32;
+}
+
+world client {
+  import colors;
+  export run: func() -> u32;
+}
+
+world provider {
+  export colors;
+}

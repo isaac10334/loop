@@ -10,6 +10,23 @@ const root = resolve(import.meta.dir, '..');
 const wit = join(root, 'tooling/fixtures/wit/editor.wit');
 const source = await readFile(wit, 'utf8');
 
+test('the selected package and its vendored dependencies determine the receipt', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'loop-wit-package-'));
+  const pkg = join(directory, 'wit'), dep = join(pkg, 'deps/keys');
+  try {
+    await mkdir(dep, { recursive: true });
+    await writeFile(join(pkg, 'client.wit'), 'package demo:app@1.0.0; world client { import demo:keys/key@1.0.0; }');
+    const library = 'package demo:keys@1.0.0; interface key { get: func() -> u32; }';
+    await writeFile(join(dep, 'key.wit'), library);
+    const first = await generateWitContract(pkg, 'client');
+    expect(Object.keys(first.receipt.sources).sort()).toEqual(['client.wit', 'deps/keys/key.wit']);
+    await writeFile(join(directory, 'unrelated.wit'), 'package sibling:outside@1.0.0;');
+    expect((await generateWitContract(pkg, 'client')).receipt).toEqual(first.receipt);
+    await writeFile(join(dep, 'key.wit'), library + '\n// updated dependency');
+    expect((await generateWitContract(pkg, 'client')).receipt.sourceSha256).not.toBe(first.receipt.sourceSha256);
+  } finally { await rm(directory, { recursive: true, force: true }); }
+}, 30000);
+
 test('official WIT parser generates resource bindings and a deterministic source receipt', async () => {
   const first = await generateWitContract(wit);
   const second = await generateWitContract(wit);

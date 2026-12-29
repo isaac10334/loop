@@ -1,0 +1,5 @@
+package sample:identity@1.0.0;
+
+interface keys {
+  type key = u32;
+}
