@@ -1,11 +1,14 @@
 """Approve two reviewed workshop releases in new local slots, run and recover them."""
 
 import argparse
+from base64 import b64encode
+from hashlib import sha512
 import json
 from pathlib import Path
 import shutil
+import tarfile
 
-from prepare import ROOT, V1, V2, check, isolate, npm, run, sha, write_json
+from prepare import ROOT, V1, V2, check, isolate, run, sha, write_json
 
 WARM = [17, 8, 0, 1, 0, 0, 0]
 COOL = [0, 8, 17, 1, 0, 0, 0]
@@ -30,6 +33,37 @@ def build_native(root, release, binaries):
     return saved, digest, crates
 
 
+def unpack_palette(web):
+    """Read only the two reviewed npm members, without running an installer."""
+    lock = json.loads((web / 'package-lock.json').read_bytes())['packages']
+    host = json.loads((web / 'package.json').read_bytes())
+    provider = json.loads((web / 'palette/package.json').read_bytes())
+    entry = lock['node_modules/workshop-palette']
+    name = f"workshop-palette-{entry['version']}.tgz"
+    [archive] = web.glob('workshop-palette-*.tgz')
+    check(set(lock) == {'', 'node_modules/workshop-palette'} and
+          host['dependencies'] == lock['']['dependencies'] == {'workshop-palette': 'file:./' + name} and
+          provider['name'] == 'workshop-palette' and provider['version'] == entry['version'] and
+          provider['exports'] == './palette.mjs' and not provider.get('dependencies') and
+          archive.name == name and entry['resolved'] == 'file:' + name,
+          'unexpected npm resolution')
+    integrity = 'sha512-' + b64encode(sha512(archive.read_bytes()).digest()).decode()
+    check(integrity == entry['integrity'], 'npm integrity mismatch')
+    dest = web / 'node_modules/workshop-palette'
+    dest.mkdir(parents=True)
+    with tarfile.open(archive, 'r:gz') as package:
+        check(sorted(package.getnames()) == ['package/package.json', 'package/palette.mjs'],
+              'unexpected npm contents')
+        for file in ('package.json', 'palette.mjs'):
+            member = package.getmember('package/' + file)
+            source = web / 'palette' / file
+            check(member.isfile() and member.size == source.stat().st_size, 'unexpected npm member')
+            data = package.extractfile(member).read()
+            check(data == source.read_bytes(), 'npm source mismatch')
+            (dest / file).write_bytes(data)
+    return integrity
+
+
 def execute(root, loop, chrome, release, binaries):
     """Use a private copy, never the registry itself, as a build directory."""
     app = root / 'portable/filter_app.wasm'
@@ -44,9 +78,7 @@ def execute(root, loop, chrome, release, binaries):
     rebuilt = sorted(set(m['target']['name'] for m in crates if not m['fresh']))
 
     web = root / 'web'
-    npm(web, 'ci')
-    check(sha(web / 'palette/palette.mjs') == sha(web / 'node_modules/workshop-palette/palette.mjs'),
-          'npm artifact differs from provider source')
+    integrity = unpack_palette(web)
     run(web, shutil.which('jco'), 'transpile', '../portable/filter_app.wasm', '--instantiation', 'async',
         '--no-wasi-shim', '--name', 'guest', '--no-typescript', '-o', '.')
     js = json.loads(run(web, 'node', 'node.mjs'))
@@ -54,7 +86,7 @@ def execute(root, loop, chrome, release, binaries):
     check(js == native and (not chrome or browser['response'] == native), 'trusted hosts disagree')
     return {'appSha256': sha(app), 'portable': portable['response'], 'native': native,
             'node': js, 'chrome': browser, 'rebuilt': rebuilt, 'nativeSha256': binary_pin,
-            'freshArtifacts': sum(m['fresh'] for m in crates)}
+            'npmIntegrity': integrity, 'freshArtifacts': sum(m['fresh'] for m in crates)}
 
 
 def exercise(work, loop, trust, chrome):
@@ -94,6 +126,7 @@ def exercise(work, loop, trust, chrome):
             for name, digest in provider['files'].items():
                 check(sha(root / name) == digest, f'copy mismatch: {name}')
         outcome = execute(root, loop, chrome, active['manifestSha256'], binaries)
+        outcome['generation'] = active['generation']
         check(outcome['native'] == (WARM if version == V1 else COOL), f'unexpected {label} tint')
         journal['runs'][label] = outcome
         print(label, outcome['native'], 'rebuilt:', len(outcome['rebuilt']), flush=True)
@@ -127,10 +160,19 @@ def exercise(work, loop, trust, chrome):
     check(fork['rebuilt'] == ['workshop-host', 'workshop_palette'] and fork['freshArtifacts'] > 0,
           f'unexpected Cargo rebuild: {fork["rebuilt"]}')
 
-    upgraded = install('a', V2, update)
+    copy = verify(assembly('a', 'preview-stage', manifests[V2]), V2)
+    staged = assembly('a', 'stage', manifests[V2], '--approve', copy['approval'])
+    check(staged['manifestSha256'] == approved[V2] and assembly('a', 'active') == installed,
+          'staging changed selection')
+    change = verify(assembly('a', 'preview-activation', approved[V2]), V2)
+    assembly('a', 'activate', approved[V2], '--approve', first['approval'], reject='E_KIT_APPROVAL')
+    check(assembly('a', 'active') == installed, 'stale approval changed selection')
+    upgraded = verify(assembly('a', 'activate', approved[V2], '--approve', change['approval']), V2)
     launch('a', V2, 'upgraded')
+    check(assembly('b', 'active') == second, 'upgrade changed sibling')
     rollback = verify(assembly('a', 'preview-rollback'), V1)
     assembly('a', 'rollback', '--approve', update['approval'], reject='E_KIT_APPROVAL')
+    check(assembly('a', 'active') == upgraded, 'failed rollback changed selection')
     # A rollback must use the immutable object, not the editable source folder.
     editable = work / V1 / 'web/host.mjs'
     previous = editable.read_bytes()
@@ -141,6 +183,9 @@ def exercise(work, loop, trust, chrome):
     finally:
         editable.write_bytes(previous)
     assembly('a', 'revoke', '--generation', str(upgraded['generation']), reject='E_KIT_GENERATION')
+    check([s['generation'] for s in (installed, upgraded, restored, second)] == [1, 2, 3, 1],
+          'unexpected selection generations')
+    check(assembly('a', 'active') == restored, 'stale revocation changed selection')
     assembly('a', 'revoke', '--generation', str(restored['generation']))
     assembly('a', 'active', reject='E_KIT_INACTIVE')
     check(assembly('b', 'active') == second, 'revocation affected the other consumer')

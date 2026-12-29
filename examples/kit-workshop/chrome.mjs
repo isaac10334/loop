@@ -7,7 +7,7 @@ const { chromium } = await import(PLAYWRIGHT_MODULE ? pathToFileURL(PLAYWRIGHT_M
 const browser = await chromium.launch(CHROME_EXECUTABLE ? { executablePath: CHROME_EXECUTABLE } : { channel: 'chrome' });
 const origin = 'http://127.0.0.1:49152';
 try {
-  const page = await browser.newPage({ serviceWorkers: 'block' });
+  const page = await browser.newPage({ serviceWorkers: 'block', offline: true });
   await page.route('**/*', async route => {
     const url = new URL(route.request().url());
     if (url.origin !== origin) return route.abort();
@@ -22,6 +22,7 @@ try {
   });
   await page.goto(origin);
   const response = await page.evaluate(async () => {
+    if (navigator.onLine) throw Error('expected an offline browser');
     const { frame } = await import('./host.mjs');
     return frame(name => WebAssembly.compileStreaming(fetch(name)));
   });

@@ -1,6 +1,7 @@
 """Exercise a reviewed portable-only upgrade in two new private stores."""
 
 import argparse
+from contextlib import contextmanager
 import json
 from pathlib import Path
 import sys
@@ -12,6 +13,17 @@ from prepare import GROUPS, LOCKS, ROOT, V2, V3, check, isolate, run, sha, targe
 CONTRACT = 'filter:tones/palette@1.0.0'
 PROFILE = 'portable/filter.loop.toml'
 GRANTS = ['--gpu-for', 'app', '--lookup', 'palette:exposure=17']
+
+
+@contextmanager
+def corrupt_candidate(path):
+    """Temporarily break an editable input, never a stored object."""
+    original = path.read_bytes()
+    try:
+        path.write_bytes(b'unreviewed edit')
+        yield
+    finally:
+        path.write_bytes(original)
 
 
 def review_profile(profile, manifest, tone):
@@ -49,7 +61,7 @@ def exercise(work, loop, trust, oracle):
         evidence['operations'].append({'slot': slot, 'action': action, 'result': result})
         return result
 
-    def stage(slot, version):
+    def stage(slot, version, current=None):
         pin = approved[version]
         request = out / f'{slot}-{version}.json'
         write_json(request, {'schema': 1, 'manifestSha256': pin, 'target': target(work),
@@ -59,7 +71,12 @@ def exercise(work, loop, trust, oracle):
               'wrong candidate')
         profile = Path(selection['manifestPath']).parent / PROFILE
         reviewed = review_profile(profile, selection['manifest'], 'warm' if version == V2 else 'cool')
-        stored = assembly(slot, 'stage', selection['manifestPath'], '--approve', selection['approval'])
+        args = ('stage', selection['manifestPath'], '--approve', selection['approval'])
+        if current is not None:
+            with corrupt_candidate(work / version / PROFILE):
+                assembly(slot, *args, reject='E_KIT_PIN')
+                check(assembly(slot, 'active') == current, 'failed stage switched the provider')
+        stored = assembly(slot, *args)
         check(stored['manifestSha256'] == pin, 'wrong snapshot')
         change = assembly(slot, 'preview-activation', pin)
         check(change['manifestSha256'] == pin, 'wrong activation')
@@ -93,7 +110,7 @@ def exercise(work, loop, trust, oracle):
     original = activate('a', first)
     second, _ = stage('b', V2)
     sibling = activate('b', second)
-    update, (alternate, cool) = stage('a', V3)
+    update, (alternate, cool) = stage('a', V3, original)
     check(update['changes']['modified'] == ['portable'], 'expected only a portable change')
     check(assembly('a', 'active') == original, 'staging switched the provider')
     check(invariant == alternate and warm != cool, 'expected only a provider swap')
@@ -104,10 +121,16 @@ def exercise(work, loop, trust, oracle):
     upgraded = activate('a', update)
     launch('a', upgraded, V3, 'upgraded')
     launch('b', sibling, V2, 'sibling-during')
-    back = assembly('a', 'preview-rollback')
-    check(back['manifestSha256'] == approved[V2], 'wrong rollback')
-    restored = assembly('a', 'rollback', '--approve', back['approval'])
-    launch('a', restored, V2, 'restored')
+    with corrupt_candidate(work / V2 / 'portable/filter_warm.wasm'):
+        back = assembly('a', 'preview-rollback')
+        check(back['manifestSha256'] == approved[V2], 'wrong rollback')
+        restored = assembly('a', 'rollback', '--approve', back['approval'])
+        check([x['generation'] for x in (original, upgraded, restored, sibling)] == [1, 2, 3, 1],
+              'unexpected consumer generations')
+        assembly('a', 'revoke', '--generation', str(upgraded['generation']), reject='E_KIT_GENERATION')
+        launch('a', restored, V2, 'restored')
+    assembly('a', 'revoke', '--generation', str(restored['generation']))
+    assembly('a', 'active', reject='E_KIT_INACTIVE')
     launch('b', sibling, V2, 'sibling-after')
     write_json(out / 'evidence.json', evidence)
 
