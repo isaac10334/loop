@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { builtFiles, cachedCheck, changedFiles, checksFor, fingerprint } from './preflight';
+import { builtFiles, cachedCheck, changedFiles, checksFor, fingerprint, localKey } from './preflight';
 import { packageJobs } from './package-jobs';
 
 test('path selection keeps unknown inputs and embedded assets covered', () => {
@@ -17,7 +17,25 @@ test('path selection keeps unknown inputs and embedded assets covered', () => {
   expect(checksFor(['tooling/foo.ts', 'crates/loop-host/tests/b.rs'])).toEqual(all);
 });
 
-test('base includes the branch, staged removals, worktree edits and untracked paths', () => {
+test('external Rust producers and CI never consume or replace a warm developer result', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'loop-override-'));
+  try {
+    const path = join(root, 'stamp');
+    let runs = 0;
+    const check = (env: NodeJS.ProcessEnv) =>
+      cachedCheck(path, localKey('rust', 'normal', env), false, () => 'sdk', async () => { runs++; });
+    expect(await check({})).toBe('passed');
+    expect(await check({})).toBe('reused');
+    expect(await check({ LOOP_TEST_BINARY: 'other.exe' })).toBe('passed');
+    expect(await check({ LOOP_TEST_BINARY: 'other.exe' })).toBe('passed');
+    expect(await check({ LOOP_DOCUMENT_ARTIFACT_DIR: 'other' })).toBe('passed');
+    expect(await check({ CI: '1' })).toBe('passed');
+    expect(await check({})).toBe('reused');
+    expect(runs).toBe(5);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test('base includes staged removals, worktree edits and untracked paths', () => {
   const root = mkdtempSync(join(tmpdir(), 'loop-base-'));
   function git(...args: string[]) {
     const result = Bun.spawnSync(['git', ...args], { cwd: root });
