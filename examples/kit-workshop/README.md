@@ -5,15 +5,33 @@ This workshop runs one `filter_app.wasm` with three implementations of
 The only other inputs are public WIT, a built [filter profile](../composed-filter/README.md)
 and a trusted Loop CLI with `assembly` and GPU support.
 
-| Host | Provider | What the run checks |
-| --- | --- | --- |
-| Rust / Wasmtime 48 | Cargo path dependency `workshop-palette` | Generated WIT bindings, a typed resource table and the tint in the submitted batch |
-| Node or Chrome / Jco | `workshop-palette` installed by npm from a locked local tarball | The translated app constructs, calls and disposes the JS resource; its uploaded tint matches the reply |
-| Stock `loop run` | The original warm Wasm Component | Real headless GPU work, a separate lookup grant and the same app reply |
+## Compare releases before execution
+
+Start with the [local release diff and pins](#prepare-and-review). The trust
+basis here is the operator's review of the local sources, tools and generated
+files. A digest alone cannot authenticate a publisher. The kit target records
+the build machine's Rust triple. Check the actual execution target separately.
+
+| Target and binding | Review before approval | Expected work | Observed in the two-consumer runs |
+| --- | --- | --- | --- |
+| Component · stock CLI | [Profile](portable.py) binds `app` to `palette`. Only `app` gets GPU and only `palette` gets lookup. Compare profile and Wasm pins. Both external locks stay fixed. | Recompose the pinned guests without rebuilding them. | [1.1 → 1.2 → 1.1](#upgrade-only-the-portable-provider) changed only the portable group. All six GPU frames matched 209 pixels each. |
+| Cargo · Wasmtime 48 | [Generated bindings](native/src/main.rs) use a typed resource table. Check the path dependency, WIT files and `Cargo.lock` against the manifest. | Build once per release. Expect only the two local crates to rebuild on the fork. | [1.0 → 1.1 → 1.0](exercise.py) rebuilt `workshop-host` and `workshop_palette` for B. A reused both checked executables. |
+| npm · Chrome / Jco | [JS imports](web/host.mjs) use the pinned app's unversioned Jco names. Compare tarball SHA-256, lockfile SHA-512 and both package members with reviewed files. | Unpack the locked module and translate the same app on each launch. No provider compilation. | [Offline Chrome](chrome.mjs) ran the [same five launches](exercise.py) as Cargo. The uploaded tint and reply agreed with Cargo and Node. |
 
 The two trusted adapters observe commands; they do not render. The native
 provider and npm module are trusted code. Only the guest is confined. Neither
 adapter supplies ambient WASI services. The host supplies `exposure = 17`.
+Both adapters give the guest a batch observer and supply the lookup through
+trusted code. These callbacks impose no sandbox on the native or JS provider.
+
+In each exercise A advances through generations 1, 2 and 3 (warm, cool,
+warm). Each frame retires one preset. Staging and refused approvals leave
+the selection intact. Revoking generation 3 blocks A's next resolution.
+B still runs at generation 1, warm for the Component exercise and cool for
+the adapters. The [assembly tests](../../crates/loop-host/tests/assembly.rs)
+also cover competing approvals, partial copies and tampered snapshots.
+The [Wry and browser starter runs](#compare-the-provider-graph-before-activation)
+exercise the status plugin independently of these palette adapters.
 
 ## Compare the provider graph before activation
 
@@ -103,15 +121,16 @@ may name its entry file) and installed Chrome (`CHROME_EXECUTABLE` optional).
 The page runs locally with requests fulfilled by Playwright. Omit the flag to
 run Node without the Chrome check.
 
-1. Consumer A installs 1.0.0. A bad approval and replay of the used approval
+1. Consumer A selects 1.0.0. A bad approval and replay of the used approval
    must fail. Only after selection does the exercise build a private copy.
 2. Editing a provider after preview must fail the pin check without replacing
    A. The script restores the edit. Consumer B cannot reuse A's approval and
-   installs 1.1.0 with its own. Cargo must rebuild only the host and provider.
+   selects 1.1.0 with its own. Cargo must rebuild only the host and provider.
    Each first build saves a separate executable keyed by the reviewed kit hash.
    Later launches recheck its SHA-256 instead of running the shared Cargo
    output path, which another version may have overwritten.
-3. A upgrades and rolls back with a fresh `preview-rollback` approval. An
+3. A stages 1.1.0, rejects a stale activation, then activates and rolls
+   back with separate fresh approvals. An
    intentional break in the editable v1 source must not affect the restored
    snapshot. A stale generation cannot revoke it. Revoking the current
    generation blocks new resolutions of A; B still runs.
@@ -147,8 +166,9 @@ python -B portable.py WORK --loop CLI --trust-kits V2_SHA256 V3_SHA256
 ```
 
 The exercise resolves and stages exact pins in two private stores. It rejects
-an old activation approval, then runs A warm → cool → warm using fresh activation
-and rollback approvals. B stays warm at its original generation. Each run
+a changed profile and an old activation approval. A runs warm → cool → warm
+with the editable warm guest corrupted during restore. After A's revocation,
+B stays warm at its original generation. Each run
 composes the active snapshot, checks one retirement and compares all 209 pixels
 with the independent CPU oracle. See `WORK/portable-runs/evidence.json` and the
 adjacent readbacks. A GPU is required. If running outside the checkout, pass

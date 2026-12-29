@@ -4,11 +4,21 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from portable import PROFILE, review_profile
+from portable import PROFILE, corrupt_candidate, review_profile
 from prepare import sha
 
 
 class ProfileReview(unittest.TestCase):
+    def test_failed_probe_restores_candidate_bytes(self):
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / 'filter_warm.wasm'
+            path.write_bytes(b'\0asm')
+            with self.assertRaisesRegex(RuntimeError, 'probe failed'):
+                with corrupt_candidate(path):
+                    self.assertNotEqual(path.read_bytes(), b'\0asm')
+                    raise RuntimeError('probe failed')
+            self.assertEqual(path.read_bytes(), b'\0asm')
+
     def review(self, tone='warm', program='normal', lookup='$host', pin=None):
         with TemporaryDirectory() as directory:
             profile = Path(directory) / 'filter.loop.toml'
