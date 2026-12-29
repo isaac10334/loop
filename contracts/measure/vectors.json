@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "cases": [
+    { "input": 21, "expected": { "ok": 42 } },
+    { "input": 0, "expected": { "ok": 0 } },
+    { "input": 2147483647, "expected": { "ok": 4294967294 } },
+    { "input": 2147483648, "expected": { "err": 2147483648 } },
+    { "input": 4294967295, "expected": { "err": 4294967295 } }
+  ]
+}

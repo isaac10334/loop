@@ -105,6 +105,10 @@ bundle into a fresh store. A digest cannot identify a publisher.
   declarations and MoonBit signatures use the same visible argument type
   for both. MoonBit callers must follow the documented ownership rule.
   TypeScript declarations alone do not qualify a TypeScript guest.
+  The [measurement example](../measure-provider/README.md) compiles a
+  synchronous data world to real Rust and TypeScript Components. Its
+  opt-in MoonBit generator profile sorts independent extern helpers.
+  Existing swatch releases keep their original generator pins.
 - Each UTF-8 input is bounded to 2 MiB. A pin must fit in 4 KiB including its
   trailing newline. A release has at most 512 files and
   16 MiB of encoded data. Keep records, generated workspaces and build

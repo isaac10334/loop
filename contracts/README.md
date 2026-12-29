@@ -34,6 +34,12 @@ worlds already live here; guest dependency copies are derived inputs. Tool-only 
 lives in [tooling fixtures](../tooling/fixtures/wit/README.md). Fixtures and
 experimental guest worlds are not supported profiles merely because they exist.
 
+The [measurement world](measure/wit/scale.wit) is an import-free,
+synchronous data example. Its [Rust and TypeScript guest matrix](../examples/measure-provider/README.md)
+separates compilation from warm calls and exercises typed overflow, contract
+skew, import refusal and disposal. The data profile explicitly pins the
+generator variant that orders independent MoonBit helper declarations.
+
 ## Conformance ownership
 
 The sibling root [conformance](../conformance/README.md) contains the first
