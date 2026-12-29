@@ -343,6 +343,9 @@ fn indirect_compute_writes_volume_and_draw_arguments() -> Result<()> {
 #[test]
 fn dry_validation_rejects_stale_entry() {
     let mut p = program();
+    p.shaders[0].insert_str(0, "override scale: f32; ");
+    assert!(format!("{:#}", p.validate(Budget::default()).unwrap_err()).contains("E_GPU_WGSL"));
+    let mut p = program();
     p.shaders[0] = p.shaders[0].replace("advance", "renamed");
     let error = p.validate(Budget::default()).unwrap_err();
     assert!(format!("{error:#}").contains("E_GPU_ENTRY"));

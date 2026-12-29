@@ -243,6 +243,39 @@ impl Instance {
         Ok(())
     }
 
+    fn prepare_component(bytes: &[u8]) -> Result<bindings::RunnerPre<State>> {
+        let mut config = Config::new();
+        config
+            .consume_fuel(true)
+            .epoch_interruption(true)
+            .wasm_component_model(true);
+        let engine = Engine::new(&config)?;
+        let component = Component::from_binary(&engine, bytes)?;
+        transfer::check_other_imports(&component, &[(LOOKUP, "get"), (GPU, "submit")])?;
+        let Some((_, app)) = component.get_export(None, APPLICATION) else {
+            anyhow::bail!("E_PROFILE_APPLICATION: missing {APPLICATION}");
+        };
+        let mut linker = Linker::new(&engine);
+        // Leave only validated WASI adapter members to be filled by trap stubs.
+        bindings::Runner::add_to_linker::<_, HasSelf<_>>(&mut linker, |s| s)?;
+        linker.define_unknown_imports_as_traps(&component)?;
+        let linked = linker
+            .instantiate_pre(&component)
+            .context("E_PROFILE_IMPORT_ABI")?;
+        // RunnerPre resolves interface indices but defers nested function
+        // signatures to instantiation. Check frame before creating a device.
+        let Some((wasmtime::component::types::ComponentItem::ComponentFunc(frame), _)) =
+            component.get_export(Some(&app), "frame")
+        else {
+            anyhow::bail!("E_PROFILE_APPLICATION_ABI: missing frame");
+        };
+        ensure!(!frame.async_(), "E_PROFILE_APPLICATION_ABI: async frame");
+        frame
+            .typecheck::<(Input,), (Result<Vec<u8>, String>,)>(&linked.instance_type())
+            .context("E_PROFILE_APPLICATION_ABI")?;
+        Ok(bindings::RunnerPre::new(linked).context("E_PROFILE_APPLICATION_ABI")?)
+    }
+
     fn open(
         linked: &Linked,
         approved_sha256: &str,
@@ -251,28 +284,10 @@ impl Instance {
         ceilings: Limits,
         device: impl FnOnce(&Program, Budget) -> Result<Session>,
     ) -> Result<Self> {
-        let program = Self::preflight(linked, approved_sha256, &grants, requested, ceilings)?;
+        let program = Self::check_request(linked, approved_sha256, &grants, requested, ceilings)?;
         let size = program.as_ref().map_or([0, 0], |p| [p.width, p.height]);
-        let mut config = Config::new();
-        config
-            .consume_fuel(true)
-            .epoch_interruption(true)
-            .wasm_component_model(true);
-        let engine = Engine::new(&config)?;
-        let component = Component::from_binary(&engine, linked.component())?;
-        transfer::check_other_imports(&component, &[(LOOKUP, "get"), (GPU, "submit")])?;
-        ensure!(
-            component
-                .component_type()
-                .exports(&engine)
-                .any(|(name, _)| name == APPLICATION),
-            "E_PROFILE_APPLICATION: missing {APPLICATION}"
-        );
-        let mut linker = Linker::new(&engine);
-        // Leave only validated WASI adapter members to be filled by trap stubs.
-        bindings::Runner::add_to_linker::<_, HasSelf<_>>(&mut linker, |s| s)?;
-        linker.define_unknown_imports_as_traps(&component)?;
-        let prepared = bindings::RunnerPre::new(linker.instantiate_pre(&component)?)?;
+        let prepared = Self::prepare_component(linked.component())?;
+        let engine = prepared.engine().clone();
         // Resolve adapter constraints before guest start functions can run.
         let session = program
             .as_ref()

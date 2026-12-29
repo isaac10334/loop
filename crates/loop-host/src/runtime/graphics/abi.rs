@@ -60,7 +60,7 @@ impl Program {
             naga::valid::ValidationFlags::all(),
             naga::valid::Capabilities::default(),
         )
-        .validate(&module)
+        .validate_resolved_overrides(&module)
         .context("E_GPU_WGSL: validation")?;
         for (i, pipeline) in self
             .pipelines

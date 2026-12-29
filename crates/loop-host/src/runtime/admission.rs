@@ -90,6 +90,9 @@ impl Instance {
     /// Dry check of the captured closure, grants and stock limits. Device
     /// capabilities are checked again by the session on the selected adapter.
     pub fn check_grants(linked: &Linked, approved_sha256: &str, grants: &Grants) -> Result<()> {
+        if linked.program().is_none() {
+            return Self::check_ports(linked, approved_sha256, grants);
+        }
         Self::preflight(
             linked,
             approved_sha256,
@@ -103,6 +106,30 @@ impl Instance {
     /// No guest execution or GPU allocation. The returned program is data and
     /// cannot be passed as an authorization token to launch_with_limits.
     pub fn preflight(
+        linked: &Linked,
+        approved_sha256: &str,
+        grants: &Grants,
+        requested: Limits,
+        ceilings: Limits,
+    ) -> Result<Option<Program>> {
+        let program = Self::check_request(linked, approved_sha256, grants, requested, ceilings)?;
+        Self::prepare_component(linked.component())?;
+        Ok(program)
+    }
+
+    /// Verify the stock GPU Component ABI before issuing linker reflection.
+    /// No grants are issued and no guest start function runs.
+    pub fn inspect_gpu(linked: &Linked) -> Result<()> {
+        ensure!(
+            linked.importer(super::GPU).is_some() && linked.program().is_some(),
+            "E_GPU_PROGRAM: expected GPU import and program"
+        );
+        Limits::default().check_memory(linked.component())?;
+        Self::prepare_component(linked.component())?;
+        Ok(())
+    }
+
+    pub(super) fn check_request(
         linked: &Linked,
         approved_sha256: &str,
         grants: &Grants,
@@ -130,6 +157,27 @@ impl Instance {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reject_wrong_component_abi_before_start() {
+        let wrong = r#"
+            (core module $m (func (export "frame") (result i32) i32.const 0))
+            (core instance $i (instantiate $m))
+            (func $frame (result u32) (canon lift (core func $i "frame")))
+            (instance (export "loopkit:runtime/application@0.1.0") (export "frame" (func $frame)))"#;
+        let gpu = r#"(import "loopkit:runtime/gpu@0.1.0" (instance (export "submit" (func))))"#;
+        for (source, expected) in [
+            ("(component)".to_owned(), "E_PROFILE_APPLICATION:"),
+            (format!("(component {wrong})"), "E_PROFILE_APPLICATION_ABI"),
+            (format!("(component {gpu} {wrong})"), "E_PROFILE_IMPORT_ABI"),
+        ] {
+            let bytes = wat::parse_str(source).unwrap();
+            let error = Instance::prepare_component(&bytes)
+                .err()
+                .expect("invalid ABI");
+            assert!(error.to_string().starts_with(expected), "{error:#}");
+        }
+    }
 
     #[test]
     fn ceilings_only_tighten() {

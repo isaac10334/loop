@@ -103,6 +103,7 @@ fn gpu_receipt(linked: &Linked) -> Result<Option<serde_json::Value>> {
     };
     let program: Program = serde_json::from_slice(bytes)?;
     let resident = program.validate(Budget::default())?;
+    Instance::inspect_gpu(linked)?;
     let pipelines: Vec<_> = program
         .pipelines
         .iter()
