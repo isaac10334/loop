@@ -263,18 +263,36 @@ through their local checks.
 
 ### Web APIs are host capabilities
 
-**Proposed first test.** Pin a small WebIDL input, generate WIT plus an explicit
-coverage report and exercise an event subscription in a real browser. Distinguish
-mapped types, handwritten adapters, unavailable hosts and denied operations.
-A generated declaration proves neither API support nor isolation. Fail on an
-unhandled overload, callback lifetime or nullable conversion. Revoke a listener
-with events queued and prove disposal. Run the same consumer on another host,
-with either a verified adapter or a precise unsupported result.
+**Verified local example.** The [EventTarget projection](../experiments/scoped-event/coverage.md)
+maps two pinned WebIDL members to an [owned subscription](../experiments/scoped-event/events.wit).
+The [generator](../experiments/scoped-event/generate.ts) rejects changes to the input,
+including new overloads and nullable callbacks with changed signatures.
+It emits WIT, a TypeScript port, documentation and a [coverage manifest](../experiments/scoped-event/coverage.json).
+The same TypeScript consumer runs in Chrome and native Bun. Bun returns
+`unsupported-no-dom` because it has no DOM bridge. The check parses WIT.
+It does not instantiate a Component or exercise the Rust CLI.
 
-Keep direct DOM access in the trusted web host. A mediated subtree needs an
-allowlist for elements, properties, events and URLs, plus limits, input routing
-and teardown. Compare [streamed DOM](https://github.com/polymorph-components/polymorph-stream-dom)
-against the semantic renderer for a bounded control before adding a dependency.
+The [trusted adapter](../experiments/scoped-event/host.ts) resolves a key against
+test-owned buttons. It checks subtree membership at subscription, input and poll.
+Only direct trusted clicks reach the queue. A second click coalesces into the
+single pending slot. The port exposes no DOM references, callback, property
+writes or URLs. Disposal and host abort detach the listener and discard queued
+input. The caller must dispose before dropping the port or abort its owner.
+
+With workspace packages built, Chrome and `wasm-tools` available and
+`PLAYWRIGHT_MODULE` set to an existing Playwright entry file, run
+`bun experiments/scoped-event/verify.ts`. It checks generated files, denial,
+queued revocation and listener counts at 390 and 1440 px. Regenerate with
+`bun experiments/scoped-event/generate.ts` after reviewing any mapping change.
+
+Prefer the semantic surface for ordinary buttons. In the same Chrome trial,
+Enter and pointer activation produce keyed, revisioned, sequenced events.
+The scoped port carries only a pending click and requires manual lifetime checks.
+[polymorph-stream-dom](https://github.com/polymorph-components/polymorph-stream-dom)
+streams DOM mutations. For this control the receiver would also have to police
+node identity, writes, URLs and teardown. We reviewed the protocol without
+installing it. Untrusted pages would need a separately isolated browsing context
+with navigation and storage policy. Native input needs an explicit host bridge.
 A webview, CEF or Servo embeds an engine; none by itself proves containment of
 untrusted pages, navigation, storage or native bridges. Test isolated web content
 separately before offering it to guests. Likewise, native wgpu and browser WebGPU
