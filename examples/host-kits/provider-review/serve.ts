@@ -11,6 +11,7 @@ body { font: 17px/1.5 system-ui; background: #f4f6f9; color: #18334a; margin: 5v
 main { padding: 1.2rem; background: white; border-radius: 12px }
 h1 { margin: 0 0 1rem; font-size: 1.6rem }
 button { font: inherit; margin: .6rem .5rem 0 0; padding: .6rem .9rem; border: 0; border-radius: 6px; cursor: pointer; background: #125e65; color: white }
+[data-loop-key="status"] { display: block }
 button:disabled { opacity: .65 }
 button:focus-visible { outline: 3px solid #ae4b02; outline-offset: 3px }
 ol,textarea { display: block; width: 100%; height: 120px; box-sizing: border-box; overflow: auto; background: #f4f6f9; margin: 1rem 0 0; border: 1px solid #abc; padding: .8rem 2rem }
