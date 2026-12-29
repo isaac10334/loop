@@ -2,7 +2,8 @@
 use super::*;
 use anyhow::ensure;
 use loop_core::workspace_preview::{
-    COMPONENT, DAG_CHECK, DAG_VERIFY, INSPECT, MAX_CATALOG, parse_catalog, read_provider,
+    Binding, COMPONENT, DAG_CHECK, DAG_VERIFY, INSPECT, MAX_CATALOG, Recipe, parse_catalog,
+    read_provider,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -69,6 +70,10 @@ struct Plan {
     id: String,
     target: String,
     provider: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    recipe: Option<Recipe>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    alias_of: Option<String>,
     provenance: String,
     args: Vec<String>,
     cost: &'static str,
@@ -117,7 +122,7 @@ impl Catalog {
         let mut add = |id: &str,
                        provider: &str,
                        source: &str,
-                       profile: Option<String>,
+                       binding: Option<&Binding>,
                        unavailable: Option<String>|
          -> Result<()> {
             ensure!(
@@ -132,7 +137,11 @@ impl Catalog {
                 id: id.into(),
                 provider: provider.into(),
                 provenance: source.into(),
-                target: profile.unwrap_or_else(|| target.into()),
+                target: binding
+                    .and_then(|b| b.profile.clone())
+                    .unwrap_or_else(|| target.into()),
+                recipe: binding.and_then(|b| b.recipe.clone()),
+                alias_of: binding.and_then(|b| b.alias_of.clone()),
                 args: vec![],
                 cost: if provider == DAG_CHECK {
                     "trusted native tools; offline cache, not a sandbox"
@@ -191,7 +200,7 @@ impl Catalog {
                     &binding.id,
                     &binding.provider,
                     "loop.tasks.json",
-                    binding.profile,
+                    Some(&binding),
                     unavailable,
                 )?;
             }
@@ -256,6 +265,12 @@ pub(crate) mod watch;
 pub use browser::browse;
 
 impl Plan {
+    fn label(&self) -> std::borrow::Cow<'_, str> {
+        match &self.alias_of {
+            Some(target) => format!("{} -> {target}", self.id).into(),
+            None => self.id.as_str().into(),
+        }
+    }
     fn read_only(&self) -> bool {
         read_provider(&self.provider)
     }
@@ -495,7 +510,7 @@ pub fn execute(task: Task) -> Result<()> {
                 for p in catalog.plans {
                     println!(
                         "{}  {}  {}  {}  {}",
-                        p.id,
+                        p.label(),
                         p.target,
                         p.provider,
                         p.provenance,
@@ -531,7 +546,8 @@ pub fn execute(task: Task) -> Result<()> {
             !run || expect.is_some(),
             "E_TASK_PIN: review the task plan and pass --expect DIGEST"
         );
-        let check = crate::dag_host::check::Check::prepare(&plan.root, &plan.args)?;
+        let check =
+            crate::dag_host::check::Check::prepare(&plan.root, &plan.args, plan.recipe.as_ref())?;
         plan.dag = Some(serde_json::to_value(&check)?);
         (Some(check), None)
     } else {

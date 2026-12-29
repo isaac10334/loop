@@ -19,6 +19,7 @@ use loop_core::toolchain::{
     ApprovalPolicy, ExecRequest, ExecutionContext, ExecutionGrant, ExecutionMode,
     ToolchainManifest, bytes_digest,
 };
+use loop_core::workspace_preview::{Recipe, plan_check_graph};
 mod snapshot;
 #[cfg(test)]
 use loop_core::toolchain::ToolchainRegistry;
@@ -76,6 +77,26 @@ pub fn load_and_plan(
     let graph = component.plan(ctx)?;
     let plan = plan_dag(graph)?;
     Ok((planner_sha256, plan))
+}
+
+/// Check the operator's pin and runtime before opening the planner, then
+/// validate its graph against the recipe before any declared inputs are read.
+/// A matching recipe grants no execution authority.
+pub fn load_and_plan_recipe(
+    planner_path: &Path,
+    expected_sha256: &str,
+    ctx: &WorkspaceContext,
+    recipe: &Recipe,
+) -> Result<(String, TaskPlan)> {
+    recipe
+        .check_request(expected_sha256, &ctx.js_runtime)
+        .map_err(anyhow::Error::msg)?;
+    let component = TaskPlannerComponent::open_verified(planner_path, expected_sha256)?;
+    let graph = component.plan(ctx)?;
+    let sha256 = component.sha256().to_owned();
+    let plan = plan_check_graph(graph, &sha256, Some(ctx.js_runtime.as_str()), Some(recipe))
+        .map_err(|reason| anyhow::anyhow!("E_TASK_RECIPE: planner graph refused ({reason:?})"))?;
+    Ok((sha256, plan))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -390,6 +411,32 @@ pub fn verify_dag_outputs(receipt: &DagReceipt, plan: &TaskPlan, workspace: &Pat
 mod tests {
     use super::review::{check_current_inputs, coverage, inputs_digest};
     use super::*;
+
+    #[test]
+    fn recipe_rejects_operator_mismatch_before_opening_planner() {
+        let dir = TempDir::new().unwrap();
+        let missing = dir.path().join("absent.wasm");
+        let recipe = Recipe {
+            planner_sha256: bytes_digest(b"expected"),
+            graph_digest: bytes_digest(b"graph"),
+            runtime: "bun".into(),
+            inputs: vec!["src".into()],
+        };
+        for (pin, runtime) in [
+            (bytes_digest(b"other"), "bun"),
+            (recipe.planner_sha256.clone(), "node"),
+        ] {
+            let ctx = WorkspaceContext {
+                workspace_name: "loop".into(),
+                root_digest: bytes_digest(b"workspace"),
+                platform: current_platform().into(),
+                js_runtime: runtime.into(),
+            };
+            let err = load_and_plan_recipe(&missing, &pin, &ctx, &recipe).unwrap_err();
+            assert!(err.to_string().starts_with("E_TASK_RECIPE:"), "{err}");
+        }
+    }
+
     #[test]
     fn scope_requires_observed_files_and_preserves_all_direct_owners() {
         let dir = TempDir::new().unwrap();

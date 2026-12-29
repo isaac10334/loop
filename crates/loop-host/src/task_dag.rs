@@ -44,6 +44,14 @@ pub struct TaskPlannerComponent {
 }
 
 impl TaskPlannerComponent {
+    /// Load the operator-selected local recipe planner under the same byte
+    /// budget during capture and execution review. Never infer trust from a
+    /// package's copy of its own digest.
+    pub fn open_verified(path: &std::path::Path, expected_sha256: &str) -> Result<Self> {
+        let bytes = crate::profile::read(path, 8 * 1024 * 1024)?;
+        Self::compile_verified(&bytes, expected_sha256)
+    }
+
     /// Compile binary Wasm Component bytes and record their exact SHA-256 digest.
     pub fn compile(bytes: &[u8]) -> Result<Self> {
         let sha256 = bytes_digest(bytes);

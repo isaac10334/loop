@@ -1,9 +1,9 @@
-use super::{DAG_CHECK, Receipt, Refusal, Request, parse_catalog};
+use super::{DAG_CHECK, Receipt, Refusal, Request, parse_catalog, plan_check_graph};
 use crate::json::decode_strict_json;
 use crate::meta_graph::{TruthEventKind, WorkspaceGraph, create_truth_event, plan_derived_view};
-use crate::task_dag::{DagError, TaskGraph, TaskPlan, plan_dag};
+use crate::task_dag::{TaskGraph, TaskPlan};
 use crate::toolchain::validate_identifier;
-use crate::workspace::{content_digest, is_valid_digest};
+use crate::workspace::content_digest;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Bound::{Included, Unbounded};
@@ -23,6 +23,7 @@ struct Selection {
 struct Envelope {
     provider: String,
     planner: String,
+    runtime: Option<String>,
     graph: TaskGraph,
 }
 
@@ -65,24 +66,16 @@ pub(super) fn plan(query: &Request) -> Result<Receipt, Refusal> {
     if envelope.provider != binding.provider {
         return Err(Refusal::WrongProvider);
     }
-    if !is_valid_digest(&envelope.planner)
-        || envelope
-            .graph
-            .tasks
-            .iter()
-            .any(|task| task.inputs.iter().collect::<BTreeSet<_>>().len() != task.inputs.len())
-    {
-        return Err(Refusal::InvalidGraph);
-    }
-    let plan = plan_dag(envelope.graph).map_err(|err| match err {
-        DagError::Cycle(_) => Refusal::Cycle,
-        _ => Refusal::InvalidGraph,
-    })?;
-    if plan.tasks.values().any(|task| task.network_allowed)
-        || plan
-            .required_tools
-            .iter()
-            .any(|tool| !profiles.contains(tool))
+    let plan = plan_check_graph(
+        envelope.graph,
+        &envelope.planner,
+        envelope.runtime.as_deref(),
+        binding.recipe.as_ref(),
+    )?;
+    if plan
+        .required_tools
+        .iter()
+        .any(|tool| !profiles.contains(tool))
     {
         return Err(Refusal::MissingCapability);
     }
@@ -366,6 +359,47 @@ mod tests {
             data["provider"] = json!("local:dag-verify@1");
         });
         assert_eq!(plan(&query).err(), Some(Refusal::WrongProvider));
+    }
+
+    #[test]
+    fn a_rehashed_envelope_cannot_override_an_aliased_recipe() {
+        let mut query = request();
+        let old = plan(&query).unwrap();
+        let baseline: TaskPlan = serde_json::from_str(&old.plan).unwrap();
+        change(&mut query.catalog, &mut query.catalog_revision, |doc| {
+            doc["tasks"][0]["aliases"] = json!(["local-check"]);
+            doc["tasks"][0]["recipe"] = json!({
+                "plannerSha256": content_digest("planner"), "runtime": "bun",
+                "graphDigest": baseline.graph_digest, "inputs": ["src"],
+            });
+        });
+        assert_eq!(plan(&query).err(), Some(Refusal::WrongProvider));
+        change(&mut query.graph, &mut query.graph_revision, |doc| {
+            doc["runtime"] = json!("bun");
+        });
+        let canonical = plan(&query).unwrap();
+        query.task = "local-check".into();
+        let alias = plan(&query).unwrap();
+        assert_eq!(alias.plan, old.plan);
+        assert_eq!(alias.inputs, canonical.inputs);
+        assert_ne!(alias.fingerprint, canonical.fingerprint);
+        for (field, value, refusal) in [
+            ("args", json!(["--other"]), Refusal::StaleRevision),
+            (
+                "inputs",
+                json!(["src", "private"]),
+                Refusal::IncompleteSelection,
+            ),
+            ("inputs", json!([]), Refusal::IncompleteSelection),
+            ("inputs", json!(["src", "src"]), Refusal::InvalidGraph),
+            ("deps", json!(["build"]), Refusal::Cycle),
+        ] {
+            let mut altered = query.clone();
+            change(&mut altered.graph, &mut altered.graph_revision, |doc| {
+                doc["graph"]["tasks"][0][field] = value;
+            });
+            assert_eq!(plan(&altered).err(), Some(refusal));
+        }
     }
 
     #[test]

@@ -5,6 +5,8 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
 mod plan;
+mod recipe;
+pub use recipe::{Recipe, plan_check_graph};
 
 pub const DAG_CHECK: &str = "local:dag-check@1";
 pub const DAG_VERIFY: &str = "local:dag-verify@1";
@@ -24,12 +26,18 @@ struct Catalog {
 }
 
 /// A literal binding. Only the host can enable an implementation.
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Binding {
     pub id: String,
     pub provider: String,
     pub profile: Option<String>,
+    pub recipe: Option<Recipe>,
+    #[serde(default)]
+    aliases: Vec<String>,
+    /// Set by discovery only, never accepted as an authored redirect.
+    #[serde(skip)]
+    pub alias_of: Option<String>,
 }
 
 /// Built-in literal bindings that request only reads from the local host.
@@ -45,10 +53,11 @@ pub fn parse_catalog(source: &str) -> Result<Vec<Binding>, String> {
     }
     let value =
         decode_strict_json(source.as_bytes()).map_err(|error| format!("E_TASK_SCHEMA: {error}"))?;
-    if !value["tasks"]
-        .as_array()
-        .is_some_and(|tasks| tasks.iter().all(|task| task.is_object()))
-    {
+    if !value["tasks"].as_array().is_some_and(|tasks| {
+        tasks.iter().all(|task| {
+            task.is_object() && task.get("recipe").is_none_or(serde_json::Value::is_object)
+        })
+    }) {
         return Err("E_TASK_SCHEMA: expected a list of task objects".into());
     }
     let catalog: Catalog =
@@ -57,20 +66,32 @@ pub fn parse_catalog(source: &str) -> Result<Vec<Binding>, String> {
         return Err("E_TASK_SCHEMA: expected version 1".into());
     }
     let mut ids = BTreeSet::new();
-    for binding in &catalog.tasks {
-        let id = &binding.id;
-        if matches!(id.as_str(), "dev" | "run" | "build" | "inspect") || !ids.insert(id) {
-            return Err(format!(
-                "E_TASK_COLLISION: reserved or duplicate intent {id}"
-            ));
+    let mut discovered = Vec::new();
+    for mut binding in catalog.tasks {
+        for id in std::iter::once(&binding.id).chain(&binding.aliases) {
+            if matches!(id.as_str(), "dev" | "run" | "build" | "inspect") || !ids.insert(id.clone())
+            {
+                return Err(format!(
+                    "E_TASK_COLLISION: reserved or duplicate intent {id}"
+                ));
+            }
+            if id.len() > 64
+                || !id.as_bytes().first().is_some_and(u8::is_ascii_lowercase)
+                || !id
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+            {
+                return Err("E_TASK_ID: invalid task name".into());
+            }
         }
-        if id.len() > 64
-            || !id.as_bytes().first().is_some_and(u8::is_ascii_lowercase)
-            || !id
-                .bytes()
-                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
-        {
-            return Err("E_TASK_ID: invalid task name".into());
+        if !binding.aliases.is_empty() && binding.recipe.is_none() || binding.aliases.len() > 16 {
+            return Err("E_TASK_RECIPE: expected at most 16 aliases on a pinned recipe".into());
+        }
+        if let Some(recipe) = &binding.recipe {
+            if binding.provider != DAG_CHECK {
+                return Err("E_TASK_RECIPE: only offline checks accept a recipe".into());
+            }
+            recipe.validate()?;
         }
         match (binding.provider.as_str(), binding.profile.as_deref()) {
             (provider, None) if read_provider(provider) || provider == DAG_CHECK => {}
@@ -87,8 +108,18 @@ pub fn parse_catalog(source: &str) -> Result<Vec<Binding>, String> {
                 ));
             }
         }
+        let aliases = std::mem::take(&mut binding.aliases);
+        let primary = binding.id.clone();
+        discovered.push(binding.clone());
+        for id in aliases {
+            discovered.push(Binding {
+                id,
+                alias_of: Some(primary.clone()),
+                ..binding.clone()
+            });
+        }
     }
-    Ok(catalog.tasks)
+    Ok(discovered)
 }
 
 /// Wire fields correspond to loopkit:workspace-engine/preview-api@0.1.0.

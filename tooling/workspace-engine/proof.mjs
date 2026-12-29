@@ -1,14 +1,13 @@
 // Three consumers, one binary and one set of pinned, public observations.
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
-import { execFileSync, spawnSync } from 'node:child_process';
+import { hash, mutate, withClock } from './vectors.mjs';
+import { spawnSync } from 'node:child_process';
 import { copyFileSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { proveChrome } from './chrome.mjs';
 import { proveIndependent } from './independent.mjs';
 
-const hash = bytes => 'sha256:' + createHash('sha256').update(bytes).digest('hex');
 const directory = mkdtempSync(join(tmpdir(), 'loop-workspace-preview-'));
 const exe = join(directory, process.platform === 'win32' ? 'loop.exe' : 'loop');
 const engine = join(directory, 'engine.wasm');
@@ -46,13 +45,6 @@ function selection() {
   });
 }
 
-function mutate(query, field, change) {
-  const doc = JSON.parse(query[field]);
-  change(doc);
-  const updated = JSON.stringify(doc);
-  const pin = field === 'selection' ? 'revision' : field + 'Revision';
-  return { ...query, [field]: updated, [pin]: hash(updated) };
-}
 
 try {
   copyFileSync(resolve(process.argv[2] ?? 'target/debug/loop.exe'), exe);
@@ -62,14 +54,7 @@ try {
   mkdirSync(join(directory, 'site/workbench'), { recursive: true });
   for (const path of inputs) copyFileSync(path, join(directory, path));
   const bytes = readFileSync(engine), sha256 = hash(bytes);
-  // Preserve the actual preview export. Add only an unreferenced import that
-  // a translator may optimize away, and require denial before translation.
-  const wat = execFileSync('wasm-tools', ['print'], { input: bytes, encoding: 'utf8', maxBuffer: 32 << 20 });
-  const denied = execFileSync('wasm-tools', ['parse'], {
-    input: wat.trimEnd().slice(0, -1) + '(import "clock" (func (result u64))))', maxBuffer: 8 << 20,
-  });
-  const world = data => execFileSync('wasm-tools', ['component', 'wit'], { input: data, encoding: 'utf8' }).replace(/\s+/g, ' ');
-  assert.equal(world(denied).replace('import clock: func() -> u64; ', ''), world(bytes));
+  const denied = withClock(bytes);
   const bad = join(directory, 'denied.wasm');
   writeFileSync(bad, denied);
   const plannerPin = hash(readFileSync(planner));

@@ -151,7 +151,10 @@ fn show(catalog: &Catalog, query: &str) -> Result<()> {
     {
         let text = format!(
             "{} · {} · {} ({})",
-            p.id, p.target, p.provider, p.provenance
+            p.label(),
+            p.target,
+            p.provider,
+            p.provenance
         );
         children.push(json!({"type":"text","key":format!("id{i}"),"text":text}));
         let cost = format!(

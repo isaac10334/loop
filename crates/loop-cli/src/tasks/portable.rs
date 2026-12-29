@@ -1,6 +1,6 @@
 //! Host observations in, read-only Component receipts out. These commands do
 //! not prepare a tool lease or issue the approval accepted by `task run`.
-use super::{DAG_CHECK, literal};
+use super::{DAG_CHECK, literal, parse_catalog};
 use anyhow::{Context, Result, ensure};
 use clap::Args;
 use loop_core::{
@@ -67,18 +67,34 @@ fn catalog(root: &Path) -> Result<String> {
 pub(super) fn capture(options: Capture) -> Result<()> {
     let selection = String::from_utf8(bounded(stdin().lock(), MAX_DOCUMENT)?)?;
     let catalog = catalog(&options.root)?;
-    let bytes = bounded(File::open(options.planner)?, 8 * MAX_DOCUMENT)?;
-    let planner = TaskPlannerComponent::compile_verified(&bytes, &options.planner_sha256)?;
+    let binding = parse_catalog(&catalog)
+        .map_err(anyhow::Error::msg)?
+        .into_iter()
+        .find(|binding| binding.id == options.id)
+        .context("E_TASK_MISSING: unknown capture task")?;
+    ensure!(
+        binding.provider == DAG_CHECK,
+        "E_TASK_PROVIDER: capture requires a DAG check"
+    );
+    if let Some(recipe) = &binding.recipe {
+        recipe
+            .check_request(&options.planner_sha256, &options.js_runtime)
+            .map_err(anyhow::Error::msg)?;
+    }
+    let planner = TaskPlannerComponent::open_verified(&options.planner, &options.planner_sha256)?;
     let graph = planner.plan(&WorkspaceContext {
         workspace_name: options.workspace_name,
         root_digest: compute_workspace_root_digest(&options.root)?,
         platform: current_platform().into(),
-        js_runtime: options.js_runtime,
+        js_runtime: options.js_runtime.clone(),
     })?;
-    let graph = serde_json::json!({
+    let mut envelope = serde_json::json!({
         "provider": DAG_CHECK, "planner": planner.sha256(), "graph": graph,
-    })
-    .to_string();
+    });
+    if binding.recipe.is_some() {
+        envelope["runtime"] = options.js_runtime.into();
+    }
+    let graph = envelope.to_string();
     let request = Request {
         revision: content_digest(&selection),
         selection,

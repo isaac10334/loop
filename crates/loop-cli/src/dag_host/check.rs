@@ -19,6 +19,8 @@ struct Options {
     cache_dir: PathBuf,
     #[arg(long)]
     js_runtime: String,
+    #[arg(long, default_value = "loop")]
+    workspace_name: String,
     #[arg(long, required = true)]
     changed: Vec<String>,
 }
@@ -37,7 +39,11 @@ pub(crate) struct Check {
 }
 
 impl Check {
-    pub(crate) fn prepare(workspace: &Path, args: &[String]) -> Result<Self> {
+    pub(crate) fn prepare(
+        workspace: &Path,
+        args: &[String],
+        recipe: Option<&Recipe>,
+    ) -> Result<Self> {
         let opts = Options::try_parse_from(std::iter::once("check").chain(args.iter().map(String::as_str)))
             .context("E_TASK_ARGS: supply --planner, --planner-sha256, --manifest, --cache-dir, --js-runtime and --changed")?;
         ensure!(
@@ -52,17 +58,20 @@ impl Check {
             cache_dir.is_dir() && !cache_dir.starts_with(workspace),
             "E_TASK_CACHE: select a private cache outside the workspace"
         );
-        let preview = preview(&PlanOptions {
-            planner: opts.planner,
-            planner_sha256: Some(opts.planner_sha256),
-            workspace: workspace.to_owned(),
-            workspace_name: "loop".into(),
-            js_runtime: opts.js_runtime,
-            inputs: true,
-            changed: opts.changed,
-            out: None,
-            json: true,
-        })?;
+        let preview = preview(
+            &PlanOptions {
+                planner: opts.planner,
+                planner_sha256: Some(opts.planner_sha256),
+                workspace: workspace.to_owned(),
+                workspace_name: opts.workspace_name,
+                js_runtime: opts.js_runtime,
+                inputs: true,
+                changed: opts.changed,
+                out: None,
+                json: true,
+            },
+            recipe,
+        )?;
         ensure!(
             preview
                 .plan

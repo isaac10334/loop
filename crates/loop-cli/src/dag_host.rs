@@ -1,9 +1,10 @@
 //! Command-line projection of the public native workspace engine.
-use anyhow::Result;
+use anyhow::{Context, Result};
 use clap::{Args, Subcommand};
 use loop_core::{
     task_dag::{CancellationToken, TaskPlan, WorkspaceContext},
     toolchain::{ExecutionGrant, ExecutionMode, ToolchainRegistry},
+    workspace_preview::Recipe,
 };
 use loop_host::{
     dag_host::*,
@@ -126,7 +127,7 @@ struct Preview {
     declared_by: Coverage,
 }
 
-fn preview(options: &PlanOptions) -> Result<Preview> {
+fn preview(options: &PlanOptions, recipe: Option<&Recipe>) -> Result<Preview> {
     let workspace = options
         .workspace
         .canonicalize()
@@ -138,8 +139,16 @@ fn preview(options: &PlanOptions) -> Result<Preview> {
         platform: current_platform().to_string(),
         js_runtime: options.js_runtime.clone(),
     };
-    let (planner_sha256, plan) =
-        load_and_plan(&options.planner, options.planner_sha256.as_deref(), &ctx)?;
+    let pin = options.planner_sha256.as_deref();
+    let (planner_sha256, plan) = match recipe {
+        Some(recipe) => load_and_plan_recipe(
+            &options.planner,
+            pin.context("E_TASK_RECIPE: supply --planner-sha256")?,
+            &ctx,
+            recipe,
+        )?,
+        None => load_and_plan(&options.planner, pin, &ctx)?,
+    };
     let (inputs_digest, declared_by) = if options.inputs {
         let (digest, covered) = review_inputs(
             &workspace,
@@ -165,7 +174,7 @@ fn preview(options: &PlanOptions) -> Result<Preview> {
 
 /// Execute `loop plan ...`.
 pub fn execute_plan(options: PlanOptions) -> Result<()> {
-    let out = preview(&options)?;
+    let out = preview(&options, None)?;
     if let Some(out_path) = &options.out {
         if let Some(parent) = out_path.parent() {
             fs::create_dir_all(parent)?;
