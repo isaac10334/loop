@@ -139,6 +139,7 @@ fn relocated_guest_decisions() {
         ],
         "failed",
     );
+    assert_eq!(failed["invoked"], true);
     assert!(
         failed["diagnostics"][0]["message"]
             .as_str()

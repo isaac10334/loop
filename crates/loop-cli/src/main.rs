@@ -296,13 +296,6 @@ fn main() {
                 "E_RUNTIME".to_owned()
             };
             let failure = kit_commands::KitError { code, message };
-            if args.first().is_some_and(|s| s == "task") && args.iter().any(|s| s == "--json") {
-                let mut report = decision::Decision::failure(&error);
-                report["operation"] = serde_json::json!("task");
-                report["diagnostics"][0]["phase"] = serde_json::json!("invocation");
-                println!("{report}");
-                std::process::exit(failure.exit_code());
-            }
             if args.iter().any(|arg| arg == "--json") {
                 println!(
                     "{}",

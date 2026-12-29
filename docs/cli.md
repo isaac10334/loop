@@ -370,7 +370,7 @@ profile commands. Only exit zero with `status: invoked` and `invoked: true`
 confirms a successful call. Check the output or frame response too.
 `inspected`, `approved` and `revoked` describe operations without a guest call.
 On `denied`, `unsupported` or `failed`, check `diagnostics` and `repair`.
-A null `invoked` means the failure leaves invocation uncertain. A TUI render
+A null `invoked` means the failure leaves invocation uncertain. A typed guest error or a TUI render
 failure after a guest returned has `invoked: true` and a nonzero exit.
 
 ## Create a desktop application

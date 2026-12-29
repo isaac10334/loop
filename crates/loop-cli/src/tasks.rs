@@ -558,14 +558,30 @@ pub fn execute(task: Task) -> Result<()> {
         Task::Plan(s) => (s, false),
         Task::Run(s) => (s, true),
     };
+    let catalog = Catalog::discover(&selection.root)?;
+    let guest_json = selection.json
+        && catalog
+            .select(&selection.id)
+            .is_ok_and(|plan| plan.provider == COMPONENT);
+    let result = execute_selection(catalog, selection, run);
+    if guest_json && let Err(error) = &result {
+        let mut report = decision::Decision::failure(error);
+        report["operation"] = json!("task");
+        report["diagnostics"][0]["phase"] = json!("invocation");
+        println!("{report}");
+        std::process::exit(kit_commands::KitError::from(format!("{error:#}")).exit_code());
+    }
+    result
+}
+
+fn execute_selection(catalog: Catalog, selection: Selection, run: bool) -> Result<()> {
     let Selection {
         id,
-        root,
         json,
         expect,
         args,
+        ..
     } = selection;
-    let catalog = Catalog::discover(&root)?;
     let dev = catalog
         .select("dev")
         .ok()

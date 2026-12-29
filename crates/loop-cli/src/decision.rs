@@ -86,7 +86,11 @@ impl Decision {
         };
         let mut report =
             status.report(json!({"diagnostics":[{"code":code,"message":message}],"repair":repair}));
-        if code == "E_EZ_FRAME" {
+        // These diagnostics can only follow a returned call, including a typed guest error.
+        if matches!(
+            code,
+            "E_EZ_FRAME" | "E_FRAME" | "E_FRAME_INVALID" | "E_FRAME_EXHAUSTED"
+        ) {
             report["invoked"] = json!(true);
         }
         report
