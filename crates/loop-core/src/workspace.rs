@@ -53,6 +53,24 @@ fn is_windows_reserved_device(segment: &str) -> bool {
             && matches!(lower.as_bytes()[3], b'1'..=b'9'))
 }
 
+/// Whether a component profile or bundle member is a portable flat filename.
+/// This profile reserves COM0 and LPT0 in addition to the usual device names.
+pub fn is_profile_filename(name: &str) -> bool {
+    let stem = name.split('.').next().unwrap_or_default();
+    !is_windows_reserved_device(name)
+        && !stem.eq_ignore_ascii_case("COM0")
+        && !stem.eq_ignore_ascii_case("LPT0")
+        && name.len() <= 160
+        && name
+            .as_bytes()
+            .first()
+            .is_some_and(u8::is_ascii_alphanumeric)
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+        && !name.ends_with('.')
+}
+
 /// Validate a portable virtual project path (rejects traversal, `.git`,
 /// trailing dots, non-ASCII/special chars, and Windows reserved device names).
 pub fn validate_source_path(path: &str) -> Result<&str, WorkspaceError> {

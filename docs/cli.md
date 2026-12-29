@@ -76,7 +76,49 @@ accepts pinned read providers and the [offline check](#run-a-reviewed-offline-ch
 lowercase ASCII letter and contain at most 64 lowercase letters, digits or
 hyphens. Duplicate names, reserved names (`dev`, `build`, `run`, `inspect`),
 unknown providers, unexpected fields and unsupported arguments are errors.
-The TOML and task files each have a 64 KiB limit.
+The TOML and task files each have a 64 KiB limit. Literal task inputs must be
+regular files with one link. The planner's root digest probes `Cargo.toml`,
+`Cargo.lock` and `package.json` when present. Each must satisfy the same file
+rule and fit within 1 MiB.
+
+### Preview a named check offline
+
+Use `task capture` on a host with the graph planner, then take the resulting
+query to a host with the [workspace engine](../contracts/workspace-engine/wit/preview.wit).
+The query contains file digests, task arguments and the exact catalog. Review
+those disclosures before sharing it. Neither command leases a tool.
+
+The [three-host check](../scripts/test-workspace-engine.ps1) builds the engine
+and runs a [complete example](../tooling/workspace-engine/proof.mjs) against
+the repository's `check` task. It needs a source-built CLI, cached locked
+Rust dependencies, `wasm32-unknown-unknown` on the chosen toolchain and
+`wasm32-wasip2` on the repository toolchain. It uses `wasm-tools`, Wasmtime
+with WAVE support, Node, the workspace's jco, Chrome and Playwright. Set
+`PLAYWRIGHT_MODULE` to an installed Playwright entry point if Node cannot
+resolve it. Run `./scripts/test-workspace-engine.ps1 -Binary target/debug/loop.exe`
+from the repository root. The script prints the tested digests.
+
+For your own check, prepare a UTF-8 selection document with `workspace` (a
+[`WorkspaceGraph`](../crates/loop-core/src/meta_graph.rs)) and `selectedNodes`
+(an array of root node IDs). Include dependencies, file digests and every
+file under each declared input directory. The host supplies the observation.
+The engine cannot discover files that the host left out of the graph.
+
+```bash
+loop-dev task capture check --root . --planner "$PLANNER" --planner-sha256 "$PLANNER_PIN" \
+  --js-runtime bun-workbench --profile bun <selection.json >query.json
+loop-dev task preview --root . --engine "$ENGINE" --sha256 "$ENGINE_PIN" <query.json
+```
+
+Retain independently reviewed pins in `sha256:<lowercase hex>` form. Capture
+calls the planner's existing `plan(ctx)` export. Preview rereads the literal
+catalog and checks it against the captured revision. It uses the selection
+and graph in the query, without walking the local source tree. A planned
+reply carries the JSON plan, partial view, declared inputs and a fingerprint.
+A refusal carries a typed reason and exits nonzero. A missing import, bad
+binary, wrong engine pin or trap fails before a receipt is available.
+Recapture edited inputs and review them again. A preview fingerprint cannot
+replace the [host's execution approval](#run-a-reviewed-offline-check).
 
 ### Check whether a DAG receipt still covers the declared inputs (source build)
 

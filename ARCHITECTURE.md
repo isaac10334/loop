@@ -36,8 +36,11 @@ Three local paths answer different questions:
   observer cannot submit work. The [Rust host-plan resolver](specs/host-kits.md#resolved-plan-data-only-boundary)
   also runs in browser Wasm; that resolves kit composition, not workspace jobs.
 
-The [portable engine target](specs/derived-workspace-and-meta-graph.md#one-engine-several-hosts)
-connects these paths. It is not yet a single shipped service.
+The [portable preview](specs/derived-workspace-and-meta-graph.md#one-engine-several-hosts)
+connects partial file selection to a named task. One import-free Component
+uses the Rust catalog parser, view resolver and DAG planner. Its receipt is
+independent of the checkout path. Hosts still own observations, admission,
+execution and persistence. The browser observer remains read-only.
 
 The source candidate separates installation, planning and live authority:
 

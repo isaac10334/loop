@@ -15,6 +15,7 @@ metadata never grants access. Existing identities remain compatibility contracts
 | [Validator](checks/wit/contract.wit) | [MoonBit byte oracle](../examples/moonbit-check/README.md); not proof of portable compilation. |
 | [Document tool](document-tool/wit/document.wit) | [Semantic guest conformance](../conformance/README.md#semantic-document-component) is narrower than the [async proposal](../specs/async-document-runtime.md). |
 | [Task planner](workspace-dag/wit/task-dag.wit) | Component exports a graph. It cannot spawn the tools it names. |
+| [Workspace preview](workspace-engine/wit/preview.wit) | Import-free [named check](../docs/cli.md#preview-a-named-check-offline) over a pinned catalog, partial selection and graph. A receipt grants no execution rights. |
 | [Toolchain](workspace-toolchain/wit/toolchain.wit) | Consumer-side lease and execution resources; the [provider registry](../crates/loop-core/src/toolchain.rs) is a Rust API, not a guest plugin ABI. |
 | [Task panel](task-panel/wit/panel.wit) and [parent](task-panel/wit/parent.wit) | [Local inspector](../tooling/task-inspector/README.md) with a bounded child slot, not arbitrary extension management. |
 | [CapTP](captp/wit/captp.wit) | [Protocol and native transport evidence](../crates/loop-captp/README.md); not a deployed remote execution service. |

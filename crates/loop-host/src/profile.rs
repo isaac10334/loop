@@ -63,26 +63,8 @@ pub(crate) fn read(path: &Path, max: u64) -> Result<Vec<u8>> {
 
 /// Validate a flat bundle member before joining it to a trusted directory.
 pub fn check_filename(name: &str) -> Result<()> {
-    let stem = name
-        .split('.')
-        .next()
-        .unwrap_or_default()
-        .to_ascii_uppercase();
-    let device = matches!(stem.as_str(), "CON" | "NUL" | "PRN" | "AUX")
-        || (stem.len() == 4
-            && (stem.starts_with("COM") || stem.starts_with("LPT"))
-            && stem.as_bytes()[3].is_ascii_digit());
     ensure!(
-        !device
-            && name.len() <= 160
-            && name
-                .as_bytes()
-                .first()
-                .is_some_and(u8::is_ascii_alphanumeric)
-            && name
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
-            && !name.ends_with('.'),
+        loop_core::workspace::is_profile_filename(name),
         "E_PROFILE_PATH: expected portable filename, got {name:?}"
     );
     Ok(())

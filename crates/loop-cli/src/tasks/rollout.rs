@@ -2,7 +2,7 @@
 use super::*;
 use loop_cloud::{RegistryPin, registry_pins};
 
-pub(super) const PROVIDER: &str = "local:registry-rollout@1";
+pub(super) use loop_core::workspace_preview::ROLLOUT as PROVIDER;
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]

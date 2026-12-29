@@ -341,6 +341,7 @@ pub mod transfer;
 /// Language-agnostic black-box WIT-boundary oracle runner for Wasm Components.
 pub mod wit_oracle;
 pub mod workspace;
+pub mod workspace_preview;
 
 #[cfg(test)]
 mod tests {
