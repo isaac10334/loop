@@ -1,7 +1,7 @@
 import {bundle} from './bundle';
 import {manage,type Request} from './manager';
 export function parse(args:string[]):Request {
- const operation=args.shift(); if(!['list','inspect','install','update','remove','recover'].includes(operation!)) throw Error('E_SKILL_OPERATION');
+ const operation=args.shift(); if(!['list','show','inspect','install','update','remove','recover'].includes(operation!)) throw Error('E_SKILL_OPERATION');
  const request:Request={operation:operation as Request['operation']}; if(operation!=='list') {request.id=args.shift(); if(!request.id||request.id.startsWith('-')) throw Error('E_SKILL_ID');}
  const seen=new Set<string>();
  while(args.length) {const flag=args.shift()!; if(seen.has(flag)) throw Error('E_SKILL_FLAGS'); seen.add(flag);

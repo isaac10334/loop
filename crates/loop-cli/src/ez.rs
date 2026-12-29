@@ -1,5 +1,6 @@
 //! `loop ez` verifies cloud digests and requires deny-by-default capability approval.
 
+use crate::decision::Decision;
 use anyhow::{Context, Result, anyhow, bail};
 use clap::Args;
 pub use loop_cloud::blob::sha256_hex;
@@ -129,7 +130,7 @@ pub async fn run_with_io<W: Write, R: BufRead>(
             writeln!(
                 out,
                 "{}",
-                json!({"status":"inspected","digest":digest,"plan":plan,"supported":supported,"invoked":false})
+                Decision::Inspected.report(json!({"format":"loop-ez-result-v1","digest":digest,"plan":plan,"supported":supported,"repair":(!supported).then_some("Requires an import-free invoke-v1 Component. Review linked applications with loop compose.")}))
             )?;
         } else {
             writeln!(
@@ -169,10 +170,11 @@ pub async fn run_with_io<W: Write, R: BufRead>(
         writeln!(
             out,
             "{}",
-            json!({"format":"loop-ez-result-v1","status":"invoked","digest":digest,"output":output})
+            Decision::Invoked
+                .report(json!({"format":"loop-ez-result-v1","digest":digest,"output":output}))
         )?;
     } else {
-        writeln!(out, "{output}")?;
+        writeln!(out, "Guest invoked (invoke-v1)\n{output}")?;
     }
     Ok(())
 }
@@ -360,7 +362,7 @@ pub fn authorize_capabilities<W: Write, R: BufRead>(
     }
 
     Err(anyhow!(
-        "E_CAPABILITY_DENIED: unapproved capabilities: {} (pass --grant <cap> or --allow-all)",
+        "E_CAPABILITY_DENIED: unapproved capabilities: {} (invoke-v1 cannot bind imports)",
         missing.join(", ")
     ))
 }

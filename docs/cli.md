@@ -79,7 +79,7 @@ For a custom **read-only** name, put this literal in `hello/loop.tasks.json`:
 ```
 
 Run `loop-dev task run explain --root hello --json`. The current extension
-accepts pinned read providers and the [offline check](#run-a-reviewed-offline-check), not arbitrary commands. IDs start with a
+accepts pinned read providers, [linked Components](#review-a-linked-guest-source-build) and the [offline check](#run-a-reviewed-offline-check). IDs start with a
 lowercase ASCII letter and contain at most 64 lowercase letters, digits or
 hyphens. Duplicate names, reserved names (`dev`, `build`, `run`, `inspect`),
 unknown providers, unexpected fields and unsupported arguments are errors.
@@ -347,6 +347,31 @@ be bound with `--grant` alone. A core module, missing provider or trap now exits
 unsuccessfully instead of producing a success receipt or placeholder view.
 Default `tui` mode requires the guest to return a semantic frame; choose
 `--mode native` for other output.
+
+## Review a linked guest (source build)
+
+Run `loop-dev compose app.loop.toml` to check the pinned application and
+its bindings. For a headless run, supply the reviewed profile SHA with
+`loop-dev run app.loop.toml --headless --approve-plan SHA --json`.
+The profile pin covers the assembly. Review additional grants separately.
+A task digest also binds the arguments and host selection.
+
+For a task bound to that profile with provider `local:component@1`, type
+`help preview` in the task browser, substituting your task ID for `preview`.
+Use `plan preview -- --headless --approve-plan SHA` and append
+`--lookup NODE:KEY=VALUE` only for an authorized lookup. The browser accepts
+whitespace-separated arguments here. Review the binary, root, arguments and
+availability. Planning grants nothing. Type `start trusted-host` then `logs`,
+or `cancel` to discard the selection. For scripts see
+`loop-dev skills show loop-component`.
+
+Read `schemaVersion: 1` results from `ez --json`, linked runs, and named
+profile commands. Only exit zero with `status: invoked` and `invoked: true`
+confirms a successful call. Check the output or frame response too.
+`inspected`, `approved` and `revoked` describe operations without a guest call.
+On `denied`, `unsupported` or `failed`, check `diagnostics` and `repair`.
+A null `invoked` means the failure leaves invocation uncertain. A TUI render
+failure after a guest returned has `invoked: true` and a nonzero exit.
 
 ## Create a desktop application
 

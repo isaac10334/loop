@@ -22,7 +22,12 @@ worker file. List needs no destination:
 
 ```powershell
 loop skills list --json
+loop skills show loop-component --json
 ```
+
+Use `show ID` to read the validated, bundled SKILL.md in the JSON `markdown` field.
+It needs no destination and accepts only the ID and optional `--json`. The Component
+skill covers pinned invoke-v1 calls, provider-bound tasks and revocable local profiles.
 
 For the other verbs, select an existing root, scope and adapter. These examples use
 an isolated project fixture. Create that fixture yourself before invoking the manager.

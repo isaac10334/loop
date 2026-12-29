@@ -407,7 +407,7 @@ impl Plan {
             } else if self.id == "dev" && (kit.use_remembered || kit.remember_here) {
                 Some("live dev requires one-shot consent".into())
             } else if !kit.trust_local_config && !kit.use_remembered {
-                Some("select --trust-local-config once or recheck with --use-remembered".into())
+                Some("cancel, select --trust-local-config once, add --remember-here for bounded local consent or recheck with --use-remembered".into())
             } else {
                 None
             };
@@ -492,7 +492,10 @@ impl Plan {
                 pin == linked.sha256(),
                 "E_TASK_STALE: profile changed; review loop compose"
             );
-            self.unavailable = None;
+            self.unavailable = composed
+                .check_bindings(&linked, pin)
+                .err()
+                .map(|e| e.to_string());
         }
         self.cost = "pinned local Component; no build or config execution";
         self.input_digest = sha256_bytes(&serde_json::to_vec(&(
@@ -507,7 +510,8 @@ impl Plan {
         Ok(format!("{:x}", Sha256::digest(serde_json::to_vec(self)?)))
     }
     fn preview(&self) -> Result<serde_json::Value> {
-        Ok(json!({"schemaVersion":1,"plan":self,"digest":self.digest()?}))
+        Ok(decision::Decision::Inspected
+            .report(json!({"binary":std::env::current_exe()?,"plan":self,"digest":self.digest()?})))
     }
 }
 
@@ -631,10 +635,13 @@ pub fn execute(task: Task) -> Result<()> {
         );
     } else {
         ensure!(
-            !json,
+            !json || plan.provider == COMPONENT,
             "E_TASK_ARGS: use -- --json for a game or configured kit; legacy tasks retain provider output"
         );
         if let Some(reason) = plan.unavailable {
+            if plan.provider == COMPONENT && reason.starts_with("E_") {
+                bail!("{reason}");
+            }
             bail!("E_TASK_UNAVAILABLE: {reason}");
         }
         dispatch(command.context("E_TASK_PROVIDER: missing dispatch")?)?;

@@ -6,6 +6,7 @@ mod cloud;
 mod composed;
 mod config_process;
 mod dag_host;
+mod decision;
 mod dev;
 mod ez;
 mod native;
@@ -34,6 +35,7 @@ use std::path::{Path, PathBuf};
 #[command(
     name = "loop",
     version,
+    after_help = "Review local bytes with loop ez FILE --inspect --json or loop compose APP.loop.toml. See loop skills show loop-component.",
     about = "Create, build and run local component applications and trusted host kits"
 )]
 struct Cli {
@@ -119,6 +121,9 @@ enum Command {
         command: Add,
     },
     /// Build sources and run (native wgpu viewport or `--headless` replay for Rust game hosts, or trusted host config).
+    #[command(
+        after_help = "Review a linked guest with loop compose APP.loop.toml, then use --approve-plan SHA --headless --json. For import-free invoke-v1 use loop ez FILE --inspect --json. Preview with loop task plan run --json -- --config loop.config.ts --target ID. Cancel by stopping here, use --trust-local-config once or add --remember-here for this scope. Config trust grants no guest capabilities."
+    )]
     Run {
         /// Replay an approved local linked profile, without overrides or project config.
         #[arg(long, exclusive = true)]
@@ -253,9 +258,9 @@ enum Command {
         #[command(subcommand)]
         command: cloud::CloudCommand,
     },
-    /// Fetch and execute a verified component from Loop Cloud or local path with explicit capability grants (TUI or native).
+    /// Inspect or invoke an import-free invoke-v1 Component (TUI or native).
     Ez(ez::EzOptions),
-    /// Offline bundled skills. Mutations plan unless --write is explicit.
+    /// Read offline guidance with skills show ID. Mutations plan unless --write is explicit.
     Skills {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,
@@ -291,6 +296,13 @@ fn main() {
                 "E_RUNTIME".to_owned()
             };
             let failure = kit_commands::KitError { code, message };
+            if args.first().is_some_and(|s| s == "task") && args.iter().any(|s| s == "--json") {
+                let mut report = decision::Decision::failure(&error);
+                report["operation"] = serde_json::json!("task");
+                report["diagnostics"][0]["phase"] = serde_json::json!("invocation");
+                println!("{report}");
+                std::process::exit(failure.exit_code());
+            }
             if args.iter().any(|arg| arg == "--json") {
                 println!(
                     "{}",
@@ -387,7 +399,32 @@ fn execute() -> Result<()> {
     {
         return tasks::browse(Path::new("."));
     }
-    dispatch(Cli::parse().command)
+    let command = Cli::parse().command;
+    // Select the output contract from parsed options, never from guest input.
+    let guest_json = match &command {
+        Command::Ez(options) => Some(options.json),
+        Command::Compose { .. } | Command::Run { named: Some(_), .. } => Some(true),
+        Command::Profile { command } if command.reports_guest() => Some(true),
+        Command::Run {
+            path,
+            composed,
+            kit,
+            ..
+        } if composed.approve_plan.is_some() || composed::is_profile(path) => Some(kit.json),
+        _ => None,
+    };
+    if let Err(error) = dispatch(command) {
+        let Some(json) = guest_json else {
+            return Err(error);
+        };
+        let report = decision::Decision::failure(&error);
+        if json {
+            println!("{report}");
+        }
+        eprintln!("error: {error:#}\n{}", report["repair"].as_str().unwrap());
+        std::process::exit(1);
+    }
+    Ok(())
 }
 fn dispatch(command: Command) -> Result<()> {
     match command {

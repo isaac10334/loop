@@ -6,7 +6,7 @@ export const hash = (bytes: string | Uint8Array) => createHash('sha256').update(
 export type Inventory = { path: string; bytes: number; sha256: string }[];
 export interface Entry { id: string; version: string; description: string; compatibility: {managerSchema:number;catalogSchema:number;adapters:Record<string,number>}; source:{kind:string;relativeRoot:string}; digest:{algorithm:string;value:string}; inventory:Inventory; destinations:string[] }
 export interface Bundle { schemaVersion:number; entries:Entry[]; files:Record<string,Uint8Array> }
-export interface Request { operation:'list'|'inspect'|'install'|'update'|'remove'|'recover'; id?:string; scope?:'project'|'user'; root?:string; adapter?:string; version?:string; write?:boolean; dryRun?:boolean; planDigest?:string }
+export interface Request { operation:'list'|'show'|'inspect'|'install'|'update'|'remove'|'recover'; id?:string; scope?:'project'|'user'; root?:string; adapter?:string; version?:string; write?:boolean; dryRun?:boolean; planDigest?:string }
 export interface Result { schemaVersion:1; operation:string; request:Request; status:string; applied:boolean; actions:unknown[]; conflicts:string[]; recovery:string|null; [key:string]:unknown }
 function fail(message:string):never { throw new Error(message); }
 export function portable(value:string):string {
@@ -51,6 +51,12 @@ export function manage(bundle:Bundle, request:Request, hooks:{fault?:(phase:stri
  validateBundle(bundle); if(request.write && request.dryRun) fail('E_SKILL_FLAGS');
  if(request.operation==='list') { if(request.write) fail('E_SKILL_FLAGS'); return {...result,status:'ok',entries:bundle.entries.map(({id,version,description,digest})=>({id,version,description,digest}))}; }
  const entry=bundle.entries.find(e=>e.id===request.id); if(!entry) fail('E_SKILL_ID');
+ if(request.operation==='show') {
+  if(Object.keys(request).some(k=>k!=='operation' && k!=='id')) fail('E_SKILL_FLAGS');
+  const bytes=bundle.files[entry.source.relativeRoot+'/SKILL.md'];
+  if(!bytes) fail('E_SKILL_PAYLOAD');
+  return {...result,status:'ok',version:entry.version,digest:entry.digest,markdown:new TextDecoder('utf-8',{fatal:true}).decode(bytes)};
+ }
  if(request.version && request.version!==entry.version) fail('E_SKILL_VERSION');
  if(request.adapter!=='codex-v1'||!entry.destinations.includes(request.adapter)||entry.compatibility.adapters[request.adapter]!==1) fail('E_SKILL_ADAPTER');
  if(!request.root || !['project','user'].includes(request.scope!)) fail('E_SKILL_ROOT');

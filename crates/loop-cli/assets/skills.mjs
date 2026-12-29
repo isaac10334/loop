@@ -99,13 +99,13 @@ var catalog_default = {
       },
       digest: {
         algorithm: "sha256",
-        value: "750e1c6512108d943bd3e9649bd1c8ada089b2f77575290eeacd9a94f464cf74"
+        value: "e7a6b999cc4f137eee6bf806c5e41579cf136b54c71f5ecbafb99d4093956bf7"
       },
       inventory: [
         {
           path: "SKILL.md",
-          bytes: 950,
-          sha256: "2cbb24147da1853442365164aa20e88311267cad46282d1a2e2520b54c615b39"
+          bytes: 2574,
+          sha256: "558b32f99c34f75991f1fc81dc29efb7c5073f5ce1402c21bf44846c185a0c5a"
         }
       ],
       destinations: [
@@ -303,7 +303,7 @@ platform. \`RecordingSurface\` proves semantic behavior, not DOM/native acceptan
 var SKILL_default2 = "---\nname: loop-workspace\ndescription: Discover Loop tasks and review a pinned plan before running a trusted workspace check.\n---\n\n# Run a workspace task\n\n1. Check `loop --version` and `loop task list --root . --json`. Pick the exact task ID. Never interpret an ID as a shell command.\n2. Use `loop task plan inspect --root . --json`. Check the canonical root, provider, requested operations, cost and `unavailable`. A plan grants nothing. Run the read-only binding with `loop task run inspect --root . --expect <digest> --json`.\n3. For a Rust TOML app preview, plan `loop task plan dev --json -- --once --offline`. Review the build scripts as same-user code. With authorization, use `loop task run dev --expect <digest> -- --once --offline`. On 0.2.0 use `run` with `--offline --headless` instead. Do not enable config trust to fix missing tools.\n4. On `E_TASK_STALE`, compare the changed files and plan again. Do not retry without the digest. A preview is not a complete record of arbitrary host reads. Report the exact command, digest, first failed check and smallest proposed fix.\n";
 
 // skills/loop-component/SKILL.md
-var SKILL_default3 = "---\nname: loop-component\ndescription: Create, build and check a local Loop Component against its declared WIT world.\n---\n\n# Check a Component\n\nInspect `loop create --help` and `loop build --help` on the selected binary. In a new directory, with permission to create files, run `loop create sample --template component --language rust --yes`. Read the generated manifest, WIT, source and lock before executing build scripts. Keep the package version and imported and exported interface identities intact.\n\nFor a prepared Rust cache, run `loop build sample --offline` then `loop run sample --offline --headless`. Record the actual output. A valid Wasm header, interface listing or approval is not a successful invocation. To debug a custom world inspect `loop run --help` for `--wit-input` and check the project profile before supplying a typed call. Do not substitute the app runner for an unsupported world or add imports to make a denial disappear.\n";
+var SKILL_default3 = "---\nname: loop-component\ndescription: Create, build and check a local Loop Component against its declared WIT world.\n---\n\n# Check a Component\n\nInspect `loop create --help` and `loop build --help` on the selected binary. In a new directory, with permission to create files, run `loop create sample --template component --language rust --yes`. Read the generated manifest, WIT, source and lock before executing build scripts. Keep the package version and imported and exported interface identities intact.\n\nFor a prepared Rust cache, run `loop build sample --offline` then `loop run sample --offline --headless`. Record the actual output. A valid Wasm header, interface listing or approval is not a successful invocation. To debug a custom world inspect `loop run --help` for `--wit-input` and check the project profile before supplying a typed call. Do not substitute the app runner for an unsupported world or add imports to make a denial disappear.\n\n## Review and repair a local run\n\nUse the same binary and project throughout. For import-free bytes, run `loop ez app.wasm --mode native --inspect --json`. Check `supported` and the plan. Repeat with the same input and mode, replacing `--inspect` with `--expect DIGEST`. TUI mode requires a semantic frame. After `E_EZ_FRAME` the guest already returned. Review native mode before retrying. Grants cannot add imports to invoke-v1.\n\nFor a linked application, run `loop compose app.loop.toml`. Compare pinned files, importer and host bindings with the approved scope. A lookup needs an exact operator-supplied `--lookup NODE:KEY=VALUE`. Never invent a missing grant. For a task named preview, use `loop task plan preview --json -- --headless --approve-plan SHA` with the reviewed profile sha256 and any authorized lookup appended. Check binary, root, arguments and availability. Change `plan preview` to `run preview --expect DIGEST` using the task digest and keeping all options. On drift stop and compare the files before a new review.\n\nTo reuse local consent, review `loop profile preview NAME app.loop.toml --headless` with the same bindings. Only with permission repeat as `profile approve` with `--approve APPROVAL` from that preview. Use `loop run --named NAME` without overrides. `loop profile revoke NAME` blocks future replay. Config trust is separate.\n\nRequire exit zero, `status: invoked`, `invoked: true` and the expected output or frame response. Inspection, approval and revocation never run the guest. On nonzero exit read diagnostics and repair. A null invoked value means execution could not be established.\n";
 
 // skills/loop-troubleshoot/SKILL.md
 var SKILL_default4 = `---
@@ -507,6 +507,14 @@ function manage(bundle2, request, hooks = {}) {
     const entry = bundle2.entries.find((e) => e.id === request.id);
     if (!entry)
       fail("E_SKILL_ID");
+    if (request.operation === "show") {
+      if (Object.keys(request).some((k) => k !== "operation" && k !== "id"))
+        fail("E_SKILL_FLAGS");
+      const bytes = bundle2.files[entry.source.relativeRoot + "/SKILL.md"];
+      if (!bytes)
+        fail("E_SKILL_PAYLOAD");
+      return { ...result, status: "ok", version: entry.version, digest: entry.digest, markdown: new TextDecoder("utf-8", { fatal: true }).decode(bytes) };
+    }
     if (request.version && request.version !== entry.version)
       fail("E_SKILL_VERSION");
     if (request.adapter !== "codex-v1" || !entry.destinations.includes(request.adapter) || entry.compatibility.adapters[request.adapter] !== 1)
@@ -708,7 +716,7 @@ function manage(bundle2, request, hooks = {}) {
 // crates/loop-cli/host-tools/skills/cli.ts
 function parse2(args) {
   const operation = args.shift();
-  if (!["list", "inspect", "install", "update", "remove", "recover"].includes(operation))
+  if (!["list", "show", "inspect", "install", "update", "remove", "recover"].includes(operation))
     throw Error("E_SKILL_OPERATION");
   const request = { operation };
   if (operation !== "list") {
