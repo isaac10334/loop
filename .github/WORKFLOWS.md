@@ -18,11 +18,26 @@ no verification.
 
 TypeScript checks also run on matching main pushes. The Windows clean room seeds Rust
 dependencies on successful main pushes that touch its build metadata or workflow.
-PRs only restore. A cache miss runs the same build. The CLI, other workspace
-crates, ZIP, starters and receipts are rebuilt, never taken from an earlier run.
+PRs only restore. On a partial match, the pinned cache action normally removes
+files older than a week, even from a recently saved archive. The PR maps the
+action's cleanup path to an unused directory so Cargo can reuse dependencies
+whose fingerprints still match. Main retains automatic pruning before upload.
+All runs clean workspace members before building. A cache miss runs the same
+build. The CLI, other workspace crates, ZIP, starters and receipts are rebuilt,
+never taken from an earlier run.
 Use manual dispatch for a cold check. Publication workflows do not use the Rust
 cache. Check the actual jobs for the reviewed SHA rather than assuming every
 green PR exercised Rust.
+
+On December 29, 2026, [#205](https://github.com/isaac10334/loop/actions/runs/52474872229)
+and [#207](https://github.com/isaac10334/loop/actions/runs/52484199040) both
+restored the same 729 MiB archive. The exact hit compiled five crates in 4m17s.
+The partial hit compiled 421 in 13m47s. The [December 26 seed](https://github.com/isaac10334/loop/actions/runs/51905694562)
+had reused [December 21 dependencies](https://github.com/isaac10334/loop/actions/runs/50767914925).
+A Windows Rust 1.98 release fixture reproduced the age effect with eight-day-old
+artifacts and an already transitive dependency moved out of dev-dependencies.
+Running the pinned action's fallback cleanup rebuilt six crates in 4.83s.
+Isolating cleanup rebuilt only the workspace binary in 1.05s.
 
 For existing packages, run `pwsh -NoProfile -File scripts/setup-publishers.ps1`
 to preview the upstream bindings. Add `-Apply` in a private interactive terminal

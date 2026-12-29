@@ -13,6 +13,28 @@ for (const [name, id] of [['typescript', 'verify'], ['windows-clean-room', 'wind
   });
 }
 
+test('Windows PRs retain partial dependency hits and always rebuild workspace crates', async () => {
+  const workflow = Bun.YAML.parse(await Bun.file(join(root, '.github/workflows/windows-clean-room.yml')).text()) as any;
+  const steps = workflow.jobs['windows-clean-room'].steps;
+  const restore = steps.findIndex((step: any) => step.uses?.startsWith('Swatinem/rust-cache@'));
+  expect(steps[restore]).toMatchObject({
+    if: "github.event_name != 'workflow_dispatch'",
+    with: {
+      'save-if': "${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}",
+      'cache-on-failure': 'false',
+      'cache-workspace-crates': 'false',
+      'cache-targets': 'false',
+      workspaces: ". -> ${{ github.event_name == 'push' && 'target' || 'target/uncached' }}",
+      'cache-directories': 'target/release/build\ntarget/release/deps\ntarget/release/.fingerprint\n',
+    },
+  });
+  const clean = steps.findIndex((step: any) => step.run?.includes('cargo clean --locked --release @members'));
+  expect(clean).toBeGreaterThan(restore);
+  expect(steps[clean].if).toBeUndefined();
+  expect(steps[clean].run).toContain('$metadata.workspace_members');
+  expect(steps.findIndex((step: any) => step.run?.includes('./scripts/build-cli.ps1 -Release'))).toBeGreaterThan(clean);
+});
+
 test('host publication is explicit and OIDC is isolated behind the protected environment',async()=>{
   const text=await Bun.file(join(root,'.github/workflows/publish-host.yml')).text();
   const workflow=Bun.YAML.parse(text) as any;

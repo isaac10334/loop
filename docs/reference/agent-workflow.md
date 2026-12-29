@@ -184,15 +184,24 @@ Run **`bun run repo preflight`** once on the composed change before push.
 Use `--plan` to see the checks, `--base origin/<branch>` for stacked work and
 `--fresh` to rerun selected checks. It compares the merge base with working
 files, including new files and both sides of renames. Package and tooling
-changes run `bun run verify`. Workspace Rust source changes run formatting,
-locked all-feature tests and Clippy. Shared and unknown inputs run both.
-Handle links, UI, native smoke and task-specific proof separately. For a
-documentation or board edit check only the affected claims, links or rows.
+changes run the SDK gate. Rust source edits run workspace formatting, locked
+all-feature tests and Clippy. For known member sources, offline Cargo metadata
+limits tests and Clippy to the edited crates and their transitive consumers.
+Cargo manifests and the lockfile run the repository boundary check and full
+Rust checks. Ambiguous Cargo graphs retain workspace coverage. Shared and
+unknown inputs run both gates. Handle links, UI, native smoke and task-specific
+proof separately. For a documentation or board edit check only the affected
+claims, links or rows.
 
-The local command keeps one successful input fingerprint per check in
-`target/local-preflight`. It hashes tracked and non-ignored new files except
-the board, command, tool versions, selected environment settings and built
-SDK and CLI worker files. It stores no build outputs. Keep the install and
+Local preflight keeps separate SDK and Rust fingerprints in
+`target/local-preflight`. It hashes tracked and non-ignored new inputs except
+the board, commands, tool versions, selected environment settings and built
+SDK and CLI worker files. Rust source and manifest edits leave SDK package
+receipts intact. Each package's build, typecheck and tests require matching
+source and dist bytes for that package and its full prerequisite graph.
+A shared input invalidates all packages. On an SDK miss the remaining checks
+still run, including the independent packed consumers. No build outputs are
+stored in the receipt directory. Keep the install and
 checkout trusted and stable. Use `--fresh` after changing ignored inputs,
 dependencies on disk, external tools or machine settings. A hit only reuses
 local evidence. Report reused checks separately. Use direct commands for a
