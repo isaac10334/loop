@@ -77,6 +77,53 @@ Allow eight extra logical bytes per pixel for the scene until session drop.
 The [calibrated gallery](../../../../../examples/resident-pass/README.md#check-linear-light-and-presentation)
 shares its material, haze and display functions between the scene and test chart.
 
+## Compose a native pass graph
+
+A trusted Rust embedder can use [graph::Graph](graph/mod.rs) for up to 64
+ordered compute and raster passes. Review the graph and WGSL together.
+This API reuses the native session, budgets and queue. It has no guest
+command port, browser implementation or stock JSON loader.
+
+1. Supply a version 1 resource table with WGSL and an empty pipeline list
+   in `base`. Declare uploadable buffers in `inputs`. They start at zero
+   and shaders can only read them. Keep authoritative data for recovery.
+2. Define up to 32 targets. `Hdr` uses RGBA16Float, `Color` uses RGBA8Unorm
+   and `Depth` uses Depth32Float. Select one mip and array layer per 2D
+   view. Budget every level and layer, twice for history. Produce each mip
+   explicitly. Write `View::Output` for RGBA8 presentation.
+3. List group-zero ports in binding order. Use `Write` for fresh storage,
+   `ReadWrite` to update an earlier result and `Store` for a write-only
+   RGBA8 texture. Reads, indirect arguments and color loads need earlier
+   producers. Validation rejects cycles and repeated references to a
+   resource within a pass. A history slice can sample its previous
+   allocation while writing the current one. History starts at zero and
+   swaps only on accepted submissions.
+4. Draw triangles with one vec4f fragment output per color attachment.
+   Use three vertices for a fullscreen triangle. Colors clear to transparent
+   black unless loaded. Optional straight-alpha blending applies per target.
+   Depth clears to one and writes on a strict less-than test.
+5. Call `validate(budget)` for structural and WGSL checks. Call `open` or
+   supply a matched device and queue to `from_device`. Check adapter support
+   before choosing a profile. To prohibit indirect work, disable it in the
+   budget and select a separately reviewed direct schedule. Validation
+   cannot prove shader coverage, runtime cost or generated counts.
+6. Submit `frame(&writes)` with aligned `Command::Write` ranges or an empty
+   slice. Uploads and passes share one command budget and submission.
+   Use `request_summary` and `poll_summary` for one pending snapshot up to
+   64 KiB. On loss or resize, drop the session, rebuild and replay inputs.
+   The host owns loss notification and any retained views.
+
+The [Vulkan comparison](../../../tests/graphics_graph.rs) compacts four
+resident pages, dispatches into a 3D texture, draws two HDR targets with
+depth, blends a translucent pass, resolves history and adds a UI strip.
+It compares every channel against a CPU render within one byte, runs a
+direct profile without history and destroys a device with a pending summary
+before replay. Host timings include blocking capture and exclude presentation.
+
+```sh
+cargo test --locked -p loop-host --features loop-gpu --test graphics_graph -- --include-ignored --nocapture
+```
+
 ## Admit a reviewed application
 
 Run `loop compose PROFILE --output linked.wasm` when an artifact changes.

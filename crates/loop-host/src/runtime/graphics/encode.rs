@@ -33,6 +33,15 @@ impl Session {
     }
 
     pub(super) fn encode(&self, commands: &[Command], bytes: u64) -> Result<wgpu::CommandBuffer> {
+        self.encode_then(commands, bytes, |_| {})
+    }
+
+    pub(super) fn encode_then(
+        &self,
+        commands: &[Command],
+        bytes: u64,
+        finish: impl FnOnce(&mut wgpu::CommandEncoder),
+    ) -> Result<wgpu::CommandBuffer> {
         let upload = self.upload(commands, bytes)?;
         let buffers = &self.resources.buffers;
         checked(&self.device, || {
@@ -135,6 +144,7 @@ impl Session {
                     }
                 }
             }
+            finish(&mut encoder);
             encoder.finish()
         })
     }

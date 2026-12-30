@@ -9,8 +9,8 @@ const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 #[derive(Clone)]
 pub(super) struct Resources {
     pub buffers: Vec<wgpu::Buffer>,
-    textures: Vec<wgpu::TextureView>,
-    samplers: Vec<wgpu::Sampler>,
+    pub(super) textures: Vec<wgpu::TextureView>,
+    pub(super) samplers: Vec<wgpu::Sampler>,
     pub output: wgpu::Texture,
     pub color: wgpu::TextureView,
     scene: Option<wgpu::TextureView>,

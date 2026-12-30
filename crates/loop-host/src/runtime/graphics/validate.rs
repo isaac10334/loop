@@ -15,7 +15,7 @@ pub(crate) fn limit(
     Ok(())
 }
 
-fn charge(remaining: &mut u64, amount: u64, label: &str) -> Result<()> {
+pub(super) fn charge(remaining: &mut u64, amount: u64, label: &str) -> Result<()> {
     limit(label, amount, *remaining)?;
     *remaining -= amount;
     Ok(())
@@ -38,6 +38,23 @@ impl Program {
 
     pub(crate) fn validate_for(&self, budget: Budget, limits: &wgpu::Limits) -> Result<u64> {
         ensure!(
+            (1..=64).contains(&self.pipelines.len()),
+            "invalid shader or pipeline count"
+        );
+        let bytes = self.validate_resources(budget, limits)?;
+        for (i, p) in self.pipelines.iter().enumerate() {
+            self.layout(p, limits)
+                .with_context(|| format!("pipeline {i}"))?;
+        }
+        for shader in 0..self.shaders.len() {
+            self.validate_shader(shader, limits)
+                .with_context(|| format!("shader {shader}"))?;
+        }
+        Ok(bytes)
+    }
+
+    pub(super) fn validate_resources(&self, budget: Budget, limits: &wgpu::Limits) -> Result<u64> {
+        ensure!(
             matches!(self.version, 1 | 2),
             "unsupported GPU program version"
         );
@@ -56,7 +73,7 @@ impl Program {
             "resource count budget exceeded"
         );
         ensure!(
-            (1..=32).contains(&self.shaders.len()) && (1..=64).contains(&self.pipelines.len()),
+            (1..=32).contains(&self.shaders.len()),
             "invalid shader or pipeline count"
         );
         let mut source = 1 << 20;
@@ -113,14 +130,6 @@ impl Program {
                 .context("resident size overflow")?;
         }
         limit("resident", bytes, budget.max_resident_bytes)?;
-        for (i, p) in self.pipelines.iter().enumerate() {
-            self.layout(p, limits)
-                .with_context(|| format!("pipeline {i}"))?;
-        }
-        for shader in 0..self.shaders.len() {
-            self.validate_shader(shader, limits)
-                .with_context(|| format!("shader {shader}"))?;
-        }
         Ok(bytes)
     }
 
@@ -233,7 +242,7 @@ impl Program {
         Ok(())
     }
 
-    fn buffer(&self, id: u32, usage: Usage) -> Result<&Buffer> {
+    pub(super) fn buffer(&self, id: u32, usage: Usage) -> Result<&Buffer> {
         let b = self
             .buffers
             .get(id as usize)
