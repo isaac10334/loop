@@ -52,8 +52,12 @@ int main() {
                 if (j == blocks / 2 - 1) drift += jitter[i] - jitter[i-j];
             }
         }
+        if (live != offline) return 1;
         voice.clock.close();
-        if (voice.render(live.data()) || live != offline) return 1;
+        std::array<float, quantum> scratch{};
+        scratch.fill(1);
+        if (voice.render(scratch.data()) ||
+            std::any_of(scratch.begin(), scratch.end(), [](float x) { return x != 0; })) return 1;
         std::sort(cost.begin(), cost.end());
         std::sort(jitter.begin(), jitter.end());
         std::cout << rate << " cost_us(p99.9,max) " << cost[1022]*1e6 << ' '
