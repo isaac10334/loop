@@ -32,7 +32,7 @@ function fixture() {
   const component = { org_id: registryOrgId, project_id: registryProjectId, release_id: releaseId, visibility: 'private',
     digest, wit_world: 'echo', requested_capabilities: [], name: 'demo', version: '1.0' };
   const state = { live: true, scopes: ['read', 'write', 'withdraw'], managed: true, writes: 0, reads: 0, hidden: false,
-    corrupt: false, forked: false, lostResponse: false, onInfo() {}, onBytes() {} };
+    corrupt: false, forked: false, lostResponse: false, onInfo() {}, onBytes() {}, onList() {} };
   const registry = Bun.serve({ hostname: '127.0.0.1', port: 0, async fetch(req) {
     if (req.headers.get('authorization') !== `Bearer ${token}` || req.headers.has('cookie')) return new Response(null, {status:401});
     const path = new URL(req.url).pathname;
@@ -42,7 +42,10 @@ function fixture() {
         projects: [{ id: registryProjectId, org_id: registryOrgId, visibility: 'private', slug: 'default' }] });
     }
     if (path === '/api/v1/components') {
-      if (req.method === 'GET') return Response.json({ components: state.writes ? [component] : [] });
+      if (req.method === 'GET') {
+        state.onList();
+        return Response.json({ components: state.writes ? [component] : [] });
+      }
       state.writes++;
       if (state.lostResponse) return new Response(null, { status: 503 });
       return Response.json({ component }, {status:201});
@@ -224,6 +227,34 @@ test('commit consumes verified staging and checks current access on every reques
   expect((await owner.send(chunk)).status).toBe(200);
   f.revoke();
   expect((await owner.send({ action: 'commit', intent: publish })).ok).toBe(false);
+  expect(f.state.writes).toBe(1);
+});
+
+test('revocation during reconciliation or final project lookup stops dispatch', async () => {
+  for (const duringList of [true, false]) {
+    using f = fixture();
+    const owner = await f.login();
+    await owner.send({ action: 'stage', intent: publish, offset: 0, base64: upload.wasmBase64 });
+    f.state.onList = () => {
+      if (duringList) f.state.live = false;
+      else f.state.onInfo = () => { f.state.live = false; };
+    };
+    expect((await owner.send({ action: 'commit', intent: publish })).status).toBe(403);
+    expect(f.state.writes).toBe(0);
+  }
+});
+
+test('three occupied versions leave room to stage a different release', async () => {
+  using f = fixture();
+  const owner = await f.login();
+  f.state.writes = 1;
+  for (const version of ['1', '2', '3', '4']) {
+    const intent = { ...publish, version };
+    f.component.version = version;
+    if (version === '4') f.state.writes = 0; // No previous release for the new label.
+    expect((await owner.send({ action: 'stage', intent, offset: 0, base64: upload.wasmBase64 })).status).toBe(200);
+    expect((await owner.send({ action: 'commit', intent })).status).toBe(version === '4' ? 200 : 409);
+  }
   expect(f.state.writes).toBe(1);
 });
 

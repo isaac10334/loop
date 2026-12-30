@@ -47,16 +47,22 @@ export function registrySession(options: RegistryOptions, desk: DeskStore, origi
     let result: Response;
     try {
       check();
+      const refresh = async () => {
+        if (!await active(s)) throw new RegistryError(403);
+        check();
+      };
       if (staged && op.action === 'publish') {
         // A previous commit may have succeeded without a reply. Never attribute
         // another publisher's matching release to this request.
         const { releases } = await run({ action: 'list' }, check);
+        await refresh();
+        check();
         if (releases.some((r: {name: string; version: string}) => r.name === op.name && r.version === op.version)) {
           throw new RegistryError(409);
         }
       }
-      const data = await run(op, check);
-      if (!await active(s)) throw new RegistryError(403);
+      const data = await run(op, check, staged ? refresh : undefined);
+      await refresh();
       check();
       result = Response.json({ ...data, orgId, projectId, registryOrgId, registryProjectId });
     } catch (error) {
@@ -113,7 +119,9 @@ export function registrySession(options: RegistryOptions, desk: DeskStore, origi
           if (cmd.action === 'stage') return outcome(Response.json({ offset: bytes.length, digest }));
           if (!bytes.length || digest !== plan.digest) return outcome(status(400));
           const reply = await execute(session, version, { ...plan, wasmBase64: bytes.toString('base64') }, session.expiresAt, true);
-          if (reply.ok) desk.clearUpload(actor, scope, plan);
+          // Keep uncertain outcomes resumable. Definitive refusals must not
+          // consume the account's staging quota until expiry.
+          if (reply.ok || reply.status === 400 || reply.status === 409) desk.clearUpload(actor, scope, plan);
           return reply;
         } catch (error) {
           return outcome(status(error instanceof RegistryError ? error.status : 503));

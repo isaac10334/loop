@@ -240,7 +240,8 @@ outcomes. Neither a prefix nor a successful transfer grants execution.
 
 Protect the desk database and its backups as private artifact storage.
 [SQLite staging](../../tooling/cloud-auth/upload-store.ts) retains at most three
-partial files per account and 32 per desk. Successful commits clear the file.
+partial files per account and 32 per desk. Success, a version conflict or a
+definitive validation rejection from the writer clears the completed file.
 Other uploads expire 24 hours after the first chunk and the next upload check
 removes expired rows. A changed project version, binding or restore timestamp
 starts a separate transfer. Staging stays out of Registry exports. To roll back,
