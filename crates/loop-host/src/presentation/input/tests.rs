@@ -109,38 +109,129 @@ fn legacy_taps_survive_skips_but_not_focus_loss() {
 }
 
 #[test]
-fn raw_turns_are_independent_of_client_position_dpi_and_resize() {
+fn linked_turns_replay_across_resize_and_menu() -> Result<()> {
+    use crate::runtime::{Grants, Instance, pointer_tests};
+
+    // Tick 0 acquires. Tab opens the menu after four turns.
+    const MENU: u64 = 1 + 4 * 120;
+    const REACQUIRE: u64 = MENU + 3;
+    const EDIT: u64 = REACQUIRE + 2;
+    let app = pointer_tests::linked_with_trap(EDIT + 2)?;
+    let launch = || {
+        Instance::launch(
+            &app,
+            app.sha256(),
+            Grants {
+                pointer: Some("app".into()),
+                ..Default::default()
+            },
+        )
+    };
+    let mut guest = launch()?;
+    let mut replay = launch()?;
     let window = FakeWindow::default();
+    // Exercise the Windows confinement fallback without opening a window.
+    window.deny_lock.set(true);
     let mut c = controls(&window);
-    c.motion((100., 100.));
-    capture(&mut c, &window);
-    // Winit reports physical client coordinates, even on a monitor left of primary.
-    let origin = (-1920., -480.);
-    let screen = (-1840., -420.);
-    c.handle(
-        &WindowEvent::CursorMoved {
-            device_id: DeviceId::dummy(),
-            position: PhysicalPosition::new(screen.0 - origin.0, screen.1 - origin.1),
-        },
-        &window,
-    )
-    .unwrap();
-    // 2x DPI, fixed output. Resizing changes the UI mapping, never raw counts.
-    assert_eq!(frame(&mut c, (160, 240)).pointer, Some((200., 25.)));
-    assert_eq!(frame(&mut c, (320, 120)).pointer, Some((100., 50.)));
-    for sign in [1., 1., -1., -1.] {
-        let mut degrees = 0.;
-        for _ in 0..120 {
-            c.motion((sign * 16., 1.));
-            c.motion((sign * 8., -1.));
-            let s = c.snapshot(true);
-            assert_eq!(s.motion.1, 0.);
-            degrees += s.motion.0 * 0.25;
+    let mut degrees = 0.;
+    for tick in 0..=EDIT + 1 {
+        let acquire = tick == 0 || tick == REACQUIRE;
+        if acquire || tick == EDIT {
+            c.handle(&mouse(MouseButton::Left, Pressed), &window)?;
+        } else if tick == 1 || tick == REACQUIRE + 1 || tick == EDIT + 1 {
+            c.handle(&mouse(MouseButton::Left, Released), &window)?;
+        } else if tick == MENU {
+            c.key(KeyCode::Tab, Pressed, &window)?;
+        } else if tick == MENU + 1 {
+            c.key(KeyCode::Tab, Released, &window)?;
         }
-        assert_eq!(degrees, sign * 720.);
+
+        // Model the physical client events winit supplies after a monitor move.
+        // Change scale and then resize halfway through each turn.
+        let (origin, scale, size, expected) = match tick.saturating_sub(1) % 120 {
+            0..40 => ((0., 0.), 1., (160, 240), (200., 25.)),
+            40..80 => ((-1920., -480.), 2., (320, 480), (200., 25.)),
+            _ => ((-1920., -480.), 2., (640, 240), (100., 50.)),
+        };
+        let screen = (origin.0 + 80. * scale, origin.1 + 60. * scale);
+        c.handle(
+            &WindowEvent::CursorMoved {
+                device_id: DeviceId::dummy(),
+                position: PhysicalPosition::new(screen.0 - origin.0, screen.1 - origin.1),
+            },
+            &window,
+        )?;
+        let sign = if tick <= 240 { 1. } else { -1. };
+        c.motion((sign * 16., 1.));
+        c.motion((sign * 8., -1.));
+        // The GPU-free guest has no output dimensions. Map to the same
+        // 400 x 100 surface throughout, preserving the guest's frame identity.
+        let sampled = frame(&mut c, size);
+        assert_eq!(sampled.pointer, Some(expected));
+        let mut input = guest.input();
+        assert_eq!(input.sequence, tick);
+        input.keys = sampled.keys;
+        input.pointer = sampled.pointer;
+        if tick == MENU {
+            assert_eq!(input.keys, ["Tab"]);
+        } else if tick == EDIT {
+            assert_eq!(input.keys, ["MouseLeft"]);
+        } else {
+            assert!(input.keys.is_empty(), "unexpected key at {tick}");
+        }
+        let snapshot = c.snapshot(true);
+        let response = guest.frame_with_pointer(&input, Some(snapshot), || false)?;
+        let request = guest.take_pointer_request();
+        assert_eq!(
+            request,
+            if acquire {
+                Some(true)
+            } else if tick == MENU {
+                Some(false)
+            } else {
+                None
+            }
+        );
+        c.commit(&window, request)?;
+
+        // Replay the same tick in a second instance without any cursor callbacks.
+        assert_eq!(
+            replay.frame_with_pointer(&input, Some(snapshot), || false)?,
+            response,
+            "tick {tick}"
+        );
+        assert_eq!(replay.take_pointer_request(), request);
+        let captured = (1..=MENU).contains(&tick) || tick > REACQUIRE;
+        assert_eq!(response[2], u8::from(captured));
+        assert_eq!(response[3], u8::from(acquire));
+        let dx = f64::from_le_bytes(response[8..16].try_into()?);
+        assert_eq!(dx, if captured { sign * 24. } else { 0. });
+        assert_eq!(&response[16..24], &0f64.to_le_bytes());
+        // Only the deliberate click after reacquisition reaches a captured
+        // frame as an edit. Check pressed, released and held independently.
+        let press = u8::from(acquire || tick == EDIT);
+        let release = u8::from(tick == EDIT + 1);
+        assert_eq!(
+            &response[56..68],
+            &[press, 0, 0, 0, release, 0, 0, 0, press, 0, 0, 0],
+            "button masks at {tick}"
+        );
+        if (1..MENU).contains(&tick) {
+            degrees += dx * 0.25;
+            if tick % 120 == 0 {
+                assert_eq!(degrees, sign * 720.);
+                degrees = 0.;
+            }
+        }
     }
-    assert_eq!(c.snapshot(true).motion, (0., 0.));
-    assert_eq!(*window.grabs.borrow(), [CursorGrabMode::Locked]);
+    c.release(&window)?;
+    use CursorGrabMode::{Confined, Locked, None as Ungrab};
+    assert_eq!(
+        *window.grabs.borrow(),
+        [Locked, Confined, Ungrab, Locked, Confined, Ungrab]
+    );
+    assert_eq!(*window.visibility.borrow(), [false, true, false, true]);
+    Ok(())
 }
 
 #[test]
@@ -322,10 +413,18 @@ fn linked_guest_can_release_reacquire_and_trap_without_leaking_a_grab() -> Resul
             c.handle(&mouse(MouseButton::Left, Pressed), &window)?;
             c.handle(&mouse(MouseButton::Left, Released), &window)?;
         }
+        if tick == 1 {
+            c.key(KeyCode::Tab, Pressed, &window)?;
+            c.key(KeyCode::Tab, Released, &window)?;
+        }
         c.motion((7., -3.));
         let mut input = guest.input();
         c.sample(&mut input, (640, 360).into());
-        assert!(input.keys.is_empty());
+        if tick == 1 {
+            assert_eq!(input.keys, ["Tab"]);
+        } else {
+            assert!(input.keys.is_empty());
+        }
         let result = guest.frame_with_pointer(&input, Some(c.snapshot(true)), || false);
         if tick == 5 {
             assert!(result.unwrap_err().to_string().contains("E_FRAME_TRAP"));

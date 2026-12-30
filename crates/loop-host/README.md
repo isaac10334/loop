@@ -118,6 +118,30 @@ the cursor visible. A new press can retry. Headless frames report denied.
 Remove external clipping and cursor repositioning before enabling this port.
 Keep absolute UI input and stop deriving turns from cursor position differences.
 
+#### Check capture on Windows
+
+Run `cargo test --locked -p loop-host --all-features --lib linked_turns_replay`
+on Windows. This test feeds simulated events to the presenter’s input adapter
+and compares the linked guest’s response with a second instance on every tick.
+It uses a fake cursor and no GPU. A desktop check still needs a person.
+
+1. Use a linked application that shows capture status, unwrapped yaw, button
+   state and an edit count. Record the CLI version, profile digest, sensitivity,
+   display origins and scales. Use a disposable save. Disable any launcher
+   that clips or wraps the cursor. Check denial without the pointer grant,
+   then review and run the [desktop profile](../../docs/public/cli.md#allow-pointer-capture-on-windows).
+2. Click to capture. Turn 720° twice clockwise, then twice counterclockwise.
+   Check each turn separately for jumps or stops at screen edges. Repeat
+   after resizing and moving to a higher-DPI display with a negative origin.
+   Check menu hit targets and wheel direction on both displays.
+3. Open the menu with Tab, switch away and back, and press Escape in separate
+   trials while holding a button. Release it while free. Check that the cursor
+   is visible, motion stops and no button stays down. Returning must leave
+   capture off. Click to reacquire and verify that neither press nor release
+   edits anything. Confirm a subsequent deliberate edit works exactly once.
+4. Close while captured and verify the cursor moves freely. Record any
+   untested transitions separately, including revocation, traps and device loss.
+
 ### Controller input
 
 Import `loopkit:runtime/controllers@0.1.0` and bind it to `"$host"` on the
