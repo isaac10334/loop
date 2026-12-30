@@ -1,7 +1,7 @@
 //! Root-only development replacements. A manifest written last commits a build.
 use super::{Grants, Instance, Linked, View};
 use crate::{
-    profile::{Profile, digest, read},
+    profile::{digest, read, scope},
     runtime::{Input, pointer::Snapshot},
 };
 use anyhow::{Context, Result, ensure};
@@ -33,15 +33,6 @@ pub struct Transition {
     pub response_sha256: String,
 }
 
-fn scope(profile: &Profile) -> Result<Vec<u8>> {
-    let mut value = serde_json::to_value(profile)?;
-    for (index, node) in profile.component.iter().enumerate() {
-        if node.id == profile.root {
-            value["component"][index]["sha256"] = serde_json::Value::Null;
-        }
-    }
-    Ok(serde_json::to_vec(&value)?)
-}
 struct Revision {
     id: String,
     instance: Instance,
@@ -396,7 +387,7 @@ mod tests {
     }
     #[test]
     fn development_exempts_only_the_root_digest() -> Result<()> {
-        let mut profile: Profile = serde_json::from_value(serde_json::json!({
+        let mut profile: crate::profile::Profile = serde_json::from_value(serde_json::json!({
             "version":1,"root":"app","program":{"file":"p.json","sha256":"p"},
             "component":[{"id":"app","file":"a.wasm","sha256":"a","bindings":{"data":"provider"}},
                          {"id":"provider","file":"b.wasm","sha256":"b"}]

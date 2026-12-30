@@ -401,5 +401,9 @@ fn require_exact_shader_access() {
     assert!(bad.validate(budget).is_err());
 }
 
+#[path = "graphics_graph/guest.rs"]
+mod guest;
 #[path = "graphics_graph/recovery.rs"]
 mod recovery;
+#[path = "graphics_graph/reload.rs"]
+mod reload;
