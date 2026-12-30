@@ -1,6 +1,6 @@
 # WIT-First CapTP over `polymorph:iroh/endpoint` (`LK-1`)
 
-> **Status:** Proposed RFC and implemented native Rust CapTP prototype. The `wasm32`-clean protocol core has deterministic loopback tests; an optional native `iroh` QUIC adapter has live loopback integration tests, including a two-process Wasmtime resource-lease fixture in `loop-host`. These are test/runtime components, not a generated WIT-to-CapTP bridge or a product transport. Browser/WebRTC, relay operation, general network deployment, and product integration remain unimplemented.
+> **Status:** Proposed RFC with a portable Rust protocol core, native loopback iroh tests and a two-process Wasmtime fixture. [Paired service discovery](#paired-service-discovery) also exercises a browser through a disposable HTTP relay. The generated WIT bridge, browser iroh transport and product deployment remain proposed.
 >
 > **Related:** [VISION.md](../../VISION.md), [ARCHITECTURE.md](../../ARCHITECTURE.md), [contracts/captp/wit/captp.wit](../../contracts/captp/wit/captp.wit), [crates/loop-captp](../../crates/loop-captp/Cargo.toml), [live native iroh tests](../../crates/loop-captp/tests/iroh_live.rs), [two-process Wasmtime fixture](../../crates/loop-host/tests/remote_resource.rs), Taskboard `LK-1` (related: `LK-45`, `LK-54`, `LK-64`).
 
@@ -21,7 +21,7 @@ This specification proposes Loop's **WIT-first CapTP / Level-3 Capability-RPC pr
   - With the optional `iroh-transport` feature, [`iroh_transport.rs`](../../crates/loop-captp/src/iroh_transport.rs) supplies a native QUIC adapter. [`iroh_live.rs`](../../crates/loop-captp/tests/iroh_live.rs) exercises native loopback endpoint connections and security behavior; [`remote_resource.rs`](../../crates/loop-host/tests/remote_resource.rs) launches two test processes, each with a Wasmtime store and its own iroh identity, and tests a lease resource fixture. That fixture is test WAT plus Rust host callbacks, not the proposed WIT bridge or real tool provisioning.
 - **Explicit non-goals / not established by this slice:**
   - Adopting Cap'n Proto's `.capnp` schema compiler or literal `capnp-rpc` crate (WIT is the intended interface definition language).
-  - Browser/WebRTC or relay transport, general remote-network deployment, production endpoint/key management, product integration, or generated WIT-to-CapTP resource shims.
+  - Production browser or relay transport, general remote-network deployment, production endpoint/key management, product integration, or generated WIT-to-CapTP resource shims.
   - Ambient node discovery, global capability registries, or unauthenticated RPC.
 
 ---
@@ -49,7 +49,7 @@ This specification proposes Loop's **WIT-first CapTP / Level-3 Capability-RPC pr
 | Proposed boundary: polymorph:iroh/endpoint (Host / Platform)     |
 |   - Intended endpoint identity and transport abstraction           |
 |   - Native Rust adapter currently uses iroh QUIC on loopback      |
-|   - Browser WebRTC/relay and product adapter are not implemented  |
+|   - Browser iroh and product adapters remain proposed             |
 +-------------------------------------------------------------------+
 ```
 
@@ -264,7 +264,50 @@ checking the owner's write count establishes that the client never replayed
 the uncertain write. These bounds and fault injections are test policy.
 General adapter quotas, durable receipts and multi-writer recovery remain open.
 
+### Paired service discovery
+
+Run these checks from the checkout with Rust, Bun, Node, Chrome and
+`playwright-core` available. Set `PLAYWRIGHT_CORE` to its absolute module path
+if Node cannot resolve it. Pass the example executable as the script's first
+argument for a custom Cargo target directory.
+
+```sh
+cargo test --locked -p loop-captp --features iroh-transport --test directory --test paired_direct -- --nocapture
+bun test tooling/cloud-auth/node-directory.test.ts tooling/cloud-auth/node-relay.test.ts
+cargo build --locked -p loop-captp --example paired_owner
+node scripts/test-paired-browser.mjs
+```
+
+Each run uses a new pair. The controller exchanges both full public identities
+outside discovery and approves a read of an execution profile and a fixed clock.
+The [owner](../../crates/loop-captp/src/directory.rs) checks the authenticated
+peer, service key, generation and expiry before opening a stream. Replacement,
+withdrawal, expiry or unpairing fences the next call. Release drains one export.
+Transport loss drains the session. Neither action removes the offer.
+
+The [direct test](../../crates/loop-captp/tests/paired_direct.rs) looks up both
+offers locally, denies a third authenticated endpoint and uses separate streams
+on one loopback iroh connection. It counts CapTP frames with length prefixes.
+The [browser test](../../scripts/test-paired-browser.mjs) discovers both through
+`GET /api/node-services` on a disposable issuer-backed account. The route exists
+only when the host binds a [directory](../../tooling/cloud-auth/node-directory.ts)
+to a specific invitation. Removing the invitation blocks subsequent lookups.
+An existing read still succeeds until the owner withdraws that offer.
+
+Chromium sends signed requests through a separate loopback HTTP forwarder to
+the [fixture](../../scripts/paired-fixture.mjs). It verifies the caller before
+passing requests to the Rust vat. Replies bind the request and both endpoint
+keys. Missing or stopped relay service leaves no direct fallback. On forced
+shutdown the controller explicitly signals loss to the owner, which drains a
+live export. This does not test automatic failure detection. The receipt
+counts the account response and signed bodies on each hop, excluding headers
+and transport overhead. The relay sees the identities embedded in listings,
+service descriptions and read results. No account cookie, source, jobs or
+shell operations cross it. This cleartext test uses fresh WebCrypto keys and
+a single ordered session. It provides no confidentiality, persistent pairing,
+browser iroh, remote build execution or public-network evidence.
+
 ### Next Follow-Up Slices (Out of Scope Here)
 
 1. Implement the proposed WIT `transport` binding and generated WIT-to-CapTP resource bridge shims for domain worlds such as `loop:document-tool` and future `ExecutionContext` (`LK-45`) / Workspace Engine (`LK-64`). The existing native Rust iroh adapter is not this bridge.
-2. Implement and verify browser/WebRTC and relay adapters, plus any intended product integration; native loopback tests do not establish those capabilities.
+2. Implement and verify browser iroh and production relay adapters, plus any intended product integration; native loopback tests do not establish those capabilities.

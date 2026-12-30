@@ -10,6 +10,7 @@
 //! deterministic in-memory loopback) are isolated behind [`transport::Transport`]
 //! so the protocol state machine compiles cleanly for `wasm32`.
 
+pub mod directory;
 #[cfg(feature = "iroh-transport")]
 pub mod iroh_transport;
 pub mod tables;
