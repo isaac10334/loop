@@ -400,3 +400,6 @@ fn require_exact_shader_access() {
     bad.base.shaders[2] = bad.base.shaders[2].replace("@location(1)", "@location(2)");
     assert!(bad.validate(budget).is_err());
 }
+
+#[path = "graphics_graph/recovery.rs"]
+mod recovery;
