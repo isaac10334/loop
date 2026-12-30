@@ -20,8 +20,8 @@ requires its own execution and refusal tests.
    - Rejects `"latest"`, wildcards, semver ranges (`^`, `~`, `>`, `<`, `=`), and invalid SHA-256 digests.
    - Enforces grant revocation, explicit approval, `ExecutionMode::Offline` fail-closed checks, and archive/binary SHA-256 verification before issuing a lease.
 2. **Native host implementation ([`loop-host/src/toolchain_host.rs`](../crates/loop-host/src/toolchain_host.rs)) and CLI orchestration ([`loop-cli/src/dag_host.rs`](../crates/loop-cli/src/dag_host.rs))**
-   - `ProtoCliToolchainProvider` (`provider_id = "proto"`) invokes the explicitly pinned and SHA-256-verified `proto` executable with isolated `PROTO_HOME` under the cache's `toolchains/proto-home`; it does not use ambient `PATH` to locate proto or mutate global `$HOME/.proto`. Where a reviewed plugin needs Git, `loop toolchain check --proto-bin <absolute> --proto-sha256 <pin> --git-bin <absolute> --git-sha256 <pin>` rechecks both executables and exposes only Git's installation directory on the child path. Trust includes Git's supporting binaries, proto's plugin code, and the local cache owner: executable pins are not a sandbox. A warm cached lease can be used offline.
-   - `HermeticFixtureToolchainProvider` (`provider_id = "local-fixture"`) is a local-file fixture provider for verification; it checks supplied archive and binary digests and caches the binary. Tests use generated fixture executables and a stub `proto` CLI, not actual external tool provisioning.
+   - `ProtoCliToolchainProvider` (`provider_id = "proto"`) invokes the explicitly pinned and SHA-256-verified `proto` executable with isolated `PROTO_HOME` under the cache's `toolchains/proto-home`; it does not use ambient `PATH` to locate proto or mutate global `$HOME/.proto`. Where a reviewed plugin needs Git, `loop toolchain check --proto-bin <absolute> --proto-sha256 <pin> --git-bin <absolute> --git-sha256 <pin>` rechecks both executables and exposes only Git's installation directory on the child path. On Windows, when that directory contains Bash, Loop selects it for Proto instead of relying on ancestor shell detection. Trust includes Git's supporting binaries, proto's plugin code, and the local cache owner: executable pins are not a sandbox. A warm cached lease can be used offline. Proto returns the executable path. In v1, set both digests to the executable digest for this provider. A distinct archive pin fails before lookup or installation, including for older cache entries. A sibling file cannot prove what Proto unpacked.
+   - `HermeticFixtureToolchainProvider` (`provider_id = "local-fixture"`) is a local-file fixture provider for verification; it checks supplied archive and binary digests and caches the binary. Unit tests use generated executables and a stub Proto CLI. The [live comparison](#running-a-pinned-tool) also uses this adapter to import reviewed local files.
    - `HostExecutionContext` re-checks grant revocation and the cached binary SHA-256 before spawning, clears inherited environment with `env_clear()` (then restores selected Windows system/temp variables and explicit request values), and directly spawns without a shell. This is process hygiene, not OS-level containment; `network_allowed` does not itself restrict online process networking.
 3. **Pinned CLI bootstrap ([`scripts/bootstrap-loop.ps1`](../scripts/bootstrap-loop.ps1), [`scripts/cli-pin.json`](../scripts/cli-pin.json)):**
    - On Windows x64, `$loop = & ./scripts/bootstrap-loop.ps1` checks the published ZIP and executable against separate pins. Run `& $loop dag run --help` without Bun, Cargo or an installed `loop`. The default cache is `%LOCALAPPDATA%/Loop/cache/cli/<version>/<sha256>/loop.exe`; `-CacheDir` selects a private alternative. `-Offline` checks cached bytes and never downloads. Review the script and pin together before running either from a checkout.
@@ -76,6 +76,50 @@ executable dependencies. Qualify pinned examples with actual downloads, cold
 and offline builds, missing and tampered bytes. Record whether the adapter
 verified the archive, the executable or both. Reject a requested guarantee the
 provider cannot supply.
+
+### Running a pinned tool
+
+Run `loop toolchain check --offline --fixture-dir <source> --run-tool bun -- task.js`
+from a trusted project with an approved local Bun pin. Pass the same manifest
+and cache options as for `toolchain approve`. For Proto, supply its binary and
+pin instead of the fixture directory. The CLI leases every manifest entry before
+running the selected tool in the current directory. Arguments after `--` go
+to the tool. The JSON receipt adds `result` with captured output and exit code.
+A failed tool fails the command. The timeout is 60 seconds.
+
+Approve the project and arguments separately from the executable. A runtime can
+read files, run project code and use the network as the current user. Offline
+prevents provider acquisition. It does not isolate a running process. To repair
+a bad entry, stop writers, move only the affected cache key directory out of
+`toolchains/cas`, run an online check against reviewed sources, then retry offline.
+Never change the expected digest to match a corrupt file.
+
+The opt-in [Windows x64 comparison](../scripts/test-tool-providers.ps1) uses a
+source-built CLI and fresh project roots under `target/tool-proof`. Review
+the script pins, [installer](../scripts/prepare-asdf-bun.ps1), Git for Windows
+2.49.0.windows.1 installation and task before authorizing downloads and execution.
+
+| Bun 1.3.14 source | What the host checks |
+| --- | --- |
+| Local executable | The local provider checks the same raw bytes in both slots. |
+| Proto 0.55.4 | A private global config selects the pinned Bun 0.16.8 Wasm plugin. Git can query release tags. Loop verifies the executable only. |
+| asdf-bun install hook at `804d9603c473ea616fa078f851fa8380246e2c7a` | The helper checks the release ZIP, extracted executable, Bash and three scripts. The local provider rechecks the ZIP and installed executable. |
+
+**Verified on Windows x64.** All three routes ran the same local JavaScript
+task cold and again offline with unavailable acquisition paths. Each rejected
+an incompatible platform, absent approval, an offline miss and modified cached
+bytes online and offline. Each propagated a failing task and ran again after
+explicit quarantine and repair. The network was available during this proof.
+
+The asdf-bun download hook supports Linux and macOS. On Windows the helper
+supplies a verified download to the upstream install hook through its ASDF
+environment. This qualifies only that hook, without the asdf CLI or Proto's
+asdf backend. The harness owns plugin pins and removes its temporary roots.
+An ordinary CLI approval pins the tool and does not audit arbitrary plugins.
+
+```powershell
+pwsh -File scripts/test-tool-providers.ps1 -Binary $loop -Proto $proto -Plugin $bunWasm -Bun $bun -GitRoot $gitRoot -AllowAcquisition
+```
 
 ### Offline MoonBit validator
 
