@@ -40,8 +40,22 @@ editor.maxLength = 64000;
 diagnostic.setAttribute('role', 'status');
 
 async function prepare() {
-  if (!navigator.serviceWorker.controller) await navigator.serviceWorker.register('./sw.js');
-  await navigator.serviceWorker.ready;
+  if (!navigator.serviceWorker.controller) {
+    const registration = await navigator.serviceWorker.register('./sw.js');
+    // ready never rejects, even if installation fails while caching the shell.
+    const worker = registration.active ?? registration.waiting ?? registration.installing;
+    if (!worker) throw Error('No editor worker. Reload with Workbench running.');
+    await new Promise<void>((resolve, reject) => {
+      const check = () => {
+        if (worker.state === 'activated') resolve();
+        else if (worker.state === 'redundant') reject(Error('Editor cache failed. Reload with Workbench running.'));
+        else return;
+        worker.removeEventListener('statechange', check);
+      };
+      worker.addEventListener('statechange', check);
+      check();
+    });
+  }
   el('offline').textContent = 'Ready offline · bookmark this page';
 }
 void prepare().catch(error => { el('offline').textContent = 'Offline setup failed · ' + error; });

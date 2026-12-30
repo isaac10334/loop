@@ -54,6 +54,15 @@ async function qualify(browser, dir) {
     inputBytes += bytes.length;
   }
 
+  // A failed first install must not leave the user waiting for ready forever.
+  const incomplete = await browser.newContext();
+  await incomplete.route(url + 'app.css', route => route.request().serviceWorker()
+    ? route.abort() : route.continue());
+  const failed = await incomplete.newPage();
+  await failed.goto(url);
+  await failed.locator('#offline').filter({ hasText: 'Offline setup failed' }).waitFor({ timeout: 10000 });
+  await incomplete.close();
+
   const context = await browser.newContext();
   await context.route('**/*', route => [url, url + 'app.css', url + 'app.js', url + 'sw.js'].includes(route.request().url())
     ? route.continue() : route.abort());
