@@ -34,6 +34,58 @@ without compiling or receiving all source. A self-host must support explicit
 pairing and the same recovery test without a managed account. Managed sandbox
 procurement, billing and automatic Fleet scheduling are not 0.4 prerequisites.
 
+### Build on a paired desktop
+
+The [self-hosted example](../examples/paired-build/owner.ts) grants one peer
+five minutes to submit or inspect one public WAT closure in one journal.
+The owner sees the same [review](../examples/paired-build/profile.ts) as the
+client. Both operators confirm fresh public pins over a trusted channel.
+The peer checks a signed offer before sending source. The desktop accepts
+only the exact reviewed request. It runs a locally installed wasm-tools
+1.263.0 with fixed arguments and checks the output against an independent
+pin. Both clients hash the returned 39 bytes and invoke the core Wasm export
+`answer` expecting 42. No Registry, account, shell or managed worker is needed.
+
+Run from a trusted checkout with Bun. Use a fresh private directory for each
+trial and one owner process per database. All listeners bind ephemeral IPv4
+loopback ports. For two machines, use only a separately approved private
+point-to-point forward from client loopback to owner loopback. Substitute
+its client port for PORT. Without that route, stay on one machine.
+
+1. On the desktop run `bun examples/paired-build/owner.ts PATH_TO_NEW_DB`.
+   Review the profile and note the port. Keep the console open.
+2. On the client run `bun examples/paired-build/desk.ts PORT`. Open its URL
+   in a clean Chrome profile. Confirm the browser pin on the desktop and
+   type `relay BROWSER_PIN` there. Verify the returned desktop pin before
+   entering it in Chrome. Review the file and terms, then approve. Save the
+   run ID and close the tab. The local relay can read every signed body.
+3. Reopen the page, exchange fresh pins, enter the ID and inspect. If the
+   submit reply was lost, type `status` on the desktop to recover the ID.
+   Check one usage entry, the digest and the answer. Type `revoke` there.
+   The old session must now fail. Pair again to read the committed result.
+   Replacing a session lets admitted work finish. Revocation cancels pending
+   work and fences its lease. A cancelled run stays terminal.
+4. Repeat with `desk.ts off` and with an incorrect desktop pin. Require denial
+   before source transfer. Use fresh pins after any failed exchange.
+5. For an independent native build use a new journal and run
+   `bun examples/paired-build/direct.ts PORT` on the client. Type the printed
+   `direct` command on the desktop. After review enter `approve DESKTOP_PIN`
+   on the client. To resume, restart the client, pair again and enter
+   `inspect DESKTOP_PIN RUN_ID`. This Bun client bypasses the HTTP relay.
+6. After worker loss reopen the same journal and check `status`. Pair again.
+   Only the desktop can type `retry` after lease expiry. The scheduler allows
+   three attempts within ten seconds of the first claim. Stop the desktop
+   with `stop`, interrupt the desk, close the private forward if used and
+   remove only the disposable trial directory after retaining the receipt.
+
+For local checks set `LOOP_PAIRED_BUILD_TEST=1` and run
+`bun test examples/paired-build examples/run-recovery`. Run
+`node examples/paired-build/browser.mjs` with Chrome and playwright-core
+available (or set `PLAYWRIGHT_CORE` to its installed path). These tests
+exercise signed HTTP over loopback. They establish neither cross-network
+reachability nor direct iroh, confidentiality, hostile-code isolation or
+Component compatibility. Never expose these listeners or send private files.
+
 ### Private service recovery on one Node
 
 Run `LOOP_SERVICE_TEST=1 bun test examples/service-recovery` after building

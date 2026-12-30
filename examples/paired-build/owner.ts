@@ -1,0 +1,111 @@
+import { createInterface } from 'node:readline';
+import { identity, server } from '../../tooling/cloud-auth/node-relay';
+import { encode, endpoint, inspection, offer, review, submission, type Route } from './profile';
+import { Builder } from './worker';
+
+type Exchange = (wire: string) => Promise<string>;
+
+// Local control is deliberately absent from the signed request vocabulary.
+// Each grant covers this one journal, including recovery of its accepted result.
+export function desktop(builder: Builder, now = Date.now) {
+  let active: Exchange | undefined;
+  let job = builder.current();
+  let pending: Promise<void> | undefined;
+
+  function start(id: string) {
+    if (pending) throw Error('Busy');
+    pending = builder.work(id).catch(() => {
+      console.error('Worker stopped. Inspect before explicit retry.');
+    }).finally(() => { pending = undefined; });
+  }
+
+  async function pair(route: Route, pin: string) {
+    active = undefined;
+    const local = await identity();
+    const expires = now() + 300_000;
+    let opened = false;
+    const receive: Exchange = await server(local, endpoint(pin), async payload => {
+      if (active !== receive || now() >= expires) throw Error('Grant expired');
+      if (!opened && payload === offer(route)) {
+        opened = true;
+        return payload;
+      }
+      if (!opened) throw Error('Missing offer');
+      if (payload === submission(route)) {
+        job = builder.submit();
+        if (builder.inspect(job).status === 'queued' && !pending) start(job);
+        return job;
+      }
+      const [, id] = JSON.parse(payload);
+      if (payload !== inspection(id)) throw Error('Denied');
+      const { status, usage, bytes } = builder.inspect(id);
+      job = id;
+      return JSON.stringify({ id, offer: offer(route), status, usage, output: bytes && encode(bytes) });
+    });
+    active = receive;
+    return { pin: encode(local.id) };
+  }
+
+  function revoke() {
+    active = undefined;
+    if (job) builder.cancel(job);
+    return { revoked: true };
+  }
+
+  const listener = Bun.serve({
+    hostname: '127.0.0.1', port: 0, maxRequestBodySize: 65536,
+    async fetch(request, host) {
+      const deny = () => new Response(null, { status: 403 });
+      const grant = active;
+      if (!grant || request.method !== 'POST' || request.url !== host.url.origin + '/rpc' ||
+          request.headers.get('host') !== host.url.host || request.headers.has('origin') ||
+          request.headers.has('cookie') || request.headers.has('authorization')) return deny();
+      try {
+        const reply = await grant(await request.text());
+        if (active !== grant) return deny();
+        return new Response(reply, { headers: { 'Cache-Control': 'no-store' } });
+      } catch { return deny(); }
+    },
+  });
+  return {
+    port: listener.port!, pair, revoke,
+    status() {
+      return job ? { id: job, status: builder.inspect(job).status } : { status: 'empty' };
+    },
+    retry() {
+      if (!job || !active) throw Error('Inspect first');
+      start(job);
+      return { retry: job };
+    },
+    async close() {
+      active = undefined;
+      await listener.stop(true);
+      await pending;
+      builder.close();
+    },
+  };
+}
+
+if (import.meta.main) {
+  if (process.argv.length !== 3) throw Error('Expected private journal path');
+  const host = desktop(new Builder(process.argv[2]));
+  console.error(review);
+  console.error('Approve one peer with relay PIN or direct PIN. Other commands: status, revoke, retry, stop.');
+  console.log(JSON.stringify({ port: host.port }));
+  const lines = createInterface({ input: process.stdin });
+  try {
+    for await (const line of lines) {
+      if (line === 'stop') break;
+      try {
+        const match = /^(relay|direct) (\S+)$/.exec(line);
+        const result = match ? await host.pair(match[1] as Route, match[2])
+          : line === 'status' ? host.status()
+          : line === 'revoke' ? host.revoke() : line === 'retry' ? host.retry() : null;
+        console.log(JSON.stringify(result));
+      } catch { console.log('null'); }
+    }
+  } finally {
+    lines.close();
+    await host.close();
+  }
+}
