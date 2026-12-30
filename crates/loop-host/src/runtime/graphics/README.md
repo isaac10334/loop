@@ -11,6 +11,9 @@ indices across sessions. This is an experimental source API, not a shader sandbo
 
 See the [resident gallery](../../../../../examples/resident-pass/README.md) for a
 linked renderer that consumes stream-v1 proposals from an authored game.
+The [scene streaming example](../../../../../examples/scene-stream/README.md)
+replaces a 5.6 MB indexed mesh across batches and keeps the previous frame
+visible if the replacement fails validation.
 
 ## Program v1
 
