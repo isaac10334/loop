@@ -125,8 +125,9 @@ on Windows. This test feeds simulated events to the presenter’s input adapter
 and compares the linked guest’s response with a second instance on every tick.
 It uses a fake cursor and no GPU. A desktop check still needs a person.
 
-1. Use a linked application that shows capture status, unwrapped yaw, button
-   state and an edit count. Record the CLI version, profile digest, sensitivity,
+1. Run the [pointer probe](../../examples/pointer-probe/README.md) or a linked
+   application that shows capture status, unwrapped yaw, button state and an
+   edit count. Record the CLI version, profile digest, sensitivity,
    display origins and scales. Use a disposable save. Disable any launcher
    that clips or wraps the cursor. Check denial without the pointer grant,
    then review and run the [desktop profile](../../docs/public/cli.md#allow-pointer-capture-on-windows).
