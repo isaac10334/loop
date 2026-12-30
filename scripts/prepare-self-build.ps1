@@ -18,7 +18,11 @@ function Initialize-SelfBuildTools([Parameter(Mandatory)][string]$Root) {
     $env:BUN_INSTALL_CACHE_DIR = Join-Path $env:BUN_INSTALL 'cache'
     $bin = [IO.Directory]::CreateDirectory("$env:CARGO_HOME/bin").FullName
     $bunBin = [IO.Directory]::CreateDirectory("$env:BUN_INSTALL/bin").FullName
-    $env:PATH = "$bunBin;$bin;$env:PATH"
+    $env:PATH = "$bunBin;$bin;$env:SystemRoot\System32;$env:SystemRoot"
+    $env:NODE_OPTIONS = $env:BUN_OPTIONS = $env:NODE_PATH = $null
+    if (Get-Command node.exe,loop.exe -CommandType Application -ErrorAction SilentlyContinue) {
+        throw 'Unexpected ambient Node or Loop on the private build path'
+    }
 
     $archive = Join-Path $Root 'bun.zip'
     $bun = Join-Path $bunBin 'bun.exe'

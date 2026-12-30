@@ -176,7 +176,7 @@ After `bun install --frozen-lockfile`:
 
 #### Qualify a self-build on Windows x64
 
-Start in a trusted Git checkout with PowerShell 7.4+, Windows tar, MSVC C++
+Start in a trusted checkout with Git, PowerShell 7.4+, Windows tar, MSVC C++
 build tools and the Windows SDK. Review the [tool downloads](scripts/prepare-self-build.ps1)
 and [build steps](scripts/test-self-build.ps1) first. Run in a separate process
 with a short scratch path on a volume with room for a full debug build.
@@ -193,11 +193,14 @@ and installs Rust 1.98.0 with WASI into private homes. This trusts the Rust
 distribution service. Downloads, package preparation, Cargo build scripts and
 tests run as your user. Offline flags do not isolate native code from the network.
 
-Bun prepares the embedded SDK. Cargo precompiles test dependencies to fit the
+After export, only private tools and Windows system directories remain on PATH.
+Bun runs TypeScript and prepares the embedded SDK. Cargo precompiles test dependencies to fit the
 seed's five-minute task limit. The seed runs workspace tests and builds the CLI.
 The launcher copies that executable away, cleans the CLI package and requires
 the copy to build a successor with a vacant output path. It checks the executable
-separately because the graph receipt covers the check output. The seed accepts
+separately because the graph receipt covers the check output. Both executables
+must produce the same plan and input digest. The log reports their hashes without
+assuming reproducible binaries. The seed accepts
 only file inputs, so its private attempt inventory must never be reused.
 
 The candidate reruns offline. An unlisted JS test and a transitive Rust error

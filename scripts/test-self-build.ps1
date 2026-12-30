@@ -70,12 +70,15 @@ try {
     $seed = & "$PSScriptRoot/bootstrap-loop.ps1" -CacheDir $cache
     $pin = Get-Content "$PSScriptRoot/cli-pin.json" -Raw | ConvertFrom-Json
     if ((Get-RepoPin $seed) -ne $pin.binarySha256 -or (& $seed --version) -cne "loop $($pin.version)") { throw 'Wrong seed' }
+    $revision = git -C $repo rev-parse --verify HEAD
+    Write-Host "Source $revision, seed $seed $($pin.binarySha256)"
+    New-Item -ItemType Directory $src | Out-Null
+    git -C $repo archive --format=tar --output="$root/src.tar" $revision
+    tar.exe -xf "$root/src.tar" -C $src
     $tools = Initialize-SelfBuildTools (New-Item -ItemType Directory "$root/tools").FullName
     $bun = $tools.Bun
     $cargo = $tools.Cargo
-    New-Item -ItemType Directory $src | Out-Null
-    git -C $repo archive --format=tar --output="$root/src.tar" HEAD
-    tar.exe -xf "$root/src.tar" -C $src
+
     Push-Location $src
     try {
         # Native task environments omit CARGO_TARGET_DIR and CARGO_BUILD_JOBS.
@@ -83,7 +86,7 @@ try {
         if (Test-Path .cargo/config.toml) { throw 'Review repository Cargo settings before overriding them' }
         @("[build]", "jobs = 3", "target-dir = $(ConvertTo-Json $target)") | Set-Content .cargo/config.toml
         & $bun install --frozen-lockfile
-        & $bun run build
+        & $bun --bun run build
         & $bun tooling/host-kit-assets.ts
         & $cargo build --locked --manifest-path contracts/workspace-dag/repo-dag-planner/Cargo.toml --release --target wasm32-wasip2
         $planner = "$target/wasm32-wasip2/release/loop_repo_dag_planner.wasm"
@@ -117,6 +120,13 @@ try {
         & $cargo clean --frozen -p loop-cli
         if (Test-Path $binary) { throw 'Successor requires a vacant output' }
         $first = Invoke-BuildGraph $candidate
+        $successorPin = Get-RepoPin $binary
+        $plan = & $candidate plan @candidateArgs --inputs | Out-String
+        $successorPlan = & $binary plan @candidateArgs --inputs | Out-String
+        if ($plan -cne $successorPlan -or ($plan | ConvertFrom-Json).inputsDigest -ne $first.workspaceDigest) {
+            throw 'Successor disagrees with the relocated candidate on the verified inputs'
+        }
+        Write-Host "Candidate $candidate $candidatePin, successor $binary $successorPin, equal bytes $($candidatePin -eq $successorPin), identical plan $($first.graphDigest)"
         # Ask Cargo directly whether it recognizes the graph's CLI and dependencies.
         $messages = & $cargo build --frozen -p loop-cli --bin loop --message-format=json-render-diagnostics
         $artifacts = $messages | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object reason -EQ compiler-artifact
