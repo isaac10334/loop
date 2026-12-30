@@ -43,6 +43,7 @@ loop-gpu = ["dep:wgpu", "dep:naga", "dep:pollster"]
 presentation = ["loop-gpu", "dep:winit"]
 
 [target.'cfg(not(target_family = "wasm"))'.dev-dependencies]
+iroh = "1.6"
 loop-captp = { path = "../loop-captp", version = "=0.1.1", features = ["iroh-transport"] }
 tokio = { version = "1", features = ["io-util", "process"] }
 

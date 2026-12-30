@@ -238,6 +238,32 @@ The `loop-captp` protocol core has no OS/network dependency and is `wasm32`-clea
 - **Zero-trust 3rd-party handoff:** Alice introduces Bob to Carol's scoped file capability via `(CarolEndpointId, nonce)`; Bob dials Carol directly and reads the file while asserting Alice proxies **0 frames** of Bob↔Carol traffic.
 - **Negative/security suite:** Forged nonce rejected, replayed nonce rejected, wrong-recipient nonce rejected, revoked export rejects direct and pipelined calls, `borrow<T>` handoff denied, and dropped peer deterministically cleans up all 4 tables.
 
+### Typed application over direct native iroh
+
+Run `cargo test --locked -p loop-host --test remote_resource -- --nocapture`.
+The [counter fixture](../../crates/loop-host/tests/typed_counter/mod.rs) instantiates
+one compiled [Component](../../crates/loop-host/tests/typed_counter/consumer.wat)
+against local and remote providers. Wasmtime generates the
+[WIT bindings](../../crates/loop-host/tests/typed_counter/consumer.rs). The
+test supplies the CapTP method mapping. Each run opens an owned counter,
+borrows it for read, add and read, then drops it. A read-only grant returns
+`none` for add and leaves the value unchanged.
+
+The [owner process](../../crates/loop-host/tests/typed_counter/server.rs)
+checks the authenticated endpoint against the test harness grant before
+creating a vat. Each connection gets one stream, one export, one outstanding
+request and a three-call budget. The fixture uses the native frame codec
+directly and waits for Finish before accepting another request. It rejects
+capability arguments and checks both vats drain on release or disconnect.
+Reported byte counts include frame lengths and exclude QUIC overhead.
+
+The test holds one write for cancellation before dispatch and drops another
+reply after commit. On reconnect a fresh grant fences the old handle even
+when import indices repeat. With a single writer, reading the value and
+checking the owner's write count establishes that the client never replayed
+the uncertain write. These bounds and fault injections are test policy.
+General adapter quotas, durable receipts and multi-writer recovery remain open.
+
 ### Next Follow-Up Slices (Out of Scope Here)
 
 1. Implement the proposed WIT `transport` binding and generated WIT-to-CapTP resource bridge shims for domain worlds such as `loop:document-tool` and future `ExecutionContext` (`LK-45`) / Workspace Engine (`LK-64`). The existing native Rust iroh adapter is not this bridge.
