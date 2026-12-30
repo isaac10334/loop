@@ -203,6 +203,17 @@ impl ProtoCliToolchainProvider {
         }
     }
 
+    // Proto returns a path, not the source archive. A sibling file cannot
+    // establish which bytes Proto unpacked. V1 uses equal pins for raw payloads.
+    fn require_binary_pin(pin: &ToolPin) -> Result<(), ToolchainError> {
+        if pin.archive_sha256 != pin.binary_sha256 {
+            return Err(ToolchainError::InvalidPin(
+                "proto verifies only the executable; use a provider with archive verification for distinct pins".into(),
+            ));
+        }
+        Ok(())
+    }
+
     fn verify_proto_binary(&self) -> Result<(), ToolchainError> {
         if !self.proto_bin.is_file() {
             return Err(ToolchainError::ProviderUnavailable(format!(
@@ -236,6 +247,8 @@ impl ProtoCliToolchainProvider {
         );
         cmd.env_clear()
             .current_dir(&home)
+            .env("HOME", &home)
+            .env("USERPROFILE", &home)
             .env("PROTO_CONFIG_MODE", "global")
             .env("PROTO_HOME", &home)
             .env("PROTO_AUTO_INSTALL", "false")
@@ -244,6 +257,16 @@ impl ProtoCliToolchainProvider {
             if let Some(val) = std::env::var_os(key) {
                 cmd.env(key, val);
             }
+        }
+        // Wasmtime asks Windows for existing Known Folders when opening its
+        // module cache. Keep those folders under this provider's own profile.
+        #[cfg(windows)]
+        for (key, folder) in [("APPDATA", "Roaming"), ("LOCALAPPDATA", "Local")] {
+            let path = home.join("AppData").join(folder);
+            fs::create_dir_all(&path).map_err(|e| {
+                ToolchainError::ProviderUnavailable(format!("create private {key}: {e}"))
+            })?;
+            cmd.env(key, path);
         }
         if let Some((git, expected)) = &self.git {
             let name = if cfg!(windows) { "git.exe" } else { "git" };
@@ -255,7 +278,14 @@ impl ProtoCliToolchainProvider {
                     "expected absolute pinned Git executable for proto".into(),
                 ));
             }
-            cmd.env("PATH", git.parent().expect("absolute git file"))
+            let git_dir = git.parent().expect("absolute git file");
+            // Proto otherwise guesses a shell from ancestor processes. Only use
+            // Git Bash when the operator exposed its directory with Git.
+            #[cfg(windows)]
+            if git_dir.join("bash.exe").is_file() {
+                cmd.env("SHELL", git_dir.join("bash.exe"));
+            }
+            cmd.env("PATH", git_dir)
                 .env("GIT_CONFIG_NOSYSTEM", "1")
                 .env("GIT_CONFIG_GLOBAL", home.join("empty-config"))
                 .env("GIT_TERMINAL_PROMPT", "0");
@@ -273,6 +303,7 @@ impl ToolchainProvider for ProtoCliToolchainProvider {
         &self,
         pin: &ToolPin,
     ) -> Result<Option<ResolvedToolArtifact>, ToolchainError> {
+        Self::require_binary_pin(pin)?;
         read_cas_entry(&self.cache_root, pin)
     }
 
@@ -287,6 +318,7 @@ impl ToolchainProvider for ProtoCliToolchainProvider {
                 pin.tool_id, pin.version
             )));
         }
+        Self::require_binary_pin(pin)?;
         self.verify_proto_binary()?;
         let proto_home = self.proto_home();
         fs::create_dir_all(&proto_home).map_err(|e| {
@@ -354,27 +386,12 @@ impl ToolchainProvider for ProtoCliToolchainProvider {
             .map(ToOwned::to_owned)
             .unwrap_or_else(|| cached_binary_name(&pin.tool_id));
 
-        // Verify archive digest when a sibling `.archive` record exists; otherwise
-        // bind archive_sha256 to the verified binary payload digest so proto-acquired
-        // binaries remain strictly digest-pinned.
-        let archive_path = resolved_path.with_extension("archive");
-        let actual_archive_sha = if archive_path.is_file() {
-            file_sha256(&archive_path)?
-        } else {
-            bytes_digest(&binary_bytes)
-        };
-        if actual_archive_sha != pin.archive_sha256 {
-            return Err(ToolchainError::DigestMismatch(format!(
-                "proto archive SHA-256 mismatch for {}@{}: expected {}, got {}",
-                pin.tool_id, pin.version, pin.archive_sha256, actual_archive_sha
-            )));
-        }
         write_cas_entry(
             &self.cache_root,
             pin,
             &binary_bytes,
             &file_name,
-            &actual_archive_sha,
+            &pin.binary_sha256,
         )
     }
 }
@@ -962,6 +979,19 @@ mod tests {
             Err(ToolchainError::OfflineMissing(_))
         ));
 
+        let mut archive_required = pin_b.clone();
+        archive_required.archive_sha256 = bytes_digest(b"separate archive");
+        approvals
+            .approve_pin(&archive_required, "test-operator")
+            .unwrap();
+        for grant in [&offline_grant, &online_grant] {
+            assert!(matches!(
+                ctx.lease_tool(&archive_required, grant, &approvals),
+                Err(ToolchainError::InvalidPin(_))
+            ));
+        }
+        assert!(!cache_dir.join("toolchains/proto-home").exists());
+
         // Online acquisition populates local CAS for BOTH plugins (`local-fixture` AND `proto`).
         let lease_a = ctx.lease_tool(&pin_a, &online_grant, &approvals).unwrap();
         assert!(!lease_a.cache_hit);
@@ -1118,7 +1148,7 @@ mod tests {
             version: "1.3.14".into(),
             platform: platform.into(),
             provider_id: "proto".into(),
-            archive_sha256: bytes_digest(b"a"),
+            archive_sha256: bytes_digest(b"b"),
             binary_sha256: bytes_digest(b"b"),
             source_uri: None,
         };
