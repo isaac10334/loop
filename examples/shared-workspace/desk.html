@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Loop · Shared workspace</title>
+<style>
+  body { font: 1rem/1.5 system-ui, sans-serif; color: #192b36; background: #f4f6f8; margin: auto; max-width: 68rem; padding: 1.5rem; }
+  h1, h2 { margin: .5rem 0; }
+  h2 { font-size: 1.2rem; }
+  fieldset { padding: 0; border: 0; margin: 0; min-width: 0; }
+  section, article { padding: 1rem; background: white; border: 1px solid #d9dfe3; border-radius: .5rem; margin: .5rem 0; }
+  button, input, select, textarea { font: inherit; padding: .45rem; border: 1px solid #9eaab2; border-radius: .3rem; max-width: 100%; box-sizing: border-box; margin: .25rem 0; }
+  button { background: #145852; color: white; cursor: pointer; }
+  button:disabled { opacity: .5; }
+  #status { color: #784413; }
+  pre, textarea, code { font: .9rem/1.5 monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+  textarea { width: 100%; }
+  @media (min-width: 50rem) {
+    .split { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; }
+  }
+</style>
+<h1>Loop workspace</h1>
+<fieldset id="login">
+  <label>Session token <input id="token" type="password" autocomplete="off"></label>
+  <button id="connect">Connect</button>
+</fieldset>
+<p>Last operation · <output id="status">Disconnected</output></p>
+<fieldset id="desk" hidden>
+  <strong id="identity"></strong>
+  <button id="read">Refresh</button>
+  <button id="presence">Signal presence</button>
+  <label>Layout <select id="layout"><option value="split">Side by side</option><option value="stack">Stacked</option></select></label>
+  <p>Members · <span id="members"></span><br>Present at last sync · <span id="present"></span></p>
+  <div id="panes">
+    <section>
+      <h2>Accepted text</h2>
+      <code id="pin"></code>
+      <pre id="accepted"></pre>
+      <button id="latest">Start from accepted text</button>
+    </section>
+    <section>
+      <h2>Private editor</h2>
+      <code id="base"></code>
+      <textarea id="text" rows="5" aria-label="Replacement text"></textarea>
+      <button id="draft">Save private draft</button>
+      <p><label>Saved draft <select id="drafts"></select></label></p>
+      <button id="share">Share selected draft with members</button>
+    </section>
+  </div>
+  <h2>Shared variants</h2>
+  <div id="variants"></div>
+</fieldset>
+<script type="module" src="/desk.mjs"></script>
+</html>

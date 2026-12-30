@@ -115,8 +115,11 @@ The [local text exchange](../../docs/portable-development.md#sync-one-text-objec
 implements a bounded case under one trusted operator. One replica tracks
 one object's accepted source from enrollment, plus private replacement tips.
 The writer evaluates the complete graph. The replica receives generation
-links, content pins and the outcome of its shared proposals. Multi-user
-authorization, remote transport and shared mutable draft heads remain proposals.
+links, content pins and the outcome of its shared proposals. The
+[two-member example](../../docs/portable-development.md#share-a-text-project-on-loopback)
+shares immutable replacement tips over loopback. The host checks both
+memberships at acceptance. Each client retains its own offline drafts. Remote
+transport and shared mutable draft heads remain proposals.
 
 A share link identifies a selection, not a grant. After authorization, exchange
 missing immutable records and blobs by digest, verify them locally and retain

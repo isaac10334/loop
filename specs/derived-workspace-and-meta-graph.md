@@ -1,9 +1,10 @@
 # Workspace engine: object revisions, derived views and change
 
 **Implemented locally:** [partial file views](#implemented-local-baseline),
-[bounded text-object selection and single-operator decisions](../docs/portable-development.md#accept-named-objects-locally)
+[bounded text-object selection and single-operator decisions](../docs/portable-development.md#accept-named-objects-locally),
+[two-member loopback sync](../docs/portable-development.md#share-a-text-project-on-loopback)
 and [local development jobs](../examples/development-host/README.md). **Proposed:**
-selective multiplayer sync and a common engine for all workspaces.
+general multiplayer sync and a common engine for all workspaces.
 For selection, sharing, conflict handling and authoritative replay, use the
 [variant protocol](workspace/variant-protocol.md). See also
 [architecture](../ARCHITECTURE.md#workspace-engine) and
