@@ -71,6 +71,16 @@ try {
     await action('authorize').waitFor();
     assert(await expand.isDisabled());
     assert.equal(await workspace.locator('[data-editor]').innerText(), expected);
+    await press('authorize', true);
+    await press('activate');
+    await page.evaluate(() => sessionStorage.removeItem('loop.site.loop.layout.v1'));
+    await expand.press('Enter');
+    await workspace.getByText('broken', { exact: true }).waitFor();
+    assert.equal(await size(), 100);
+    assert(await expand.isDisabled());
+    assert.equal(await action('revoke').count(), 0);
+    await workspace.locator('[data-inspect]').press('Enter');
+    assert.match(await action('details').innerText(), /not granted/);
     // A damaged tab record cannot reinstate a grant. Recovery must still work.
     await page.evaluate(() => sessionStorage.setItem('loop.site.loop.layout.v1', '{'));
     await page.reload();

@@ -52,19 +52,31 @@ export function startWorkspace(root: HTMLElement) {
     });
   }
   let dispose = mount();
-  inspect.hidden = false;
-  inspect.onclick = () => inspect.setAttribute('aria-expanded', String(inspect.getAttribute('aria-expanded') !== 'true'));
-  expand.onclick = () => {
+  // Host controls can discover storage invalidation outside the manager's event loop.
+  function refresh() {
     const view = manager.inspect();
-    const step = draw(view);
+    if (view.phase === 'broken') {
+      dispose();
+      dispose = mount();
+      return 0;
+    }
+    return draw(view);
+  }
+  inspect.hidden = false;
+  inspect.onclick = () => {
+    refresh();
+    inspect.setAttribute('aria-expanded', String(inspect.getAttribute('aria-expanded') !== 'true'));
+  };
+  expand.onclick = () => {
+    const step = refresh();
     if (!step || height >= 240) return;
     history.push(height);
     height += step;
-    draw(view);
+    draw(manager.inspect());
   };
   undo.onclick = () => {
     height = history.pop() ?? height;
-    draw(manager.inspect());
+    refresh();
   };
   reset.onclick = event => {
     if (!event.isTrusted || !confirm('Clear this shutter’s binding, permission and history, and return to 100 px?')) return;
