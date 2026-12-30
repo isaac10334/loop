@@ -42,7 +42,6 @@ export function createAuth({ origin, provider, invitations, desk, github, regist
   const sessions = new Map<string, Session>();
   const grants = new Set<Invitation>();
   const releases = registry && desk ? registrySession(registry, desk, origin, provider, grants, sessions, now) : undefined;
-  const cli = github && desk ? pairing(github, desk, origin, provider, grants, sessions, now) : undefined;
   const samePerson = (a: Invitation, b: Invitation | Identity) => a.issuer === b.issuer && a.subject === b.subject;
 
   function invite(entry: Invitation) {
@@ -59,6 +58,7 @@ export function createAuth({ origin, provider, invitations, desk, github, regist
     grants.add({ ...entry });
   }
   invitations.forEach(invite);
+  const cli = github && desk ? pairing(github, desk, origin, provider, grants, sessions, now) : undefined;
   const discover = directory && bindDirectory(directory, grants);
 
   function removeInvitation(tenant: string, principal: string) {

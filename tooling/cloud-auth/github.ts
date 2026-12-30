@@ -45,6 +45,11 @@ export async function readJson(response: Response, limit: number) {
   return record(JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks))));
 }
 
+export function validRepository({ installationId, repositoryId, repo }: Binding) {
+  return [installationId, repositoryId].every(id => Number.isSafeInteger(id) && id > 0) &&
+    typeof repo === 'string' && /^[a-z\d-]{1,39}\/[a-z\d_.-]{1,100}$/i.test(repo) && !/\/\.{1,2}$/.test(repo);
+}
+
 /** Server only. Import a complete pinned snapshot or fail closed, including on token cleanup failure.
  * The caller authorizes the binding; provider credentials and errors never leave this adapter. */
 export function createGitHub({ appId, privateKey, request = fetch }: {
@@ -61,9 +66,7 @@ export function createGitHub({ appId, privateKey, request = fetch }: {
 
   return async ({ installationId, repositoryId, repo }: Binding, revision: string) => {
     try {
-      requireValid([installationId, repositoryId].every(id => Number.isSafeInteger(id) && id > 0) &&
-        typeof repo === 'string' && /^[a-z\d-]{1,39}\/[a-z\d_.-]{1,100}$/i.test(repo) &&
-        !/\/\.{1,2}$/.test(repo) && oid(revision));
+      requireValid(validRepository({ installationId, repositoryId, repo }) && oid(revision));
       const root = `/repos/${repo}`;
       const deadline = AbortSignal.timeout(60_000);
       async function api(path: string, bearer: string, method = 'GET', body?: object, limit = 64 * 1024) {

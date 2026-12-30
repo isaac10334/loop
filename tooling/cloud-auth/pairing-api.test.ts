@@ -1,5 +1,9 @@
 import { expect, test } from 'bun:test';
+import { Database } from 'bun:sqlite';
 import { createHmac } from 'node:crypto';
+import { copyFileSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import type { DeskCommand, DeskView, IdentityProvider, Invitation } from './contracts';
 import { DeskStore } from './desk';
 import { createAuth } from './server';
@@ -23,7 +27,7 @@ function denied(response: Response) {
   expect(response.status).toBeLessThan(500);
 }
 
-function fixture() {
+function fixture(path?: string) {
   const alice = invitation('alice');
   const invitations = [alice, invitation('bob'), invitation('bob', 'blue')];
   const provider: IdentityProvider = {
@@ -37,7 +41,7 @@ function fixture() {
     async active() { return true; },
     async revoke() {},
   };
-  const desk = new DeskStore(':memory:');
+  const desk = path ? new DeskStore(path, { environment: 'staging', bootstrap: true }) : new DeskStore(':memory:');
   function owner(command: DeskCommand) {
     const result = desk.access(alice, new Set(invitations), command);
     if (result.status !== 200) throw new Error(`desk setup failed: ${result.status}`);
@@ -52,8 +56,8 @@ function fixture() {
   const binding = { tenant: 'red', orgId, projectId, installationId: 123, repositoryId: 456, repo: source.repo };
   const imports: unknown[] = [];
   const hooks = { async duringImport() {}, provider };
-  const auth = createAuth({ origin, provider, invitations, desk, github: {
-    binding, webhookSecret,
+  const connect = (desk: DeskStore) => createAuth({ origin, provider, invitations, desk, github: {
+    appId: '987', binding, webhookSecret,
     async importRevision(target, revision) {
       imports.push({ target, revision });
       await hooks.duringImport();
@@ -62,6 +66,7 @@ function fixture() {
       ] };
     },
   } });
+  const auth = connect(desk);
   const request = (path: string, init: RequestInit) => auth.fetch(new Request(origin + path, init));
   const post = (path: string, body: unknown, headers: Record<string, string> = {}) => request(path, {
     method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body),
@@ -101,6 +106,7 @@ function fixture() {
     expect(grant.token).toBeTruthy();
     const headers = { Authorization: `Bearer ${grant.token}` };
     return {
+      token: grant.token,
       load: (selection = source) => post('/api/cli/import', selection, headers),
       revoke: () => post('/api/cli/revoke', {}, headers),
     };
@@ -112,15 +118,31 @@ function fixture() {
     return { ...browser, ...await redeem(deviceCode) };
   }
   const delivery = crypto.randomUUID();
-  function deletion(secret = webhookSecret, event = 'installation') {
-    const body = { action: 'deleted', installation: { id: binding.installationId, app_id: 987 } };
+  function webhook(event: string, payload: object, secret = webhookSecret, appId = 987) {
+    const body = { ...payload, installation: { id: binding.installationId, app_id: appId } };
     const signature = createHmac('sha256', secret).update(JSON.stringify(body)).digest('hex');
     return post('/api/github/webhook', body, { 'X-GitHub-Event': event, 'X-GitHub-Delivery': delivery,
       'X-Hub-Signature-256': `sha256=${signature}` });
   }
+  const deletion = (secret = webhookSecret, event = 'installation') => webhook(event, { action: 'deleted' }, secret);
   const remove = () => owner({ action: 'remove', orgId, version, principal: 'bob' });
-  return { login, start, poll, redeem, pair, imports, hooks, remove, deletion, binding, [Symbol.dispose]() { desk.close(); } };
+  return {
+    login, start, poll, redeem, pair, imports, hooks, remove, deletion, webhook, binding, connect, invitations,
+    [Symbol.dispose]() { desk.close(); },
+  };
 }
+
+test('pairing refuses a missing project or a binding outside the invited tenant', () => {
+  using f = fixture();
+  const empty = new DeskStore(':memory:');
+  try {
+    expect(() => f.connect(empty)).toThrow('Missing bound desk project');
+    f.binding.tenant = 'unknown';
+    expect(() => f.connect(empty)).toThrow('Unknown GitHub tenant');
+  } finally {
+    empty.close();
+  }
+});
 
 test('approval and redemption are single-use; only the pinned revision reaches the importer', async () => {
   using f = fixture();
@@ -208,6 +230,7 @@ test('a forged webhook neither revokes the grant nor consumes the real delivery'
   using f = fixture();
   const grant = await f.pair();
   denied(await f.deletion('wrong-secret'));
+  expect((await f.webhook('installation', { action: 'deleted' }, webhookSecret, 988)).status).toBe(403);
   expect((await f.deletion(webhookSecret, 'issue_comment')).status).toBe(204);
   expect((await grant.load()).status).toBe(200);
   const other = await f.pair();
@@ -215,3 +238,64 @@ test('a forged webhook neither revokes the grant nor consumes the real delivery'
   denied(await other.load());
   expect(f.imports).toHaveLength(1);
 });
+
+async function revokeBeforeBackup(original: string, action: string) {
+  using f = fixture(original);
+  const grant = await f.pair();
+  const removal = (id: number) => f.webhook('installation_repositories', {
+    action: 'removed', repositories_removed: [{ id, full_name: 'private-webhook-name' }],
+  });
+  expect((await removal(f.binding.repositoryId + 1)).status).toBe(204);
+  expect((await grant.load()).status).toBe(200);
+  const pending = await f.pair();
+  const revoke = () => action === 'suspend' ? f.webhook('installation', { action }) : removal(f.binding.repositoryId);
+  expect((await revoke()).status).toBe(204);
+  expect((await revoke()).status).toBe(204);
+  expect((await pending.load()).status).toBe(403);
+  expect(f.imports).toHaveLength(1);
+  return { connect: f.connect, invitations: f.invitations, binding: f.binding, token: grant.token };
+}
+
+for (const action of ['suspend', 'removed']) {
+  test(`signed webhook (${action}) survives a cold restore without reviving pairing or exposing credentials`, async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'loop-pairing-'));
+    const original = join(dir, 'desk.sqlite');
+    const copy = join(dir, 'restored.sqlite');
+    try {
+      const { connect, invitations, binding, token } = await revokeBeforeBackup(original, action);
+      copyFileSync(original, copy);
+      const restored = new DeskStore(copy, { environment: 'staging', bootstrap: false });
+      try {
+        const grants = new Set(invitations);
+        const [owner, editor, foreign] = invitations;
+        restored.requireProject(owner, binding.orgId, binding.projectId);
+        expect(restored.access(editor, grants)).toMatchObject({
+          organizations: [{ id: binding.orgId, role: 'editor', projects: [{ id: binding.projectId }] }],
+        });
+        expect(restored.access(foreign, grants)).toEqual({ status: 200, organizations: [] });
+        const result = await connect(restored).fetch(new Request(origin + '/api/cli/start', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(source),
+        }));
+        expect(result.status).toBe(403);
+      } finally {
+        restored.close();
+      }
+      const db = new Database(copy, { readonly: true });
+      try {
+        const events = db.query('SELECT * FROM github_events').all();
+        expect(events).toHaveLength(1);
+        expect(events[0]).toMatchObject({ installation: binding.installationId, revoked: 1 });
+        const audit = db.query('SELECT * FROM audit').all();
+        expect(audit).toContainEqual(expect.objectContaining({ action: 'github-import', status: 200 }));
+        const history = JSON.stringify({ audit, events });
+        for (const value of [webhookSecret, token, source.repo, source.revision, 'private-webhook-name', 'README.md']) {
+          expect(history).not.toContain(value);
+        }
+      } finally {
+        db.close();
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+}

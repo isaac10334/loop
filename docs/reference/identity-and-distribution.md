@@ -3,7 +3,7 @@
 Local authoring, builds and execution work without login. The invited desk can
 bind one project to a private Registry. [The supervised pilot](#supervise-a-single-invited-desk)
 exercised sign-in, membership, private publication and retrieval. Sign-in alone
-grants no Registry access. Local GitHub import, [credential broker proof](#accounts-and-credentials)
+grants no Registry access. GitHub import, [credential broker proof](#accounts-and-credentials)
 and [shared workspaces](../../specs/derived-workspace-and-meta-graph.md#storage-and-selective-sync)
 are separate from that pilot. See [machine access](../../specs/machine-access-and-references.md)
 for local authority.
@@ -75,9 +75,9 @@ Registry, database or object store. Do not terminate TLS at a shared HTTP proxy.
 
 The [systemd profile](../../deploy/README.md#supervised-invited-desk) accepts one canonical HTTPS origin on port 443 (for example `https://desk.example.org`, no trailing slash or explicit port). The edge passes TCP to the loopback TLS listener. Do not register an HTTP callback, a wildcard, a shared hostname or an origin you cannot retain. Keep signup closed and register only the exact new `/auth/callback` URL for this deployment.
 
-Prepare `desk.json` in the protected service credential directory, never in the checkout. Set `origin`, Staging `clientId` and `apiKey`, `organizationId`, one invited `subject` and optionally `secondSubject` from the same organization. Use user IDs, not emails. The service takes no GitHub settings. The operator must protect the WorkOS key separately from the Registry administrator secret.
+Prepare `desk.json` in the protected service credential directory, never in the checkout. Set `origin`, Staging `clientId` and `apiKey`, `organizationId`, one invited `subject` and optionally `secondSubject` from the same organization. Use user IDs, not emails. GitHub import is off by default. The operator must protect the WorkOS key separately from the Registry administrator secret.
 
-1. On a fresh installation only, set `bootstrap` to JSON `true` and omit `registry`. Sign in and [create the organization and project](#manage-projects-in-the-local-desk). Record both UUIDs. Stop the desk and **remove** `bootstrap`. Bootstrap refuses an existing file. Normal startup opens the existing SQLite file without creating tables, checks its schema marker and identity environment, and requires the configured project and owner in the expected tenant when publishing is enabled. Investigate missing state; do not bootstrap a replacement. Registry exports exclude memberships. Retain a separate verified copy of the closed desk database and reconcile bindings, roles and removals before restoring access.
+1. On a fresh installation only, set `bootstrap` to JSON `true` and omit both `registry` and `github`. Sign in and [create the organization and project](#manage-projects-in-the-local-desk). Record both UUIDs. Stop the desk and **remove** `bootstrap`. Bootstrap refuses an existing file. Normal startup opens the existing SQLite file without creating tables, checks its schema marker and identity environment, and requires the configured project and owner in the expected tenant for each configured binding. Investigate missing state; do not bootstrap a replacement. Registry exports exclude memberships. Retain a separate verified copy of the closed desk database and reconcile bindings, roles and removals before restoring access.
 2. To enable publishing, add `registry` with the [private binding fields](#publish-and-fork-privately) and writer origin `http://127.0.0.1:8788`. Use a dedicated private organization and only the three named scopes. Restart the desk. No GitHub pairing is needed for a private CLI transfer.
 3. Use two independent browser profiles. Verify sign-in, role change and removal, stale requests and denial outside the bound organization. Pair the CLI for one publication, fork from the desk and fetch the original exact pin. Restart both services under an approved window. Verify old sessions and pending approvals fail, sign in again, compare saved roles, projects, pins and bytes, and sign out. Test this through the external origin, not just local readiness.
 
@@ -167,10 +167,41 @@ those files. GitHub remains the writer.
 
 `POST /api/github/webhook` checks the raw-body SHA-256 HMAC and records
 installation deletion, suspension and repository removal in `github_events`.
-Duplicate deliveries cannot reopen access. A revoked binding stays blocked;
-use a fresh installation after operator review. Localhost cannot receive
-GitHub deliveries directly. Test signed fixtures locally; do not expose the
-desk or management router. Live imports separately check installation access.
+The App and installation IDs must match. Removal of a different repository
+has no effect. Duplicate deliveries cannot reopen access. A revoked binding
+stays blocked even after restart. Live imports separately check installation
+access. Use signed fixtures on localhost without exposing the desk.
+
+### Qualify an invited HTTPS desk
+
+This path still needs live qualification. Keep GitHub as the accepted writer.
+Obtain approval for the selected repository, App credentials, service change,
+test deliveries and recovery window before using the supervised path.
+
+1. After [bootstrap](#supervise-a-single-invited-desk), put the same GitHub
+   configuration object under `github` in protected `desk.json`. Keep the App
+   read-only. Use the canonical desk origin plus `/api/github/webhook` for
+   installation and repository changes. Deliver JSON with the matching secret.
+   The desk caps webhook bodies at 256 KiB. Investigate failed deliveries
+   before relying on the binding.
+2. Use the HTTPS origin in the pairing command. Check foreign access, spent
+   codes, logout and token revocation. Keep tokens, source and raw payloads
+   out of logs and receipts.
+3. For a [reviewed proposal](#source-packages-and-hosted-ui), use a separately
+   authorized draft path. A webhook response cannot confirm acceptance.
+   Independently reread the owner's decision, PR head and base, current branch
+   tip, parent and complete tree. Only pair again for the exact confirmed
+   commit. Keep the prior pin on rejection or uncertainty. The supervised
+   importer neither submits proposals nor advances a branch.
+4. With a disposable installation, remove the selected repository or suspend
+   the installation. Redeliver the signed event and verify that pending and
+   new imports fail. [Restore the closed desk and writer](../../deploy/README.md#rehearse-the-desk-and-writer-together)
+   independently. Compare roles, removals, imported commits, trees, bytes and
+   revocations against the approved inventory. Keep pairing disabled if any
+   delivery since the backup is unaccounted for. A revoked binding requires
+   a fresh installation after review. To disable pairing, omit `github` and
+   restart under approval. Retain the database and reconcile missed events
+   before re-enabling it.
 
 ## Publish and fork privately
 
@@ -410,8 +441,8 @@ delivery for provenance and has no submission capability. The proof covers
 linear text revisions and in-memory decisions. It uses no live credentials,
 managed writer, durable webhook log or CI service.
 
-A managed GitHub App still needs selected-repository installation, server-held
-credentials and durable delivery deduplication. CI must verify selected commit
+Hosted proposal reconciliation still needs a separately authorized adapter
+and durable tracking of pull request deliveries. CI must verify selected commit
 bytes before advancing asset heads. Never auto-merge or re-export an import
 back to its origin.
 

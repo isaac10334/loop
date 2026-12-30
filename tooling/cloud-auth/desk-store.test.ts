@@ -32,6 +32,15 @@ test('service state cannot be recreated, rebound or repaired by a restart', () =
     expect(() => restored.requireProject({ ...owner, tenant: 'other' }, org, project)).toThrow();
     expect(() => restored.requireProject(owner, org, 'missing')).toThrow();
     restored.close();
+    for (const table of ['github_events', 'github_imports']) {
+      const incomplete = new Database(path);
+      incomplete.exec(`ALTER TABLE ${table} RENAME TO missing`);
+      incomplete.close();
+      expect(() => new DeskStore(path, settings)).toThrow();
+      const recover = new Database(path);
+      recover.exec(`ALTER TABLE missing RENAME TO ${table}`);
+      recover.close();
+    }
     const broken = new Database(path);
     broken.exec('DROP TABLE members');
     broken.close();
