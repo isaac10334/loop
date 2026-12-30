@@ -262,7 +262,34 @@ reply after commit. On reconnect a fresh grant fences the old handle even
 when import indices repeat. With a single writer, reading the value and
 checking the owner's write count establishes that the client never replayed
 the uncertain write. These bounds and fault injections are test policy.
-General adapter quotas, durable receipts and multi-writer recovery remain open.
+General adapter quotas and multi-writer recovery remain open for this adapter.
+
+### Recovering an owned service resource
+
+Run `bun test examples/service-recovery`. The [local host](../../examples/service-recovery/service.ts)
+keeps one resource per stable service ID in a disposable SQLite store. A trusted
+controller installs a new endpoint by advancing a durable epoch. It supplies
+the approved client identity when granting a process-local handle. Discovery
+names and receipts grant no access. A transfer changes the owner and records
+the operation ID, sender and recipient in the same transaction that checks
+the epoch, membership and ownership version. The recipient needs a fresh
+handle to transfer the resource again.
+
+The [process tests](../../examples/service-recovery/process.test.ts) kill the
+owner before commit or after commit but before reply. A replacement process
+opens the same history at another endpoint. Alice reconciles with a fresh
+grant and retries only on confirmed absence. Bob independently observes one
+ownership change. The [lease tests](../../examples/service-recovery/service.test.ts)
+also keep the former writer alive, reuse its endpoint name, revoke a client
+and simulate a partition with an exclusive database lock. While the store is
+unreachable, reconciliation returns `unknown` on lock contention and writes
+fail. Missing history prevents restart.
+
+This proof assumes one intact store with permanent receipts and trusted
+local clients. It exercises process failure and simulated isolation. It
+does not test network authentication, replicated storage, CapTP delivery
+or external effects. Reliable delivery alone cannot establish exactly-once
+execution.
 
 ### Paired service discovery
 
