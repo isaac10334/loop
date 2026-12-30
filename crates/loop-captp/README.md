@@ -43,3 +43,7 @@ uses a fresh export. The bridge belongs to this fixture, not a production
 host API. It uses one session and does not test reconnect or interrupted
 transfer recovery. Forced relay and browser transports are unsupported by
 this test. Building the portable router for Wasm does not verify either one.
+
+The same command runs a [typed counter application](../../specs/runtime/captp-iroh.md#typed-application-over-direct-native-iroh)
+locally and across two processes. Its serial test transport exercises peer
+authorization, quota exhaustion, cancellation and reconnect after a lost reply.

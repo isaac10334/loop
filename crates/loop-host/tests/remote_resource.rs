@@ -3,6 +3,8 @@
 //! fixture actions; all guest reads and transfers go through the CapTP stream.
 #![cfg(not(target_family = "wasm"))]
 
+mod typed_counter;
+
 use loop_captp::{
     CallResult, CapRef, CapabilityHandler, CapabilityKey, DispatchContext, EndpointId, ImportId,
     LocalCapId, QuestionId, RpcError, TableStats, WitCapabilityHandle,
