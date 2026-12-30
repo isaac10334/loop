@@ -130,6 +130,55 @@ Loopback proves no cross-network reachability. Keep private work out of
 this fixture. It exercises trusted core Wasm compilation without hostile-code
 isolation or Component qualification.
 
+#### Guided Windows trial
+
+Use the [desktop guide](../examples/paired-build/guided-owner.ts) on the
+machine with the compiler and the [laptop guide](../examples/paired-build/guided.ts)
+on the client. BINARY is the reviewed transport above. Each desktop journal
+belongs to one route. Use fresh paths for new jobs and keep both files when
+resuming. For an isolated trial run both commands on one Windows machine.
+
+```text
+bun examples/paired-build/guided-owner.ts loopback BINARY RELAY_DB DIRECT_DB
+bun examples/paired-build/guided.ts loopback BINARY
+```
+
+Each command opens a local page in the default browser. Keep its URL private.
+The fragment grants control of this local guide. The browser must support
+WebCrypto Ed25519 and WebAssembly. The Windows launcher can bundle the
+laptop entry for Bun, the browser entry `guide.ts` as `guide.js`, the
+matching `guide.html` and the reviewed `paired_build.exe` beside the Bun
+runtime. No compiler is needed on the laptop.
+
+Only after approving the traffic above, replace `loopback` with
+`approved-network` on both devices. The guides still wait for explicit
+route selection and pairing before starting the transport.
+
+1. Choose the same route on both pages. On the laptop select **Start pairing**.
+   Copy its entire code privately to the desktop. Confirm the recipient and
+   review the file before selecting **Approve and pair**. Copy the desktop
+   code back to the laptop.
+2. For a new job, review the file on the laptop and select **Approve and build**.
+   The laptop polls that run until the result is ready. Check the large **42**,
+   one accepted build, the digest and the selected path on each device. Keep
+   the run ID private. For an existing job paste the ID if needed and select
+   **Recover run**. The desktop page also shows the saved ID.
+3. Use **New pairing** on each device for fresh codes without cancelling the
+   job. To check revocation select **Revoke access** on the desktop and
+   **Check again** on the laptop. Recover a committed result with fresh codes.
+   A cancelled job stays terminal. Use **Stop** to close each local controller.
+
+Restore a closed tab with Ctrl+Shift+T. The laptop creates new keys when
+pairing again. Run IDs survive tab loss in the launcher process. After the
+process exits use the desktop journal to recover the ID. Pairings expire
+after five minutes. The local controller closes after ten minutes without
+requests. A missing helper, stalled startup or lost reply requires checking
+the route and existing run before any new submission.
+
+Run `node examples/paired-build/guided.mjs BINARY` with the Chrome prerequisites
+above for the two local pages, tab loss, recovery across a new client process,
+revocation and switching routes without restarting the desktop.
+
 ### Private service recovery on one Node
 
 Run `LOOP_SERVICE_TEST=1 bun test examples/service-recovery` after building

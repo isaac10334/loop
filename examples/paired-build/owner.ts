@@ -54,15 +54,19 @@ export function execution(builder: Builder, now = Date.now) {
     return { pin: encode(local.id) };
   }
 
-  function revoke() {
+  function disconnect() {
     generation = Symbol();
     active = undefined;
+  }
+
+  function revoke() {
+    disconnect();
     if (job) builder.cancel(job);
     return { revoked: true };
   }
 
   return {
-    pair, revoke,
+    pair, revoke, disconnect,
     async receive(wire: string) {
       const grant = active;
       if (!grant) throw Error('No active pair');

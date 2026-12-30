@@ -30,6 +30,13 @@ export function splitCode(code: string) {
   return { ticket: parts[0], pin: parts[1] };
 }
 
+// The guide checks the route before opening a connection to a pasted pin.
+export function guideCode(code: string, route: Route) {
+  if (!code.startsWith(route + '-')) throw Error('Choose the same route on both devices and copy the entire code.');
+  try { return splitCode(code.slice(route.length + 1).replace(/^recover-/, '')); }
+  catch { throw Error('Check the full code, including the vertical bar.'); }
+}
+
 export function offer(route: Route) {
   return JSON.stringify(['answer-v1', route]);
 }
@@ -39,6 +46,6 @@ export function submission(route: Route) {
 }
 
 export function inspection(id: string) {
-  if (typeof id !== 'string' || !/^[a-f0-9-]{36}$/.test(id)) throw Error('Invalid run');
+  if (typeof id !== 'string' || !/^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(id)) throw Error('Check the full run ID.');
   return JSON.stringify(['inspect', id]);
 }
