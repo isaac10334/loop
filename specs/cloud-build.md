@@ -62,6 +62,34 @@ their mapping and conflict rules have a separate accepted contract.
 
 ## Jobs and persistence
 
+### Local recovery proof
+
+Run `bun test examples/run-recovery` from the repository root. The
+[SQLite scheduler](../examples/run-recovery/runs.ts) runs a bounded text
+transformation on a disposable host. The host supplies the trusted account,
+project, environment and clock. A submission key within that scope pins the
+exact source and versioned recipe. Reopen the database and call `inspect`
+with the same scope and run ID to see queue time, limits, attempts, heartbeats,
+lease deadlines and accepted bytes. Closing the client leaves the job intact.
+
+The [process tests](../examples/run-recovery/process.test.ts) kill a worker
+after upload and advance a test clock. A replacement claims the same run
+after expiry. Each attempt has its own upload and private lease token.
+Cancellation and completion compete for one SQLite transaction. Only a
+winning completion commits a result and its usage row.
+
+The [write tests](../examples/run-recovery/effects.test.ts) lose the reply
+from a second local database. The scheduler records `reconciling` before
+dispatch, even if it crashes before delivery. Only a matching provider
+receipt resolves the write. Cancellation preserves that receipt and prevents
+result acceptance. Without a receipt the run stays blocked indefinitely.
+
+These fixtures share a trusted machine and retain uploads until teardown.
+They exercise recovery without a network, identity service, compiler or
+billing system. The following managed service requirements remain proposed.
+
+### Managed jobs
+
 Persist submission before scheduling and atomically insert its outgoing event.
 Use `queued -> running -> succeeded | failed | cancelled` with `reconciling` for
 uncertain provider outcomes. Store attempt ID, lease/fence generation, executor
