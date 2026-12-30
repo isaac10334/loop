@@ -27,6 +27,38 @@ requires its own execution and refusal tests.
    - On Windows x64, `$loop = & ./scripts/bootstrap-loop.ps1` checks the published ZIP and executable against separate pins. Run `& $loop dag run --help` without Bun, Cargo or an installed `loop`. The default cache is `%LOCALAPPDATA%/Loop/cache/cli/<version>/<sha256>/loop.exe`; `-CacheDir` selects a private alternative. `-Offline` checks cached bytes and never downloads. Review the script and pin together before running either from a checkout.
    - Direct Bun/Cargo commands ([`scripts/build-cli.ps1`](../scripts/build-cli.ps1), `cargo test --locked`, `bun run verify`) remain the baseline and recovery route.
 
+## Guest languages and Playground routes
+
+**Decision and qualification criteria.** The [vision](../VISION.md#the-04-development-target)
+keeps Rust in the kernel and native host. For each guest, identify the WIT
+world, compiler pin, tool host, output profile and runtime that passed the
+same test vectors. Preserve shipped templates, bindings and optional
+[MoonBit validator](#offline-moonbit-validator) support. Evaluate Blood only
+as an unprivileged guest experiment. A 64-bit compiler cannot qualify the
+32-bit VM route. Cryptography and TLS are outside this experiment.
+
+The [Playground](../site/playground.ts) must distinguish these outcomes.
+Each route needs its own evidence before the site offers it.
+
+| Route | What to prove |
+| --- | --- |
+| Direct JavaScript or TypeScript | Identify the supported subset. Run changed source as a preview. Reuse engine code while isolating mutable guest state per run. |
+| Direct WAT | Parse edited text with pinned Jco, show line diagnostics and disassembly, reject imports and check test vectors. Report core Wasm separately from a Component assembled and validated against the declared interface. |
+| Offline x86 VM (candidate) | Pin the emulator, firmware and complete i386 Linux disk with a compatible compiler such as WABT. Review redistribution rights for every asset. Boot from cache with networking disabled. Compile the same edited WAT and compare outputs with the direct route. |
+| Paired Node or Cloud | Check the [executor offer](#preview-executor-routes), show the destination and exact source selection, and require separate authorization for transfer and execution. A route preview proves neither. |
+
+Bound input, memory, time and output. Give each run a revocable grant and
+no ambient shell, network or native execution. On cancellation or expiry,
+dispose the worker or VM and reject late results. A failed local build
+must leave source local. Preserve the draft and allow recovery.
+
+For offline qualification, disconnect after preparing the tools, remove
+prebuilt answers, edit two files, repair a mapped error and reopen the draft.
+Export source, bindings and pins for CLI replay. Compare the same vectors
+against the emitted bytes on a native host. Record initial transfer size,
+cold and warm times, memory, disposal and any unverified routes. Check
+keyboard operation, cancellation and rollback on desktop and mobile.
+
 ## Choosing a tool for a task
 
 **Implemented for standalone checks.** Pass a complete project text map and

@@ -171,10 +171,10 @@ effects through a common portable interface remains a target. The existing
 graph planner still exports `plan(ctx)` and cannot start a process.
 
 The engine computes selections, proposals, impact, eligibility and task graphs.
-Prefer MoonBit for new portable logic. Keep a proven pure Rust implementation
-when it can be compiled into the portable path. One canonical decision matters
-more than one language. A runtime provider instantiates Components under budgets;
-a host owns instances, services, policy, I/O and disposal. It must independently
+Choose a [qualified guest language](toolchain-and-execution-context.md#guest-languages-and-playground-routes)
+for the target world. Keep a proven pure Rust implementation when it can run
+on the portable path. A runtime provider instantiates Components under budgets.
+The host owns instances, services, policy, I/O and disposal. It must independently
 check actual effects against current grants and the preview digest. Never make
 the planner its own installer, authority or sole means of recovery.
 

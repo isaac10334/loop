@@ -191,9 +191,11 @@ For Windows clean-room verification, use three tiers:
 Start with one focused reproduction. Use `bun run repo affected --base origin/main`
 and `bun run repo verify <package>` for SDK edits, or a filtered Cargo test for Rust.
 Keep Cargo's target directory, toolchain, features and profile stable. Build the
-CLI only when needed. Prefer MoonBit for new portable coordination where its
-world is supported. Keep native integration and tested portable algorithms in
-their existing implementations.
+CLI only when needed. For portable work, check the [guest language and execution
+route](../../specs/toolchain-and-execution-context.md#guest-languages-and-playground-routes)
+against the target WIT world. Preserve existing MoonBit compatibility without
+adding new MoonBit work. Keep native integration and tested portable algorithms
+in their existing implementations.
 
 Run **`bun run repo preflight`** once on the composed change before push.
 Use `--plan` to see the checks, `--base origin/<branch>` for stacked work and

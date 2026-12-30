@@ -39,10 +39,10 @@ layers today, not a mandate for premature package renames):
    logic talks exclusively to typed WIT contracts and explicit object-capabilities
    (`own<T>` / `borrow<T>`) with bounded lifetimes and deterministic disposal—never
    ambient filesystem, network or credential authority.
-   MoonBit is the default for new Component guests as each WIT world qualifies.
-   Rust remains the kernel and native host default. Explicit Rust and TypeScript
-   guests keep their own supported worlds. A guest build does not imply that its
-   compiler runs in a browser.
+   Each guest language qualifies for a particular WIT world, toolchain and
+   runtime. No language has priority across worlds. Preserve existing Rust,
+   TypeScript and optional MoonBit guests. A guest build does not imply that
+   its compiler runs in a browser.
 2. **Sharp boundary between Host Kits and Guest Components:**
    - **Host Kits / Host Providers** are trusted host-language code (e.g., Rust or
      TypeScript in the host, sourced from npm, crates.io or Loop Registry) that
@@ -124,12 +124,18 @@ independent self-host. Neither opening a workspace nor publishing a package
 should silently move work, disclose source or grant execution.
 
 Use [one portable engine](specs/derived-workspace-and-meta-graph.md#one-engine-several-hosts)
-across these hosts. Prefer MoonBit Components for new portable coordination and
-provider logic. Keep proven portable Rust algorithms behind the same boundary
-rather than translating them into a second implementation. The host owns
-admission, I/O, credential custody and enforcement. A host must be able to
-refuse the very engine it runs. Make [changing providers](specs/host-kits.md#selecting-and-changing-providers)
+across these hosts. Keep proven portable Rust algorithms behind the same
+boundary. The host owns admission, I/O, credential custody and enforcement.
+A host must be able to refuse the very engine it runs. Make [changing providers](specs/host-kits.md#selecting-and-changing-providers)
 a normal, inspectable operation.
+
+The Playground should let people edit offline and compare the same inputs
+across [language and execution routes](specs/toolchain-and-execution-context.md#guest-languages-and-playground-routes).
+Use direct browser tools for fast JavaScript and TypeScript previews and WAT
+assembly. Offer an isolated x86 VM for compatible offline compilers. Show
+which route produced a preview, core Wasm or a typed Component. Sending source
+to a paired Node or Cloud builder requires an explicit choice and grant.
+Blood remains a guest experiment with no privileged host role.
 
 The first shared workspaces use variants, review and expiring presence. Text
 co-editing belongs in an optional editor. Loop Cloud and a personal host should
@@ -505,3 +511,6 @@ problem. These guardrails keep the codebase from decaying into spaghetti:
 - **2026-12-28:** Prioritized one portable workspace engine, reversible providers,
   browser builds, personal Nodes, shared variants and Kit self-build for 0.4.
   Moved Harness-led self-development to 0.5.
+- **2026-12-30:** Replaced the MoonBit preference with qualification by WIT
+  world and execution route. Chose multilingual offline Playground builds
+  with explicit remote execution and retained Rust for the kernel and host.

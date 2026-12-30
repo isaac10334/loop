@@ -137,3 +137,34 @@
   .specimens { gap:8px 15px }
   .specimens a { font-size:15px }
 }
+
+/* The numeric editor keeps its commands in normal keyboard and reading order. */
+.calculator { margin-bottom:3rem; overflow-wrap:anywhere }
+.calculator h2 { font:600 clamp(2rem,4vw,3.5rem)/1.04 var(--display); letter-spacing:-.045em; margin:0 }
+.calculator p { margin: .6rem 0 1rem; max-width:70ch }
+.calculator .desk-head,.calculator .desk-bar { display:flex; align-items:center; flex-wrap:wrap; gap:.55rem }
+.calculator .desk-head { justify-content:space-between }
+.calculator .desk-grid { display:grid; grid-template-columns:minmax(0,1.55fr) minmax(0,1fr); gap:clamp(18px,3vw,45px); margin:1.2rem 0; padding:1.2rem 0; border-block:1px solid var(--line) }
+.calculator label,.calculator summary { font-weight:650 }
+.calculator :is(button,select) { background:var(--canvas); color:var(--ink); font:inherit; font-size:.94rem; border:1px solid var(--line); padding:.52rem .8rem; border-radius:8px; cursor:pointer }
+.calculator [data-run] { color:var(--paper); background:var(--ink); font-weight:650 }
+.calculator :disabled { opacity:.55; cursor:default }
+.calculator :is(button,select):enabled:hover { border-color:var(--accent) }
+.calculator .filename { display:block; margin-top:.8rem }
+.calculator textarea,.calculator pre { box-sizing:border-box; display:block; width:100%; min-width:0; margin:.45rem 0 .8rem; padding:1rem; border:1px solid var(--line); border-radius:10px; font:16px/1.55 var(--mono); color:var(--ink); background:var(--canvas); resize:vertical; tab-size:2 }
+.calculator textarea { height:10rem }
+.calculator #desk-source { background:#102c30; color:#d9f6e5; height:18rem }
+.calculator pre { white-space:pre-wrap; max-height:22rem; overflow:auto }
+.calculator [hidden] { display:none }
+.calculator :is(small,[data-save],[data-guide]) { color:var(--muted); font-size:.94rem }
+.calculator [role=status] { font-weight:600 }
+.calculator details { margin:1rem 0 }
+.calculator summary { cursor:pointer }
+.calculator [data-files] { gap:1rem }
+@media(max-width:850px) { .calculator .desk-grid { grid-template-columns:minmax(0,1fr) } }
+.calculator .kit-drawer { background:var(--canvas); border:1px solid var(--line); border-radius:10px; padding:.8rem 1rem }
+.calculator .kit-drawer summary { color:var(--ink) }
+.calculator .kit-drawer input { display:block; padding:.6rem 0; font:inherit; max-width:100% }
+.calculator .kit-drawer label { min-width:0 }
+.calculator .kit-pin { font-size:.85rem; color:var(--muted) }
+.calculator .kit-pin code { white-space:normal; overflow-wrap:anywhere }
