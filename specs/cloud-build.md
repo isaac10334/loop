@@ -34,6 +34,37 @@ without compiling or receiving all source. A self-host must support explicit
 pairing and the same recovery test without a managed account. Managed sandbox
 procurement, billing and automatic Fleet scheduling are not 0.4 prerequisites.
 
+### Private service recovery on one Node
+
+Run `LOOP_SERVICE_TEST=1 bun test examples/service-recovery` after building
+the workspace packages with Bun. In PowerShell set `$env:LOOP_SERVICE_TEST='1'`
+before running the tests. The [loopback test](../examples/service-recovery/node.test.ts)
+uses a local `wasm-tools parse` (tested with 1.263.0), two existing Spillway
+Components and a disposable SQLite file. No listener starts by default.
+
+The [Node owner](../examples/service-recovery/node.ts) approves listening on
+`127.0.0.1:0`, a pinned revision and the expected checkpoint. The host checks
+the bytes and probes the import-free worker before installing the endpoint.
+Only the in-process controller can inspect bindings, grant or revoke a bearer
+handle, replace the worker or drain it. An authenticated `GET /health` probes
+the worker and the current lease. A `POST /transfer/{operation}/{recipient}/{head}`
+asks the Component whether water can flow at the supplied level difference
+(0–32). Only then may the current owner hand off the gate. A committed retry
+must match the sender, recipient and level.
+
+The [resource store](runtime/captp-iroh.md#recovering-an-owned-service-resource)
+records the Component digest and writer epoch alongside the owner and state
+version. Replacement compares both counters in one write. A stale approval
+or rejected artifact leaves the current writer in place. Drain refuses new
+work and lets the admitted call finish. Restart reads the durable checkpoint
+and needs fresh grants. Rolling back code advances the epoch and preserves
+ownership, receipts and revocations. A former listener cannot commit.
+
+This proof trusts the local controller, clients and tools. It covers one
+intact store, one request at a time and service restart on the same machine.
+The separate process tests cover crashes around commit. It does not qualify
+peer authentication, public serving, managed capacity or replicated recovery.
+
 ## Inputs and authority
 
 Use versioned source/build records; `@loop-kit/workspace` is internal tooling,
