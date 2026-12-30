@@ -162,15 +162,17 @@ try {
         if ($edited.tasks[1].cacheKey -eq $warm.tasks[1].cacheKey -or $edited.tasks[0].cacheKey -ne $warm.tasks[0].cacheKey) { throw 'Expected only Rust inputs to change' }
         if (Compare-Object $unrelated (Get-UnrelatedLibrary)) { throw 'Unrelated anyhow artifacts changed' }
         Write-Host "Rust key $($warm.tasks[1].cacheKey) -> $($edited.tasks[1].cacheKey), unchanged Bun key and anyhow artifacts."
-        $leases = (& $candidate toolchain check @scope --offline | ConvertFrom-Json).leases
-        if ($leases.Count -ne 2 -or ($leases | Where-Object { !$_.cacheHit })) { throw 'Expected warm tools' }
+        # The standalone checker registers this provider only with --fixture-dir.
+        # Give it an absent source so the lease must come from the verified cache.
+        $check = @('toolchain','check','--offline','--fixture-dir',"$root/missing") + $scope
+        $leases = (& $candidate @check | ConvertFrom-Json).leases
+        if ($leases.Count -ne 2 -or ($leases | Where-Object { !$_.cacheHit -or !$_.offlineVerified })) { throw 'Expected warm tools' }
         $leased = ($leases | Where-Object toolId -EQ bun).location
         $entry = Split-Path $leased
         if ((Split-Path $entry) -ne "$cache\toolchains\cas" -or (Split-Path $entry -Leaf) -cnotmatch '^[a-f0-9]{64}$' -or
             (Get-RepoPin $leased) -ne $pins.bun.binarySha256) { throw 'Unexpected cached Bun' }
         Set-Content -LiteralPath $leased -Value corrupt
         Assert-Failure $candidate ($run + $edited.workspaceDigest) 'E_TOOLCHAIN_DIGEST_MISMATCH'
-        $check = @('toolchain','check','--offline') + $scope
         Assert-Failure $candidate $check 'E_TOOLCHAIN_DIGEST_MISMATCH'
         Move-Item -LiteralPath $entry -Destination "$root/quarantine"
         Assert-Failure $candidate $check 'E_TOOLCHAIN_OFFLINE_MISSING'
