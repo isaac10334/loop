@@ -162,3 +162,9 @@
 .calculator summary { cursor:pointer }
 .calculator [data-files] { gap:1rem }
 @media(max-width:850px) { .calculator .desk-grid { grid-template-columns:minmax(0,1fr) } }
+.calculator .kit-drawer { background:var(--canvas); border:1px solid var(--line); border-radius:10px; padding:.8rem 1rem }
+.calculator .kit-drawer summary { color:var(--ink) }
+.calculator .kit-drawer input { display:block; padding:.6rem 0; font:inherit; max-width:100% }
+.calculator .kit-drawer label { min-width:0 }
+.calculator .kit-pin { font-size:.85rem; color:var(--muted) }
+.calculator .kit-pin code { white-space:normal; overflow-wrap:anywhere }

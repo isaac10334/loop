@@ -1,6 +1,7 @@
 // One request per boot. No command interpreter, ambient environment or host mounts.
 #include <lua5.4/lauxlib.h>
 #include <lua5.4/lua.h>
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -136,10 +137,59 @@ static void run_dc(void) {
     if (fgetc(file) != EOF) fail("Unexpected dc output.");
 }
 
+// Opening Lua's complete math library would also initialize its random generator.
+// Bind only pure numeric operations. Nothing loads the base library or a module.
+static int absolute(lua_State *state) {
+    if (lua_isinteger(state, 1)) {
+        lua_Integer x = lua_tointeger(state, 1);
+        lua_pushinteger(state, x < 0 ? (lua_Integer)(0 - (lua_Unsigned)x) : x);
+    } else lua_pushnumber(state, fabs(luaL_checknumber(state, 1)));
+    return 1;
+}
+
+static int extreme(lua_State *state, int maximum) {
+    int best = 1;
+    luaL_checktype(state, 1, LUA_TNUMBER);
+    for (int i = 2; i <= lua_gettop(state); i++) {
+        luaL_checktype(state, i, LUA_TNUMBER);
+        if (maximum ? lua_compare(state, best, i, LUA_OPLT) : lua_compare(state, i, best, LUA_OPLT))
+            best = i;
+    }
+    lua_pushvalue(state, best);
+    return 1;
+}
+
+static int minimum(lua_State *state) { return extreme(state, 0); }
+static int maximum(lua_State *state) { return extreme(state, 1); }
+
+static int rounded(lua_State *state, int up) {
+    if (lua_isinteger(state, 1)) lua_pushvalue(state, 1);
+    else {
+        lua_Number x = luaL_checknumber(state, 1);
+        lua_Number result = up ? ceil(x) : floor(x);
+        lua_Integer integer;
+        if (lua_numbertointeger(result, &integer)) lua_pushinteger(state, integer);
+        else lua_pushnumber(state, result);
+    }
+    return 1;
+}
+
+static int round_up(lua_State *state) { return rounded(state, 1); }
+static int round_down(lua_State *state) { return rounded(state, 0); }
+static int square_root(lua_State *state) {
+    lua_pushnumber(state, sqrt(luaL_checknumber(state, 1)));
+    return 1;
+}
+
 static void run_lua(size_t length) {
-    // Only text chunks, no standard libraries (including io, os, package and debug).
+    static const luaL_Reg math[] = {
+        {"abs", absolute}, {"min", minimum}, {"max", maximum}, {"floor", round_down},
+        {"ceil", round_up}, {"sqrt", square_root}, {NULL, NULL}
+    };
     lua_State *state = luaL_newstate();
     if (!state) fail("Lua memory exhausted.");
+    luaL_newlib(state, math);
+    lua_setglobal(state, "math");
     if (luaL_loadbufferx(state, source, length, "@main.lua", "t") || lua_pcall(state, 0, 0, 0))
         fail(lua_tostring(state, -1));
     for (int i = 0; i < count; i++) {

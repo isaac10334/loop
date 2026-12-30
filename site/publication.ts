@@ -5,11 +5,10 @@ import type { DocPage } from './content';
 import { pageHref } from './render';
 import { sourceName } from './exports';
 import { pressAssets, bundles } from './destinations';
-import { editorFiles } from './workbench/editor-build';
 import { prints } from './workbench/prints';
 export async function verifyPublication(root: string, pages: readonly DocPage[], base: URL, namedFiles: readonly string[]): Promise<void> {
   const expected = new Set([...Object.keys(prints).map(id => `assets/print-${id}.svg`),
-    ...editorFiles, ...namedFiles, ...pressAssets, ...Object.keys(bundles).map(name=>'assets/'+name), 'assets/press.css', 'assets/film.css', 'assets/secondary.css', 'assets/labs.css', 'assets/marketplace.css', 'favicon.svg', 'assets/kinetic-gear.svg', 'assets/loop-display.woff2', 'assets/Space-Grotesk-LICENSE.txt', 'assets/loop-sans.woff2', 'assets/landing.css', 'assets/DM-Sans-LICENSE.txt', 'assets/studio.js', 'assets/workbench.js', 'install.ps1', 'llms.txt', 'sitemap.xml',
+    ...namedFiles, ...pressAssets, ...Object.keys(bundles).map(name=>'assets/'+name), 'assets/press.css', 'assets/film.css', 'assets/secondary.css', 'assets/labs.css', 'assets/marketplace.css', 'favicon.svg', 'assets/kinetic-gear.svg', 'assets/loop-display.woff2', 'assets/Space-Grotesk-LICENSE.txt', 'assets/loop-sans.woff2', 'assets/landing.css', 'assets/DM-Sans-LICENSE.txt', 'assets/studio.js', 'assets/workbench.js', 'install.ps1', 'llms.txt', 'sitemap.xml',
     'docs/_assets/docs.css', 'docs/_assets/docs.js', 'docs/search-index.json', 'docs/build-receipt.json', 'docs/support.json',
     'docs/_demo/index.html', 'docs/_demo/app.js', 'docs/_demo/build-receipt.json',
     ...pages.flatMap(page => ['docs/' + pageHref(page.id), 'docs/_source/' + sourceName(page.id)])]);

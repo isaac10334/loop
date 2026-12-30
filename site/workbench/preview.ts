@@ -1,7 +1,11 @@
 import ts from 'typescript';
 
 const K = ts.SyntaxKind;
-const binary = new Map<ts.SyntaxKind, (a: number, b: number) => number>([
+type Value = number | boolean;
+const binary = new Map<ts.SyntaxKind, (a: number, b: number) => Value>([
+  [K.LessThanToken, (a, b) => a < b], [K.LessThanEqualsToken, (a, b) => a <= b],
+  [K.GreaterThanToken, (a, b) => a > b], [K.GreaterThanEqualsToken, (a, b) => a >= b],
+  [K.EqualsEqualsEqualsToken, (a, b) => a === b], [K.ExclamationEqualsEqualsToken, (a, b) => a !== b],
   [K.PlusToken, (a, b) => a + b], [K.MinusToken, (a, b) => a - b],
   [K.AsteriskToken, (a, b) => a * b], [K.SlashToken, (a, b) => a / b],
   [K.PercentToken, (a, b) => a % b], [K.AmpersandToken, (a, b) => a & b],
@@ -41,9 +45,10 @@ export function preview(language: 'js' | 'ts', source: string, inputs: number[])
   const first = errors[0];
   if (first) diagnostic(first.start ?? 0, ts.flattenDiagnosticMessageText(first.messageText, ' '));
 
-  function checkType(type?: ts.TypeNode) {
-    if (type && (language !== 'ts' || type.kind !== K.NumberKeyword)) {
-      diagnostic(type.getStart(), 'Only TypeScript number annotations are supported.');
+  function checkType(type?: ts.TypeNode, value: Value = 0) {
+    const expected = typeof value === 'boolean' ? K.BooleanKeyword : K.NumberKeyword;
+    if (type && (language !== 'ts' || type.kind !== expected)) {
+      diagnostic(type.getStart(), `Only TypeScript ${typeof value} annotations are supported here.`);
     }
   }
   function checkName(identifier: ts.Identifier) {
@@ -73,26 +78,41 @@ export function preview(language: 'js' | 'ts', source: string, inputs: number[])
     return diagnostic(last?.getStart() ?? fn.body.getStart(), 'End the function with return and a numeric expression.');
   }
   const result = last.expression;
-  function evaluate(node: ts.Expression, locals: Map<string, number>, depth = 0): number {
+  function evaluate(node: ts.Expression, locals: Map<string, Value>, depth = 0): Value {
     if (depth > 64) diagnostic(node.getStart(), 'Expression exceeds 64 levels.');
     const value = (child: ts.Expression) => evaluate(child, locals, depth + 1);
+    const numeric = (child: ts.Expression) => {
+      const operand = value(child);
+      if (typeof operand !== 'number') return diagnostic(child.getStart(), 'Expected a number.');
+      return operand;
+    };
+    if (node.kind === K.TrueKeyword || node.kind === K.FalseKeyword) return node.kind === K.TrueKeyword;
+    if (ts.isConditionalExpression(node)) {
+      const condition = value(node.condition);
+      if (typeof condition !== 'boolean') diagnostic(node.condition.getStart(), 'Expected a boolean condition.');
+      // Both arms are pure. Visit both to reject forbidden syntax even when unreachable.
+      const yes = value(node.whenTrue);
+      const no = value(node.whenFalse);
+      if (typeof yes !== typeof no) diagnostic(node.whenFalse.getStart(), 'Both branches must have the same type.');
+      return condition ? yes : no;
+    }
     if (ts.isParenthesizedExpression(node)) return value(node.expression);
     if (ts.isNumericLiteral(node) && /^(0|[1-9][0-9]*)$/.test(node.getText())) return Number(node.text);
     if (ts.isIdentifier(node) && locals.has(node.text)) return locals.get(node.text)!;
     if (ts.isPrefixUnaryExpression(node)) {
-      if (node.operator === K.MinusToken) return -value(node.operand);
-      if (node.operator === K.PlusToken) return value(node.operand);
-      if (node.operator === K.TildeToken) return ~value(node.operand);
+      if (node.operator === K.MinusToken) return -numeric(node.operand);
+      if (node.operator === K.PlusToken) return numeric(node.operand);
+      if (node.operator === K.TildeToken) return ~numeric(node.operand);
     }
     if (ts.isBinaryExpression(node)) {
       const op = binary.get(node.operatorToken.kind);
-      if (op) return op(value(node.left), value(node.right));
+      if (op) return op(numeric(node.left), numeric(node.right));
     }
-    return diagnostic(node.getStart(), 'Use decimal integers, local names, arithmetic or bitwise operators.');
+    return diagnostic(node.getStart(), 'Use local names, decimal integers, arithmetic, bitwise operators, comparisons or ternaries.');
   }
   const name = param.name.text;
   return inputs.map(input => {
-    const locals = new Map([[name, input]]);
+    const locals = new Map<string, Value>([[name, input]]);
     for (const statement of statements.slice(0, -1)) {
       if (!ts.isVariableStatement(statement) || statement.modifiers ||
           (statement.declarationList.flags & ts.NodeFlags.BlockScoped) !== ts.NodeFlags.Const ||
@@ -105,10 +125,12 @@ export function preview(language: 'js' | 'ts', source: string, inputs: number[])
         return diagnostic(declaration.getStart(), 'Give each const a new name and an initial value.');
       }
       checkName(declaration.name);
-      checkType(declaration.type);
-      locals.set(declaration.name.text, evaluate(declaration.initializer, locals));
+      const value = evaluate(declaration.initializer, locals);
+      checkType(declaration.type, value);
+      locals.set(declaration.name.text, value);
     }
     const output = evaluate(result, locals);
+    if (typeof output !== 'number') return diagnostic(result.getStart(), 'Return a number, such as condition ? 1 : 0.');
     if ((output | 0) !== output) diagnostic(result.getStart(), `Input ${input} needs a signed 32-bit result.`);
     return output | 0;
   });

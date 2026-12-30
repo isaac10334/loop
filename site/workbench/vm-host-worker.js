@@ -1,11 +1,22 @@
-// Loaded only by the local trial. One request, one disposable 128 MiB guest.
-// The parent terminates this worker on cancellation, supersession or deadline.
-import { V86 } from './libv86.mjs';
+// One job, one fresh 128 MiB guest. Verify the entire local snapshot before
+// importing a single byte of emulator code. No fallback to a network source.
+import { readKit } from './vm-kit';
 
-async function asset(path) {
-  const response = await fetch(path, { credentials: 'omit', redirect: 'error', mode: 'same-origin' });
-  if (!response.ok) throw Error('Missing local VM asset: ' + path);
-  return response.arrayBuffer();
+async function load() {
+  const bytes = await readKit();
+  if (!bytes) throw Error('Install the local VM kit first.');
+  let start = 0;
+  function take(length) {
+    const part = bytes.slice(start, start + length);
+    start += length;
+    return part;
+  }
+  const url = URL.createObjectURL(new Blob([take(360995)], {type: 'text/javascript'}));
+  try {
+    const { V86 } = await import(url);
+    return { V86, wasm: take(1956381), bios: take(131072), vga: take(36352),
+      kernel: take(2200064), ram: bytes.slice(start) };
+  } finally { URL.revokeObjectURL(url); }
 }
 
 function encode(request) {
@@ -51,8 +62,7 @@ self.onmessage = async ({ data: { id, request } }) => {
   setTimeout(() => finish({ error: 'VM time limit reached.' }), 58000);
   try {
     const command = encode(request);
-    const [wasm, bios, vga, kernel, ram] = await Promise.all(
-      ['v86.wasm', 'seabios.bin', 'vgabios.bin', 'bzImage', 'initrd'].map(asset));
+    const { V86, wasm, bios, vga, kernel, ram } = await load();
     const vm = new V86({
       wasm_fn: async imports => (await WebAssembly.instantiate(wasm, imports)).instance.exports,
       bios: { buffer: bios }, vga_bios: { buffer: vga },

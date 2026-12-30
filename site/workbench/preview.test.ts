@@ -51,3 +51,24 @@ test('bounded source, nesting and signed vectors', () => {
   expect(() => js('return x; //' + '字'.repeat(5500))).toThrow('16 KiB');
   expect(() => js('return ' + '('.repeat(70) + 'x' + ')'.repeat(70) + ';')).toThrow('64 levels');
 });
+
+test('clamp and piecewise grading accept nested comparisons and typed locals', () => {
+  expect(js('const low = x < 0 ? 0 : x; return low > 5 ? 5 : low;', [-1, 0, 3, 5, 8])).toEqual([0, 0, 3, 5, 5]);
+  expect(preview('ts', `function transform(score: number): number {
+    const passed: boolean = score >= 60;
+    return passed ? (score >= 90 ? 3 : score >= 75 ? 2 : 1) : 0;
+  }`, [59, 60, 74, 75, 89, 90])).toEqual([0, 1, 1, 2, 2, 3]);
+  expect(js('return x === 0 ? 0 : x <= -1 ? -1 : 1;')).toEqual([-1, 0, 1]);
+  expect(js('return x !== 0 ? x / x : 0;')).toEqual([1, 0, 1]);
+});
+
+test('no implicit coercion or hidden calls in ternaries', () => {
+  expect(() => js('return x ? 1 : 0;')).toThrow('boolean condition');
+  expect(() => js('return x > 0;')).toThrow('Return a number');
+  expect(() => js('return (x < 2) + 1;')).toThrow('Expected a number');
+  expect(() => js('return x > 0 ? x : false;')).toThrow('same type');
+  expect(() => js('return true ? x :\nfetch("/");')).toThrow('Line 3:1');
+  expect(() => js('return false ? self.postMessage(x) : x;')).toThrow('Line 2');
+  expect(() => js('return x == 1 ? 1 : 0;')).toThrow('Line 2');
+  expect(() => preview('ts', 'function transform(x: number) { const b: number = x > 0; return x; }', [1])).toThrow('boolean annotations');
+});

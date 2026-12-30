@@ -1,6 +1,6 @@
 // Explicit, private trial only. Never called by the Pages build.
 // npm v86@0.5.553 provenance identifies the same upstream revision as the BIOS files.
-import { dirname, join, relative, resolve, sep, isAbsolute } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { realpath, mkdir, writeFile, lstat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 
@@ -13,7 +13,7 @@ const hostFiles = {
 };
 const guestFiles = {
   bzImage: '756724f7cf75bb271efe5714d1bd206f6f6a766cb9e1369c19db29a5a98bca98',
-  initrd: '2373b658b87f87128ba46098a91ad67f2e5796cfe802eb2ad132701100b771e3',
+  initrd: '341a4f64ee7439c0c547ffcba5f39e42003b7aae615198a9f4620ff5b5d88f26',
 };
 
 async function checked(file: Blob, expected: string, name: string) {
@@ -59,13 +59,9 @@ async function acquire(path: string) {
   }
 }
 
-// Return only relative names for the scoped, local offline cache.
-export async function buildVm(root: string, privateDir: string) {
+// Concatenate fixed inputs in manifest order. The kit contains no user-selected paths.
+export async function packVm(privateDir: string) {
   const base = await privateRoot(privateDir);
-  const dir = await realpath(root);
-  const local = relative(base, dir);
-  if (!local || isAbsolute(local) || local === '..' || local.startsWith('..' + sep))
-    throw Error('The VM trial must stay under the private temporary directory.');
   const assets = new Map<string, Uint8Array>();
   for (const [part, files] of [['host', hostFiles], ['image', guestFiles]] as const) {
     for (const [name, expected] of Object.entries(files)) {
@@ -73,10 +69,11 @@ export async function buildVm(root: string, privateDir: string) {
       assets.set(name.split('/').at(-1)!, await checked(input, expected, name));
     }
   }
-  assets.set('worker.js', await Bun.file(join(import.meta.dir, 'vm-host-worker.js')).bytes());
-  const target = join(dir, 'playground/vm');
-  for (const [name, bytes] of assets) await stage(join(target, name), bytes);
-  return [...assets.keys()].map(name => 'playground/vm/' + name);
+  const kit = Buffer.concat([...assets.values()]);
+  const path = join(base, 'loop-i386.kit');
+  await stage(path, kit);
+  console.log(kit.length, new Bun.SHA256().update(kit).digest('hex'));
+  return path;
 }
 
 if (import.meta.main) {

@@ -88,7 +88,7 @@ def compile_init(folder):
     ], cwd=folder, check=True)
     subprocess.run([
         shutil.which("ld.lld") or "ld.lld.exe", "-m", "elf_i386", "-s", "-dynamic-linker", "/lib/ld-linux.so.2",
-        "-o", "init", "crt1.o", "crti.o", "init.o", "liblua5.4.so.0", "libc.so.6", "crtn.o",
+        "-o", "init", "crt1.o", "crti.o", "init.o", "liblua5.4.so.0", "libm.so.6", "libc.so.6", "crtn.o",
     ], cwd=folder, check=True)
 
 

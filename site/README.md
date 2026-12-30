@@ -102,13 +102,16 @@ on separate lines. Each language has its own local draft and shares the tests.
 | Route | Execution and output |
 | --- | --- |
 | Direct WAT | Jco 1.15.2 parses the text. The browser runs the admitted core module and assembles an import-free Component with one typed WIT export. Inspect the core disassembly before download. |
-| JavaScript and TypeScript | TypeScript 5.9.3 parses one numeric function. A restricted interpreter evaluates arithmetic, bitwise operations and local constants. The parser stays warm, each vector gets fresh locals. Preview only. |
-| Local VM trial | A fresh 128 MiB i386 Linux guest compiles WAT with WABT 1.0.32 or previews Lua 5.4.4 and GNU dc 1.07.1. VM core bytes pass the direct route’s admission checks before execution and Component assembly. |
+| JavaScript and TypeScript | TypeScript 5.9.3 parses one numeric function. A restricted interpreter evaluates arithmetic, bitwise operations, comparisons, conditional expressions and local constants. The parser stays warm, each vector gets fresh locals. Preview only. |
+| User-installed VM | A fresh 128 MiB i386 Linux guest compiles WAT with WABT 1.0.32 or previews Lua 5.4.4 and GNU dc 1.07.1. VM core bytes pass the direct route’s admission checks before execution and Component assembly. |
 
 Runs accept up to 16 KiB of source and 64 signed 32-bit test pairs. The
 editor terminates the worker on cancellation, edit or timeout. Direct jobs
 get five seconds and VM jobs one minute. The guest has no host mount, shell,
-network relay or standard Lua libraries. The dc subset accepts unsigned
+network relay or general Lua standard library. Lua supports functions, tables,
+loops and six numeric operations in `math` (abs, min, max, floor, ceil, sqrt).
+Use **Load challenge** for a bounded sum in Lua, a JavaScript clamp or a
+TypeScript grading function. Keep your own tests or adjust expected values. The dc subset accepts unsigned
 literals up to nine digits and binary `+ - * / %`. No paired Node or Cloud
 executor is bound to this project. Registry access cannot grant a build.
 
@@ -127,23 +130,35 @@ run `node site/workbench/editor-check.mjs`. It serves only loopback, simulates
 a missing worker, repairs an evicted cache entry, disconnects Chrome and checks
 desktop and narrow layouts, repair, cancellation, timeout, export and replay.
 
-The optional VM recipe requires separate acquisition approval. Use Windows
+### Install the optional VM
+
+The normal site build includes a local file picker and the trusted adapter.
+No third-party VM files are published. To install, open **Install an offline
+x86 VM**, choose `loop-i386.kit` and wait for verification. Prepare the editor
+for offline use separately. Switch WAT to **Linux · x86 VM** or select Lua
+or GNU dc. **Forget VM kit** cancels the current job and clears the local
+kit without deleting source. Other tabs verify the stored kit on each VM run.
+
+The optional kit recipe requires separate acquisition approval. Use Windows
 tar, Python 3.11+, Clang and ld.lld 22.1.2. The first two commands fetch
 pinned inputs. For offline rebuilds omit the first and drop `--download`.
 
 ```powershell
 bun site/workbench/vm-host-build.ts "$env:TEMP/loop-code-vm"
 python site/workbench/vm-image.py "$env:TEMP/loop-code-vm/image" --download
-$trial = bun site/workbench/vm-trial.ts
-node site/workbench/editor-check.mjs --vm $trial
+bun site/workbench/vm-trial.ts
+node site/workbench/editor-check.mjs --vm "$env:TEMP/loop-code-vm/loop-i386.kit"
 ```
 
-The local recipe stages a separate site under the temporary directory. It
+The local recipe writes the kit to the path above. It
 uses v86 0.5.553 with matching firmware and the Wanix Linux kernel from
 `wanix-extras` 0.4.0-rc2. A complete RAM disk contains the fixed serial
 adapter and Debian i386 tools. No remote disk blocks or precompiled answers
-are needed. The normal site build omits the VM and its controls. Keep the
-trial private. Firmware, kernel, libraries, GPL-covered dc and bundled tool
-notices need review before distribution. To roll back, close trial tabs,
-remove the trial directory, unregister the Playground service worker and
+are needed. The browser checks the complete file against the source pin in
+[vm-kit.ts](workbench/vm-kit.ts) before storage and again before importing
+the emulator from a private snapshot. The browser proof rejects a changed
+kit and changed worker, then runs the real kit from an offline reload. Keep
+the kit private. Firmware, kernel, libraries, GPL-covered dc and bundled tool
+notices need review before distribution. To roll back, forget the kit,
+close Playground tabs, unregister the Playground service worker and
 clear its `loop-editor/` cache. Keep exported work before clearing site data.

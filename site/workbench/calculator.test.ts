@@ -19,7 +19,7 @@ test('a revoked grant cannot publish its result or overwrite a later run', () =>
       pending.push(() => deliver({ data: { id, result: {outputs:[id]} } }));
     }
   }
-  const runner = new Runner();
+  const runner = new Runner(['pinned/preview.js']);
   try {
     globalThis.Worker = Fake as unknown as typeof Worker;
     const job = { language:'js', source:'', inputs:[1] } as const;

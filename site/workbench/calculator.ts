@@ -36,6 +36,8 @@ export type Request = { language: Language, source: string, inputs: number[], vm
 
 // Keep only the trusted parser warm. Every invocation owns its evaluation state.
 export class Runner {
+  constructor(private readonly paths: string[]) {}
+
   private worker?: Worker;
   private timer?: ReturnType<typeof setTimeout>;
   private generation = 0;
@@ -70,7 +72,10 @@ export class Runner {
       finish(value);
     };
     try {
-      const worker = this.worker ??= new Worker(`./${engine}.js`, { type: 'module' });
+      const suffix = engine === 'vm/worker' ? '/vm-host.js' : '/' + engine + '.js';
+      const path = this.paths.find(name => name.endsWith(suffix));
+      if (!path) throw Error('Missing tool. Reload the editor.');
+      const worker = this.worker ??= new Worker('./' + path, { type: 'module' });
       worker.onerror = () => settle(Error('Tool unavailable. Reconnect and prepare offline tools again.'));
       worker.onmessage = ({ data }) => {
         if (data.id !== id || id !== this.generation) return;
@@ -79,7 +84,7 @@ export class Runner {
         if (request.vm && request.language === 'wat') {
           if (!(data.result?.core instanceof Uint8Array)) return settle(Error("Missing VM output."));
           worker.terminate();
-          this.validator = new Runner();
+          this.validator = new Runner(this.paths);
           this.validator.run({ ...request, vm: false, core: data.result.core }, result => {
             if (!(result instanceof Error)) result.tool = data.result.tool + ' + ' + result.tool;
             settle(result);
