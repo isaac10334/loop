@@ -17,7 +17,7 @@ export function controls(binary: string, network: boolean, owner?: Record<Route,
   let route: Route | undefined;
   type Active = {
     abort: AbortController; link?: Link; code?: string; error?: string; path?: string;
-    local?: Client; remote?: string; session?: Session; busy?: boolean;
+    local?: Client; remote?: string; confirmed?: string; session?: Session; busy?: boolean;
   };
   let active: Active | undefined;
   function state() {
@@ -120,14 +120,21 @@ export function controls(binary: string, network: boolean, owner?: Record<Route,
           return state();
         }
       } else if (action === 'build' || action === 'inspect') {
+        if (action === 'inspect') {
+          try { inspection(args.id); } catch { throw new Notice('Check the full run ID.'); }
+        }
+        if (current.session && args.code && args.code !== current.confirmed) {
+          throw new Notice('The desktop code changed. Start a new pairing.');
+        }
         if (!current.session) {
           if (action === 'build' && args.code.startsWith('direct-recover-')) throw new Notice('Enter the existing run ID to recover it.');
           const remote = remoteCode(args.code, selected);
           current.remote = remote.ticket;
           current.session = await current.local!.connect(remote.pin);
+          current.confirmed = args.code;
         }
         const session = current.session;
-        const id = action === 'build' ? (saved[selected] ?? await session.submit()) : args.id;
+        const id = action === 'build' ? await session.submit() : args.id;
         inspection(id);
         if (action === 'build') saved[selected] = id;
         const receipt = await session.inspect(id);

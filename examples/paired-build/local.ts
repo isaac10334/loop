@@ -33,6 +33,7 @@ let local: Client | undefined;
 let session: Session | undefined;
 let ticket = '';
 let saved: string | undefined;
+let confirmed = '';
 let generation = 0;
 
 // Relay signing and artifact verification belong to this browser tab. Direct
@@ -41,7 +42,7 @@ export async function api(action: string, fields: Record<string, string> = {}): 
   if (['start', 'reset', 'stop'].includes(action)) {
     ++generation;
     local = session = saved = undefined;
-    ticket = '';
+    ticket = confirmed = '';
   }
   const current = generation;
   function valid<T>(value: T) {
@@ -56,13 +57,15 @@ export async function api(action: string, fields: Record<string, string> = {}): 
   }
   if (!local || (action !== 'build' && action !== 'inspect')) return send(action, fields);
   if (action === 'inspect') inspection(fields.id);
+  if (session && fields.code && fields.code !== confirmed) throw Error('Desktop code changed. Start a new pairing.');
   if (!session) {
     if (action === 'build' && fields.code.startsWith('relay-recover-')) throw Error('Enter the existing run ID to recover it.');
     const remote = guideCode(fields.code, 'relay');
     ticket = remote.ticket;
     session = valid(await local.connect(remote.pin));
+    confirmed = fields.code;
   }
-  if (action === 'build' && !saved) {
+  if (action === 'build') {
     saved = valid(await session.submit());
     await send('remember', { id: saved });
   }

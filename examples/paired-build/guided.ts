@@ -14,8 +14,9 @@ async function assets() {
   return { html, script: await result.outputs[0].text() };
 }
 
-export async function launch(app: ReturnType<typeof controls>, automated: boolean) {
-  const { html, script } = await assets();
+export async function launch(app: ReturnType<typeof controls>, automated: boolean,
+  embedded?: { html: string; script: string }) {
+  const { html, script } = embedded ?? await assets();
   const key = randomBytes(32).toString('hex');
   const headers = {
     'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer', 'X-Content-Type-Options': 'nosniff',

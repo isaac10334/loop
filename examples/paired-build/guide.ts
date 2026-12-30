@@ -21,6 +21,7 @@ let stopped = false;
 let polling = false;
 let operation = 0;
 let pollUntil = 0;
+let editedRun = false;
 
 function failure(message = '') {
   text('error', message);
@@ -38,7 +39,7 @@ function controls() {
       (button.id === 'build' && !!run.value.trim());
   }
   remote.readOnly = busy || connected;
-  run.readOnly = busy || connected || state?.role === 'owner' || !!state?.id;
+  run.readOnly = busy || connected || state?.role === 'owner';
 }
 
 function draw() {
@@ -80,7 +81,7 @@ function draw() {
   show('revoke', owner && paired);
   show('warning', owner && paired);
   const recovering = remote.value.trim().startsWith(route + '-recover-');
-  show('build', !owner && !connected && !state.id && !recovering);
+  show('build', !owner && !connected && !recovering && !run.value.trim());
   text('hint', recovering ? 'This desktop already has a run. Paste the saved ID or copy it from the desktop.' :
     'To recover a previous build, paste its run ID. Checking a run never starts a build.');
   show('inspect', !owner);
@@ -119,7 +120,7 @@ async function act(action: string, fields?: Record<string, string>) {
     if (action === 'revoke') text('status', 'Access revoked.');
     if (action === 'reset' || action === 'start' || action === 'revoke') {
       remote.value = run.value = '';
-      connected = pending = false;
+      connected = pending = editedRun = false;
       receipt = undefined;
       text('copy', 'Copy');
       text('save', 'Copy ID');
@@ -163,7 +164,7 @@ async function poll() {
       receipt = undefined;
       failure(next.error);
     }
-    if (next.id) run.value = next.id;
+    if (next.id && !editedRun && (state.role === 'owner' || connected || !remote.value.trim())) run.value = next.id;
     draw();
   } catch {
     if (!busy && state === previous) failure('The local app is unavailable. Check that it is still running.');
@@ -192,8 +193,14 @@ el('cancel').onclick = async () => {
 };
 el('copy').onclick = () => copy(code, 'copy');
 el('save').onclick = () => copy(run, 'save');
-remote.oninput = draw;
-run.oninput = controls;
+remote.oninput = () => {
+  if (state.role === 'laptop' && !editedRun && !connected) {
+    // A new desktop journal cannot recover the previous recipient's job.
+    run.value = remote.value.trim().startsWith(route + '-recover-') ? state.id ?? '' : '';
+  }
+  draw();
+};
+run.oninput = () => { editedRun = true; draw(); };
 for (const key of ['relay', 'direct'] as const) el(key).onclick = () => {
   route = key;
   draw();

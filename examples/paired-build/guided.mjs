@@ -1,8 +1,8 @@
 // Opt-in Windows or Unix loopback check. No live modes, real journals or external browser requests.
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { link, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -16,11 +16,11 @@ const browser = await chromium.launch({ channel: 'chrome', args: [
 ] });
 const dir = await mkdtemp(join(tmpdir(), 'paired-guide-'));
 const children = [];
-async function start(owner) {
+async function start(owner, suffix = '') {
   const portable = !owner && kit;
   const args = [owner ? 'examples/paired-build/guided-owner.ts' : 'examples/paired-build/guided.ts',
     'test-loopback', binary];
-  if (owner) args.push(join(dir, 'relay.db'), join(dir, 'direct.db'));
+  if (owner) args.push(join(dir, 'relay' + suffix + '.db'), join(dir, 'direct' + suffix + '.db'));
   const child = spawn(portable ? join(kit, 'bun.exe') : 'bun', portable ? ['guided.mjs', 'test-loopback'] : args, {
     stdio: ['pipe', 'pipe', 'inherit'], windowsHide: true, cwd: portable || process.cwd(),
   });
@@ -43,6 +43,13 @@ async function open(url) {
 }
 const limit = setTimeout(() => { for (const child of children) child.kill(); void browser.close(); }, 90000);
 try {
+  const journal = join(dir, 'original.db');
+  const alias = join(dir, 'alias.db');
+  await writeFile(journal, '');
+  await link(journal, alias);
+  const denied = spawnSync('bun', ['examples/paired-build/guided-owner.ts', 'test-loopback', binary, journal, alias],
+    { timeout: 5000, windowsHide: true, encoding: 'utf8' });
+  assert.match(denied.stderr, /same journal/);
   const owner = await start(true);
   let laptop = await start(false);
   const origin = new URL(owner).origin;
@@ -52,7 +59,7 @@ try {
       body: JSON.stringify({ action: 'stop', fields: {} }),
     })).status, 403);
   }
-  const desktop = await open(owner);
+  let desktop = await open(owner);
   let client = await open(laptop);
   async function pair(route) {
     await client.click('#' + route);
@@ -127,9 +134,26 @@ try {
   await client.click('#reset');
   await desktop.click('#reset');
   await pair('direct');
+  const directCode = await client.inputValue('#remote');
+  await client.fill('#id', 'invalid-id');
+  await client.click('#inspect');
+  await client.waitForSelector('#error');
+  assert.match(await client.textContent('#error'), /full run ID/);
+  await client.fill('#id', '');
+  await client.fill('#remote', 'wrong-recipient');
+  await client.click('#build');
+  await client.waitForFunction(() => document.querySelector('#error').textContent.includes('full code'));
+  assert(await desktop.isHidden('#saved'));
+  await client.fill('#remote', directCode);
   await client.click('#build');
   const directId = await check();
   assert(directId && directId !== id);
+  await desktop.click('#stop');
+  await client.click('#reset');
+  desktop = await open(await start(true, '-new'));
+  await pair('direct');
+  assert.equal(await client.inputValue('#id'), '');
+  assert(await client.isEnabled('#build'));
   for (const p of [client, desktop]) await p.click('#stop');
   for (const child of children) {
     if (child.exitCode === null) await once(child, 'exit');
