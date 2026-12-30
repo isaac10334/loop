@@ -32,6 +32,39 @@ export async function registryBody({ orgId, projectId, version, command }: Regis
     digest, wasmBase64: btoa(binary) } satisfies RegistryCommand };
 }
 
+// Re-selecting the same file and release after an interruption resumes only
+// after checking the server's prefix. Never automatically retry a commit.
+export async function transferRelease(body: Awaited<ReturnType<typeof registryBody>>, send: (payload: unknown) => Promise<Response>) {
+  const { command, ...target } = body;
+  if (command.action !== 'publish') throw Error('Expected a release');
+  const { wasmBase64, ...intent } = command;
+  const post = (action: string, chunk?: { offset: number; base64: string }) =>
+    send({ ...target, command: { action, intent, ...chunk } });
+  const binary = atob(wasmBase64);
+  const probe = await post('stage');
+  if (!probe.ok) return probe;
+  const prefix = await probe.json();
+  let offset = prefix.offset;
+  if (!Number.isSafeInteger(offset) || offset < 0 || offset > maxBytes) throw Error('Invalid upload position');
+  if (offset) {
+    const bytes = Uint8Array.from(binary.slice(0, offset), c => c.charCodeAt(0));
+    const hash = await crypto.subtle.digest('SHA-256', bytes);
+    if (offset > binary.length || prefix.digest !== Array.from(new Uint8Array(hash), b => b.toString(16).padStart(2, '0')).join('')) {
+      const reset = await post('discard');
+      if (!reset.ok) return reset;
+      offset = 0;
+    }
+  }
+  while (offset < binary.length) {
+    const block = binary.slice(offset, offset + 64 * 1024);
+    const reply = await post('stage', { offset, base64: btoa(block) });
+    if (!reply.ok) return reply;
+    offset += block.length;
+    if ((await reply.json()).offset !== offset) throw Error('Upload changed');
+  }
+  return post('commit');
+}
+
 const validDigest = (value: string) => typeof value === 'string' && /^[0-9a-f]{64}$/.test(value);
 const validPin = (value: ReleasePin) => typeof value?.releaseId === 'string' && /^[a-f0-9]{32}$/.test(value.releaseId) && validDigest(value.digest);
 const validMetadata = (value: ReleaseLabel & { world: string; parent?: ReleasePin }) =>
@@ -132,6 +165,7 @@ export function createRegistry(root: HTMLElement, redraw: () => void, submit: (r
       : command.action === 'retry' && code === 409 ? 'Retry unavailable or version already taken. Refresh and compare pins.'
       : command.action === 'fork' && code === 503 ? 'Fork unconfirmed. Compare release pins before reviewing a saved retry, if available.'
       : command.action === 'fork' && !code ? 'Fork unconfirmed. Refresh the desk and compare releases before trying again.'
+      : command.action === 'upload' && code === 409 ? 'Upload conflict or staging limit reached. Refresh releases and compare pins before retrying.'
       : code === 409 ? 'That version already exists. Choose another version or refresh the release list.'
       : code === 400 ? cli ? 'Invalid or expired code. Check your terminal and review a new code.'
         : 'Invalid release. Check the labels, WIT world and Wasm file, then try again.'

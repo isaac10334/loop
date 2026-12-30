@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test';
 import { createHash, randomBytes } from 'node:crypto';
 import { DeskStore } from './desk';
 import { createAuth } from './server';
+import { transferRelease } from './registry-ui';
 import type { DeskCommand, IdentityProvider, Invitation, RegistryIntent } from './contracts';
 
 const origin = 'https://desk.test';
@@ -31,7 +32,7 @@ function fixture() {
   const component = { org_id: registryOrgId, project_id: registryProjectId, release_id: releaseId, visibility: 'private',
     digest, wit_world: 'echo', requested_capabilities: [], name: 'demo', version: '1.0' };
   const state = { live: true, scopes: ['read', 'write', 'withdraw'], managed: true, writes: 0, reads: 0, hidden: false,
-    corrupt: false, forked: false, lostResponse: false, onInfo() {}, onBytes() {} };
+    corrupt: false, forked: false, lostResponse: false, onInfo() {}, onBytes() {}, onList() {} };
   const registry = Bun.serve({ hostname: '127.0.0.1', port: 0, async fetch(req) {
     if (req.headers.get('authorization') !== `Bearer ${token}` || req.headers.has('cookie')) return new Response(null, {status:401});
     const path = new URL(req.url).pathname;
@@ -40,7 +41,15 @@ function fixture() {
       return Response.json({ scopes: state.scopes, private_releases: state.managed, org: { id: registryOrgId, slug: 'studio' },
         projects: [{ id: registryProjectId, org_id: registryOrgId, visibility: 'private', slug: 'default' }] });
     }
-    if (path === '/api/v1/components' && req.method === 'POST') { state.writes++; return Response.json({ component }, {status:201}); }
+    if (path === '/api/v1/components') {
+      if (req.method === 'GET') {
+        state.onList();
+        return Response.json({ components: state.writes ? [component] : [] });
+      }
+      state.writes++;
+      if (state.lostResponse) return new Response(null, { status: 503 });
+      return Response.json({ component }, {status:201});
+    }
     if (path === `/api/v1/components/${digest}/fork` && new URL(req.url).search === `?release_id=${releaseId}`) {
       const input = await req.json();
       if (!input.create_only || input.expected_project_id !== registryProjectId || input.new_name !== 'branch' || input.new_version !== '2') {
@@ -89,7 +98,8 @@ function fixture() {
     }
     return { send, pair, view, logout: () => post('/auth/logout', {}, { cookie: session, origin, 'x-loop-action': 'logout' }) };
   }
-  return { login, component, state, rebind: (writer: string) => { auth = bind(writer); }, revoke: () => auth.removeInvitation('studio', 'owner'),
+  return { login, component, state, restart: () => { auth = bind(registry.url.origin); },
+    rebind: (writer: string) => { auth = bind(writer); }, revoke: () => auth.removeInvitation('studio', 'owner'),
     [Symbol.dispose]() { void registry.stop(true); desk.close(); } };
 }
 
@@ -167,6 +177,85 @@ test('project, CSRF and role gates precede Registry access, including known pins
   f.state.scopes.push('admin');
   expect((await owner.send({ ...publish, ...upload })).status).toBe(503);
   expect(f.state.writes).toBe(0);
+});
+
+test('browser resumes after desk restart, reconciles an uncertain commit and fetches the same CLI pin', async () => {
+  using f = fixture();
+  const first = await f.login();
+  const stage = { action: 'stage', intent: publish };
+  const commit = { action: 'commit', intent: publish };
+  const chunk = { ...stage, offset: 0, base64: bytes.subarray(0, 3).toString('base64') };
+  for (const principal of ['viewer', 'foreign']) {
+    const other = await f.login(principal);
+    for (const cmd of [stage, chunk, commit, { ...stage, action: 'discard' }]) expect((await other.send(cmd)).status).toBe(403);
+  }
+  expect((await first.send(chunk)).status).toBe(200);
+  expect((await first.send(commit)).status).toBe(400);
+  expect((await first.send({ ...chunk, base64: 'AA' })).status).toBe(400);
+  expect(f.state.writes).toBe(0);
+  f.restart();
+  expect((await first.send(stage)).status).toBe(401);
+  const next = await f.login();
+  const body = { orgId: 'desk', projectId: 'project', version: 1, command: { ...publish, ...upload } };
+  const sent: unknown[] = [];
+  const resume = () => transferRelease(body, payload => {
+    const { command } = payload as typeof body;
+    sent.push(command);
+    return next.send(command);
+  });
+  f.state.lostResponse = true;
+  expect((await resume()).status).toBe(503);
+  expect(sent).toEqual([stage, { ...stage, offset: 3, base64: bytes.subarray(3).toString('base64') }, commit]);
+  f.state.lostResponse = false;
+  expect((await resume()).status).toBe(409);
+  expect(f.state.writes).toBe(1);
+  const view = (await f.login()).view;
+  expect(view.events[0]).toMatchObject({ action: 'registry-publish', status: 409 });
+  const received = await (await (await next.pair(fetchPin))()).json();
+  expect(received.release).toMatchObject({ releaseId, digest });
+  expect(received.wasmBase64).toBe(upload.wasmBase64);
+});
+
+test('commit consumes verified staging and checks current access on every request', async () => {
+  using f = fixture();
+  const owner = await f.login();
+  const stage = { action: 'stage', intent: publish };
+  const chunk = { ...stage, offset: 0, base64: upload.wasmBase64 };
+  expect((await owner.send(chunk)).status).toBe(200);
+  expect((await owner.send({ action: 'commit', intent: publish })).status).toBe(200);
+  expect((await (await owner.send(stage)).json()).offset).toBe(0);
+  expect((await owner.send(chunk)).status).toBe(200);
+  f.revoke();
+  expect((await owner.send({ action: 'commit', intent: publish })).ok).toBe(false);
+  expect(f.state.writes).toBe(1);
+});
+
+test('revocation during reconciliation or final project lookup stops dispatch', async () => {
+  for (const duringList of [true, false]) {
+    using f = fixture();
+    const owner = await f.login();
+    await owner.send({ action: 'stage', intent: publish, offset: 0, base64: upload.wasmBase64 });
+    f.state.onList = () => {
+      if (duringList) f.state.live = false;
+      else f.state.onInfo = () => { f.state.live = false; };
+    };
+    expect((await owner.send({ action: 'commit', intent: publish })).status).toBe(403);
+    expect(f.state.writes).toBe(0);
+  }
+});
+
+test('three occupied versions leave room to stage a different release', async () => {
+  using f = fixture();
+  const owner = await f.login();
+  f.state.writes = 1;
+  for (const version of ['1', '2', '3', '4']) {
+    const intent = { ...publish, version };
+    f.component.version = version;
+    if (version === '4') f.state.writes = 0; // No previous release for the new label.
+    expect((await owner.send({ action: 'stage', intent, offset: 0, base64: upload.wasmBase64 })).status).toBe(200);
+    expect((await owner.send({ action: 'commit', intent })).status).toBe(version === '4' ? 200 : 409);
+  }
+  expect(f.state.writes).toBe(1);
 });
 
 test('CLI approval binds bytes and consumes one request before any upstream I/O', async () => {

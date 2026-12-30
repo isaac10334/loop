@@ -2,7 +2,7 @@ import { createDomSurface } from '@loop-kit/host-browser';
 import { h } from '@loop-kit/ui';
 import { retryId, type DeskView } from './contracts';
 import { createDesk, decorate, text, type DeskAction } from './desk-ui';
-import { registryBody } from './registry-ui';
+import { registryBody, transferRelease } from './registry-ui';
 import { createRetry } from './retry-ui';
 
 const root = document.querySelector<HTMLElement>('#app')!;
@@ -128,16 +128,19 @@ function mount() {
       const path = registry ? '/api/registry' : pair ? `/api/cli/${pair.action}` : action === 'check' || command ? '/api/desk' : `/auth/${action}`;
       const body = registry ? await registryBody(command) : pair ? { ...pair, action: undefined } : command;
       if (!active()) return;
-      const response = await fetch(path, {
+      const send = (payload: unknown) => fetch(path, {
         mode: 'same-origin', credentials: 'same-origin', redirect: 'error', cache: 'no-store',
         signal: AbortSignal.any([signal, current.signal, AbortSignal.timeout(15_000)]),
         ...(action !== 'check' && { method: 'POST', headers: { 'X-Loop-Action': action,
           ...(action === 'start' && location.hash.startsWith('#retry=') && retryId.test(location.hash.slice(7)) && { 'X-Loop-Review': location.hash.slice(7) }),
         } }),
-        ...(command && { body: JSON.stringify(body), headers: {
+        ...(command && { body: JSON.stringify(payload), headers: {
           'X-Loop-Action': 'desk', 'X-Loop-Context': previous!.context, 'Content-Type': 'application/json',
         } }),
       });
+      const response = registry && command.command.action === 'upload'
+        ? await transferRelease(body as Awaited<ReturnType<typeof registryBody>>, send)
+        : await send(body);
       if (!active()) return;
       if (action === 'check' || command) {
         if (registry) {

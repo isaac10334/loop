@@ -223,6 +223,52 @@ A timeout or logout cannot undo a dispatched write. Refresh and compare pins
 before retrying. See [conflicts and withdrawal](../../crates/loop-cloud/README.md#conflict-and-withdrawal-rules)
 for retained history, service upgrades and rollback.
 
+### Resume a private upload
+
+If a browser upload stops, refresh releases first. Compare the name, version,
+digest and parent pin. A lost reply can hide a successful publish. If the
+version is absent, sign in with the same account, select the same file and
+enter the same release details. The browser checks the saved prefix digest,
+discards a mismatch and sends the remaining bytes in chunks of up to 64 KiB.
+The 512 KiB file limit still applies. CLI pairing remains single use.
+
+The desk checks membership and project version on each request. Before commit
+it checks the full digest and lists existing versions. A matching name and
+version returns a conflict even if the bytes match. The writer enforces
+create-only publication across races. **Activity** records staging and publish
+outcomes. Neither a prefix nor a successful transfer grants execution.
+
+Protect the desk database and its backups as private artifact storage.
+[SQLite staging](../../tooling/cloud-auth/upload-store.ts) retains at most three
+partial files per account and 32 per desk. Success, a version conflict or a
+definitive validation rejection from the writer clears the completed file.
+Other uploads expire 24 hours after the first chunk and the next upload check
+removes expired rows. A changed project version, binding or restore timestamp
+starts a separate transfer. Staging stays out of Registry exports. To roll back,
+stop the desk, restore the previous desk and browser assets together and, if
+discarding unfinished transfers, run `DROP TABLE IF EXISTS registry_uploads`
+on the closed desk database. The desk creates this table on first use.
+
+### Keep a signed release lock
+
+After reviewing an exact private fetch, a trusted Node publisher can call
+[`signPrivateRelease`](../../tooling/cloud-auth/release-lock.ts) with the fetch
+response, its Ed25519 signing key, tenant, publisher, contract pin and build
+receipt digest. Keep the returned compact JWS alongside the Registry export.
+Distribute the public key, manifest digest and expected contract and WIT pins
+independently. Never include the signing key in the export or desk.
+
+After import, call `resolvePrivateRelease` with the lock, host policy and an
+authorized fetch callback. It selects the release ID and digest from the pinned
+payload. The [admission check](#verify-a-distributed-component-before-execution)
+compares the fetched bytes, Registry organization and project IDs, release
+metadata, parent, imports and WIT surface with the signed manifest and checks
+current host status. It returns verified metadata and the provenance digest.
+A changed destination or a same-byte sibling requires a separate review.
+Use `verifyPrivateRelease` for an already retrieved record. The
+[isolated example](../../tooling/cloud-auth/release-lock.proof.ts) uses a
+temporary key. Signing is an explicit publisher step outside the desk and CLI.
+
 ### Review a failed fork
 
 If the Registry returns 503 during a fork, refresh releases and compare the
