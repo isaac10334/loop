@@ -200,14 +200,7 @@ impl Build {
         fs::write(&wasm, bytes)?;
         fs::write(&candidate, toml::to_string(&profile)?)?;
         let checked = Linked::load(&candidate)?;
-        Instance::check_grants(
-            &checked,
-            checked.sha256(),
-            &grants(
-                receipt.request.gpu_for.clone(),
-                receipt.request.lookup.clone(),
-            )?,
-        )?;
+        Instance::check_grants(&checked, checked.sha256(), &receipt.request.grants()?)?;
         ensure!(
             self.scope(&verified(&self.name)?.0)? == scope
                 && Linked::load(&self.staged_profile)?.sha256() == staged.sha256(),

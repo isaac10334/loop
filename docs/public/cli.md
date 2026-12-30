@@ -50,7 +50,21 @@ outside repositories. Records under `.loop-user/linked-v1` in `LOCALAPPDATA`
 text. Checksums detect changes, not forgery by programs running as you. CI may
 not approve or replay. A changed CLI, profile, binding or dependency requires
 review. Use `loop profile revoke filter` before approving a replacement. Revocation
-blocks future launches; it doesn't stop ordinary runs or delete saves.
+blocks future launches and leaves saves intact. Ordinary runs continue.
+
+### Allow pointer capture on Windows
+
+For an application that imports [the pointer interface](../../crates/loop-host/README.md#relative-pointer-input),
+add `--pointer-for app` to the desktop scope **before** preview and approval.
+Replace `app` with the importing component ID. Check the importer, host, paths
+and pins in the preview. Run the approved name, then click in the window when
+the application prompts you. The application must request capture on that
+press. Escape or switching away releases the cursor. Returning requires a
+fresh click. Direct and headless runs cannot capture the pointer.
+
+Use `loop profile revoke NAME` to withdraw consent. A running pointer session
+checks its record about every 100 ms while the event loop runs. It exits on
+observed revocation. A blocked guest or driver can delay that check.
 
 ### Edit shaders while the window stays open (Windows)
 
@@ -384,7 +398,7 @@ server and does not imply Vite's HMR behavior.
 
 Config-mode JSON errors carry diagnostic code/message. Exit codes distinguish invocation/schema (2), trust (3), tool/runtime/build (4), conflict/busy/stale (5) and protocol (6). Clap syntax/help may exit before the JSON handler. Preserve the diagnostic code before deciding whether to retry. Legacy errors retain their existing stderr/exit behavior.
 
-For a live browser application, keep its tab open until `loop stop` succeeds. An abruptly closed tab may never acknowledge disposal. If cleanup fails, inspect the instance’s launch record and any outstanding effects before recovery. A retained reservation is not proof that the application is still running or safe to replace.
+For a live browser application, keep its tab open until `loop stop` succeeds. An abruptly closed tab may never acknowledge disposal. If cleanup fails, inspect the instanceâ€™s launch record and any outstanding effects before recovery. A retained reservation is not proof that the application is still running or safe to replace.
 
 Noncooperative trusted hooks may delay cleanup. Restart requires fresh config trust before stopping the old instance. Source replacement that needs new imports can require a restart; a failed build must not be treated as a successful replacement.
 

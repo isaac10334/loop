@@ -2,7 +2,7 @@
 use super::{Grants, Instance, Linked, View};
 use crate::{
     profile::{Profile, digest, read},
-    runtime::Input,
+    runtime::{Input, pointer::Snapshot},
 };
 use anyhow::{Context, Result, ensure};
 use serde::Serialize;
@@ -237,6 +237,7 @@ impl Session {
         &mut self,
         view: &mut View,
         input: &Input,
+        snapshot: Option<Snapshot>,
         last: &[u8],
         cancelled: impl Fn() -> bool,
     ) -> Result<Vec<u8>> {
@@ -254,8 +255,7 @@ impl Session {
             } else if !rollback && !last.starts_with(&self.policy.tag) {
                 self.event = Some((start, "reset-required"));
             } else {
-                let mut trial = input.clone();
-                trial.sequence = candidate.instance.input().sequence;
+                let mut trial = trial_input(input, &candidate.instance);
                 trial.checkpoint = (!rollback).then(|| last.to_vec());
                 let result = candidate.instance.frame_with_cancel(&trial, || !valid());
                 let submitted = candidate
@@ -277,7 +277,9 @@ impl Session {
         }
         let response = match answer {
             Some(bytes) => bytes,
-            None => view.instance.frame_with_cancel(input, cancelled)?,
+            None => view
+                .instance
+                .frame_with_pointer(input, snapshot, cancelled)?,
         };
         if self.event.is_some() {
             self.response = digest(&response);
@@ -320,9 +322,56 @@ impl Session {
     }
 }
 
+// Candidate and rollback trials have no pointer snapshot. Do not transfer
+// the same button edges through the older keyboard representation either.
+fn trial_input(input: &Input, candidate: &Instance) -> Input {
+    let mut trial = input.clone();
+    trial.sequence = candidate.input().sequence;
+    if candidate.pointer_policy().0 {
+        trial.keys.retain(|key| !key.starts_with("Mouse"));
+    }
+    trial
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn rollback_does_not_replay_pointer_input() -> Result<()> {
+        use crate::runtime::{pointer::Capture, pointer_tests};
+        let app = pointer_tests::linked()?;
+        let launch = || {
+            Instance::launch(
+                &app,
+                app.sha256(),
+                Grants {
+                    pointer: Some("app".into()),
+                    ..Default::default()
+                },
+            )
+        };
+        let mut active = launch()?;
+        let mut candidate = launch()?;
+        let mut input = active.input();
+        input.keys = vec!["MouseLeft".into(), "KeyW".into()];
+        let mut click = pointer_tests::click();
+        click.capture = Capture::Granted;
+        click.motion = (42., -2.);
+        click.activation = false;
+        let response = active.frame_with_pointer(&input, Some(click), || false)?;
+        assert_eq!(response[2], 1);
+        assert_eq!(response[56], 1);
+        for _ in 0..2 {
+            let trial = trial_input(&input, &candidate);
+            assert_eq!(trial.keys, ["KeyW"]);
+            let response = candidate.frame(&trial)?;
+            assert_eq!(response[2], 2);
+            assert_eq!(&response[3..68], &[0; 65]);
+            std::mem::swap(&mut active, &mut candidate);
+        }
+        Ok(())
+    }
+
     #[test]
     fn reader_rearms_after_rejection_and_joins_while_idle() -> Result<()> {
         let dir = tempfile::tempdir()?;

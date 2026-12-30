@@ -24,7 +24,7 @@ use timing::{Cadence, Frame, Timing};
 use winit::{
     application::ApplicationHandler,
     dpi::PhysicalSize,
-    event::WindowEvent,
+    event::{DeviceEvent, DeviceId, WindowEvent},
     event_loop::{ActiveEventLoop, ControlFlow, EventLoop},
     platform::windows::EventLoopBuilderExtWindows,
     window::WindowId,
@@ -213,11 +213,11 @@ pub fn run(
         timing: Timing::default(),
     };
     event_loop.run_app(&mut app)?;
-    app.report.exit = app.outcome.context("unexpected event loop exit")??;
+    app.report.exit = app.outcome.take().context("unexpected event loop exit")??;
     app.report.input_events = app.controls.events;
     app.report.last_capture_sha256 = app.capture.as_deref().map(crate::profile::digest);
-    app.timing.finish(&mut app.report);
-    Ok(app.report)
+    std::mem::take(&mut app.timing).finish(&mut app.report);
+    Ok(std::mem::take(&mut app.report))
 }
 
 struct App<'a> {
@@ -238,9 +238,25 @@ struct App<'a> {
     report: Report,
 }
 
+// The event loop can fail before exiting() runs. Release before dropping
+// the window even on an early return or unwinding host callback.
+impl Drop for App<'_> {
+    fn drop(&mut self) {
+        if let Some(view) = &self.view {
+            let _ = self.controls.reset(&view.window);
+        }
+    }
+}
+
 impl App<'_> {
     fn stop(&mut self, event_loop: &ActiveEventLoop, outcome: Result<&'static str>) {
-        self.outcome.get_or_insert(outcome);
+        let release = self
+            .view
+            .as_ref()
+            .map(|v| self.controls.reset(&v.window))
+            .transpose();
+        self.outcome
+            .get_or_insert(outcome.and_then(|reason| release.map(|_| reason)));
         event_loop.exit();
     }
 
@@ -252,6 +268,7 @@ impl App<'_> {
             grants,
             &self.options,
         )?;
+        self.controls.set_enabled(view.instance.pointer_policy().0);
         let input = view.instance.input();
         self.report.output_size = [input.width, input.height];
         self.report.adapter = view
@@ -290,6 +307,9 @@ impl App<'_> {
         input.elapsed_us = (acquired - *self.epoch.get_or_insert(acquired)).as_micros() as u64;
         input.checkpoint = self.options.checkpoint.take();
         let mut event = self.controls.sample(&mut input, size);
+        let owner = view.instance.cancellation();
+        let (enabled, approved) = view.instance.pointer_policy();
+        let snapshot = enabled.then(|| self.controls.snapshot(approved && !self.options.scripted));
         if self.options.scripted && self.report.presented == 1 {
             if !input.keys.iter().any(|key| key == "ArrowRight") {
                 input.keys.push("ArrowRight".into());
@@ -309,15 +329,27 @@ impl App<'_> {
             if !session.authorized() {
                 return Ok(Some("revoked"));
             }
-            session.frame(view, &input, &self.report.last_response, stopping)
+            session.frame(view, &input, snapshot, &self.report.last_response, stopping)
         } else {
-            view.instance.frame_with_cancel(&input, stopping)
+            view.instance.frame_with_pointer(&input, snapshot, stopping)
         };
         self.report.last_response = match result {
             Ok(response) => response,
             Err(_) if cancelled.get() => return Ok(Some("cancelled")),
             Err(error) => return Err(error),
         };
+        if !owner.belongs_to(&view.instance) {
+            // No press or lock may cross a successful swap, including rollback.
+            self.controls.reset(&view.window)?;
+            self.controls.set_enabled(view.instance.pointer_policy().0);
+        } else if enabled {
+            if stopping() || owner.retired() {
+                return Ok(Some("cancelled"));
+            }
+            view.check()?;
+            self.controls
+                .apply(&view.window, view.instance.take_pointer_request())?;
+        }
         let capture = if self
             .options
             .capture_every
@@ -400,7 +432,31 @@ impl ApplicationHandler for App<'_> {
                 Ok(Some(reason)) => self.stop(event_loop, Ok(reason)),
                 Err(error) => self.stop(event_loop, Err(error)),
             },
-            _ => self.controls.event(&event),
+            _ => {
+                if let Some(view) = &self.view
+                    && let Err(error) = self.controls.event(&event, &view.window)
+                {
+                    self.stop(event_loop, Err(error));
+                }
+            }
+        }
+    }
+
+    fn device_event(&mut self, event_loop: &ActiveEventLoop, _: DeviceId, event: DeviceEvent) {
+        if self.outcome.is_some() {
+            return;
+        }
+        match event {
+            DeviceEvent::MouseMotion { delta } => self.controls.motion(delta),
+            DeviceEvent::Removed => {
+                if let Some(view) = &self.view
+                    && view.instance.pointer_policy().0
+                    && let Err(error) = self.controls.reset(&view.window)
+                {
+                    self.stop(event_loop, Err(error));
+                }
+            }
+            _ => {}
         }
     }
 
@@ -443,6 +499,9 @@ impl ApplicationHandler for App<'_> {
     fn exiting(&mut self, _: &ActiveEventLoop) {
         if let Some(view) = self.view.take() {
             let start = Instant::now();
+            if let Err(error) = self.controls.reset(&view.window) {
+                self.outcome = Some(Err(error));
+            }
             view.instance.cancellation().revoke();
             drop(self.live.take());
             drop(self.replacement.take());

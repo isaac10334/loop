@@ -50,7 +50,9 @@ pub(crate) fn check_other_imports(component: &Component, typed: &[(&str, &str)])
             let mut found = false;
             for (member, export) in instance.exports(engine) {
                 match export.ty {
-                    ComponentItem::ComponentFunc(_) if member == *method => found = true,
+                    ComponentItem::ComponentFunc(_) if typed.contains(&(name, member)) => {
+                        found = true
+                    }
                     ComponentItem::Type(_) => (),
                     _ => bail!("E_WIT_PROFILE: unexpected member {name}#{member}"),
                 }
