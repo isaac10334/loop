@@ -1,10 +1,25 @@
 """Assemble a reviewable profile. This step never launches or grants access."""
+import argparse
 from hashlib import sha256
 import json
 from pathlib import Path
-import sys
 
-scene, renderer, out = map(Path, sys.argv[1:])
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("scene", type=Path)
+parser.add_argument("renderer", type=Path)
+parser.add_argument("out", type=Path)
+parser.add_argument("--hdr", action="store_true", help="Requires renderer feature hdr")
+parser.add_argument("--chart", action="store_true", help="Replace gallery geometry with calibration triangles")
+parser.add_argument("--size", choices=("640x360", "1280x720"), default="640x360")
+args = parser.parse_args()
+width, height = map(int, args.size.split("x"))
+scene, renderer, out = args.scene, args.renderer, args.out
+
+
+def shader(name):
+    return Path(__file__).with_name(name).read_text(encoding="utf8")
+
+
 out.mkdir()
 buffers = []
 bindings = []
@@ -14,11 +29,25 @@ for slot, size in enumerate([80, 192 * 48, 192 * 8, 64 * 64]):
     bindings.append({"binding": slot, "buffer": slot,
                      "type": "read-only-storage" if slot else "uniform"})
 program = {
-    "version": 1, "width": 640, "height": 360, "buffers": buffers,
-    "shaders": [Path(__file__).with_name("gallery.wgsl").read_text(encoding="utf8")],
+    "version": 1, "width": width, "height": height, "buffers": buffers,
+    "shaders": [shader("gallery.wgsl")],
     "pipelines": [{"kind": "render", "shader": 0, "vertex": "vs",
                    "fragment": "fs", "depth": True, "bindings": bindings}],
 }
+if args.hdr:
+    color = shader("color.wgsl")
+    program["version"] = 2
+    program["shaders"][0] += color + shader("hdr.wgsl")
+    program["pipelines"][0]["fragment"] = "scene_fs"
+    program["shaders"].append(color + shader("resolve.wgsl"))
+    program["pipelines"].append({
+        "kind": "render", "shader": 1, "vertex": "vs", "fragment": "fs",
+        "depth": False, "bindings": [{"type": "scene-color", "binding": 0}],
+    })
+
+if args.chart:
+    extent = f"const extent = vec2f({width}, {height});\n"
+    program["shaders"][0] = shader("color.wgsl") + extent + shader("chart.wgsl")
 
 
 def pin(name, data):

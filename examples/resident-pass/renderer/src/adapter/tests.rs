@@ -85,6 +85,17 @@ fn loaded() -> Resident {
         uploads(&commands),
         [(1, 0, 144), (2, 0, 24), (3, 0, 64), (0, 0, 80)]
     );
+    let draws: Vec<_> = commands
+        .iter()
+        .filter_map(|cmd| match cmd {
+            Command::Draw(d) => Some((d.pipeline, d.vertices, d.instances)),
+            _ => None,
+        })
+        .collect();
+    #[cfg(feature = "hdr")]
+    assert_eq!(draws, [(0, 3, 1), (1, 3, 1)]);
+    #[cfg(not(feature = "hdr"))]
+    assert_eq!(draws, [(0, 3, 1)]);
     r
 }
 

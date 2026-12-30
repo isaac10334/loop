@@ -37,7 +37,10 @@ impl Program {
     }
 
     pub(crate) fn validate_for(&self, budget: Budget, limits: &wgpu::Limits) -> Result<u64> {
-        ensure!(self.version == 1, "unsupported GPU program version");
+        ensure!(
+            matches!(self.version, 1 | 2),
+            "unsupported GPU program version"
+        );
         ensure!(
             budget.max_in_flight > 0,
             "in-flight budget must be positive"
@@ -69,6 +72,17 @@ impl Program {
             limits.max_buffer_size,
         )?;
         let mut bytes = if self.has_depth() { size * 2 } else { size };
+        if self.version == 2 {
+            ensure!(
+                self.pipelines.iter().any(Pipeline::reads_scene)
+                    && self
+                        .pipelines
+                        .iter()
+                        .any(|p| matches!(p, Pipeline::Render { .. }) && !p.reads_scene()),
+                "v2 requires scene and display pipelines"
+            );
+            bytes += size * 2; // RGBA16Float
+        }
         for (i, b) in self.buffers.iter().enumerate() {
             limit("buffer bytes", b.size, limits.max_buffer_size)?;
             ensure!(
@@ -156,7 +170,7 @@ impl Program {
                     "storage buffers",
                     limits.max_storage_buffers_per_shader_stage,
                 ),
-                Binding::Texture { .. } => (
+                Binding::SceneColor { .. } | Binding::Texture { .. } => (
                     2,
                     "sampled textures",
                     limits.max_sampled_textures_per_shader_stage,
@@ -201,6 +215,13 @@ impl Program {
                     };
                     ensure!(t.usage.contains(&usage), "texture usage mismatch");
                     (1, texture)
+                }
+                Binding::SceneColor { .. } => {
+                    ensure!(
+                        self.version == 2 && matches!(p, Pipeline::Render { depth: false, .. }),
+                        "scene-color requires a v2 display pipeline without depth"
+                    );
+                    (3, 0)
                 }
                 Binding::Sampler { sampler, .. } => {
                     ensure!((sampler as usize) < self.samplers.len(), "unknown sampler");
@@ -249,10 +270,25 @@ impl Program {
         )?;
         ensure!(!commands.is_empty(), "empty command batch");
         let mut remaining = budget;
+        let mut scene = false;
+        let mut resolved = false;
         for (i, cmd) in commands.iter().enumerate() {
             self.command(cmd, &mut remaining, max_axis)
                 .with_context(|| format!("command {i}"))?;
+            if self.version == 2
+                && let Command::Draw { pipeline, .. } | Command::DrawIndirect { pipeline, .. } =
+                    *cmd
+            {
+                ensure!(!resolved, "draw after display resolve");
+                if self.pipelines[pipeline as usize].reads_scene() {
+                    ensure!(scene, "display requires a scene in this batch");
+                    resolved = true;
+                } else {
+                    scene = true;
+                }
+            }
         }
+        ensure!(!scene || resolved, "missing display resolve");
         Ok(Transfers {
             writes: budget.max_write_bytes - remaining.max_write_bytes,
             copies: budget.max_copy_bytes - remaining.max_copy_bytes,
@@ -359,6 +395,78 @@ pub(super) struct Transfers {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn hdr_requires_a_budgeted_scene_and_one_ordered_display_draw() {
+        let mut p: Program = serde_json::from_value(json!({
+            "version":2,"width":4,"height":2,"buffers":[],
+            "shaders":["@group(0) @binding(0) var scene: texture_2d<f32>;
+                @vertex fn vs()->@builtin(position) vec4f { return vec4f(0); }
+                @fragment fn linear()->@location(0) vec4f { return vec4f(4); }
+                @fragment fn display()->@location(0) vec4f { return textureLoad(scene, vec2i(0), 0); }"],
+            "pipelines":[
+                {"kind":"render","shader":0,"vertex":"vs","fragment":"linear","depth":true,"bindings":[]},
+                {"kind":"render","shader":0,"vertex":"vs","fragment":"display",
+                 "bindings":[{"type":"scene-color","binding":0}]}
+            ]
+        })).unwrap();
+        let budget = Budget::default();
+        assert_eq!(p.validate(budget).unwrap(), 128);
+        assert!(
+            p.validate(Budget {
+                max_resident_bytes: 127,
+                ..budget
+            })
+            .is_err()
+        );
+        let draw = |pipeline| Command::Draw {
+            pipeline,
+            vertices: 3,
+            instances: 1,
+        };
+        let valid = |ids: &[u32]| {
+            p.batch(
+                &ids.iter().copied().map(draw).collect::<Vec<_>>(),
+                budget,
+                1,
+            )
+            .is_ok()
+        };
+        assert!(valid(&[0, 0, 1]));
+        for ids in [&[1][..], &[0], &[1, 0], &[0, 1, 0], &[0, 1, 1]] {
+            assert!(!valid(ids));
+        }
+        let mut wrong_type = p.clone();
+        wrong_type.shaders[0] = wrong_type.shaders[0]
+            .replace("texture_2d<f32>", "texture_2d<u32>")
+            .replace(
+                "return textureLoad(scene, vec2i(0), 0);",
+                "return vec4f(textureLoad(scene, vec2i(0), 0));",
+            );
+        assert!(
+            format!("{:#}", wrong_type.validate(budget).unwrap_err())
+                .contains("resource type mismatch")
+        );
+        p.version = 1;
+        assert!(p.validate(budget).is_err());
+        p.version = 2;
+        if let Pipeline::Render { depth, .. } = &mut p.pipelines[1] {
+            *depth = true;
+        }
+        assert!(p.validate(budget).is_err());
+        if let Pipeline::Render {
+            depth, fragment, ..
+        } = &mut p.pipelines[1]
+        {
+            *depth = false;
+            *fragment = "linear".into();
+        }
+        assert!(format!("{:#}", p.validate(budget).unwrap_err()).contains("must use scene-color"));
+        p.pipelines.pop();
+        assert!(p.validate(budget).is_err());
+        p.version = 1;
+        assert_eq!(p.validate(budget).unwrap(), 64);
+    }
 
     #[test]
     fn adapter_tightens_stage_and_slot_limits() {

@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-/// Version 1: all handles are zero-based array indices local to this program.
+/// Versions 1 and 2: all handles are zero-based array indices local to this program.
 /// Inline WGSL and layouts are data, not authorization. Limit package bytes before
 /// deserialization. The host must pin the entire package and review shader work.
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -63,12 +63,34 @@ pub enum Filter {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(tag = "type", rename_all = "kebab-case", deny_unknown_fields)]
 pub enum Binding {
-    Uniform { binding: u32, buffer: u32 },
-    Storage { binding: u32, buffer: u32 },
-    ReadOnlyStorage { binding: u32, buffer: u32 },
-    Texture { binding: u32, texture: u32 },
-    StorageTexture { binding: u32, texture: u32 },
-    Sampler { binding: u32, sampler: u32 },
+    Uniform {
+        binding: u32,
+        buffer: u32,
+    },
+    Storage {
+        binding: u32,
+        buffer: u32,
+    },
+    ReadOnlyStorage {
+        binding: u32,
+        buffer: u32,
+    },
+    /// Program v2 only. Sample the linear RGBA16Float scene in the display draw.
+    SceneColor {
+        binding: u32,
+    },
+    Texture {
+        binding: u32,
+        texture: u32,
+    },
+    StorageTexture {
+        binding: u32,
+        texture: u32,
+    },
+    Sampler {
+        binding: u32,
+        sampler: u32,
+    },
 }
 
 impl Binding {
@@ -77,6 +99,7 @@ impl Binding {
             Self::Uniform { binding, .. }
             | Self::Storage { binding, .. }
             | Self::ReadOnlyStorage { binding, .. }
+            | Self::SceneColor { binding }
             | Self::Texture { binding, .. }
             | Self::StorageTexture { binding, .. }
             | Self::Sampler { binding, .. } => binding,
@@ -84,8 +107,9 @@ impl Binding {
     }
 }
 
-/// Render pipelines use triangle lists without vertex buffers and one linear
-/// RGBA8 target. Optional shared Depth32Float uses less-than and writes depth.
+/// Render pipelines use triangle lists without vertex buffers and one color target.
+/// V1 writes RGBA8Unorm. V2 resolves RGBA16Float to RGBA8Unorm.
+/// Optional shared Depth32Float uses less-than and writes depth.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 pub enum Pipeline {
@@ -105,6 +129,12 @@ pub enum Pipeline {
 }
 
 impl Pipeline {
+    pub(super) fn reads_scene(&self) -> bool {
+        self.bindings()
+            .iter()
+            .any(|b| matches!(b, Binding::SceneColor { .. }))
+    }
+
     pub(super) fn shader(&self) -> usize {
         match *self {
             Self::Compute { shader, .. } | Self::Render { shader, .. } => shader as usize,

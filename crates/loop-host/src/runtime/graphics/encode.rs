@@ -39,6 +39,7 @@ impl Session {
             let mut encoder = self.device.create_command_encoder(&Default::default());
             let mut cursor = 0;
             let mut first_color = true;
+            let mut first_scene = true;
             let mut first_depth = true;
             for cmd in commands {
                 match *cmd {
@@ -91,14 +92,21 @@ impl Session {
                     }
                     Command::Draw { pipeline, .. } | Command::DrawIndirect { pipeline, .. } => {
                         let state = &self.passes[pipeline as usize];
+                        let (view, first) = match self
+                            .resources
+                            .scene_target(&self.program.pipelines[pipeline as usize])
+                        {
+                            Some(scene) => (scene, &mut first_scene),
+                            None => (&self.resources.color, &mut first_color),
+                        };
                         let Compiled::Render(pipeline, depth) = &state.pipeline else {
                             unreachable!("validated render pipeline")
                         };
                         let color = wgpu::RenderPassColorAttachment {
-                            view: &self.resources.color,
+                            view,
                             depth_slice: None,
                             resolve_target: None,
-                            ops: operations(&mut first_color, wgpu::Color::TRANSPARENT),
+                            ops: operations(first, wgpu::Color::TRANSPARENT),
                         };
                         let depth_stencil_attachment =
                             depth.then(|| wgpu::RenderPassDepthStencilAttachment {

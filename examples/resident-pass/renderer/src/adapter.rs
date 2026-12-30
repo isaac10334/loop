@@ -274,6 +274,12 @@ impl Resident {
             vertices: count,
             instances: 1,
         }));
+        #[cfg(feature = "hdr")]
+        commands.push(Command::Draw(Render {
+            pipeline: 1,
+            vertices: 3,
+            instances: 1,
+        }));
         if let Some(layout) = replacement {
             self.layout = layout;
         }

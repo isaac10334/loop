@@ -141,6 +141,11 @@ impl Session {
         self.stats
     }
 
+    #[cfg(all(windows, feature = "presentation"))]
+    pub(crate) fn program_version(&self) -> u32 {
+        self.program.version
+    }
+
     /// Sample this RGBA8Unorm view from the same device for presentation. A
     /// caller retaining cloned handles is responsible for their extra lifetime.
     pub fn output(&self) -> &wgpu::TextureView {
@@ -164,7 +169,7 @@ impl Session {
     }
 
     /// Validate the entire batch before enqueueing even its first write. The
-    /// first draw clears transparent black; the first depth draw clears to 1.
+    /// first draw per attachment clears transparent black. Depth clears to 1.
     /// A compute-only batch leaves the previous color target intact.
     pub fn submit(&mut self, commands: &[Command]) -> Result<()> {
         let transfers = self.program.batch(
