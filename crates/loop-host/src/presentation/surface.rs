@@ -5,7 +5,7 @@ use std::{
     sync::{Arc, OnceLock},
     time::Duration,
 };
-use wgpu::CurrentSurfaceTexture as Acquired;
+use wgpu::{CurrentSurfaceTexture as Acquired, TextureFormat};
 use winit::{dpi::PhysicalSize, event_loop::ActiveEventLoop, window::Window};
 
 pub(super) struct View {
@@ -18,6 +18,34 @@ pub(super) struct View {
     fault: Arc<OnceLock<String>>,
     reconfigure: bool,
     pub window: Arc<Window>,
+}
+
+fn surface_format(
+    version: u32,
+    default: TextureFormat,
+    supported: &[TextureFormat],
+) -> Result<TextureFormat> {
+    if version == 1 {
+        // Preserve the original preference and fallback for legacy programs.
+        let unorm = default.remove_srgb_suffix();
+        return Ok(if supported.contains(&unorm) {
+            unorm
+        } else {
+            default
+        });
+    }
+    // The reviewed resolve shader already encoded the display channels.
+    // An sRGB attachment would apply a second transfer during the blit.
+    supported
+        .iter()
+        .copied()
+        .find(|format| {
+            matches!(
+                format,
+                TextureFormat::Bgra8Unorm | TextureFormat::Rgba8Unorm
+            )
+        })
+        .context("E_PRESENTATION_FORMAT: resolved display requires BGRA8Unorm or RGBA8Unorm")
 }
 
 impl View {
@@ -65,11 +93,14 @@ impl View {
             .get_default_config(&adapter, size.width, size.height)
             .context("incompatible Vulkan surface")?;
         config.present_mode = wgpu::PresentMode::Fifo;
-        // Preserve authored UNORM channel values where the surface permits it.
-        let unorm = config.format.remove_srgb_suffix();
-        if surface.get_capabilities(&adapter).formats.contains(&unorm) {
-            config.format = unorm;
-        }
+        config.format = surface_format(
+            instance
+                .graphics()
+                .context("missing GPU output")?
+                .program_version(),
+            config.format,
+            &surface.get_capabilities(&adapter).formats,
+        )?;
         let blitter = wgpu::util::TextureBlitter::new(&device, config.format);
         let view = Self {
             instance,
@@ -153,5 +184,31 @@ impl View {
             })
             .context("drain presentation queue")?;
         self.check()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::surface_format;
+    use wgpu::TextureFormat::{Bgra8Unorm, Bgra8UnormSrgb, Rgba8Unorm, Rgba16Float};
+
+    #[test]
+    fn resolved_display_needs_unorm_even_if_the_default_is_srgb() {
+        for target in [Bgra8Unorm, Rgba8Unorm] {
+            let formats = [Bgra8UnormSrgb, Rgba16Float, target];
+            assert_eq!(surface_format(2, formats[0], &formats).unwrap(), target);
+        }
+        let unsupported = [Bgra8UnormSrgb, Rgba16Float];
+        assert!(surface_format(2, unsupported[0], &unsupported).is_err());
+    }
+
+    #[test]
+    fn legacy_blit_prefers_the_matching_unorm_and_keeps_its_fallback() {
+        let formats = [Bgra8UnormSrgb, Rgba8Unorm, Bgra8Unorm];
+        assert_eq!(surface_format(1, formats[0], &formats).unwrap(), Bgra8Unorm);
+        assert_eq!(
+            surface_format(1, formats[0], &formats[..2]).unwrap(),
+            formats[0]
+        );
     }
 }

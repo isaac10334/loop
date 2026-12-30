@@ -3,6 +3,7 @@ use anyhow::{Context, Result};
 use wgpu::{BufferUsages as BU, TextureUsages as TU};
 
 pub(super) const COLOR: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
+const SCENE: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 
 #[derive(Clone)]
@@ -12,6 +13,7 @@ pub(super) struct Resources {
     samplers: Vec<wgpu::Sampler>,
     pub output: wgpu::Texture,
     pub color: wgpu::TextureView,
+    scene: Option<wgpu::TextureView>,
     pub depth: Option<wgpu::TextureView>,
 }
 
@@ -52,6 +54,15 @@ impl Resources {
                 TU::RENDER_ATTACHMENT | TU::COPY_SRC | TU::TEXTURE_BINDING,
             );
             let color = output.create_view(&Default::default());
+            let scene = (p.version == 2).then(|| {
+                texture(
+                    device,
+                    size,
+                    SCENE,
+                    TU::RENDER_ATTACHMENT | TU::TEXTURE_BINDING,
+                )
+                .create_view(&Default::default())
+            });
             let depth = p.has_depth().then(|| {
                 texture(device, size, DEPTH, TU::RENDER_ATTACHMENT).create_view(&Default::default())
             });
@@ -108,6 +119,7 @@ impl Resources {
             Self {
                 output,
                 color,
+                scene,
                 depth,
                 buffers,
                 textures,
@@ -115,6 +127,12 @@ impl Resources {
             }
         })
         .context("allocate resident GPU resources")
+    }
+
+    // Building and encoding a pass must agree on its attachment. The display
+    // pass samples the scene, so it can never bind that same view for writing.
+    pub(super) fn scene_target(&self, pipeline: &Pipeline) -> Option<&wgpu::TextureView> {
+        self.scene.as_ref().filter(|_| !pipeline.reads_scene())
     }
 
     fn binding(&self, binding: &Binding) -> (wgpu::BindingType, wgpu::BindingResource<'_>) {
@@ -162,6 +180,14 @@ impl Resources {
                 };
                 (ty, Resource::TextureView(view))
             }
+            Binding::SceneColor { .. } => (
+                Type::Texture {
+                    sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                    view_dimension: wgpu::TextureViewDimension::D2,
+                    multisampled: false,
+                },
+                Resource::TextureView(self.scene.as_ref().expect("validated scene binding")),
+            ),
             Binding::Sampler { sampler, .. } => (
                 Type::Sampler(wgpu::SamplerBindingType::Filtering),
                 Resource::Sampler(&self.samplers[sampler as usize]),
@@ -264,7 +290,13 @@ impl Pass {
                         module,
                         entry_point: Some(fragment),
                         compilation_options: Default::default(),
-                        targets: &[Some(COLOR.into())],
+                        targets: &[Some(
+                            r.scene_target(p)
+                                .unwrap_or(&r.color)
+                                .texture()
+                                .format()
+                                .into(),
+                        )],
                     }),
                     primitive: Default::default(),
                     depth_stencil: depth.then(|| wgpu::DepthStencilState {

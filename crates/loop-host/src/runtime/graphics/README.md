@@ -50,12 +50,39 @@ trusted presenter. `read_rgba8()` synchronizes and removes row padding. Keep it
 off the normal presentation path. `request_summary` accepts one outstanding
 bounded copy; `poll_summary` returns `None` while it is pending.
 
+## Program v2 on native Vulkan
+
+Select `"version": 2` in a separately pinned program. Keep the same command
+ABI. Each batch that draws must issue one or more scene draws followed by
+exactly one display draw. Upload-only and compute-only batches can still stage
+work. The host rejects missing, repeated and out-of-order resolves before
+encoding any command. The same rule applies to indirect draws.
+
+- Scene pipelines write a shared RGBA16Float linear target. Use finite values
+  within half-float range. The first draw clears transparent black. With
+  `"depth": true`, depth ranges from 0 to 1 after division by w. The first depth
+  draw clears Depth32Float to 1, then strictly smaller depths win and write.
+  Projection and world units belong to the author.
+- The display pipeline binds `{"type":"scene-color","binding":0}` as a sampled
+  `texture_2d<f32>` in its fragment entry. It cannot enable depth or write
+  back into the scene. Cover the cleared RGBA8Unorm output with a fullscreen
+  triangle. Review the shader for one exposure, tone map and display transfer.
+  Validation checks binding use and pass order. It cannot prove the color math.
+- The Windows presenter selects BGRA8Unorm or RGBA8Unorm to preserve encoded
+  values. An sRGB-only surface fails explicitly. If allocation or presentation
+  fails, discard the session and separately approve a compatible program.
+  There is no silent precision downgrade. Use v1 for the browser adapter.
+
+Allow eight extra logical bytes per pixel for the scene until session drop.
+The [calibrated gallery](../../../../../examples/resident-pass/README.md#check-linear-light-and-presentation)
+shares its material, haze and display functions between the scene and test chart.
+
 ## Admit a reviewed application
 
 Run `loop compose PROFILE --output linked.wasm` when an artifact changes.
 Review the profile and pin the complete receipt independently. The linker checks
 every reachable Component digest and binding. The program digest covers inline
-WGSL, linked functions, layouts and selected entry points. Program v1 has no
+WGSL, linked functions, layouts and selected entry points. Neither version has an
 external shader resolver. Review source provenance at build time. The runtime
 can verify only the resulting bytes. The receipt's `gpu` field reports residency,
 entry points, fixed workgroup sizes and an empty required-feature list.

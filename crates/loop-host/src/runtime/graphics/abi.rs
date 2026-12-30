@@ -91,6 +91,7 @@ impl Program {
                 }
                 let uses = info.get_entry_point(index);
                 let mut shared = 0u64;
+                let mut reads_scene = false;
                 for (handle, global) in module.global_variables.iter() {
                     if uses[handle].is_empty() {
                         continue;
@@ -118,11 +119,16 @@ impl Program {
                         .with_context(|| {
                             format!("E_GPU_ABI: pipeline {i} missing binding {slot:?}")
                         })?;
+                    reads_scene |= matches!(binding, Binding::SceneColor { .. });
                     self.check_type(binding, global.space, ty, size)
                         .with_context(|| {
                             format!("E_GPU_ABI: pipeline {i} binding {}", slot.binding)
                         })?;
                 }
+                ensure!(
+                    stage != ShaderStage::Fragment || !pipeline.reads_scene() || reads_scene,
+                    "E_GPU_ABI: display fragment must use scene-color"
+                );
                 Ok(&module.entry_points[index].function)
             };
             match pipeline {
@@ -168,13 +174,18 @@ impl Program {
                 true
             }
             Binding::Sampler { .. } => matches!(ty, TypeInner::Sampler { comparison: false }),
-            Binding::Texture { texture, .. } | Binding::StorageTexture { texture, .. } => {
-                let dim = if self.textures[texture as usize].size[2] > 1 {
-                    naga::ImageDimension::D3
-                } else {
-                    naga::ImageDimension::D2
+            Binding::SceneColor { .. }
+            | Binding::Texture { .. }
+            | Binding::StorageTexture { .. } => {
+                let dim = match *binding {
+                    Binding::Texture { texture, .. } | Binding::StorageTexture { texture, .. }
+                        if self.textures[texture as usize].size[2] > 1 =>
+                    {
+                        naga::ImageDimension::D3
+                    }
+                    _ => naga::ImageDimension::D2,
                 };
-                let class = if matches!(binding, Binding::Texture { .. }) {
+                let class = if !matches!(binding, Binding::StorageTexture { .. }) {
                     ImageClass::Sampled {
                         kind: naga::ScalarKind::Float,
                         multi: false,

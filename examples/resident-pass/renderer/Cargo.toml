@@ -8,5 +8,8 @@ publish = false
 [lib]
 crate-type = ["cdylib"]
 
+[features]
+hdr = []
+
 [dependencies]
 wit-bindgen.workspace = true

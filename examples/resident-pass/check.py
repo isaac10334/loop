@@ -5,6 +5,10 @@ import subprocess
 import sys
 
 cli, profile, pin, headless, desktop, output = sys.argv[1:]
+# The adjacent packer output sets test expectations only. The CLI independently
+# verifies all bytes and grants against the supplied pins.
+program = json.loads(Path(profile).with_name("program.json").read_bytes())
+width, height = program["width"], program["height"]
 out = Path(output)
 out.mkdir()
 base = [cli, "run", profile, "--json", "--offline", "--approve-plan", pin,
@@ -25,7 +29,7 @@ def run(name, host, frames, *args):
 
 def pixels(name):
     data = (out / (name + ".rgba")).read_bytes()
-    if len(data) != 640 * 360 * 4:
+    if len(data) != width * height * 4:
         raise ValueError("wrong capture size")
     return data
 
@@ -38,7 +42,7 @@ for name, frames, expected in [("start", 1, 5680), ("move", 2, 5760),
     stats = run(name, headless, frames, *args)["gpu"]["stats"]
     print(name, stats, flush=True)
     if (stats["writeBytes"], stats["pipelineBuilds"], stats["copyBytes"],
-        stats["submissions"]) != (expected, 1, 0, frames):
+        stats["submissions"]) != (expected, len(program["pipelines"]), 0, frames):
         raise ValueError("unexpected transfer or rebuild")
 
 before, after = pixels("move"), pixels("edit")
@@ -46,7 +50,7 @@ if before == pixels("start") or after == pixels("motion"):
     raise ValueError("stationary view")
 # Sample inside the raised block, its shadow and the reflected extension.
 for x, y in [(275, 110), (365, 215), (270, 350)]:
-    i = (y * 640 + x) * 4
+    i = ((y * height // 360) * width + x * width // 640) * 4
     if before[i:i+3] == after[i:i+3]:
         raise ValueError(f"missing visible edit at {x}, {y}")
 
