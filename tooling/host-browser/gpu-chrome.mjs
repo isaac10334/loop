@@ -1,6 +1,7 @@
 // Use an existing Playwright install and an isolated Chrome session.
 import { resolve } from 'node:path';
 import { mkdir, writeFile } from 'node:fs/promises';
+const selective = process.argv[3] === '--selective';
 const replay = process.argv[3] === '--replay';
 import { pathToFileURL } from 'node:url';
 
@@ -18,13 +19,14 @@ try {
   const { result, error, captures } = await page.evaluate(() => globalThis.gpuSmokeReceipt);
   if (error || errors.length) throw Error([error, ...errors].filter(Boolean).join('; '));
   const receipt = JSON.stringify({ browser: browser.version(), ...result }, null, 2);
-  if (replay) {
+  if (replay || selective) {
     const dir = 'target/browser-webgpu';
     await mkdir(dir, { recursive: true });
-    for (const name of ['before', 'after']) {
+    if (replay) for (const name of ['before', 'after']) {
       await writeFile(`${dir}/${name}.png`, Buffer.from(captures[name].split(',')[1], 'base64'));
     }
-    await writeFile(`${dir}/receipt.json`, receipt + '\n');
+    const name = selective ? 'selective' : 'receipt';
+    await writeFile(`${dir}/${name}.json`, receipt + '\n');
   }
   console.log(receipt);
 } finally {

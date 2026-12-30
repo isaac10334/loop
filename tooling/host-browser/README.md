@@ -180,6 +180,34 @@ drops or scanout latency here. The [earlier run](https://github.com/isaac10334/l
 used a different browser and cadence. Avoid inferring a regression from
 these samples. A failed run exits nonzero and can leave older files in place.
 
+### Selective light replay
+
+After the same build, run `bun test experiments/browser-webgpu` and
+`bun tooling/host-browser/gpu-smoke.ts --selective`. The latter writes
+`target/browser-webgpu/selective.json` only after the checks pass.
+
+[The comparison](../../experiments/browser-webgpu/selective.mjs) freezes tick
+359, changes the camera and two particles independently, applies just the
+eight obstacle bytes from tick 360, then restores the entire moving tick.
+Above 64 dirty ranges a single full scene write bounds queue calls. Each
+frame draws the canvas. Only the obstacle, dimensions and device affect the
+[world light map](../../experiments/browser-webgpu/selective.wgsl). Its padding
+covers this replay’s integral camera path. Age counts consecutive reused frames.
+
+A 10,368,000-byte budget fits the 1080p map alone. Switching to 720p and back
+forces two evictions. Each device owns four fixed buffers, one shader module,
+two pipelines and one static lamp upload. The fixture destroys the device,
+checks refusal of further work and rebuilds from the CPU snapshot. This
+exercises explicit destruction, not physical failure.
+
+A separate device writes the full scene and rebuilds lighting on every frame.
+Both use the same deferred shader. All ten canvas readbacks must match pixel
+for pixel. Timings in milliseconds separate device and pipeline setup from
+frame work through readback. They include synchronization and exclude the
+animation callback wait. Pass counts establish skipped work, not a speedup.
+The byte limit covers owned light textures only, excluding canvas surfaces,
+fixed buffers and driver internals.
+
 ### Comparison and next experiments
 
 The [Windows experiment](../../experiments/windows-wgpu/README.md) uses a
@@ -197,16 +225,10 @@ windows-wgpu-native -- --smoke` command. For a checkout-free host, a binary with
 The game-capable binary is not in that installation. Its typed game guest does
 not own the Vulkan device or implement this browser scene.
 
-1. Test shader replacement first, as [proposed in #81](https://github.com/isaac10334/loop/pull/81).
-   Replay valid → broken → valid WGSL asynchronously. Map diagnostics to source;
-   publish only the newest live generation at a frame boundary. Preserve the
-   last-good frame and simulation on error. Bound reuse by shader content, entry
-   points, layout, formats and pipeline state, not revision. Reject late results
-   after loss or disposal and retire only after queue completion. One module
-   does not justify WESL.
-2. Compare persistent resources and selective invalidation against full rebuild
-   on cold, unchanged, edit, resize and loss cases. Keep presenting while a
-   world-space light cache defers work; camera motion alone need not invalidate
-   world lighting. Measure cache age, allocations, uploads and pass counts;
-   require image parity after refresh and a larger measurable lighting workload
-   before claiming savings. The current pass is near timestamp resolution.
+Test shader replacement first, as [proposed in #81](https://github.com/isaac10334/loop/pull/81).
+Replay valid → broken → valid WGSL asynchronously. Map diagnostics to source;
+publish only the newest live generation at a frame boundary. Preserve the
+last-good frame and simulation on error. Bound reuse by shader content, entry
+points, layout, formats and pipeline state, not revision. Reject late results
+after loss or disposal and retire only after queue completion. One module
+does not justify WESL.
