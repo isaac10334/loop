@@ -165,6 +165,74 @@ unknown replies first. If the parent changed, prepare a new child against the
 accepted successor. Private files and pending reviews stay outside exports.
 These local decisions never advance Git refs or authorize external effects.
 
+### Share a text project on loopback
+
+The [shared workspace example](../examples/shared-workspace/server.mjs)
+lets Alice and Bob edit one label through a browser desk and a Node CLI.
+Both run the [same client](../examples/shared-workspace/client.mjs) and send
+JSON to the same `POST /sync` endpoint. The host runs `loop workspace selection`
+and `loop workspace decisions` for the complete two-object project. Only the
+label, generation pin, current shared proposals, membership and presence reach
+both clients. The other object's source and name stay with the writer.
+
+Use Node 24 or newer, a trusted Loop binary and disposable data. Run from
+`examples/shared-workspace` on a trusted machine. Give the host exclusive
+access to a new database in a private directory. Never share the host terminal,
+database or archive with a proposer. Use separate private client directories
+and isolated browser profiles. Other processes with access to those files or
+the browser origin can read private drafts.
+
+1. In a private terminal run `node server.mjs BINARY STORE init`. Open the
+   printed loopback URL in Chrome and enter Alice's temporary token. Keep
+   tokens out of URLs, logs and shell history. Use `open` instead of `init`
+   to start a new session on this example's existing or restored store.
+2. In Bob's private shell supply his temporary token through `LOOP_TOKEN`.
+   Run `node cli.mjs URL FILE read` with a new desk file. Compare `pin` with
+   Alice's accepted pin. Use `layout stack` or `layout split` to arrange a
+   desk. Run `presence` to signal activity for 30 seconds. Refresh to see it.
+3. Send UTF-8 text on standard input to `node cli.mjs URL FILE draft`.
+   Inspect `show` offline. Both commands use only the local file. Run `share`
+   to offer the selected draft to **both members**. A share sends its ID,
+   original pin and up to 4 KiB of text. Each session admits up to 64 tips.
+4. In Alice's desk refresh, inspect the exact replacement and base, then
+   accept that review. Only Alice can accept. The equivalent CLI command is
+   `node cli.mjs URL FILE accept ID` after reading the review as Alice.
+   Alice can also save and share her own drafts from the editor.
+5. On `stale`, keep the old draft, read the new head and prepare a successor
+   explicitly. In the browser select **Start from accepted text** first.
+   A lost acceptance reply leaves the outcome unknown. Retry the same review
+   in that session. After shutdown the operator can use `receipt --request`
+   on the original decision store with `label-` followed by the review ID's
+   64 hex digits. Check the receipt before proposing another change.
+6. Enter `revoke bob` in the host terminal to deny Bob's requests and block
+   acceptance of his outstanding tips. Already disclosed bytes remain with
+   recipients. Enter `stop` to close the host and clear client tokens from
+   your shells. Keep private copies of any browser edits you need first.
+
+Only accepted history transfers through [export and restore](#transfer-accepted-history).
+Each start creates fresh grants for the two example roles. Shared review
+listings and presence expire with the session. Use a new desk file and
+re-share only after checking the new writer and pin. Browser drafts and
+layout survive reload in the same session. Old CLI files remain readable
+with `show`. After a CLI crash inspect any `FILE.lock` for unsaved changes
+before moving it aside with all desk writers stopped.
+
+To verify, set `LOOP_BINARY` to the built CLI path. Make Playwright available
+to Node or set `PLAYWRIGHT_MODULE` to its `index.mjs`. The proof uses installed
+Chrome unless `CHROME_EXECUTABLE` selects another Chromium binary.
+
+```sh
+node --test writer.test.mjs server.test.mjs
+node proof.mjs /path/to/loop
+```
+
+The [proof](../examples/shared-workspace/proof.mjs) drops a commit reply,
+retries, conflicts offline, revokes a member and removes the original store
+before restoring into a fresh database. It compares both clients' pins and
+counts successful sync response body bytes per recipient. This is a local
+transport example. It provides no network identity service, arbitrary project
+admission, code execution or Registry publication.
+
 ### Sync one text object offline
 
 Use two trusted local files under one operator. Choose a text object you
