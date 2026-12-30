@@ -13,12 +13,53 @@ Build and verification task graphs are authored in a real language (Rust compile
    - Hosted in `crates/loop-host/src/task_dag.rs` (`TaskPlannerComponent`) with Wasmtime fuel limits (`10_000_000`), memory limits (`16 MiB`), and an empty `WasiCtx` (zero preopened directories, zero env, zero network, zero process authority).
 2. **Portable Core DAG Engine (`crates/loop-core/src/task_dag.rs`, `wasm32`-clean):**
    - Validates task IDs, tool IDs, input/output paths, missing dependencies, and cycles; computes deterministic Kahn topological order and canonical `graph_digest`.
-   - Computes action identity from the canonical node (including output expectations and network policy), tool pin, sorted input tree and dependency outputs. The native host adds the planner, platform and forwarded environment. It compares declared trees before and after execution and before issuing the receipt. This detects persistent drift, not transient writes or undeclared reads. Native processes are non-hermetic: never restore their results from a prior receipt. Tool acquisition and Cargo compilation can still be warm.
+   - Computes action identity from the canonical node (including output expectations and network policy), tool pin, sorted input tree and dependency outputs. The native host adds the planner, platform and forwarded environment. It compares declared trees before and after execution and before issuing the receipt. This detects persistent drift, not transient writes or undeclared reads. The general executor always runs native commands afresh. Tool acquisition and Cargo compilation can still be warm.
    - Constructs and verifies `DagReceipt` (`loop-dag-receipt-v1`) with fail-closed digest and output completeness checks. The verifier rebuilds the canonical plan before reading any output. The native host reserves `out/<task-id>.json` for check receipts; it replaces only matching prior receipts and rejects other occupied outputs. Use a fresh output root for generated artifacts. An integrity check is not a signature or proof that an external runner was trusted.
 3. **Real Loop Repo Dogfood (`contracts/workspace-dag/repo-dag-planner/` + `scripts/test-repo-dogfood.ps1`):**
    - `rust-core-wasm-check` (`cargo check --locked -p loop-core --target wasm32-wasip2`) precedes `ts-workspace-conformance`. Bun runs package tests. Optional `-NodeVersion 24.14.1` checks the built SDK snapshot with Node after proving unapproved execution fails. `node-pnpm` tests planning only.
    - The full Windows check first runs each selected graph directly. After removing the tool fixtures it previews and runs the root `check` task against the same declared inputs, then verifies the fresh receipt against the **original** plan and current outputs. Neither the receipt nor a warm tool cache authorizes a new run.
    - Direct `cargo test --locked` and `bun run verify` commands remain completely intact as the repository's baseline and recovery path.
+
+## Reuse one local Rust metadata result
+
+A trusted host can opt into [RustMetadata::run](../crates/loop-host/src/dag_host/rust_metadata.rs).
+The CLI still runs checks afresh. Keep the stable rustup installation, OS,
+private temporary directory and destination under one trusted writer.
+Approve an `installed` pin for `rustc` and supply an offline grant. Set both
+digests to the compiler executable digest and omit the source URI.
+Drop the retained local result to discard its temporary file. A serialized
+receipt cannot authorize a restore or transfer trust to another runner.
+
+Use [compile_deterministic](../crates/loop-host/src/task_dag.rs) with a host pin.
+Each invocation gets fresh memory, an empty linker, canonical NaNs, no threads
+or relaxed SIMD, ten million fuel units and a 1 MiB lifting budget. The host
+accepts one offline `rustc` node at `.` with input `src`, output `result.rmeta`,
+no arguments and no dependencies. The host fixes the command and target.
+It runs the planner and checks the grant, policy and tool on every call.
+
+Supply a complete source snapshot rooted at `src/lib.rs`. This profile accepts
+ASCII Rust modules, including generated modules and declarative macros. It
+rejects attributes, explicit externs and includes even in comments. It never
+runs Cargo, build scripts, procedural macros, a linker or the compiled code.
+Use the general executor for other projects. This restriction assumes trusted
+native tools and does not provide OS isolation.
+
+The host maps the temporary source root to `/loop` in compiler metadata.
+It hashes every snapshot member, compiler runtime and target library.
+It checks compiler dep-info against the materialized tree and the sole explicit
+environment value, `LOOP_VALUE`. An unused source addition also causes a miss.
+Only a successful local producer can supply the output digest. A matching key
+with a missing or corrupt blob fails. Restore requires a vacant destination.
+
+To measure actual compiler launches and elapsed time with a reviewed local
+rustup installation, run the following in PowerShell.
+
+```powershell
+$env:LOOP_RUST_SYSROOT = rustc --print sysroot
+$env:LOOP_RUST_TARGET = (rustc -vV | Select-String '^host: ').Line.Split(' ')[1]
+$env:LOOP_RUST_VERSION = (rustc --version).Split(' ')[1]
+cargo test --locked -p loop-host --all-features --lib real_rustc_restore -- --ignored --nocapture
+```
 
 ## Project recipes
 
