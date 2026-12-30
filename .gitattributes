@@ -31,3 +31,5 @@
 /contracts/measure/*.json text eol=lf
 /examples/measure-provider/typescript/* text eol=lf
 /examples/measure-provider/rust/Cargo.lock text eol=lf
+/tooling/offline-moonbit/worker.mjs text eol=lf
+/tooling/offline-moonbit/ffi.mbt text eol=lf
