@@ -44,7 +44,7 @@ const markup = `
     </div>
   </div>
   <details hidden data-details><summary>Disassembly and WIT binding</summary><pre></pre></details>
-  <div class="desk-head"><span data-save>Drafts save in this browser</span></span><button data-forget>Forget local draft</button></div>
+  <div class="desk-head"><span data-save>Drafts save in this browser</span><a href="./tool-notices.txt">Tool licenses and notices</a><button data-forget>Forget local draft</button></div>
   <details><summary>Where does my code run?</summary>
     <p>Run grants one local job up to five seconds on the direct route or one minute in a local VM. Cancel or edit to revoke it. Only numbers cross the function boundary.
     No file access, network, shell or uploads. This site has no paired Node or Cloud builder for this project.</p>

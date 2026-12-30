@@ -11,7 +11,7 @@ const vm = process.argv.includes('--vm');
 const root = resolve('target/site');
 const kit = vm ? resolve(process.argv[3]) : '';
 let missing = true, changed = false;
-const mime = { '.html':'text/html', '.js':'text/javascript', '.mjs':'text/javascript', '.css':'text/css', '.wasm':'application/wasm' };
+const mime = { '.txt':'text/plain; charset=utf-8', '.html':'text/html', '.js':'text/javascript', '.mjs':'text/javascript', '.css':'text/css', '.wasm':'application/wasm' };
 const server = createServer(async (req, res) => {
   const path = new URL(req.url, 'http://localhost').pathname.replace(/^\/loop\//, '');
   const file = resolve(root, path.endsWith('/') ? path + 'index.html' : path);
@@ -93,6 +93,11 @@ try {
   }
   await context.setOffline(true);
   await page.reload();
+  const notices = page.getByRole('link', {name:'Tool licenses and notices'});
+  const body = await notices.evaluate(async link => (await fetch(link.href)).text());
+  assert.equal(body, await readFile(resolve(root, 'playground/tool-notices.txt'), 'utf8'));
+  for (const text of ['TypeScript 5.9.3','ThirdPartyNotices','LLVM Exceptions','UNICODE LICENSE V3','WASI runtime notices'])
+    assert.ok(body.includes(text), 'Missing ' + text);
   const original = await source.inputValue();
   await page.locator('[data-clear]').last().click();
   assert.equal(await source.inputValue(), '');

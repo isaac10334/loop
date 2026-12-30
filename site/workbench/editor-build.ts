@@ -1,28 +1,34 @@
 import { join } from 'node:path';
+import { noticeFile, toolNotices } from './tool-notices';
 import { watPlugin } from './wat-build';
 
 
 export async function buildEditor(root: string) {
   const workers: string[] = [];
+  const inputs: string[] = [];
   for (const name of ['assemble', 'preview', 'vm-host']) {
     const result = await Bun.build({
       entrypoints: [join(import.meta.dir, name + (name === 'vm-host' ? '-worker.js' : '-worker.ts'))],
-      target: 'browser', format: 'esm', minify: true,
-      define: { __dirname: JSON.stringify('/'), __filename: JSON.stringify('/typescript.js') },
+      target: 'browser', format: 'esm', minify: true, metafile: true,
+      banner: name === 'vm-host' ? '' : '/*! Modified by Loop for browser use. Licenses and changes in ../tool-notices.txt */',
+      // Prevent the compiler's Node-only branches pulling in browser polyfills.
+      define: { ...(name === 'preview' ? {require:'undefined'} : {}), __dirname: JSON.stringify('/'), __filename: JSON.stringify('/typescript.js') },
       plugins: name === 'assemble' ? [watPlugin] : [],
     });
     if (!result.success || result.outputs.length !== 1) throw new AggregateError(result.logs, name);
+    inputs.push(...Object.keys(result.metafile!.inputs));
     const bytes = new Uint8Array(await result.outputs[0]!.arrayBuffer());
     const path = new Bun.SHA256().update(bytes).digest('hex') + '/' + name + '.js';
     workers.push(path);
     await Bun.write(join(root, 'playground', path), bytes);
   }
+  await Bun.write(join(root, 'playground', noticeFile), await toolNotices(inputs));
   await buildOffline(root, workers);
-  return [...workers, 'offline.js'].map(path => 'playground/' + path);
+  return [...workers, noticeFile, 'offline.js'].map(path => 'playground/' + path);
 }
 
 async function buildOffline(root: string, tools: string[]) {
-  const files = [...tools.map(name => './' + name), './', '../docs/_assets/docs.js', '../docs/_assets/docs.css',
+  const files = ['./' + noticeFile, ...tools.map(name => './' + name), './', '../docs/_assets/docs.js', '../docs/_assets/docs.css',
     ...['landing.css','press.css','labs.css','marketplace.css','secondary.css','playground.js',
       'loop-sans.woff2','loop-display.woff2'].map(file => '../assets/' + file)];
   // Export the exact browser worker and VM inputs that belong to this build.

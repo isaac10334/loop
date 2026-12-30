@@ -122,6 +122,21 @@ This is a Playground receipt. The native replay input is the separate
 the core. Native replay tests the Component. Neither supplies a Loop workspace
 manifest. See the [execution contract](../specs/toolchain-and-execution-context.md#guest-languages-and-playground-routes).
 
+### Direct tool notices
+
+Open **Tool licenses and notices** below the editor. The site build combines
+the installed TypeScript license and third-party notices, the shared Jco and
+Preview 2 shim license, and [embedded tool notices](workbench/wasm-notices.txt).
+The offline cache checks the same file. The build inspects Bun’s worker inputs
+and rejects unexpected packages or changes to pinned files. It disables
+Node module loading in the browser parser to exclude unused polyfills.
+
+For upgrades, compare installed files with the tagged releases and inspect the
+[Jco compiler dependency tree](https://github.com/bytecodealliance/jco/blob/jco-v1.15.2/Cargo.lock).
+The stripped Wasm does not inventory every linked runtime object. The notices
+include potential [WASI runtime dependencies](https://github.com/WebAssembly/wasi-libc/blob/3f7eb4c7d6ede4dde3c4bffa6ed14e8d656fe93f/LICENSE)
+as a precaution. The VM kit has a separate distribution review.
+
 ### Local browser proof
 
 Build the site first. Set `PLAYWRIGHT_MODULE` to an installed Playwright module
