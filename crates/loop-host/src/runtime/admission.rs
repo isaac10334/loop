@@ -90,7 +90,10 @@ impl Instance {
     /// Dry check of the captured closure, grants and stock limits. Device
     /// capabilities are checked again by the session on the selected adapter.
     pub fn check_grants(linked: &Linked, approved_sha256: &str, grants: &Grants) -> Result<()> {
-        if linked.program().is_none() && linked.importer(super::POINTER).is_none() {
+        if linked.program().is_none()
+            && linked.importer(super::POINTER).is_none()
+            && linked.importer(super::CONTROLLERS).is_none()
+        {
             return Self::check_ports(linked, approved_sha256, grants);
         }
         Self::preflight(

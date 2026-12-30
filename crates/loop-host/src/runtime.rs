@@ -23,12 +23,17 @@ pub use admission::Limits;
 
 mod bindings {
     wasmtime::component::bindgen!({
-        path: "wit/runtime", world: "pointer-runner",
+        path: "wit/runtime", world: "desktop-runner",
         additional_derives: [serde::Deserialize, serde::Serialize],
     });
 }
 pub use bindings::exports::loopkit::runtime::application::Input;
-pub use bindings::loopkit::runtime::pointer;
+pub use bindings::loopkit::runtime::{controllers, pointer};
+#[cfg(test)]
+mod controller_tests;
+#[cfg(any(test, all(windows, feature = "presentation")))]
+pub(crate) mod pads;
+pub const CONTROLLERS: &str = "loopkit:runtime/controllers@0.1.0";
 use bindings::loopkit::runtime::{gpu, lookup};
 #[cfg(test)]
 pub(crate) mod pointer_tests;
@@ -48,6 +53,8 @@ const FUEL: u64 = 100_000_000;
 pub struct Grants {
     /// Allows a focused desktop session to accept capture requests.
     pub pointer: Option<String>,
+    /// Allows a focused desktop session to read gamepad state.
+    pub controllers: Option<String>,
     pub gpu: Option<String>,
     pub lookup: Option<(String, BTreeMap<String, u32>)>,
 }
@@ -90,10 +97,30 @@ struct State {
     command_limit: usize,
     refused_count: Option<usize>,
     pending: Option<Vec<gpu::Command>>,
+    controllers_approved: bool,
+    controllers: Option<controllers::Snapshot>,
     pointer_enabled: bool,
     pointer_approved: bool,
     snapshot: Option<pointer::Snapshot>,
     request: Option<bool>,
+}
+
+impl controllers::Host for State {
+    fn sample(&mut self) -> controllers::Snapshot {
+        if self.active
+            && self.controllers_approved
+            && !self.gate.retired.load(Ordering::Acquire)
+            && let Some(snapshot) = &self.controllers
+        {
+            return snapshot.clone();
+        }
+        controllers::Snapshot {
+            granted: false,
+            overflow: false,
+            devices: vec![],
+            events: vec![],
+        }
+    }
 }
 
 impl pointer::Host for State {
@@ -211,7 +238,7 @@ fn lower(command: gpu::Command) -> Command {
 /// the instance: guest state may have advanced, even without a GPU submission.
 pub struct Instance {
     store: Store<State>,
-    runner: bindings::PointerRunner,
+    runner: bindings::DesktopRunner,
     session: Option<Session>,
     size: [u32; 2],
     sequence: u64,
@@ -280,11 +307,17 @@ impl Instance {
                 ensure!(
                     target != "$host"
                         || port.starts_with("wasi:")
-                        || matches!(port.as_str(), GPU | LOOKUP | POINTER),
+                        || matches!(port.as_str(), GPU | LOOKUP | POINTER | CONTROLLERS),
                     "E_PROFILE_PORT: no stock provider for {port}"
                 );
             }
         }
+        ensure!(
+            grants.controllers.is_none()
+                || grants.controllers.as_deref() == linked.importer(CONTROLLERS),
+            "E_CONTROLLER_GRANT: require exact importer {:?}",
+            linked.importer(CONTROLLERS)
+        );
         ensure!(
             grants.pointer.is_none() || grants.pointer.as_deref() == linked.importer(POINTER),
             "E_POINTER_GRANT: require exact importer {:?}",
@@ -307,7 +340,7 @@ impl Instance {
         Ok(())
     }
 
-    fn prepare_component(bytes: &[u8]) -> Result<bindings::PointerRunnerPre<State>> {
+    fn prepare_component(bytes: &[u8]) -> Result<bindings::DesktopRunnerPre<State>> {
         let mut config = Config::new();
         config
             .consume_fuel(true)
@@ -321,6 +354,7 @@ impl Instance {
                 (LOOKUP, "get"),
                 (GPU, "submit"),
                 (POINTER, "sample"),
+                (CONTROLLERS, "sample"),
                 (POINTER, "request"),
                 (POINTER, "release"),
             ],
@@ -330,7 +364,7 @@ impl Instance {
         };
         let mut linker = Linker::new(&engine);
         // Leave only validated WASI adapter members to be filled by trap stubs.
-        bindings::PointerRunner::add_to_linker::<_, HasSelf<_>>(&mut linker, |s| s)?;
+        bindings::DesktopRunner::add_to_linker::<_, HasSelf<_>>(&mut linker, |s| s)?;
         linker.define_unknown_imports_as_traps(&component)?;
         let linked = linker
             .instantiate_pre(&component)
@@ -346,7 +380,7 @@ impl Instance {
         frame
             .typecheck::<(Input,), (Result<Vec<u8>, String>,)>(&linked.instance_type())
             .context("E_PROFILE_APPLICATION_ABI")?;
-        Ok(bindings::PointerRunnerPre::new(linked).context("E_PROFILE_APPLICATION_ABI")?)
+        Ok(bindings::DesktopRunnerPre::new(linked).context("E_PROFILE_APPLICATION_ABI")?)
     }
 
     fn open(
@@ -390,6 +424,8 @@ impl Instance {
                 command_limit: requested.commands,
                 refused_count: None,
                 pending: None,
+                controllers_approved: grants.controllers.is_some(),
+                controllers: None,
                 pointer_enabled: linked.importer(POINTER).is_some(),
                 pointer_approved: grants.pointer.is_some(),
                 snapshot: None,
@@ -431,6 +467,11 @@ impl Instance {
     pub fn graphics(&self) -> Option<&Session> {
         self.session.as_ref()
     }
+    #[cfg(all(windows, feature = "presentation"))]
+    pub(crate) fn controllers_approved(&self) -> bool {
+        self.store.data().controllers_approved && !self.cancellation().retired()
+    }
+
     #[cfg(all(windows, feature = "presentation"))]
     pub(crate) fn pointer_policy(&self) -> (bool, bool) {
         let state = self.store.data();
@@ -477,6 +518,16 @@ impl Instance {
         snapshot: Option<pointer::Snapshot>,
         cancelled: impl Fn() -> bool,
     ) -> Result<Vec<u8>> {
+        self.frame_with_devices(input, snapshot, None, cancelled)
+    }
+
+    pub(crate) fn frame_with_devices(
+        &mut self,
+        input: &Input,
+        snapshot: Option<pointer::Snapshot>,
+        controllers: Option<controllers::Snapshot>,
+        cancelled: impl Fn() -> bool,
+    ) -> Result<Vec<u8>> {
         ensure!(!cancelled(), "E_FRAME_CANCELLED");
         ensure!(
             input.sequence == self.sequence && [input.width, input.height] == self.size,
@@ -493,7 +544,9 @@ impl Instance {
         );
         let cancellation = self.cancellation();
         ensure!(!cancellation.retired(), "E_FRAME_REVOKED");
+        self.store.data_mut().controllers = controllers;
         let result = self.execute(input, snapshot, cancelled);
+        self.store.data_mut().controllers = None;
         if result.is_err() {
             self.store.data_mut().request = None;
             cancellation.revoke();

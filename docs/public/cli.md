@@ -62,9 +62,21 @@ the application prompts you. The application must request capture on that
 press. Escape or switching away releases the cursor. Returning requires a
 fresh click. Direct and headless runs cannot capture the pointer.
 
-Use `loop profile revoke NAME` to withdraw consent. A running pointer session
-checks its record about every 100 ms while the event loop runs. It exits on
-observed revocation. A blocked guest or driver can delay that check.
+### Allow controller input on Windows
+
+Add `--controllers-for app` alongside `--gpu-for app` in the named desktop
+scope before preview and approval. Use the ID of the component that imports
+the [controller interface](../../contracts/runtime/wit/runtime.wit) for
+`--controllers-for`. Check `controllersFor` in the preview. Only the focused
+window receives controller input. Direct and headless runs have no access.
+Pointer capture requires its own flag.
+
+### Withdraw desktop input access
+
+Use `loop profile revoke NAME` to withdraw the entire approval. A named run
+with either input grant checks its record about every 100 ms while the event
+loop runs. It exits on observed revocation. A blocked guest or driver can
+delay that check.
 
 ### Edit shaders while the window stays open (Windows)
 

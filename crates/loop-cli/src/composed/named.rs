@@ -25,7 +25,7 @@ pub enum Action {
     },
     /// Print the stored scope even when the original application is unavailable.
     Inspect { name: String },
-    /// Remove consent. Active pointer and development sessions check for revocation.
+    /// Remove consent. Active input and development sessions check for revocation.
     Revoke { name: String },
     /// Preview or authorize WGSL edits or a staged root Component for this session.
     #[cfg(windows)]
@@ -66,6 +66,10 @@ pub struct Request {
     #[arg(long, requires = "gpu_for", conflicts_with = "headless")]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pointer_for: Option<String>,
+    /// Permit this desktop importer to read controller input while focused.
+    #[arg(long, requires = "gpu_for", conflicts_with = "headless")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    controllers_for: Option<String>,
     /// Exact integer lookup grant, NODE:KEY=VALUE. Stored locally in clear text.
     #[arg(long)]
     lookup: Vec<String>,
@@ -80,17 +84,23 @@ impl Request {
             self.pointer_for.is_none() || (!self.headless && self.gpu_for.is_some()),
             "E_POINTER_TARGET: require a desktop GPU profile"
         );
+        ensure!(
+            self.controllers_for.is_none() || (!self.headless && self.gpu_for.is_some()),
+            "E_CONTROLLERS_TARGET: require a desktop GPU profile"
+        );
         grants(
             self.gpu_for.clone(),
             self.lookup.clone(),
             self.pointer_for.clone(),
+            self.controllers_for.clone(),
         )
     }
 }
 
-/// Carries only the reviewed importer and the receipt identity through launch.
-pub(super) struct PointerApproval {
-    pub(super) importer: String,
+/// Carries only the reviewed importers and the receipt identity through launch.
+pub(super) struct InputApproval {
+    pub(super) pointer: Option<String>,
+    pub(super) controllers: Option<String>,
     #[cfg(windows)]
     pub(super) revoked: Box<dyn Fn() -> bool>,
 }
@@ -374,12 +384,15 @@ fn develop(name: &str, token: Option<String>, staged: Option<(PathBuf, String)>)
 pub fn replay(name: &str, save: bool, restore: Option<PathBuf>) -> Result<()> {
     let (new, linked) = verified(name)?;
     let request = new.request;
-    let pointer = request.pointer_for.map(|importer| PointerApproval {
-        importer,
-        #[cfg(windows)]
-        revoked: monitor(move || {
-            load(&request.name).is_ok_and(|record| record.approval == new.approval)
-        }),
+    let input = (request.pointer_for.is_some() || request.controllers_for.is_some()).then(|| {
+        InputApproval {
+            pointer: request.pointer_for,
+            controllers: request.controllers_for,
+            #[cfg(windows)]
+            revoked: monitor(move || {
+                load(&request.name).is_ok_and(|record| record.approval == new.approval)
+            }),
+        }
     });
     let output = if save {
         let path = location(name)?.with_file_name(format!(
@@ -407,7 +420,7 @@ pub fn replay(name: &str, save: bool, restore: Option<PathBuf>) -> Result<()> {
         options,
         request.headless,
         Some(new.pins["hostPlanId"].as_str().context("E_NAMED_HOST")?),
-        pointer,
+        input,
     )?;
     if let Some(path) = output {
         eprintln!("Saved response: {}", path.display());
@@ -421,34 +434,36 @@ mod tests {
     use clap::Parser;
 
     #[test]
-    fn pointer_flag_requires_a_named_desktop_gpu_scope() {
-        let preview = [
-            "loop",
-            "profile",
-            "preview",
-            "demo",
-            "demo.loop.toml",
-            "--pointer-for",
-            "app",
-        ];
-        assert!(crate::Cli::try_parse_from(preview).is_err());
-        let desktop = preview.into_iter().chain(["--gpu-for", "app"]);
-        assert!(crate::Cli::try_parse_from(desktop.clone()).is_ok());
-        assert!(crate::Cli::try_parse_from(desktop.chain(["--headless"])).is_err());
-        assert!(
-            crate::Cli::try_parse_from([
+    fn input_flags_require_a_named_desktop_gpu_scope() {
+        for flag in ["--pointer-for", "--controllers-for"] {
+            let preview = [
                 "loop",
-                "run",
+                "profile",
+                "preview",
+                "demo",
                 "demo.loop.toml",
-                "--approve-plan",
-                "pin",
-                "--gpu-for",
+                flag,
                 "app",
-                "--pointer-for",
-                "app"
-            ])
-            .is_err()
-        );
+            ];
+            assert!(crate::Cli::try_parse_from(preview).is_err());
+            let desktop = preview.into_iter().chain(["--gpu-for", "app"]);
+            assert!(crate::Cli::try_parse_from(desktop.clone()).is_ok());
+            assert!(crate::Cli::try_parse_from(desktop.chain(["--headless"])).is_err());
+            assert!(
+                crate::Cli::try_parse_from([
+                    "loop",
+                    "run",
+                    "demo.loop.toml",
+                    "--approve-plan",
+                    "pin",
+                    "--gpu-for",
+                    "app",
+                    flag,
+                    "app"
+                ])
+                .is_err()
+            );
+        }
     }
 
     #[test]
@@ -466,6 +481,34 @@ mod tests {
         request.pointer_for = Some("other".into());
         assert_ne!(digest(&request, &pins)?, granted);
         request.headless = true;
+        assert!(request.grants().is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn controller_consent_is_independent_and_pinned() -> Result<()> {
+        let pointer_only = r#"{"name":"demo","profile":"demo.loop.toml","headless":false,"gpuFor":"app","pointerFor":"app","lookup":[],"frames":2}"#;
+        let mut request: Request = serde_json::from_str(pointer_only)?;
+        assert_eq!(serde_json::to_string(&request)?, pointer_only);
+        assert!(request.grants()?.controllers.is_none());
+        let pins = BTreeMap::new();
+        let previous = digest(&request, &pins)?;
+        request.controllers_for = Some("pad".into());
+        let combined = digest(&request, &pins)?;
+        assert_ne!(combined, previous);
+        let both = request.grants()?;
+        assert_eq!(both.controllers.as_deref(), Some("pad"));
+        assert_eq!(both.pointer.as_deref(), Some("app"));
+        request.pointer_for = None;
+        let controllers_only = digest(&request, &pins)?;
+        assert_ne!(controllers_only, combined);
+        assert!(request.grants()?.pointer.is_none());
+        request.controllers_for = Some("other".into());
+        assert_ne!(digest(&request, &pins)?, controllers_only);
+        request.headless = true;
+        assert!(request.grants().is_err());
+        request.headless = false;
+        request.gpu_for = None;
         assert!(request.grants().is_err());
         Ok(())
     }

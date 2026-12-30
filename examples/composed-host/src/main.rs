@@ -42,6 +42,7 @@ fn main() -> Result<()> {
                 lookup: policy
                     .lookup
                     .map(|lookup| (lookup.importer, lookup.entries)),
+                ..Grants::default()
             };
             let report = match mode.as_str() {
                 "headless" => headless(&linked, approved, grants)?,

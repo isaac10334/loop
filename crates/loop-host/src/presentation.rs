@@ -2,6 +2,7 @@
 //! The swapchain follows physical window size; the reviewed output and frame
 //! dimensions stay fixed. No pixel readback or guest access to window handles.
 
+mod gamepads;
 mod input;
 mod live;
 mod replacement;
@@ -310,6 +311,19 @@ impl App<'_> {
         let owner = view.instance.cancellation();
         let (enabled, approved) = view.instance.pointer_policy();
         let snapshot = enabled.then(|| self.controls.snapshot(approved && !self.options.scripted));
+        if self
+            .replacement
+            .as_mut()
+            .is_some_and(|session| !session.authorized())
+        {
+            return Ok(Some("revoked"));
+        }
+        let controllers = self.controls.controllers(
+            view.instance.controllers_approved()
+                && !self.options.scripted
+                && !self.options.cancelled(),
+            &view.window,
+        );
         if self.options.scripted && self.report.presented == 1 {
             if !input.keys.iter().any(|key| key == "ArrowRight") {
                 input.keys.push("ArrowRight".into());
@@ -326,12 +340,17 @@ impl App<'_> {
             cancelled.get()
         };
         let result = if let Some(session) = &mut self.replacement {
-            if !session.authorized() {
-                return Ok(Some("revoked"));
-            }
-            session.frame(view, &input, snapshot, &self.report.last_response, stopping)
+            session.frame(
+                view,
+                &input,
+                snapshot,
+                controllers,
+                &self.report.last_response,
+                stopping,
+            )
         } else {
-            view.instance.frame_with_pointer(&input, snapshot, stopping)
+            view.instance
+                .frame_with_devices(&input, snapshot, controllers, stopping)
         };
         self.report.last_response = match result {
             Ok(response) => response,
@@ -451,7 +470,7 @@ impl ApplicationHandler for App<'_> {
             DeviceEvent::Removed => {
                 if let Some(view) = &self.view
                     && view.instance.pointer_policy().0
-                    && let Err(error) = self.controls.reset(&view.window)
+                    && let Err(error) = self.controls.release_pointer(&view.window)
                 {
                     self.stop(event_loop, Err(error));
                 }

@@ -238,6 +238,7 @@ impl Session {
         view: &mut View,
         input: &Input,
         snapshot: Option<Snapshot>,
+        controllers: Option<crate::runtime::controllers::Snapshot>,
         last: &[u8],
         cancelled: impl Fn() -> bool,
     ) -> Result<Vec<u8>> {
@@ -279,7 +280,7 @@ impl Session {
             Some(bytes) => bytes,
             None => view
                 .instance
-                .frame_with_pointer(input, snapshot, cancelled)?,
+                .frame_with_devices(input, snapshot, controllers, cancelled)?,
         };
         if self.event.is_some() {
             self.response = digest(&response);

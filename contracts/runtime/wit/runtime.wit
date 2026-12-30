@@ -69,3 +69,32 @@ world pointer-runner {
     include runner;
     import pointer;
 }
+
+/// Optional, focused desktop input. IDs are opaque within one session.
+/// Each read returns the same frame. Denial returns empty lists.
+interface controllers {
+    enum kind { connected, disconnected, pressed, released }
+    record event { id: u64, kind: kind, buttons: u32 }
+    /// Normalized sticks (positive right/up) and independent left/right triggers.
+    record device {
+        id: u64,
+        held: u32,
+        left: tuple<f32, f32>,
+        right: tuple<f32, f32>,
+        triggers: tuple<f32, f32>,
+    }
+    /// At most eight devices and 64 events. On overflow discard edge history
+    /// and reconcile against devices. Never assign by list position.
+    record snapshot {
+        granted: bool,
+        overflow: bool,
+        devices: list<device>,
+        events: list<event>,
+    }
+    sample: func() -> snapshot;
+}
+
+world desktop-runner {
+    include pointer-runner;
+    import controllers;
+}

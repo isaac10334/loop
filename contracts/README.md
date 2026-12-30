@@ -7,7 +7,7 @@ metadata never grants access. Existing identities remain compatibility contracts
 | Contract source | State and owner |
 | --- | --- |
 | [Native application](application/wit/application.wit) | Implemented scoped Rust host/starter profile; not a generic TypeScript host adapter. |
-| [Composed application](runtime/wit/runtime.wit) | Candidate frame, scoped lookup, optional pointer capture and batched GPU imports. See [profile and limits](../specs/host-kits.md). |
+| [Composed application](runtime/wit/runtime.wit) | Candidate frame, scoped lookup, optional pointer capture, controller input and batched GPU imports. See [profile and limits](../specs/host-kits.md). |
 | [Palette](composed-filter/wit/tones.wit) and [volume](composed-volume/wit/volume.wit) | Project-owned example contracts. Neither is built into the runtime. |
 | [Swatch client](contract-author/wit/palette.wit) | Local [contract authoring and upgrade](../examples/contract-author/README.md) with pinned dependencies and independent Rust and MoonBit importers. |
 | [Scripting engine](scripting/engine/world.wit) | Fixed engine imports/exports; dynamic script methods use this engine ABI. |
