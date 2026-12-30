@@ -345,11 +345,29 @@ Verify pinned library/plugin compatibility during implementation.
 The [workspace engine](../../specs/derived-workspace-and-meta-graph.md) tracks
 which writer can advance each object or project. A fork can follow an upstream
 without granting that upstream permission to overwrite local changes. In the
-Git-backed adapter, drafts pin a base commit and propose the next tree. [Existing local tooling](../portable-development.md)
-already prepares these requests. A managed GitHub App needs selected-repository
-installation, server-held credentials, webhook signatures/deduplication and
-request reconciliation. No auto-merge. CI verifies selected commit bytes before
-advancing asset heads; provenance prevents import/export feedback loops.
+Git-backed adapter, drafts pin a base commit and propose the next tree. [Local tooling](../portable-development.md)
+prepares checked requests. Only the repository owner decides whether to merge.
+
+Run `bun test tooling/cloud-auth/proposal.test.ts` after building
+`@loop-kit/workspace` to exercise the [disposable adapter](../../tooling/cloud-auth/proposal.ts).
+It uses local Git objects and a simulated GitHub App installation. The host
+selects the project, repository, base and path mapping. A retry looks up the
+same request even if the owner merged before the draft reply arrived.
+A signed delivery prompts a fresh read of the pull request. Acceptance requires
+the current upstream tip, the pinned parent and the exact proposed tree,
+including unchanged files. Rejection leaves the base selected.
+
+The [local mirror](../../tooling/cloud-auth/proposal-local.ts) imports the receipt
+with a digest approved separately by the host. It checks the project, local
+base, source bytes and request before advancing. It retains the mapping and
+delivery for provenance and has no submission capability. The proof covers
+linear text revisions and in-memory decisions. It uses no live credentials,
+managed writer, durable webhook log or CI service.
+
+A managed GitHub App still needs selected-repository installation, server-held
+credentials and durable delivery deduplication. CI must verify selected commit
+bytes before advancing asset heads. Never auto-merge or re-export an import
+back to its origin.
 
 Keep download, install, grant, instance and activation separate. Registry data
 (images/themes/docs), Component/script tools, sandboxed web surfaces and trusted
