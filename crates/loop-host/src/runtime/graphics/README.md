@@ -9,6 +9,9 @@ A session owns its allocations, group layouts, pipelines and offscreen output;
 the embedding host owns permission and device recovery. Never reuse resource
 indices across sessions. This is an experimental source API, not a shader sandbox.
 
+See the [resident gallery](../../../../../examples/resident-pass/README.md) for a
+linked renderer that consumes stream-v1 proposals from an authored game.
+
 ## Program v1
 
 The stock runner accepts UTF-8 JSON. This complete example draws a solid color

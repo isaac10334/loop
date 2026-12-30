@@ -1,0 +1,6 @@
+[workspace]
+members = ["scene", "renderer"]
+resolver = "3"
+
+[workspace.dependencies]
+wit-bindgen = { version = "=0.61.1", default-features = false, features = ["macros", "realloc", "std"] }
