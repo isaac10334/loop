@@ -291,3 +291,67 @@ untested.
   and one extra live capture copy with no explicit per-block allocation.
   Engine copies, allocation and GC remain unmeasured. Require separate native
   Web Audio and device evidence before promising cross-host timing.
+
+## How do spatial voices follow the device clock?
+
+The [native example](spatial.cpp) shares the [frame counter](sample_clock.hpp)
+with the mono reference. It schedules two overlapping impacts at frame
+`rate + 1` over three seconds of seeded wind. The listener and emitter move
+in opposite directions. For this stereo fallback the [mixer](spatial.hpp)
+divides gain by distance (minimum one unit) and pans linearly by horizontal
+offset divided by that same distance. The sum clips to ±1. Scene geometry,
+reflections and policy stay with the application.
+
+### Run offline or with a silent Windows endpoint
+
+Use C++17. Omit the Windows libraries on other platforms and run only the
+offline command there. The Windows build below uses MinGW-w64.
+
+```powershell
+$exe = Join-Path $env:TEMP ("spatial-" + [guid]::NewGuid() + ".exe")
+g++ -std=c++17 -Wall -Wextra -Werror -O2 examples/measure-provider/spatial.cpp -o $exe -lole32 -luuid
+if ($LASTEXITCODE) { throw "Spatial build failed" }
+& $exe
+if ($LASTEXITCODE) { throw "Offline comparison failed" }
+# Optional. Opens and reopens the default shared render endpoint.
+& $exe --silent-device > "$exe.txt"
+if ($LASTEXITCODE) { throw "Device comparison failed" }
+```
+
+[Exact vectors](spatial_checks.hpp) check the crossing, distance, impact,
+clipping, voice exhaustion, short and missing input, recovery and revocation.
+Offline renders at 44.1 and 48 kHz compare 97-frame and 128-frame partitions.
+The live comparison uses the endpoint rate and splits each refill into at
+most 128 frames per call. Every captured stereo sample must equal the offline
+render. [WASAPI](silent_device.hpp) receives separate zero-filled buffers
+marked silent, including the initial full buffer. Windows handles conversion
+from stereo float to the shared mix format. An unsupported format fails the
+probe. No audible mode or system configuration change is needed.
+
+One host owner serializes commands and rendering. It prepares storage and
+PCM before starting, lends one mono block per call and retains all output
+in memory. The callback writes directly to that storage with fixed voice
+slots and no allocation, locks, I/O or compilation. The host waits, samples
+the device clock and submits silence outside the callback. A missing producer
+block simulates a trap and silences only the stream. Time advances through
+starvation. Late events and a ninth reserved voice fail admission. Close
+freezes time and silences subsequent valid blocks. After stopping dispatch,
+release the old device and supply a fresh nonzero generation to reject stale
+commands. Generation IDs check freshness only.
+
+### One silent device run
+
+With GCC 14.2 on Windows, the four-channel endpoint accepted stereo at
+44.1 kHz with a 10 ms period and 1,323 frames of capacity. Each open produced
+300 refills and 132,300 exact stereo frames. The p99.9 and maximum mix times
+coincided at 8.8 µs on the first open and 9.0 µs after recreation. One first-run
+wake interval exceeded 1.5 periods. Neither run observed empty padding or
+service time reaching the remaining padding duration.
+
+At the last refill, consumption inferred from submissions and padding led
+the device position by 880 and 872 frames respectively. The probe allows
+one buffer plus one period for startup and sampling phase. The trace records
+wake time, device ticks, timestamp, padding, frames, mix and service times,
+and clock status. These are short scheduling observations. They establish
+neither acoustic latency nor physical hotplug recovery. The stock host and
+guest grants are unchanged.
