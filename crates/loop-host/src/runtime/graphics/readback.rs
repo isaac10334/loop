@@ -5,9 +5,19 @@ use std::{
     time::Duration,
 };
 
+pub(super) type Mapping = Receiver<Result<(), wgpu::BufferAsyncError>>;
+
+pub(super) fn map_read(buffer: &wgpu::Buffer, size: u64) -> Mapping {
+    let (tx, done) = mpsc::channel();
+    buffer.map_async(wgpu::MapMode::Read, ..size, move |result| {
+        let _ = tx.send(result);
+    });
+    done
+}
+
 pub(super) struct Pending {
     buffer: wgpu::Buffer,
-    done: Receiver<Result<(), wgpu::BufferAsyncError>>,
+    done: Mapping,
 }
 
 impl Pending {
@@ -42,12 +52,7 @@ impl Session {
             (buffer, encoder.finish())
         })?;
         self.enqueue(batch)?;
-        let (tx, done) = mpsc::channel();
-        checked(&self.device, || {
-            buffer.map_async(wgpu::MapMode::Read, .., move |result| {
-                let _ = tx.send(result);
-            })
-        })?;
+        let done = checked(&self.device, || map_read(&buffer, size))?;
         self.stats.readback_bytes += size;
         Ok(Pending { buffer, done })
     }
@@ -55,6 +60,7 @@ impl Session {
     /// Explicit, blocking capture. Returns unpadded, top-to-bottom linear RGBA8.
     /// Ordinary frame submission never maps or reads device memory back.
     pub fn read_rgba8(&mut self) -> Result<Vec<u8>> {
+        ensure!(self.timing.is_none(), "E_GPU_TIMING: capture disabled");
         let row = self.program.width * 4;
         let pitch = row.next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
         let output = self.resources.output.clone();

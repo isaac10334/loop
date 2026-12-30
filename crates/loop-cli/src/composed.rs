@@ -40,6 +40,9 @@ pub struct Options {
     /// Synchronously read back every Nth windowed frame, including warmup.
     #[arg(long,requires_all=["approve_plan","gpu_for"],conflicts_with="headless",value_parser=clap::value_parser!(u64).range(1..))]
     capture_every: Option<u64>,
+    /// Sample GPU pass times asynchronously when timestamps are available.
+    #[arg(long, requires_all=["approve_plan","gpu_for"], conflicts_with_all=["rgba","capture_every"])]
+    gpu_timing: bool,
     /// Request a native resize and inject a key and pointer in a finite windowed run.
     #[arg(long, requires_all=["approve_plan","frames"], conflicts_with="headless")]
     exercise_surface: bool,
@@ -225,6 +228,7 @@ fn launch(
                             target_hz: options.target_hz.unwrap_or(120),
                             warmup_frames: options.warmup_frames.unwrap_or(0),
                             capture_every: options.capture_every,
+                            gpu_timing: options.gpu_timing,
                             scripted: options.exercise_surface,
                             cancelled: Some(Box::new(move || {
                                 crate::dev::cancellation_requested()
@@ -252,7 +256,11 @@ fn launch(
     }
     let (plan, mut instance) =
         crate::native::start(&linked, true, expected, grants, |linked, grants| {
-            Instance::launch(linked, &approved, grants)
+            if options.gpu_timing {
+                Instance::launch_with_gpu_timing(linked, &approved, grants)
+            } else {
+                Instance::launch(linked, &approved, grants)
+            }
         })?;
     let frames = options.frames.unwrap_or(1);
     let mut response = vec![];
@@ -274,6 +282,7 @@ fn launch(
         input.checkpoint = checkpoint.take();
         response = instance.frame_with_cancel(&input, crate::dev::cancellation_requested)?;
     }
+    let timing = instance.finish_gpu_timing()?;
     if let Some(output) = options.rgba {
         let pixels = instance.capture()?;
         ensure!(!crate::dev::cancellation_requested(), "E_FRAME_CANCELLED");
@@ -283,16 +292,55 @@ fn launch(
     if let Some(output) = options.write_state {
         create(&output, &response)?;
     }
-    println!(
-        "{}",
-        Decision::Invoked.report(json!({"hostPlanId":plan.plan_id,"sha256":linked.sha256(),"componentSha256":linked.component_sha256(),"frames":frames,"response":response,"gpu":instance.graphics().map(|g|json!({"adapter":g.adapter(),"stats":g.stats()}))}))
-    );
+    let mut report = json!({
+        "hostPlanId":plan.plan_id,
+        "sha256":linked.sha256(),
+        "componentSha256":linked.component_sha256(),
+        "frames":frames,
+        "response":response,
+        "gpu":instance.graphics().map(|g|json!({"adapter":g.adapter(),"stats":g.stats()}))
+    });
+    if let Some(timing) = timing {
+        report["gpuTiming"] = json!(timing);
+    }
+    println!("{}", Decision::Invoked.report(report));
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn gpu_timing_requires_an_approved_gpu_run_without_capture() {
+        use clap::Parser;
+        let parse = |args: &[&str]| {
+            let mut run = vec!["loop", "run", "app.loop.toml", "--approve-plan", "pin"];
+            run.extend_from_slice(args);
+            crate::Cli::try_parse_from(run).map(|cli| {
+                let crate::Command::Run { composed, .. } = cli.command else {
+                    unreachable!()
+                };
+                composed.gpu_timing
+            })
+        };
+        assert!(!parse(&["--gpu-for", "app"]).unwrap());
+        assert!(parse(&["--gpu-for", "app", "--gpu-timing"]).unwrap());
+        assert!(parse(&["--gpu-for", "app", "--gpu-timing", "--headless"]).unwrap());
+        assert!(parse(&["--gpu-timing"]).is_err());
+        assert!(parse(&["--gpu-for", "app", "--gpu-timing", "--capture-every", "1"]).is_err());
+        assert!(
+            parse(&[
+                "--gpu-for",
+                "app",
+                "--gpu-timing",
+                "--headless",
+                "--rgba",
+                "out"
+            ])
+            .is_err()
+        );
+    }
+
     #[test]
     fn published_state_is_complete_and_cannot_overwrite() -> Result<()> {
         let directory = tempfile::tempdir()?;

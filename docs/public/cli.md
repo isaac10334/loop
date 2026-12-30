@@ -22,6 +22,20 @@ Expect a tint of `17,8,0`, a resource retirement count of one and an exact
 --warmup-frames 60 --target-hz 120`. `--capture-every 1` measures synchronous
 readback overhead; `presented` counts API calls, not physical scanout.
 
+To compare GPU passes on a source build with `--gpu-timing` in `loop run --help`,
+add `--gpu-timing` to the approved `--gpu-for app` run. Omit both `--rgba` and
+`--capture-every`. Read `gpuTiming` for headless runs or `presentation.gpuTiming`
+for a Windows desktop run. Use `--frames 360` to give asynchronous samples time
+to arrive. Headless runs default to one frame and omit `--warmup-frames`.
+
+Check `timestampQueries` and `droppedSamples` before comparing `pipelines[].gpuUs`
+by program pipeline index. Unsupported devices still report host costs.
+Timing uses four asynchronous readback slots and samples up to 64 passes per
+batch. Each distribution retains up to 16,384 recent values. `queryBytes`
+counts timestamp data separately from image capture. Compare `uploadUs`,
+`queueWaitUs`, `submitUs` and `frameCpuUs` alongside GPU time. `presentWaitUs`
+is null for headless runs. A desktop present call cannot confirm scanout.
+
 ### Run a reviewed profile by name
 
 To reuse a local desktop launch, preview its exact scope first. This example uses

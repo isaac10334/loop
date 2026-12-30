@@ -7,11 +7,13 @@ struct App;
 
 impl Guest for App {
     fn frame(event: Input) -> Result<Vec<u8>, String> {
-        if (event.width, event.height) != (512, 256) {
-            return Err("expected a 512 x 256 program".into());
-        }
-        // Frame zero only computes. Frame one uses a different seed so the
-        // displayed triangle cannot pass with the previous frame's storage.
+        let timing = match (event.width, event.height) {
+            (512, 256) => false,
+            (1920, 1080) => true,
+            _ => return Err("unexpected program size".into()),
+        };
+        // The verifier skips the first draw and changes the seed on frame one
+        // so a triangle using stale storage fails the pixel check.
         let seed = if event.sequence == 0 { 13_u32 } else { 71_u32 };
         let mut commands = vec![
             Command::Write(Upload {
@@ -21,15 +23,15 @@ impl Guest for App {
             }),
             Command::Dispatch(Compute {
                 pipeline: 0,
-                x: 64,
-                y: 32,
+                x: event.width / 8,
+                y: event.height / 8,
                 z: 1,
             }),
         ];
-        if event.sequence != 0 {
+        if timing || event.sequence != 0 {
             commands.push(Command::Draw(Render {
                 pipeline: 1,
-                vertices: 6,
+                vertices: if timing { 3 } else { 6 },
                 instances: 1,
             }));
         }

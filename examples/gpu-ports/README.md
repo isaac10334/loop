@@ -58,6 +58,59 @@ revokes the instance with a read outstanding. It prints hashes only after the
 byte comparisons and denial checks pass. The reported counters precede that
 final revocation probe. Full readback is deliberate test overhead.
 
+## Check which pass costs more
+
+The same guest can run two 1920 x 1080 Program v1 profiles offscreen. Each
+frame uploads a four-byte seed, dispatches 240 x 135 groups and draws one
+full-screen triangle. Pipeline 0 [fills storage](shaders/fill.wgsl) and
+pipeline 1 [shades each pixel](shaders/draw.wgsl). Both run the same
+[integer recurrence](shaders/hash.wgsl). The first profile assigns 256
+rounds to compute and one to the fragment stage. The second swaps the counts,
+keeping 257 dependent rounds per pixel and the same final image.
+
+Build the guest and verifier as above. Use a stock CLI with `--gpu-timing`
+and a Vulkan adapter with timestamp queries. Create both profiles in fresh
+directories and review their pins and bindings before granting GPU access.
+
+```powershell
+& $verify pack-compute $guest compute
+& $verify pack-render $guest render
+loop compose compute/ports.loop.toml
+loop compose render/ports.loop.toml
+```
+
+Run both with capture off. Keep the JSON for sample counts, query traffic,
+dropped samples and CPU costs. The check below compares median microseconds
+on the same adapter and rejects a run with fewer than 60 samples per pass.
+
+```powershell
+$adapter = $null
+foreach ($mode in 'compute', 'render') {
+    $approved = Read-Host "Approved lowercase profile SHA-256 for $mode"
+    $raw = loop run "$mode/ports.loop.toml" --headless --offline --frames 120 `
+        --approve-plan $approved --gpu-for app --gpu-timing --json
+    if ($LASTEXITCODE) { throw "Run failed for $mode" }
+    $raw | Out-File "$mode/timing.json" -NoClobber -ErrorAction Stop
+    $run = $raw | ConvertFrom-Json
+    if ($adapter -and $adapter -ne $run.gpu.adapter) { throw 'Adapter changed' }
+    $adapter = $run.gpu.adapter
+    $t = $run.gpuTiming
+    if (!$t.timestampQueries) { throw 'Timestamp queries unavailable' }
+    if ($run.gpu.stats.readbackBytes -ne 0) { throw 'Unexpected readback' }
+    $c = ($t.pipelines | Where-Object pipeline -EQ 0).gpuUs
+    $r = ($t.pipelines | Where-Object pipeline -EQ 1).gpuUs
+    if ($c.count -lt 60 -or $r.count -lt 60) { throw 'Too few samples' }
+    "$mode on $adapter | compute $($c.p50) us | render $($r.p50) us"
+    if (($mode -eq 'compute' -and $c.p50 -le $r.p50) -or
+        ($mode -eq 'render' -and $r.p50 -le $c.p50)) { throw 'No cost reversal' }
+}
+```
+
+Headless runs include startup frames and have no present wait. These timings
+measure GPU work offscreen and cannot establish display cadence. For a
+separate image comparison, repeat each run without `--gpu-timing` and add
+`--rgba` with a fresh path for each capture. Compare the two file hashes.
+
 ## Compare the interfaces
 
 Pinned upstream sources: the [imports world](https://github.com/WebAssembly/wasi-webgpu/blob/6a776bada0b66d3dbf9da304a49ff2947ce4e1f8/wit/imports.wit)

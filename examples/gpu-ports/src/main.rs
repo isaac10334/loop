@@ -22,14 +22,35 @@ fn sha(data: &[u8]) -> String {
     format!("{:x}", Sha256::digest(data))
 }
 
-// Package the same two external shaders that the direct wgpu example uses.
 // The assembly step reads bytes only; it neither approves nor runs a profile.
-fn pack(guest: &Path, out: &Path) -> Result<()> {
+fn pack(guest: &Path, out: &Path, mode: &str) -> Result<()> {
     let guest = fs::read(guest)?;
+    let (width, height, compute, render) = match mode {
+        "pack" => (
+            WIDTH,
+            HEIGHT,
+            include_str!("../../gpu-cost/src/compute.wgsl").to_owned(),
+            include_str!("../../gpu-cost/src/triangle.wgsl").to_owned(),
+        ),
+        "pack-compute" | "pack-render" => {
+            let weighted = |source: &str, heavy: bool| {
+                let rounds = if heavy { 256 } else { 1 };
+                let hash = include_str!("../shaders/hash.wgsl");
+                format!("const rounds = {rounds}u;\n{hash}\n{source}")
+            };
+            (
+                1920,
+                1080,
+                weighted(include_str!("../shaders/fill.wgsl"), mode == "pack-compute"),
+                weighted(include_str!("../shaders/draw.wgsl"), mode == "pack-render"),
+            )
+        }
+        _ => bail!("expected pack, pack-compute or pack-render"),
+    };
     let program = serde_json::to_vec_pretty(&json!({
-        "version":1,"width":WIDTH,"height":HEIGHT,
-        "buffers":[{"size":4,"usage":["uniform","copy-dst"]},{"size":BYTES,"usage":["storage","copy-src"]}],
-        "shaders":[include_str!("../../gpu-cost/src/compute.wgsl"),include_str!("../../gpu-cost/src/triangle.wgsl")],
+        "version":1,"width":width,"height":height,
+        "buffers":[{"size":4,"usage":["uniform","copy-dst"]},{"size":4 * width * height,"usage":["storage","copy-src"]}],
+        "shaders":[compute,render],
         "pipelines":[
             {"kind":"compute","shader":0,"entry":"fill","bindings":[
                 {"binding":0,"buffer":0,"type":"uniform"},
@@ -160,12 +181,7 @@ fn read_storage(app: &mut Instance) -> Result<Vec<u8>> {
 fn check(profile: &Path, approved: &str, cli_rgba: &Path) -> Result<()> {
     let linked = Linked::load(profile)?;
     ensure!(
-        Instance::check_grants(
-            &linked,
-            approved,
-            &Grants::default()
-        )
-        .is_err(),
+        Instance::check_grants(&linked, approved, &Grants::default()).is_err(),
         "missing GPU grant accepted"
     );
     let grants = Grants {
@@ -229,12 +245,12 @@ fn oracle_rejects_stale_data_and_a_missing_triangle() {
 fn main() -> Result<()> {
     let args: Vec<_> = env::args().skip(1).collect();
     match args.as_slice() {
-        [mode, guest, out] if mode == "pack" => pack(Path::new(guest), Path::new(out)),
+        [mode, guest, out] => pack(Path::new(guest), Path::new(out), mode),
         [mode, profile, approved, rgba] if mode == "check" => {
             check(Path::new(profile), approved, Path::new(rgba))
         }
         _ => bail!(
-            "expected pack GUEST.wasm NEW_DIRECTORY or check PROFILE APPROVED_SHA256 CLI.rgba"
+            "expected pack|pack-compute|pack-render GUEST.wasm NEW_DIRECTORY or check PROFILE APPROVED_SHA256 CLI.rgba"
         ),
     }
 }

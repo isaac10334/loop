@@ -258,6 +258,34 @@ impl Instance {
         )
     }
 
+    /// Headless Program v1 timing uses the usual admission and grant checks.
+    /// Unsupported adapters retain CPU counters. Call finish_gpu_timing once.
+    pub fn launch_with_gpu_timing(
+        linked: &Linked,
+        approved_sha256: &str,
+        grants: Grants,
+    ) -> Result<Self> {
+        let instance = Self::open(
+            linked,
+            approved_sha256,
+            grants,
+            Limits::default(),
+            Limits::default(),
+            Session::timed,
+        )?;
+        ensure!(instance.session.is_some(), "E_GPU_GRANT");
+        Ok(instance)
+    }
+
+    /// Stop measuring and collect only ready counters. Incomplete pairs count
+    /// as dropped. No guest buffers or pixels are accessed, even at teardown.
+    pub fn finish_gpu_timing(&mut self) -> Result<Option<graphics::GpuTiming>> {
+        match self.session.as_mut() {
+            Some(session) => session.finish_timing(),
+            None => Ok(None),
+        }
+    }
+
     /// Consume the same immutable closure checked by preflight. Neither a
     /// successful preview nor application metadata supplies importer grants.
     pub fn launch_with_limits(
@@ -559,6 +587,12 @@ impl Instance {
         snapshot: Option<pointer::Snapshot>,
         cancelled: impl Fn() -> bool,
     ) -> Result<Vec<u8>> {
+        let start = self
+            .session
+            .as_ref()
+            .and_then(|s| s.timing.as_ref())
+            .filter(|t| t.active)
+            .map(|_| std::time::Instant::now());
         self.store.set_fuel(self.fuel)?;
         self.store.data_mut().request = None;
         self.store.data_mut().snapshot = snapshot;
@@ -595,6 +629,11 @@ impl Instance {
                 .as_mut()
                 .context("E_GPU_GRANT")?
                 .submit(&commands)?;
+        }
+        if let Some(start) = start
+            && let Some(t) = self.session.as_mut().and_then(|s| s.timing.as_mut())
+        {
+            t.cpu.push(start.elapsed());
         }
         self.sequence = next;
         Ok(response)
