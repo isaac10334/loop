@@ -61,6 +61,46 @@ cp tooling/cloud-auth/browser.css tooling/cloud-auth/retry.css target/release/lo
 
 For rollback, disable and stop the edge socket **and** stop its service to drain existing connections. Stop the desk before the writer. Preserve the closed SQLite state, binding, matching binaries, PostgreSQL and object versions together. Restore the prior verified set in isolation and reconcile later writes, membership removals and withdrawals before reopening. Never roll an old writer onto a newer schema. Remove the callback when retiring an origin, before relinquishing DNS. Do not discard new data on rollback.
 
+#### Rehearse the desk and writer together
+
+Use a disposable Linux host. Build from a bootstrapped checkout with the CLI worker assets present. Put PostgreSQL 16 server and client tools, SeaweedFS 4.07 (`weed`), Bun, OpenSSL, Python 3.11+ and curl with SigV4 on an absolute trusted PATH. Use an empty private output directory outside the checkout.
+
+```sh
+out=$(mktemp -d)
+cargo build --locked -p loop-cloud --bin loop-cloud-serve -p loop-cli --bin loop
+bun build --no-env-file deploy/desk/recover.ts --target=bun --outfile "$out/recover.js"
+bun build --no-env-file tooling/cloud-auth/browser.ts --target=browser --outfile "$out/browser.js"
+cp tooling/cloud-auth/browser.css tooling/cloud-auth/retry.css "$out/"
+```
+
+Run as an ordinary user in a **new network namespace with only loopback up**. For example, on Linux with unprivileged user namespaces and subordinate IDs available, use an isolated non-root mapping or have the administrator create the namespace and drop privileges before running the test.
+
+```sh
+python3 -B deploy/test-desk-recovery.py "$out/recover.js" "$PWD/target/debug"
+```
+
+The [drill](test-desk-recovery.py) uses local trust authentication for disposable PostgreSQL inside that namespace. It generates temporary keys, starts one managed writer and runs the [desk](desk/recover.ts) with synthetic identities. It checks anonymous signup denial, an uninvited callback, a removed editor, owner access, unfinished upload bytes, TLS readiness, CLI and desk pins, lineage, event history, foreign tenant denial and the complete single-object prefix. The synthetic login runs in process. The TLS listener refuses login. Test real provider policy and public ingress separately under approval.
+
+1. Close the desk, writer and stores. Copy SQLite, TLS files, PostgreSQL and object data together. Remove the original and recover in an empty directory with the original namespace and separately held binding and grants.
+2. Migrate the tenant via portable import to new stores and a new prefix. Rebind the copied desk with a new scoped token. Reject the old credentials. Withdraw the fork, then stop and retain the candidate.
+3. Restore the frozen pair again. Reject the candidate grant. Reapply the withdrawal before allowing access. Compare its target and effect while preserving both audit histories. The replacement action has a different actor token and its own event record.
+
+The test removes its temporary stores under `/dev/shm` on exit. After interruption, confirm the namespace processes have stopped before removing only this run's private files and build output. This same-version exercise keeps secrets in memory across phases. It does not test key escrow, encrypted transport of backups, a binary downgrade or recovery from an actual region loss.
+
+#### Cost and exit plan for a US host
+
+Design candidate checked 2026-12-30, with no order or deployment. Use one Linux B3-8 in [Vint Hill, Virginia](https://us.ovhcloud.com/public-cloud/regions-availability/) with the units above. Treat this as [one availability zone](https://us.ovhcloud.com/public-cloud/object-storage/classes/). [Standard support](https://us.ovhcloud.com/support-levels/standard/) covers infrastructure incidents. The operator owns application recovery.
+
+| Illustrative hourly items at [OVHcloud US rates](https://us.ovhcloud.com/public-cloud/prices/) | USD before tax |
+| --- | ---: |
+| B3-8, 50 GB local NVMe and one public IPv4 | 0.0605 + 50 × 0.0001721 + 0.00319 |
+| Essential DB1-4 at base capacity and 100 GiB Standard object storage | 0.088 + 100 × 0.00001111 |
+| Total at 730 hours | **117.83/month** |
+
+Require a separate approved ceiling including off-host backup, restore overlap, DNS, tax and growth. Set spend alerts and a teardown deadline. Before ordering, reconfirm region stock, quota, rates and [activation charges](https://us.ovhcloud.com/public-cloud/faq/). Require evidence for direct PostgreSQL sessions, schema rights, TLS, path-style signed S3 and conditional creation before trusting provider storage. Keep [durability](https://github.com/isaac10334/loop/issues/66) and [replicas](https://github.com/isaac10334/loop/issues/67) gated.
+
+[Instance snapshots](https://docs.us.ovhcloud.com/en/public-cloud/compute/save-an-instance) exclude remote stores. [Database backups](https://docs.us.ovhcloud.com/en/public-cloud/databases/postgresql-capabilities-limitations) cannot restore the desk or bucket. Keep an independently protected off-region set and test the complete restore before rotation. On retirement, drain as above, verify the final recovery set, remove callbacks, revoke grants and keys, then release DNS. With deletion approval, delete only inventoried resources including instances, database, object versions, disks, snapshots and reserved IPs. Preserve required recovery copies. [Stopping an instance still incurs charges](https://docs.us.ovhcloud.com/en/public-cloud/compute/suspend-or-pause-an-instance). Check current usage and the next invoice.
+
 ### Local compiler rehearsal
 
 Use disposable storage only. This is a single registry writer on Windows, not a deployment profile. Keep the CLI, PostgreSQL and S3 on `127.0.0.1`. Give the operator exclusive use of the database and prefix, including permission to delete abandoned attempt objects. Never point the rehearsal at shared stores. The normal managed `/builds` and webhook restrictions still apply.
