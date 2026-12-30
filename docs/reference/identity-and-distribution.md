@@ -3,7 +3,7 @@
 Local authoring, builds and execution work without login. The invited desk can
 bind one project to a private Registry. [The supervised pilot](#supervise-a-single-invited-desk)
 exercised sign-in, membership, private publication and retrieval. Sign-in alone
-grants no Registry access. Local GitHub import, [proposed credential brokering](#accounts-and-credentials)
+grants no Registry access. Local GitHub import, [credential broker proof](#accounts-and-credentials)
 and [shared workspaces](../../specs/derived-workspace-and-meta-graph.md#storage-and-selective-sync)
 are separate from that pilot. See [machine access](../../specs/machine-access-and-references.md)
 for local authority.
@@ -273,6 +273,27 @@ instantiation, calls, activation and revocation of running instances. Publisher
 verification conveys no service-owner endorsement.
 
 ## Accounts and credentials
+
+**Local proof.** Run `bun test tooling/cloud-auth/connection.test.ts` from the
+checkout. The [host broker](../../tooling/cloud-auth/connection.ts) gives an
+adapter one function. It checks whether GitHub returns the pinned commit for
+one repository. The adapter supplies no arguments and receives only a boolean.
+Denial, a failed request and a mismatched commit all return false.
+
+The host owns one attempt per session. Keep its state and callback private.
+The trusted verifier must check the provider exchange and the installation’s
+selected-repository read grant. The host separately checks live project
+membership and approval for the frozen scope at grant, dispatch and result
+delivery. Disconnect on session replacement or revocation. This clears the
+credential, aborts pending requests and rejects late replies. It cannot recall
+a request already sent. The attempt expires within five minutes.
+
+The [tests](../../tooling/cloud-auth/connection.test.ts) use two disposable
+accounts, a simulated exchange and a trusted transport mapped to loopback.
+They inspect fixture logs, traces, stored results and exports. Only the final
+hop receives the bearer. This proof covers a read, with no remote write or
+durable secret storage. It provides no process isolation, live OAuth or GitHub
+integration, or changes to the invited desk.
 
 **Proposed connection model.** Give a GitHub integration an operation such as
 “open a draft against this base in the selected repository”, not a token. Pin the

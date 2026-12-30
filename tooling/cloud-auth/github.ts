@@ -25,7 +25,7 @@ function safePath(path: unknown): path is string {
 }
 
 // Enforce the limit on the decoded stream, including chunked/compressed responses.
-async function readJson(response: Response, limit: number) {
+export async function readJson(response: Response, limit: number) {
   requireValid(response.body);
   const reader = response.body.getReader();
   const chunks: Uint8Array[] = [];
