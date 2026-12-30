@@ -11,6 +11,7 @@ import { createAuth } from './server';
 const origin = 'https://loop.test';
 const source = { repo: 'studio/sketch', revision: 'a'.repeat(40) };
 const tree = 'b'.repeat(40);
+const files = [{ path: 'README.md', sha: 'ce013625030ba8dba906f756967f9e9ca394464a', content: 'aGVsbG8K' }];
 const webhookSecret = 'local-test-webhook-secret-not-for-production';
 const invitation = (principal: string, tenant = 'red'): Invitation => ({
   issuer: 'https://identity.test', subject: `user-${principal}`, organizationId: `org-${tenant}`, principal, tenant,
@@ -61,9 +62,7 @@ function fixture(path?: string) {
     async importRevision(target, revision) {
       imports.push({ target, revision });
       await hooks.duringImport();
-      return { repo: target.repo, revision, tree, files: [
-        { path: 'README.md', sha: 'ce013625030ba8dba906f756967f9e9ca394464a', content: 'hello\n' },
-      ] };
+      return { repo: target.repo, revision, tree, files };
     },
   } });
   const auth = connect(desk);
@@ -282,13 +281,16 @@ for (const action of ['suspend', 'removed']) {
       }
       const db = new Database(copy, { readonly: true });
       try {
+        expect(db.query('SELECT * FROM github_imports').all()).toEqual([{
+          project: binding.projectId, repository: binding.repositoryId, revision: source.revision, tree, files: JSON.stringify(files),
+        }]);
         const events = db.query('SELECT * FROM github_events').all();
         expect(events).toHaveLength(1);
         expect(events[0]).toMatchObject({ installation: binding.installationId, revoked: 1 });
         const audit = db.query('SELECT * FROM audit').all();
         expect(audit).toContainEqual(expect.objectContaining({ action: 'github-import', status: 200 }));
         const history = JSON.stringify({ audit, events });
-        for (const value of [webhookSecret, token, source.repo, source.revision, 'private-webhook-name', 'README.md']) {
+        for (const value of [webhookSecret, token, source.repo, source.revision, 'private-webhook-name', files[0].path, files[0].content]) {
           expect(history).not.toContain(value);
         }
       } finally {

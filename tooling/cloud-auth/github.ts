@@ -1,3 +1,4 @@
+import { directOnly } from './direct-only';
 import { createHash, createPrivateKey, sign } from 'node:crypto';
 
 type Binding = { installationId: number; repositoryId: number; repo: string };
@@ -55,6 +56,7 @@ export function validRepository({ installationId, repositoryId, repo }: Binding)
 export function createGitHub({ appId, privateKey, request = fetch }: {
   appId: string; privateKey: string; request?: typeof fetch;
 }) {
+  directOnly();
   const key = createPrivateKey(privateKey);
   requireValid(key.asymmetricKeyType === 'rsa' && /^[1-9]\d*$/.test(appId));
   function jwt() {
@@ -70,6 +72,7 @@ export function createGitHub({ appId, privateKey, request = fetch }: {
       const root = `/repos/${repo}`;
       const deadline = AbortSignal.timeout(60_000);
       async function api(path: string, bearer: string, method = 'GET', body?: object, limit = 64 * 1024) {
+        directOnly();
         const response = await request(`https://api.github.com${path}`, {
           method, redirect: 'error', signal: method === 'DELETE' ? AbortSignal.timeout(5000) : deadline,
           headers: {

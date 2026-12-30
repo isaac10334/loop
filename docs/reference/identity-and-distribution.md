@@ -180,7 +180,9 @@ test deliveries and recovery window before using the supervised path.
 
 1. After [bootstrap](#supervise-a-single-invited-desk), put the same GitHub
    configuration object under `github` in protected `desk.json`. Keep the App
-   read-only. Use the canonical desk origin plus `/api/github/webhook` for
+   read-only. Remove `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY` and
+   `BUN_VERBOSE_FETCH` (including lowercase forms) from the service environment.
+   Use the canonical desk origin plus `/api/github/webhook` for
    installation and repository changes. Deliver JSON with the matching secret.
    The desk caps webhook bodies at 256 KiB. Investigate failed deliveries
    before relying on the binding.
