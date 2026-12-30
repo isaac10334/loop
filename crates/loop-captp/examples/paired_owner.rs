@@ -82,6 +82,13 @@ fn main() {
                 host.dir.withdraw(&listing.services[1].key);
                 json!(host.dir.discover(peer, now()).unwrap())
             }
+            Some("disconnect") => {
+                let mut session = host.session.take().unwrap();
+                assert_eq!(session.stats().exports, 1);
+                session.disconnect();
+                assert_eq!(session.stats(), TableStats::default());
+                json!(host.dir.discover(peer, now()).unwrap())
+            }
             Some("stop") => {
                 assert!(host.session.is_none());
                 break;

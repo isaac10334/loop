@@ -95,9 +95,17 @@ try {
       assert.deepEqual(await open(index), { Err: 'Revoked' });
     }
   }
+  // A fresh explicit read grant can outlive account access. Drop its transport
+  // while a reference is outstanding. The local offer remains available.
+  const { Ok: stream } = await open(0);
+  const send = frame => rpc({ Send: { stream, frame } });
+  const cap = (await send({ Bootstrap: { question_id: 0 } })).Ok.Return.body.Results.Capability.SenderHosted;
+  assert.deepEqual(cap.key, listing.services[0].key);
+  assert.deepEqual(await send({ Finish: { question_id: 0, release_result_caps: false } }), { Ok: null });
   const { sent, received } = await page.evaluate(() => bytes);
-  assert.equal(await control('offline'), true);
-  await assert.rejects(open(0), /Failed to fetch/);
+  assert.deepEqual(await control('offline'), [listing.services[0]]);
+  await assert.rejects(send({ Call: { question_id: 1, target: { ImportedCap: cap.export_id },
+    method: 'read', payload: [], cap_arg: null } }), /Failed to fetch/);
   const hops = await control('stop');
   assert.deepEqual(hops, { toOwner: sent, toPeer: received, ownerToRelay: received, peerToRelay: sent });
   console.log({ chrome: browser.version(), owner: Buffer.from(owner).toString('hex'), peer: Buffer.from(peer).toString('hex'),

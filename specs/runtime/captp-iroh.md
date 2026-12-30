@@ -297,7 +297,9 @@ An existing read still succeeds until the owner withdraws that offer.
 Chromium sends signed requests through a separate loopback HTTP forwarder to
 the [fixture](../../scripts/paired-fixture.mjs). It verifies the caller before
 passing requests to the Rust vat. Replies bind the request and both endpoint
-keys. Missing or stopped relay service leaves no direct fallback. The receipt
+keys. Missing or stopped relay service leaves no direct fallback. On forced
+shutdown the controller explicitly signals loss to the owner, which drains a
+live export. This does not test automatic failure detection. The receipt
 counts the account response and signed bodies on each hop, excluding headers
 and transport overhead. The relay sees the identities embedded in listings,
 service descriptions and read results. No account cookie, source, jobs or

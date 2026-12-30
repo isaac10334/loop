@@ -13,6 +13,27 @@ fn bootstrap() -> Frame {
 }
 
 #[test]
+fn withdrawal_drops_callback_even_with_retained_session() {
+    use std::sync::Arc;
+    let owner = EndpointId::from_label("owner");
+    let peer = EndpointId::from_label("peer");
+    let mut dir = Directory::new(owner);
+    dir.pair(peer, owner).unwrap();
+    let value = Arc::new(vec![42]);
+    let weak = Arc::downgrade(&value);
+    let key = loop_captp::CapabilityKey::new("loop:node/clock", "1.0.0").unwrap();
+    dir.publish(key.clone(), 10, move || Ok((*value).clone()))
+        .unwrap();
+    let listing = dir.discover(peer, 1).unwrap();
+    let mut session = dir.open(&listing, &listing.services[0], peer, 1).unwrap();
+    session.receive(bootstrap(), 1).unwrap();
+    dir.withdraw(&key);
+    assert!(weak.upgrade().is_none());
+    session.disconnect();
+    assert_eq!(session.stats(), TableStats::default());
+}
+
+#[test]
 fn consent_expiry_replacement_and_unpair_fence_old_grants() {
     let owner = EndpointId::from_label("owner");
     let peer = EndpointId::from_label("peer");

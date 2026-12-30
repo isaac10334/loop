@@ -27,9 +27,10 @@ pub struct Listing {
 }
 
 // Give the provider no dispatch context to mint further exports.
-struct Reader<F>(CapabilityKey, F);
+type Read = dyn Fn() -> Result<Vec<u8>, RpcError> + Send + Sync;
+struct Reader(CapabilityKey, std::sync::Weak<Read>);
 
-impl<F: Fn() -> Result<Vec<u8>, RpcError> + Send + Sync> CapabilityHandler for Reader<F> {
+impl CapabilityHandler for Reader {
     fn key(&self) -> CapabilityKey {
         self.0.clone()
     }
@@ -44,13 +45,14 @@ impl<F: Fn() -> Result<Vec<u8>, RpcError> + Send + Sync> CapabilityHandler for R
         if method != "read" || !payload.is_empty() || arg.is_some() {
             return Err(RpcError::Denied);
         }
-        (self.1)().map(CallResult::Bytes)
+        let read = self.1.upgrade().ok_or(RpcError::Revoked)?;
+        read().map(CallResult::Bytes)
     }
 }
 
 struct Offer {
     ad: Advertisement,
-    handler: Arc<dyn CapabilityHandler>,
+    read: Arc<Read>,
     live: Rc<()>,
 }
 
@@ -96,7 +98,6 @@ impl Directory {
         read: impl Fn() -> Result<Vec<u8>, RpcError> + Send + Sync + 'static,
     ) -> Result<(), RpcError> {
         self.peer.ok_or(RpcError::Denied)?;
-        let handler = Arc::new(Reader(key.clone(), read));
         self.generation = self
             .generation
             .checked_add(1)
@@ -108,7 +109,7 @@ impl Directory {
                 generation: self.generation,
                 expires_at,
             },
-            handler,
+            read: Arc::new(read),
             live: Rc::new(()),
         });
         Ok(())
@@ -158,7 +159,10 @@ impl Directory {
             .find(|o| o.ad == *ad && now < o.ad.expires_at)
             .ok_or(RpcError::Revoked)?;
         let mut vat = Vat::new(self.owner);
-        let id = vat.register_local(offer.handler.clone());
+        let id = vat.register_local(Arc::new(Reader(
+            ad.key.clone(),
+            Arc::downgrade(&offer.read),
+        )));
         vat.set_bootstrap(id);
         Ok(Session {
             vat,

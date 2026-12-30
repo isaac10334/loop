@@ -60,7 +60,9 @@ try {
   reply(listing.services.length);
   if ((await commands.next()).value !== 'offline') throw Error('Expected relay outage');
   relay.stop(true);
-  reply(true);
+  // The transport owner signals loss explicitly. HTTP has no persistent stream.
+  listing = await command('disconnect');
+  reply(listing.services);
   if ((await commands.next()).value !== 'stop') throw Error('Expected shutdown');
   host.stdin.end('"stop"\n');
   const code = await new Promise(resolve => host.once('exit', resolve));
