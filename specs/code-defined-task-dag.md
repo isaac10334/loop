@@ -61,6 +61,27 @@ $env:LOOP_RUST_VERSION = (rustc --version).Split(' ')[1]
 cargo test --locked -p loop-host --all-features --lib real_rustc_restore -- --ignored --nocapture
 ```
 
+### Check reuse across clean Actions runners
+
+The [PR workflow](../.github/workflows/task-reuse.yml) exercises the same
+planner and action in three fresh jobs. Each builds its own test harness.
+Compare the action key and output digest in the producer and consumer logs.
+The fixture must launch rustc once on the producer and zero times on the
+consumer. Counts exclude building the harness. The independent cold job
+receives no artifact and must catch a seeded error in a nested module.
+
+Only same-repository PRs can exchange results. Actions delivers the producer's
+receipt digest through the successful job's `needs` output. The
+[test adapter](../crates/loop-host/src/dag_host/rust_metadata/tests/actions.rs)
+checks that digest before parsing the artifact. It checks the policy version,
+repositories, workflow, merge revision, run and attempt against the consumer's
+context. The engine checks current inputs, approval, grant and output bytes.
+A mismatch fails the probe. Rerun all jobs together after a failed attempt.
+
+Trust stops at this PR run. A contributor who controls the workflow can
+change the probe. No other run, installed host or release accepts its results.
+Fork PRs run only the cold probe. Existing clean-room checks remain independent.
+
 ## Project recipes
 
 The version 1 [literal task catalog](../docs/cli.md#share-a-recipe-and-give-it-a-local-name)

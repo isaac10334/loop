@@ -90,9 +90,9 @@ fn reject_script_network_or_extra_arguments() -> Result<()> {
     Ok(())
 }
 
-#[test]
-#[ignore = "requires an explicitly selected stable rustup sysroot and target"]
-fn real_rustc_restore() -> Result<()> {
+mod actions;
+
+fn with_rust(run: impl FnOnce(RustMetadata<'_>) -> Result<()>) -> Result<()> {
     let sysroot = std::env::var("LOOP_RUST_SYSROOT")?;
     let target = std::env::var("LOOP_RUST_TARGET")?;
     let sysroot = Path::new(&sysroot);
@@ -120,6 +120,23 @@ fn real_rustc_restore() -> Result<()> {
         grant: &grant,
         planner: &planner,
     };
+    run(action)
+}
+
+#[test]
+#[ignore = "requires an explicitly selected stable rustup sysroot and target"]
+fn real_rustc_restore() -> Result<()> {
+    with_rust(check_local_restore)
+}
+
+fn check_local_restore(action: RustMetadata<'_>) -> Result<()> {
+    let RustMetadata {
+        approvals,
+        grant,
+        pin,
+        ..
+    } = action;
+    let binary = format!("rustc{}", std::env::consts::EXE_SUFFIX);
     let source = project()?;
     let mut previous = None;
     let dest = tempfile::tempdir()?;
@@ -172,7 +189,7 @@ fn real_rustc_restore() -> Result<()> {
     };
     run(&action, &current, "b", &mut previous, "planner")?;
     let mut policy = approvals.clone();
-    policy.approve_pin(&pin, "second-review")?;
+    policy.approve_pin(pin, "second-review")?;
     let updated = RustMetadata {
         approvals: &policy,
         ..action
