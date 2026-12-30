@@ -66,12 +66,14 @@ pub fn plan(ctx: WorkspaceContext) -> Result<TaskGraph, String> {
                 network_allowed: false,
             }]));
         }
-        "bun" | "bun-legacy" | "bun-workspace" => ("bun", vec!["test", "packages/workspace"]),
+        "bun" | "bun-legacy" | "bun-workspace" | "bun-cli" | "bun-cli-legacy" => {
+            ("bun", vec!["test", "packages/workspace"])
+        }
         "node-pnpm" => ("pnpm", vec!["--filter", "@loop-kit/workspace", "test"]),
         "node" => ("node", vec!["scripts/check-workspace-snapshot.mjs"]),
         other => {
             return Err(format!(
-                "unsupported js-runtime '{other}' (expected bun, bun-workspace, bun-workbench, bun-legacy, wit-oracle, node or node-pnpm)"
+                "unsupported js-runtime '{other}' (expected bun, bun-cli, bun-cli-legacy, bun-workspace, bun-workbench, bun-legacy, wit-oracle, node or node-pnpm)"
             ));
         }
     };
@@ -121,6 +123,38 @@ pub fn plan(ctx: WorkspaceContext) -> Result<TaskGraph, String> {
         outputs: vec!["out/ts-workspace-conformance.json".into()],
         network_allowed: false,
     };
+    if matches!(ctx.js_runtime.as_str(), "bun-cli" | "bun-cli-legacy") {
+        js.deps.clear();
+        let mut build = TaskNode {
+            id: "build-cli".into(),
+            description: "Build the next CLI with prepared SDK assets and locked dependencies"
+                .into(),
+            tool_id: "cargo".into(),
+            args: ["build", "--frozen", "-p", "loop-cli", "--bin", "loop"]
+                .into_iter()
+                .map(String::from)
+                .collect(),
+            working_dir: ".".into(),
+            deps: vec![js.id.clone()],
+            inputs: [
+                "Cargo.toml",
+                "Cargo.lock",
+                "rust-toolchain.toml",
+                ".cargo/config.toml",
+                "crates",
+            ]
+            .into_iter()
+            .map(String::from)
+            .collect(),
+            outputs: vec!["out/build-cli.json".into()],
+            network_allowed: false,
+        };
+        if ctx.js_runtime == "bun-cli-legacy" {
+            js.inputs = vec!["loop-attempt.json".into()];
+            build.inputs = js.inputs.clone();
+        }
+        return Ok(graph(vec![js, build]));
+    }
     if ctx.js_runtime == "bun-workspace" {
         js.deps.clear();
         return Ok(graph(vec![js]));

@@ -16,6 +16,8 @@ fn embedded_and_component_plans_match() {
     for (name, runtime) in [
         ("loop", "bun"),
         ("loop", "bun-legacy"),
+        ("loop", "bun-cli"),
+        ("loop", "bun-cli-legacy"),
         ("loop", "bun-workbench"),
         ("loop", "bun-workspace"),
         ("loop", "wit-oracle"),
@@ -39,6 +41,7 @@ fn embedded_and_component_plans_match() {
                 assert_eq!(plan_dag(actual).unwrap(), plan);
                 assert_eq!(plan_dag(component.plan(&ctx).unwrap()).unwrap(), plan);
                 let expected: &[&str] = match runtime {
+                    "bun-cli" | "bun-cli-legacy" => &["ts-workspace-conformance", "build-cli"],
                     "bun-workbench" => &["workbench-report-tests"],
                     "bun-workspace" => &["ts-workspace-conformance"],
                     "wit-oracle" => &["wit-oracle"],
