@@ -94,3 +94,32 @@ The session retains the last valid pipelines on a rejected edit. For independent
 fully linked modules use `Session::replace_shader`. Change ordinary parameters by
 writing a buffer, not by recompiling. These are trusted host operations. The guest
 cannot replace the approved program. Rebuild the session after device loss.
+
+## Compare sparse compute with CPU replacement
+
+Run the [native example](../../../examples/sparse_pages/main.rs) from the checkout.
+The tests need no adapter. The paired run needs Vulkan with compute, indirect
+execution and vertex storage. It checks those capabilities and the host budget
+before creating the compute session. The direct session disables indirect work.
+
+```sh
+cargo test --locked -p loop-host --features loop-gpu --example sparse_pages
+cargo run --locked -p loop-host --features loop-gpu --example sparse_pages
+```
+
+Four 32 × 32 tiles each hold up to 1,024 cells. A revision can replace a
+tile with 1, 2, 4, 8, 16 or 32 cells per side. The [producer](../../../examples/sparse_pages/generate.wgsl)
+writes one record per cell and six vertices per cell into the draw count.
+Each page owns a fixed range and one argument record. All dispatches finish
+before the [draws](../../../examples/sparse_pages/draw.wgsl) consume those ranges.
+Shrinking a page leaves its old tail unreachable. The cell buffer has neither
+upload nor readback usage. Only the two compiled-in shaders run.
+
+The run grows one tile, redraws without edits, then shrinks it. Expect 64, 16,
+0 and 16 upload bytes versus 21,760, 37,120, 37,120 and 20,800 for a CPU rebuild
+and direct draw. Timings measure CPU generation and submission, excluding the
+subsequent asynchronous 64-byte argument check and blocking pixel comparison.
+They include driver overhead and do not measure GPU execution. The run also
+destroys its own device with a summary pending, checks the loss notification,
+drops the session and regenerates all four pages from the last logical revision
+on a fresh device. This exercises deliberate destruction, not a driver crash.
