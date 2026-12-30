@@ -4,6 +4,7 @@
 
 mod abi;
 mod encode;
+pub mod graph;
 mod program;
 mod readback;
 mod resources;
@@ -74,16 +75,23 @@ impl Session {
     /// Open a headless Vulkan device. Does not require a surface or event loop.
     pub fn new(program: &Program, budget: Budget) -> Result<Self> {
         program.validate(budget)?;
+        let (device, queue) = Self::open_device(|limits| program.validate_for(budget, limits))?;
+        Self::from_device(program, budget, device, queue)
+    }
+
+    fn open_device(
+        validate: impl FnOnce(&wgpu::Limits) -> Result<u64>,
+    ) -> Result<(wgpu::Device, wgpu::Queue)> {
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
             backends: wgpu::Backends::VULKAN,
             ..wgpu::InstanceDescriptor::new_without_display_handle()
         });
         let adapter = block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))
             .context("request Vulkan adapter")?;
-        program.validate_for(budget, &adapter.limits())?;
+        validate(&adapter.limits())?;
         let (device, queue) = block_on(adapter.request_device(&wgpu::DeviceDescriptor::default()))
             .context("open GPU device")?;
-        Self::from_device(program, budget, device, queue)
+        Ok((device, queue))
     }
 
     /// Use a matched native device and queue selected by the trusted host, e.g.
@@ -95,6 +103,16 @@ impl Session {
         queue: wgpu::Queue,
     ) -> Result<Self> {
         let resident_bytes = program.validate_for(budget, &device.limits())?;
+        Ok(Self::allocate(program, budget, device, queue, resident_bytes)?.0)
+    }
+
+    fn allocate(
+        program: &Program,
+        budget: Budget,
+        device: wgpu::Device,
+        queue: wgpu::Queue,
+        resident_bytes: u64,
+    ) -> Result<(Self, Vec<wgpu::ShaderModule>)> {
         let info = device.adapter_info();
         let adapter = format!("{} ({:?}, {:?})", info.name, info.backend, info.device_type);
         let modules = program
@@ -118,20 +136,23 @@ impl Session {
             pipeline_builds: passes.len() as u64,
             ..Default::default()
         };
-        Ok(Self {
-            device,
-            queue,
-            adapter,
-            program: program.clone(),
-            budget,
-            resources,
-            passes,
-            shader_generation: Default::default(),
-            shader_ticket: Default::default(),
-            stats,
-            in_flight: VecDeque::new(),
-            summary: None,
-        })
+        Ok((
+            Self {
+                device,
+                queue,
+                adapter,
+                program: program.clone(),
+                budget,
+                resources,
+                passes,
+                shader_generation: Default::default(),
+                shader_ticket: Default::default(),
+                stats,
+                in_flight: VecDeque::new(),
+                summary: None,
+            },
+            modules,
+        ))
     }
 
     pub fn adapter(&self) -> &str {
