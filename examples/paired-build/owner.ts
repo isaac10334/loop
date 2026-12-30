@@ -9,6 +9,8 @@ type Exchange = (wire: string) => Promise<string>;
 // Each grant covers this one journal, including recovery of its accepted result.
 export function desktop(builder: Builder, now = Date.now) {
   let active: Exchange | undefined;
+  let generation = Symbol();
+  let closed = false;
   let job = builder.current();
   let pending: Promise<void> | undefined;
 
@@ -20,6 +22,9 @@ export function desktop(builder: Builder, now = Date.now) {
   }
 
   async function pair(route: Route, pin: string) {
+    if (closed) throw Error('Closed');
+    const ticket = Symbol();
+    generation = ticket;
     active = undefined;
     const local = await identity();
     const expires = now() + 300_000;
@@ -42,11 +47,13 @@ export function desktop(builder: Builder, now = Date.now) {
       job = id;
       return JSON.stringify({ id, offer: offer(route), status, usage, output: bytes && encode(bytes) });
     });
+    if (generation !== ticket) throw Error('Pairing superseded');
     active = receive;
     return { pin: encode(local.id) };
   }
 
   function revoke() {
+    generation = Symbol();
     active = undefined;
     if (job) builder.cancel(job);
     return { revoked: true };
@@ -70,7 +77,7 @@ export function desktop(builder: Builder, now = Date.now) {
   return {
     port: listener.port!, pair, revoke,
     status() {
-      return job ? { id: job, status: builder.inspect(job).status } : { status: 'empty' };
+      return job ? builder.progress(job) : { status: 'empty' };
     },
     retry() {
       if (!job || !active) throw Error('Inspect first');
@@ -78,6 +85,8 @@ export function desktop(builder: Builder, now = Date.now) {
       return { retry: job };
     },
     async close() {
+      closed = true;
+      generation = Symbol();
       active = undefined;
       await listener.stop(true);
       await pending;

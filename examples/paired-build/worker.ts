@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { Runs } from '../run-recovery/runs.js';
+import { Runs, type Lease } from '../run-recovery/runs.js';
 import { source, artifactDigest } from './profile.js';
 
 // One private journal per owner and reviewed project. The caller never
@@ -39,11 +39,25 @@ export class Builder {
     return result ? { status, bytes: result, usage } : { status, usage };
   }
 
-  async work(id: string) {
+  progress(id: string) {
+    const { attempts, limits, status } = this.runs.inspect(scope, id);
+    return {
+      id, status, attempts: attempts.length, maxAttempts: limits.maxAttempts,
+      expires: status === 'running' ? attempts.at(-1)?.expires : undefined,
+      deadline: attempts.length ? attempts[0].started + limits.maxRunMs : undefined,
+    };
+  }
+
+  // Claim synchronously so the controller only acknowledges admitted attempts.
+  work(id: string) {
     this.inspect(id);
     const executable = Bun.which('wasm-tools');
     if (!executable) throw Error('wasm-tools required');
     const lease = this.runs.claim(id, 'desktop');
+    return this.compile(executable, lease);
+  }
+
+  private async compile(executable: string, lease: Lease) {
     if ((await invoke(executable, '--version')).toString().trim() !== 'wasm-tools 1.263.0')
       throw Error('wrong compiler version');
     this.runs.heartbeat(lease);

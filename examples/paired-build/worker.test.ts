@@ -39,7 +39,7 @@ compile('revocation fences an active compiler and keeps the submission terminal'
     await expect(work).rejects.toThrow('lease lost');
     expect(builder.submit()).toBe(id);
     expect(builder.inspect(id)).toEqual({ status: 'cancelled', usage: 0 });
-    await expect(builder.work(id)).rejects.toThrow('not claimable');
+    expect(() => builder.work(id)).toThrow('not claimable');
   } finally {
     builder.close();
   }
@@ -53,6 +53,8 @@ compile('reclaim after loss, reopen one result and reject corrupt saved bytes', 
   try {
     const id = builder.submit();
     const expired = builder.work(id);
+    expect(builder.progress(id)).toMatchObject({ attempts: 1, expires: 1000, deadline: 10000 });
+    expect(() => builder.work(id)).toThrow('not claimable');
     now += 1000;
     await expect(expired).rejects.toThrow('lease lost');
     builder.close();
@@ -63,7 +65,7 @@ compile('reclaim after loss, reopen one result and reject corrupt saved bytes', 
     builder.close();
     builder = new Builder(path);
     expect(builder.submit()).toBe(id);
-    await expect(builder.work(id)).rejects.toThrow('not claimable');
+    expect(() => builder.work(id)).toThrow('not claimable');
     const { status, bytes, usage } = builder.inspect(id);
     expect(status).toBe('succeeded');
     expect(usage).toBe(1);

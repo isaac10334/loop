@@ -30,6 +30,26 @@ test('a missing relay, wrong endpoint, route or expired grant fails before submi
   } finally { await host.close(); }
 });
 
+test('revocation, replacement and close invalidate pending pairing', async () => {
+  const host = desktop(new Builder(':memory:'));
+  const local = await direct(host.port);
+  try {
+    const pending = host.pair('direct', local.pin);
+    host.revoke();
+    await expect(pending).rejects.toThrow('Pairing superseded');
+    const stale = host.pair('direct', local.pin);
+    const current = host.pair('direct', local.pin);
+    await expect(stale).rejects.toThrow('Pairing superseded');
+    await current;
+  } finally {
+    const stopping = host.pair('direct', local.pin);
+    const closed = host.close();
+    await expect(stopping).rejects.toThrow('Pairing superseded');
+    await closed;
+  }
+  await expect(host.pair('direct', local.pin)).rejects.toThrow('Closed');
+});
+
 test('even a paired caller cannot change the closure or invoke owner commands', async () => {
   const host = desktop(new Builder(':memory:'));
   try {
@@ -56,7 +76,7 @@ test.skipIf(process.env.LOOP_PAIRED_BUILD_TEST !== '1')('native direct returns o
   try {
     const first = await connect();
     const id = await first.submit();
-    expect(host.status().id).toBe(id);
+    expect(host.status()).toMatchObject({ id });
     const second = await connect();
     await expect(first.inspect(id)).rejects.toThrow();
     // A failed signature ends the transport. Repair explicitly.
@@ -66,6 +86,7 @@ test.skipIf(process.env.LOOP_PAIRED_BUILD_TEST !== '1')('native direct returns o
     expect(await restored.inspect(id)).toEqual({
       status: 'succeeded', usage: 1, digest: artifactDigest, bytes: 39, answer: 42,
     });
+    expect(() => host.retry()).toThrow('not claimable');
     host.revoke();
     await expect(restored.inspect(id)).rejects.toThrow();
     await expect(second.inspect(id)).rejects.toThrow();
