@@ -111,7 +111,10 @@ command port, browser implementation or stock JSON loader.
    slice. Uploads and passes share one command budget and submission.
    Use `request_summary` and `poll_summary` for one pending snapshot up to
    64 KiB. On loss or resize, drop the session, rebuild and replay inputs.
-   The host owns loss notification and any retained views.
+   The host owns loss notification and any retained views. Retire delayed
+   uploads with their session. Recheck the current grant and replacement
+   device limits before replaying the last committed snapshot. Leave the
+   graph closed if either check fails. Start with empty temporal history.
 
 The [Vulkan comparison](../../../tests/graphics_graph.rs) compacts four
 resident pages, dispatches into a 3D texture, draws two HDR targets with
@@ -119,6 +122,20 @@ depth, blends a translucent pass, resolves history and adds a UI strip.
 It compares every channel against a CPU render within one byte, runs a
 direct profile without history and destroys a device with a pending summary
 before replay. Host timings include blocking capture and exclude presentation.
+
+The [recovery test](../../../tests/graphics_graph/recovery.rs) evicts a page
+and interrupts its replacement between payload upload and header publication.
+It alternates a same-device resize with explicit Vulkan device destruction
+for three cycles. Each rebuild reads four page intensities from disk and
+compares the first frame with a cold render and the CPU reference. A weak
+session handle prevents a delayed header from reaching the new graph.
+The test also denies indirect work under a changed budget and requests a
+device with zero storage buffers per shader stage to exercise refusal.
+
+Each retirement must finish within five seconds. The test checks wgpu
+registries for live resources after each cycle. It measures host teardown
+and deliberate destruction, without inducing a driver reset or measuring
+physical VRAM reclamation.
 
 ```sh
 cargo test --locked -p loop-host --features loop-gpu --test graphics_graph -- --include-ignored --nocapture
