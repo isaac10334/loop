@@ -42,6 +42,25 @@ in-browser demo runs real semantic input/state/disposal, not a simulated interfa
 Its build receipt is a site-bundling receipt, not an evaluated CLI or installed
 release receipt. The separate outside-checkout example check owns those claims.
 
+## Edit the landing page
+
+Open [the local workspace](http://127.0.0.1:3098/loop/#workspace) after starting the preview.
+Acquire the bundled layout provider, choose 10 or 20 px and bind it. Inspect
+requirements and history before authorizing. Cancel leaves Expand disabled.
+Allow and activate, then expand the shutter over the Nocturne print.
+
+The [page](workspace.ts) embeds the [provider manager](../examples/host-kits/provider-manager/surface.ts).
+The editor shows the specimen, binding and configured step. Expand checks all
+three against the active provider and its live step on every click. The pin
+identifies this local recipe. It makes no claim about the publisher or image bytes.
+Revoke stops further expansion. Undo rolls back the last resize. Restore asks
+for permission again. Reset clears the binding and history so you can try the
+other step. Tab storage retains the configuration and audit across reloads.
+Permission and shutter height expire when you leave the page.
+
+The Cloud link opens the read-only kit catalog. This project has no paired
+runner. No shutter configuration goes to the Registry.
+
 ## Docs shell, icons and capability explorer
 
 `docs-theme.css` applies the landing's dark/light palette and font pairing to the
@@ -76,7 +95,18 @@ $env:PLAYWRIGHT_MODULE = 'file:///absolute/path/to/playwright/index.mjs'
 $env:DOCS_ORIGIN = 'http://127.0.0.1:3098'
 node site/browser-check.mjs
 node site/docs-browser-check.mjs
+node site/workspace-check.mjs
+bun site/origin-check.mjs
 ```
+
+The workspace check saves screenshots of keyboard journeys at 390 and 1440 px under
+`target/workspace-*`. For cold browser measurements, run
+`node site/load-check.mjs` with the default preview running. The origin check
+compares the Pages build with an in-memory rendering under a root HTTPS URL
+and switches back. Pass a candidate URL as the first argument. It checks
+navigation and installer compatibility without contacting either host.
+DNS, certificates, Registry access and deployment require separate verification.
+A push to `main` that changes `site/**` triggers the Pages deployment workflow.
 
 `CHROME_PATH` selects another existing Chrome executable. Run through Node on
 Windows for Playwright pipe support. The script checks the real counter demo,

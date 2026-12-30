@@ -17,6 +17,8 @@ export interface View {
   revision: number;
   generation: number;
   active: string;
+  binding: string | null;
+  pixels: 10 | 20 | null;
   phase: Phase;
   details: string[];
   audit: string[];
@@ -81,6 +83,7 @@ export function createManager(store: Store, confirm: (summary: string) => boolea
     const bound = state.binding === pin;
     return {
       revision, generation, phase, audit: [...audit], actions: [...choices[phase]],
+      binding: bound ? pin : null, pixels: pixels ?? null,
       active: phase === 'active' ? pin : 'none',
       message: phase === 'broken' ? 'Layout record unavailable or changed. Reload or use offline recovery.' : message,
       details: [

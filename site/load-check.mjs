@@ -50,7 +50,7 @@ async function sample(base, width, path, control) {
 }
 try {
   console.log(JSON.stringify({chrome:browser.version(),cpu,bytesPerSecond:speed,latency,runs,metric:'LCP ms, max CLS window, worst Event Timing ms (0 means no event >=16ms), initial top frame encoded bodies'}));
-  for (let i=0;i<runs;i++) for (const width of [360,1440]) {
+  for (let i=0;i<runs;i++) for (const width of [360,390,1440]) {
     for (const [build,base,path,control] of [
       ['before',before,'','#machine-step'],
       ['after',after,'','[data-loop-key=print]'],

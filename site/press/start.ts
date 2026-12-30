@@ -1,3 +1,4 @@
+import { startWorkspace } from '../workspace';
 import { startPress } from './app';
 import { mountLab } from '../labs/app';
 
@@ -16,6 +17,8 @@ function followBookmark() {
 window.addEventListener('hashchange', followBookmark);
 if (!followBookmark()) {
   // Don't boot an application on a page we're immediately leaving.
+  const workspace = document.querySelector<HTMLElement>('#workspace');
+  if (workspace) startWorkspace(workspace);
   const relay = document.querySelector<HTMLElement>('#browser-app');
   if (relay) mountLab(relay, 'relay');
   for (const root of document.querySelectorAll<HTMLElement>('[data-press]')) {

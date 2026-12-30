@@ -240,7 +240,7 @@ try {
   await text('Access denied');
   await connect();
   assert.equal(await label('Organization').inputValue(), '');
-  assert.equal(await panel.locator('input[type=file]').evaluate(el => el.files.length), 0);
+  assert.equal(await label('Wasm file (up to 1 MiB)').evaluate(el => el.files.length), 0);
   // Valid individually, but duplicating each ID in text and its accessible
   // button label puts the selected review over the DOM's UTF-8 frame limit.
   const ids = Array.from({ length: 64 }, (_, i) => '界'.repeat(254) + String(i).padStart(2, '0'));
@@ -294,7 +294,7 @@ try {
   await panel.getByText('Publish a Wasm release', { exact: true }).click();
   await label('Wasm file (up to 1 MiB)').setInputFiles({ name: 'example.wasm', mimeType: 'application/wasm', buffer: wasm });
   await panel.evaluate(root => {
-    const file = root.querySelector('input[type=file]');
+    const file = root.querySelector('input[type=file][accept=".wasm"]');
     window.addEventListener('pagehide', () => {
       sessionStorage.setItem('workbench-disposed', String(!file.files.length && !root.childElementCount));
     }, { once: true });
@@ -309,7 +309,7 @@ try {
     await button('Self-hosted registry').click();
     await button('Connect to registry').waitFor();
     assert.equal(await label('Scoped token (optional)').inputValue(), '');
-    assert.equal(await panel.locator('input[type=file]').evaluate(el => el.files.length), 0);
+    assert.equal(await label('Wasm file (up to 1 MiB)').evaluate(el => el.files.length), 0);
     assert.equal(await label('Organization').isVisible(), false);
     assert(!(await panel.innerText()).includes(name));
   };
