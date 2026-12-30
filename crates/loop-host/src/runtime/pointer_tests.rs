@@ -7,8 +7,14 @@ use anyhow::Result;
 use std::fs;
 
 // No GPU or window. The guest returns the canonical snapshot bytes followed by
-// the request result. Frame 1 releases, frame 5 traps after requesting capture.
-const GUEST: &str = r#"(component
+// the request result. Tab releases. By default frame 5 traps after requesting capture.
+pub(crate) fn linked() -> Result<Linked> {
+    linked_with_trap(5)
+}
+
+pub(crate) fn linked_with_trap(trap: u64) -> Result<Linked> {
+    let guest = format!(
+        r#"(component
   (import "loopkit:runtime/pointer@0.1.0" (instance $p
     (type $status (enum "free" "granted" "denied"))
     (export "capture" (type $capture (eq $status)))
@@ -23,7 +29,12 @@ const GUEST: &str = r#"(component
     (export "release" (func))))
   (core module $heap
     (memory (export "memory") 1)
-    (func (export "realloc") (param i32 i32 i32 i32) (result i32) i32.const 128))
+    ;; Keep the list descriptors and their UTF-8 strings disjoint.
+    (global $next (mut i32) (i32.const 128))
+    (func (export "realloc") (param i32 i32 i32 i32) (result i32)
+      global.get $next
+      global.get $next local.get 3 i32.add i32.const 7 i32.add i32.const -8 i32.and
+      global.set $next))
   (core instance $h (instantiate $heap))
   (alias core export $h "memory" (core memory $mem))
   (alias core export $h "realloc" (core func $realloc))
@@ -37,12 +48,18 @@ const GUEST: &str = r#"(component
     (import "host" "release" (func $release))
     (func (export "frame") (param i64 i32 i32 i64 i32 i32 i32 f32 f32 i32 i32 i32) (result i32)
       i32.const 16 call $sample
-      local.get 0 i64.const 1 i64.eq if
+      ;; The menu shortcut is a single key named "Tab".
+      local.get 5 i32.const 1 i32.eq if (result i32)
+        local.get 4 i32.load offset=4 i32.const 3 i32.eq
+        local.get 4 i32.load i32.load16_u i32.const 0x6154 i32.eq i32.and
+        local.get 4 i32.load i32.load8_u offset=2 i32.const 0x62 i32.eq i32.and
+      else i32.const 0 end
+      if
         call $release
       else
         i32.const 84 call $request i32.store8
       end
-      local.get 0 i64.const 5 i64.eq if unreachable end
+      local.get 0 i64.const {trap} i64.eq if unreachable end
       i32.const 4 i32.const 16 i32.store
       i32.const 8 i32.const 69 i32.store
       i32.const 0))
@@ -56,11 +73,10 @@ const GUEST: &str = r#"(component
   (func $frame (param "event" $input) (result (result (list u8) (error string)))
     (canon lift (core func $g "frame") (memory $mem) (realloc $realloc)))
   (instance $app (export "input" (type $input)) (export "frame" (func $frame)))
-  (export "loopkit:runtime/application@0.1.0" (instance $app)))"#;
-
-pub(crate) fn linked() -> Result<Linked> {
+  (export "loopkit:runtime/application@0.1.0" (instance $app)))"#
+    );
     let dir = tempfile::tempdir()?;
-    let bytes = wat::parse_str(GUEST)?;
+    let bytes = wat::parse_str(guest)?;
     fs::write(dir.path().join("app.wasm"), &bytes)?;
     let path = dir.path().join("app.loop.toml");
     fs::write(
@@ -139,7 +155,9 @@ fn linked_pointer_requires_exact_grant_and_fresh_activation() -> Result<()> {
         held: 2,
         ..click()
     };
-    let response = guest.frame_with_pointer(&guest.input(), Some(snapshot), || false)?;
+    let mut menu = guest.input();
+    menu.keys.push("Tab".into());
+    let response = guest.frame_with_pointer(&menu, Some(snapshot), || false)?;
     assert_eq!(&response[..4], &[1, 0, 1, 0]);
     assert_eq!(&response[8..16], &(-42.5f64).to_le_bytes());
     assert_eq!(&response[32..40], &2f64.to_le_bytes());
