@@ -155,7 +155,7 @@ export function mountAppearance(root: HTMLElement) {
     const token = ++generation;
     let storage: Storage | null = null;
     try { storage = localStorage; } catch { /* Preview still works. */ }
-    const next = await openStore(storage, key);
+    const next = await openStore(storage, key, signal);
     if (signal.aborted || token !== generation) return;
     store = next;
     const linked = initial && requested ? next.items.find(item => item.id === requested) : undefined;

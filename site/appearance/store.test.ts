@@ -48,6 +48,7 @@ test('unknown items, misleading names and impossible transitions never write', a
   const store = await openStore(storage, 'site');
   await expect(store.install('https://example.com/style.js')).rejects.toThrow('Unknown');
   await expect(store.revert('gear')).rejects.toThrow('no earlier');
+  await expect(store.fork('solar', ' oRiGiNaL ')).rejects.toThrow('different name');
   await expect(store.fork('solar', 'LAGOON')).rejects.toThrow('different name');
   await expect(store.fork('solar', 'A\u202eB')).rejects.toThrow('visible');
   await expect(store.fork('solar', ' ')).rejects.toThrow('visible');
@@ -129,4 +130,17 @@ test('a full set of fork choices still allows installation and rollback', async 
   const restored = await openStore(storage, 'site');
   expect(restored.items).toHaveLength(68);
   expect(restored.active.theme).toBeNull();
+});
+
+test('disposed stores cannot commit changes even without Web Locks', async () => {
+  const storage = memory();
+  const owner = new AbortController();
+  const store = await openStore(storage, 'site', owner.signal);
+  await store.install('solar');
+  const before = storage.getItem('site');
+  owner.abort();
+  await expect(store.fork('solar', 'Sun')).rejects.toThrow();
+  await expect(store.install('lunar')).rejects.toThrow();
+  await expect(store.revert('gear')).rejects.toThrow();
+  expect(storage.getItem('site')).toEqual(before);
 });

@@ -11,7 +11,8 @@ for (const url of [site, desk]) assert(['127.0.0.1', 'localhost'].includes(url.h
 const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH });
 try {
   for (const width of [390, 1440]) for (const host of ['site', 'desk']) {
-    const page = await browser.newPage({ viewport: { width, height: width === 390 ? 844 : 960 } });
+    const context = await browser.newContext({ viewport: { width, height: width === 390 ? 844 : 960 } });
+    const page = await context.newPage();
     page.setDefaultTimeout(5000);
     const errors = [];
     page.on('pageerror', err => errors.push(err.stack));
@@ -87,7 +88,27 @@ try {
     await dialog.getByText(/Could not save/).waitFor();
     await state(null, null);
     assert.equal(await page.evaluate(key => localStorage.getItem(key), key), '[]');
+    // Hold the real lock in a sibling tab and dispose with an install queued.
+    const sibling = await page.context().newPage();
+    await sibling.goto(url.href);
+    await sibling.evaluate(key => new Promise(acquired => {
+      void navigator.locks.request(key, () => new Promise(release => {
+        window.releaseLock = release;
+        acquired(true);
+      }));
+    }), key);
+    await page.reload();
+    await launcher.press('Enter');
+    await press('Install Lagoon');
+    await sibling.waitForFunction(async key => (await navigator.locks.query()).pending.some(lock => lock.name === key), key);
+    await page.evaluate(() => dispatchEvent(new PageTransitionEvent('pagehide')));
+    await sibling.evaluate(async key => {
+      window.releaseLock();
+      await navigator.locks.request(key, () => {});
+    }, key);
+    assert.equal(await sibling.evaluate(key => localStorage.getItem(key), key), '[]');
+    await sibling.close();
     assert.deepEqual(errors, []);
-    await page.close();
+    await context.close();
   }
 } finally { await browser.close(); }

@@ -53,6 +53,7 @@ function replay(log: Change[], originals: readonly Item[]) {
   check(Array.isArray(log));
   const byId = new Map(originals.map(item => [item.id, item]));
   const names = new Set(originals.map(item => item.name.toLowerCase()));
+  names.add('original'); // The built-in fallback in both the picker and history.
   const active: Record<Slot, Item | null> = { theme: null, gear: null };
   const history: Record<Slot, (Item | null)[]> = { theme: [], gear: [] };
   for (const change of log) {
@@ -94,7 +95,7 @@ type StoragePort = Pick<Storage, 'getItem' | 'setItem'>;
 
 /** Pass a host-specific key. No preview writes. A failed write leaves the
  * previous selection and journal intact. Only corrupt history can be reset. */
-export async function openStore(storage: StoragePort | null, key: string): Promise<AppearanceStore> {
+export async function openStore(storage: StoragePort | null, key: string, signal?: AbortSignal): Promise<AppearanceStore> {
   let raw: string | null = null;
   let error: string | null = null;
   let canReset = false;
@@ -132,6 +133,7 @@ export async function openStore(storage: StoragePort | null, key: string): Promi
     const next = replay(change ? [...state.log, change] : [], catalog);
     const encoded = JSON.stringify(next.log);
     function commit() {
+      signal?.throwIfAborted();
       check(storage && storage.getItem(key) === expected, 'Appearance history changed. Reload before saving.');
       try {
         storage.setItem(key, encoded);
@@ -144,7 +146,7 @@ export async function openStore(storage: StoragePort | null, key: string): Promi
       canReset = false;
     }
     const locks = globalThis.navigator?.locks;
-    if (locks) await locks.request(key, commit);
+    if (locks) await locks.request(key, { signal }, commit);
     else commit();
   }
 
