@@ -47,10 +47,8 @@ pin. Both clients hash the returned 39 bytes and invoke the core Wasm export
 `answer` expecting 42. No Registry, account, shell or managed worker is needed.
 
 Run from a trusted checkout with Bun. Use a fresh private directory for each
-trial and one owner process per database. All listeners bind ephemeral IPv4
-loopback ports. For two machines, use only a separately approved private
-point-to-point forward from client loopback to owner loopback. Substitute
-its client port for PORT. Without that route, stay on one machine.
+trial and one owner process per database. The HTTP rehearsal below binds
+ephemeral IPv4 loopback ports on one machine.
 
 1. On the desktop run `bun examples/paired-build/owner.ts PATH_TO_NEW_DB`.
    Review the profile and note the port. Keep the console open.
@@ -75,16 +73,62 @@ its client port for PORT. Without that route, stay on one machine.
 6. After worker loss reopen the same journal and check `status`. Pair again.
    Only the desktop can type `retry` after lease expiry. The scheduler allows
    three attempts within ten seconds of the first claim. Stop the desktop
-   with `stop`, interrupt the desk, close the private forward if used and
+   with `stop`, interrupt the desk and
    remove only the disposable trial directory after retaining the receipt.
 
 For local checks set `LOOP_PAIRED_BUILD_TEST=1` and run
 `bun test examples/paired-build examples/run-recovery`. Run
 `node examples/paired-build/browser.mjs` with Chrome and playwright-core
-available (or set `PLAYWRIGHT_CORE` to its installed path). These tests
-exercise signed HTTP over loopback. They establish neither cross-network
-reachability nor direct iroh, confidentiality, hostile-code isolation or
-Component compatibility. Never expose these listeners or send private files.
+available (or set `PLAYWRIGHT_CORE` to its installed path).
+
+#### Paired build over iroh
+
+Build the [transport](../crates/loop-captp/examples/paired_build.rs) with
+`cargo build --locked -p loop-captp --features iroh-transport --example paired_build`.
+Use its absolute path for BINARY. To repeat the tests over direct loopback
+QUIC, also set `LOOP_PAIRED_IROH` to that path for the Bun tests and run
+`node examples/paired-build/browser.mjs BINARY` for Chrome. The browser
+uses a local HTTP bridge. Neither local test reaches an external relay.
+
+For a manual loopback trial use these commands in separate terminals.
+
+```text
+bun examples/paired-build/node.ts loopback BINARY JOURNAL
+bun examples/paired-build/laptop.ts loopback browser BINARY
+```
+
+The [desktop](../examples/paired-build/node.ts) takes `relay CODE` for the
+browser or `direct CODE` for the native client. Replace `browser` with
+`native` in the second command for that path. Verify the entire code on
+each end. It pins both the iroh endpoint and the signing key. Follow the
+review and recovery steps above, restarting the client for each new pair.
+The desktop accepts only this job protocol on the pinned connection. The
+local operator retains cancellation, retry and shutdown.
+
+For a separately approved network trial, replace `loopback` on **both**
+machines with one of the following modes. Confirm the endpoints, machines,
+networks and disclosure of this public fixture before starting either process.
+
+- `approved-relay` uses the browser bridge. Both endpoints disable direct
+  IP transport and use a single relay at `use1-1.relay.n0.iroh.link` over
+  secure WebSocket on TCP 443. The remote relay sees connection metadata.
+- `approved-direct` uses the native client. The same relay coordinates
+  rendezvous, with QUIC address discovery on UDP 7842 and ephemeral IPv4
+  peer UDP. Before application admission, iroh can share interface addresses
+  and probe peer-advertised NAT candidates, including private addresses.
+  On separate networks these may reach unrelated LAN devices. Keep both
+  codes private and require consent for those probes before choosing this
+  mode. Once both ends select IP, they replace the probe endpoints
+  with IP-only endpoints on the same ports. Failure to rebind or reconnect
+  ends the attempt before job transfer. The build cannot fall back to relay.
+
+Both modes disable peer discovery and router port mapping. The transport
+reports the selected path and cumulative QUIC byte counters on standard
+error. Record these on each machine alongside the result and independent
+network evidence. Browser counters measure only signed HTTP bodies.
+Loopback proves no cross-network reachability. Keep private work out of
+this fixture. It exercises trusted core Wasm compilation without hostile-code
+isolation or Component qualification.
 
 ### Private service recovery on one Node
 

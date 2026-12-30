@@ -13,9 +13,10 @@ const browser = await chromium.launch({ channel: 'chrome', args: [
   '--disable-background-networking', '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1',
 ] });
 const dir = await mkdtemp(join(tmpdir(), 'loop-build-'));
+const binary = process.argv[2];
 const children = [];
-function start(file, arg) {
-  const child = spawn('bun', ['examples/paired-build/' + file + '.ts', String(arg)], {
+function start(file, ...args) {
+  const child = spawn('bun', ['examples/paired-build/' + file + '.ts', ...args.map(String)], {
     stdio: ['pipe', 'pipe', 'inherit'], windowsHide: true,
   });
   children.push(child);
@@ -33,9 +34,11 @@ const timeout = setTimeout(() => {
 }, 45000);
 
 try {
-  const owner = start('owner', join(dir, 'desktop.db'));
-  const { port } = await owner();
-  const { url } = await start('desk', port)();
+  const db = join(dir, 'desktop.db');
+  const owner = binary ? start('node', 'loopback', binary, db) : start('owner', db);
+  const port = binary ? null : (await owner()).port;
+  const desk = () => binary ? start('laptop', 'loopback', 'browser', binary)() : start('desk', port)();
+  const { url } = await desk();
   const { url: off } = await start('desk', 'off')();
   const origin = new URL(url).origin;
   for (const headers of [{}, { origin: 'https://invalid.example' }, { origin, cookie: 'test=deny' }]) {
@@ -46,7 +49,7 @@ try {
   const traffic = [];
   async function pair(address) {
     const page = await browser.newPage({ serviceWorkers: 'block' });
-    page.setDefaultTimeout(6000);
+    page.setDefaultTimeout(binary ? 10000 : 6000);
     await page.route('**/*', route => {
       const request = route.request();
       assert.equal(new URL(request.url()).origin, new URL(address).origin);
@@ -61,7 +64,7 @@ try {
     const pin = await page.inputValue('#peer');
     assert(!pins.has(pin));
     pins.add(pin);
-    const desktop = await owner('relay ' + pin);
+    const desktop = binary && address === off ? { pin: Buffer.alloc(32, 1).toString('base64') } : await owner('relay ' + pin);
     await page.fill('#owner', desktop.pin);
     return page;
   }
@@ -82,7 +85,7 @@ try {
   const submitted = await first.textContent('#traffic');
   await first.close();
 
-  const recovered = await pair(url);
+  const recovered = await pair(binary ? (await desk()).url : url);
   await recovered.fill('#run', id);
   assert(await recovered.isDisabled('#submit'));
   let receipt;
@@ -103,7 +106,7 @@ try {
   assert.equal((await owner('revoke')).revoked, true);
   await recovered.click('#inspect');
   await recovered.locator('output').filter({ hasText: 'Denied' }).waitFor();
-  console.log({ chrome: browser.version(), route: 'relay', freshPins: pins.size, submitted, inspected, ...receipt });
+  console.log({ chrome: browser.version(), route: binary ? 'browser over iroh loopback' : 'relay', freshPins: pins.size, submitted, inspected, ...receipt });
 } finally {
   clearTimeout(timeout);
   await browser.close();

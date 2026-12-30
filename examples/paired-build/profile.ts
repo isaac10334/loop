@@ -6,7 +6,7 @@ export const review = [
   source,
   'No dependencies, secrets, grants or fees. Trusted native wasm-tools 1.263.0 parse → core Wasm.',
   'One worker, 1 s lease, 10 s run window, 4096 byte limit per input/output.',
-  'The relay can read the public fixture. The desktop keeps source and output in SQLite until owner cleanup.',
+  'The local relay can read this public fixture. The desktop keeps source and output in SQLite until owner cleanup.',
   'Expected 39 bytes, SHA-256 ' + artifactDigest,
 ].join('\n');
 
@@ -20,6 +20,14 @@ export function endpoint(pin: string) {
   const id = Array.from(atob(pin), c => c.charCodeAt(0));
   if (id.length !== 32 || encode(id) !== pin) throw Error('Invalid endpoint');
   return id;
+}
+
+// A single out-of-band code pins both the transport and the application.
+export function splitCode(code: string) {
+  const parts = code.split('|');
+  if (parts.length !== 2 || !/^[a-f0-9]{64}(:[1-9]\d{0,4})?$/.test(parts[0])) throw Error('Bad pairing code');
+  endpoint(parts[1]);
+  return { ticket: parts[0], pin: parts[1] };
 }
 
 export function offer(route: Route) {

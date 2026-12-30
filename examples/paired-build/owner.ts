@@ -7,7 +7,7 @@ type Exchange = (wire: string) => Promise<string>;
 
 // Local control is deliberately absent from the signed request vocabulary.
 // Each grant covers this one journal, including recovery of its accepted result.
-export function desktop(builder: Builder, now = Date.now) {
+export function execution(builder: Builder, now = Date.now) {
   let active: Exchange | undefined;
   let generation = Symbol();
   let closed = false;
@@ -16,8 +16,10 @@ export function desktop(builder: Builder, now = Date.now) {
 
   function start(id: string) {
     if (pending) throw Error('Busy');
-    pending = builder.work(id).catch(() => {
-      console.error('Worker stopped. Inspect before explicit retry.');
+    pending = builder.work(id).catch(error => {
+      const reason = error instanceof Error && ['lease lost', 'compiler unavailable', 'wrong compiler version',
+        'compiler input failed', 'output mismatch'].includes(error.message) ? error.message : 'unavailable';
+      console.error('Worker stopped (' + reason + '). Inspect before explicit retry.');
     }).finally(() => { pending = undefined; });
   }
 
@@ -59,23 +61,15 @@ export function desktop(builder: Builder, now = Date.now) {
     return { revoked: true };
   }
 
-  const listener = Bun.serve({
-    hostname: '127.0.0.1', port: 0, maxRequestBodySize: 65536,
-    async fetch(request, host) {
-      const deny = () => new Response(null, { status: 403 });
-      const grant = active;
-      if (!grant || request.method !== 'POST' || request.url !== host.url.origin + '/rpc' ||
-          request.headers.get('host') !== host.url.host || request.headers.has('origin') ||
-          request.headers.has('cookie') || request.headers.has('authorization')) return deny();
-      try {
-        const reply = await grant(await request.text());
-        if (active !== grant) return deny();
-        return new Response(reply, { headers: { 'Cache-Control': 'no-store' } });
-      } catch { return deny(); }
-    },
-  });
   return {
-    port: listener.port!, pair, revoke,
+    pair, revoke,
+    async receive(wire: string) {
+      const grant = active;
+      if (!grant) throw Error('No active pair');
+      const reply = await grant(wire);
+      if (active !== grant) throw Error('Revoked');
+      return reply;
+    },
     status() {
       return job ? builder.progress(job) : { status: 'empty' };
     },
@@ -88,9 +82,33 @@ export function desktop(builder: Builder, now = Date.now) {
       closed = true;
       generation = Symbol();
       active = undefined;
-      await listener.stop(true);
       await pending;
       builder.close();
+    },
+  };
+}
+
+export function desktop(builder: Builder, now = Date.now) {
+  const resource = execution(builder, now);
+  const listener = Bun.serve({
+    hostname: '127.0.0.1', port: 0, maxRequestBodySize: 65536,
+    async fetch(request, host) {
+      const deny = () => new Response(null, { status: 403 });
+      if (request.method !== 'POST' || request.url !== host.url.origin + '/rpc' ||
+          request.headers.get('host') !== host.url.host || request.headers.has('origin') ||
+          request.headers.has('cookie') || request.headers.has('authorization')) return deny();
+      try {
+        const reply = await resource.receive(await request.text());
+        return new Response(reply, { headers: { 'Cache-Control': 'no-store' } });
+      } catch { return deny(); }
+    },
+  });
+  return {
+    ...resource, port: listener.port!,
+    async close() {
+      const closed = resource.close();
+      await listener.stop(true);
+      await closed;
     },
   };
 }

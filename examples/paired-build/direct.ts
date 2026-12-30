@@ -17,8 +17,7 @@ export function direct(port: number) {
   });
 }
 
-if (import.meta.main) {
-  const local = await direct(Number(process.argv[2]));
+export async function promptDirect(local: Pick<Awaited<ReturnType<typeof peer>>, 'connect' | 'pin'>) {
   console.log('Give the owner this command over a trusted channel: direct ' + local.pin);
   console.log(review);
   console.log('Enter approve OWNER_PIN to submit or inspect OWNER_PIN RUN_ID to recover.');
@@ -45,3 +44,5 @@ if (import.meta.main) {
     }
   } finally { lines.close(); }
 }
+
+if (import.meta.main) await promptDirect(await direct(Number(process.argv[2])));
