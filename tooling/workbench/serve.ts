@@ -3,11 +3,13 @@ import { resolve } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { openSession, type Configuration } from './session.js';
 import { openProviders } from './providers.js';
+import { moonbitRoutes } from './moonbit.js';
 
 import { connectCompiler, type CompilerAccess } from './cloud.js';
 
 export async function serve(config: Configuration, port = 0, access?: CompilerAccess) {
   const cloud=access && connectCompiler(access);
+  const moonbit = await moonbitRoutes();
   const handle = await openSession(config);
   const build = await Bun.build({ entrypoints: [resolve(import.meta.dir, '../../examples/workbench/app.ts')], target:'browser', naming:'[name].[ext]' });
   if (!build.success) throw new AggregateError(build.logs);
@@ -21,6 +23,8 @@ export async function serve(config: Configuration, port = 0, access?: CompilerAc
       const url = new URL(request.url);
       if (request.headers.get('host') !== host.url.host) return new Response(null,{status:403});
       if (request.method === 'GET') {
+        const editor = moonbit(url);
+        if (editor) return editor;
         if (url.pathname === '/') return new Response(`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Loop Workbench</title><link rel="stylesheet" href="/app.css"><body><main></main><script type="module" src="/app.js"></script></body></html>`, {headers:{...headers,'content-type':'text/html;charset=utf-8'}});
         if (url.pathname==='/guest-worker.js') return new Response(worker.outputs[0],{headers:{...headers,'content-type':'text/javascript','content-security-policy':"default-src 'none'; script-src 'self' 'wasm-unsafe-eval'"}});
         const asset = build.outputs.find(file=>file.path === `.${url.pathname}`);

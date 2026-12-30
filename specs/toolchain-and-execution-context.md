@@ -123,6 +123,10 @@ pwsh -File scripts/test-tool-providers.ps1 -Binary $loop -Proto $proto -Plugin $
 
 ### Offline MoonBit validator
 
+The [Workbench editor](../examples/workbench/README.md#build-moonbit-offline)
+uses the provider below for a two-file draft and exports the verified WIT
+and wrapper from the same lease alongside source, pins and replay bytes.
+
 The [browser adapter](../tooling/offline-moonbit/provider.mjs) installs one
 import-free [validator world](../contracts/checks/wit/contract.wit). It takes
 local files and makes no downloads. Use a private, trusted secure origin.

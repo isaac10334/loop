@@ -21,6 +21,44 @@ Open the private URL from the terminal. Review **Inputs & authority**. Choose **
 
 Keep the host open and try **Notes** or **Piano roll**. Accepted commands and pending outbox records share one IndexedDB transaction. The panes share the phrase but have independent preferences. Browser data belongs to that browser profile and origin, not the checkout or a Cloud account. Use a dedicated browser profile and the same fixed port to reopen it. Do not reuse that origin for other projects. Stop the local host with Ctrl+C.
 
+## Build MoonBit offline
+
+Open **MoonBit ↗** from the Workbench toolbar in Chrome. Bookmark the new
+`/moonbit/` tab when it says **Ready offline**. Its service worker caches only
+the editor page, script and stylesheet. You can now close the session, stop
+the server and disconnect. Reopen the bookmark in the same profile and port.
+Use a dedicated trusted origin. Other code on that origin can read the draft
+and cached tools. Keep one editor tab open at a time. The last edit wins.
+
+1. Under **Add files**, select the [19 pinned inputs](../../specs/toolchain-and-execution-context.md#install-from-local-files).
+   Repeat across folders until **Installed** appears. The compiler stays local.
+2. Start with both files empty. Copy the two snippets under **Example source**
+   into their matching files using **Source file**. Try replacing `1U` with
+   `missing`. **Build and run** reports the error. Choose the diagnostic to
+   select the line, repair it and build again. With count 5, expect 6.
+3. **Cancel** stops a build. Editing either file or the count also invalidates
+   the result. Change the helper to add `3U` and run again to get 8.
+4. Choose **Export for CLI** after a successful run. From the checkout, unpack
+   the download with Node 24.2+ into a new directory. For your own trusted
+   export, replay the same Component with Wasmtime using the count you chose.
+
+```sh
+node tooling/offline-moonbit/unpack.mjs validator.json replay
+wasmtime run --invoke 'check(5)' replay/validator.wasm
+```
+
+The CLI checks the pins, wrapper, WIT and Component digest before writing
+the two sources, bindings, pins, Component and receipt. The digest alone
+cannot prove the source produced that Component. The editor accepts up to
+64,000 UTF-16 code units per file and runs only the import-free validator
+world. It saves source and count in local storage. Browser eviction or
+clearing site data can remove the draft, editor and tools. Export first.
+Close all editor tabs after an online update to let the new shell activate.
+
+To exercise the editor and native replay with the [same private inputs and
+Chrome setup](../../specs/toolchain-and-execution-context.md#offline-moonbit-validator),
+run `bun tooling/offline-moonbit/editor.mjs <moonc-web.cjs> <bundle> <wasm-tools> <wasmtime>`.
+
 ## Try a change without editing the phrase
 
 In **Piano roll**, inspect a note in pane A outside the highlighted lane. Choose **Body** and **All rolls**. Open **Fork a personal preset** and import Gentle drag v1. Compare a five-pixel drag with a threshold of nine. Press Escape to discard the draft. Under **Typed proposal**, enter `set drag threshold to 9 pixels`. This exact grammar fills the same inspector, not a live binding. Compare the practice results and the profile patch before applying.
