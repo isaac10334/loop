@@ -174,6 +174,41 @@ After `bun install --frozen-lockfile`:
 - `scripts/install-dev.ps1` installs or updates a separate `loop-dev` command without touching any stable `loop.exe`.
 - `scripts/test-cli.ps1 -Binary <path-to-built-cli>` runs relocated smoke checks.
 
+#### Qualify a self-build on Windows x64
+
+Start in a trusted Git checkout with PowerShell 7.4+, Windows tar, MSVC C++
+build tools and the Windows SDK. Review the [tool downloads](scripts/prepare-self-build.ps1)
+and [build steps](scripts/test-self-build.ps1) first. Run in a separate process
+with a short scratch path on a volume with room for a full debug build.
+
+```powershell
+pwsh -NoProfile -File scripts/test-self-build.ps1 -AllowAcquisition
+```
+
+The [CI job](.github/workflows/self-build.yml) runs the same command. It exports
+committed HEAD into a fresh directory. Local edits stay outside the proof.
+The launcher checks both [published seed](scripts/cli-pin.json) hashes and
+both Bun 1.3.14 hashes. Rustup uses its upstream checksum from the same server
+and installs Rust 1.98.0 with WASI into private homes. This trusts the Rust
+distribution service. Downloads, package preparation, Cargo build scripts and
+tests run as your user. Offline flags do not isolate native code from the network.
+
+Bun prepares the embedded SDK. Cargo precompiles test dependencies to fit the
+seed's five-minute task limit. The seed runs workspace tests and builds the CLI.
+The launcher copies that executable away, cleans the CLI package and requires
+the copy to build a successor with a vacant output path. It checks the executable
+separately because the graph receipt covers the check output. The seed accepts
+only file inputs, so its private attempt inventory must never be reused.
+
+The candidate reruns offline. An unlisted JS test and a transitive Rust error
+must invalidate old previews and fail under both Loop and the direct tools.
+A valid Rust edit changes the build key while the Bun key and unrelated Cargo
+library stay stable. Native tests always run. A corrupted Bun lease must fail
+before quarantine and repair from verified local bytes. The launcher removes
+its scratch directory and leaves the installed CLI and shipping pin alone.
+
+#### Run the workspace check
+
 After bootstrap on Windows x64, run the same workspace check as CI with PowerShell 7:
 
 ```powershell
