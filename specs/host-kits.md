@@ -228,6 +228,44 @@ show the actual generation, audit record, revocation and rollback afterward.
 Offer the same typed operations to agents without granting approval authority.
 Recovery must work without starting a broken plugin, planner or account service.
 
+### Manage a local layout provider
+
+The [editor and history hosts](../examples/host-kits/provider-manager/app.ts)
+embed the same [Loop UI panel](../examples/host-kits/provider-manager/surface.ts).
+Each host sets its own colors. Run `bun run build`, then
+`bun examples/host-kits/provider-manager/serve.ts`. Open `/editor` or `/history`
+on the printed loopback URL.
+
+1. Expand starts disabled. Acquire checks the bundled data against the exact
+   local recipe. Configure selects 10 or 20 px. Bind pins `layout@1`.
+2. Check the dependency, device, account, permission, cost and transfer
+   before authorizing. Activate enables Expand. The host reads the step on
+   every click. This stateless change is live. The panel explains why startup
+   and linked adapters would need a restart or rebuild. Neither is installed.
+3. Revoke disables Expand. Restore asks again before activating the saved
+   step in a new generation. Neither operation resizes an existing panel.
+   Reload keeps the binding and the last 12 local audit entries in tab
+   storage. It drops permission. The log is informational and editable.
+4. If the manager cannot start, open `/recover` in the same tab. Reset
+   discards the layout record, including its history. The independent
+   [reset entry](../examples/host-kits/provider-manager/recovery-app.ts)
+   needs only the local server and browser storage. Reopen the host and
+   acquire again. A damaged bundle must first be repaired locally.
+
+Run `bun examples/host-kits/provider-manager/cli.ts` in a terminal for the
+same [operations](../examples/host-kits/provider-manager/manager.ts) in a
+fresh in-memory session. Type `APPROVE` at the owner prompt to consent.
+With `--jsonl`, send one request per line. Start with
+`{"action":"inspect","revision":0}`. Use an offered action and the returned
+revision for each change. Agent input cannot answer the owner prompt.
+The CLI prints the effective step without opening a window.
+
+This example manages one bundled recipe. It neither installs executable
+plugins nor accesses accounts or remote devices. Run
+`bun test examples/host-kits/provider-manager` for session and CLI checks.
+Set `PLAYWRIGHT_MODULE` to a Playwright entry file and append `--check` to
+the server command for both Chrome journeys.
+
 ### Local provider review and retry
 
 The [editor and history examples](../examples/host-kits/provider-review/app.ts)
