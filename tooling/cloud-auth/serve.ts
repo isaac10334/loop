@@ -1,4 +1,6 @@
 import { join } from 'node:path';
+import visualCss from '../../site/appearance/visual.css' with { type: 'text' };
+import panelCss from '../../site/appearance/panel.css' with { type: 'text' };
 import type { IdentityProvider, Invitation } from './contracts';
 import { createAuth } from './server';
 import { DeskStore } from './desk';
@@ -8,7 +10,9 @@ const page = `<!doctype html>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Loop Cloud · Project desk</title><link rel="stylesheet" href="/browser.css">
 <script type="module" src="/browser.js"></script></head>
-<body><main id="app"></main></body></html>`;
+<body><div id="desk-card">
+<header id="desk-brand">Loop Cloud<div id="appearance" data-host="desk"></div></header>
+<main id="app"></main></div></body></html>`;
 
 export interface DeskHttps { origin: string; certFile: string; keyFile: string }
 
@@ -42,7 +46,9 @@ export async function serve(provider: IdentityProvider, invitations: Invitation[
   // The service runs an immutable bundle. Never compile browser code in its credential context.
   const script = supervised ? await Bun.file(join(import.meta.dir, 'browser.js')).text() : await buildBrowser();
   if (!script) throw Error('Missing sign-in UI');
-  const css = (await Promise.all(['browser.css', 'retry.css'].map(name => Bun.file(join(import.meta.dir, name)).text()))).join('\n');
+  // Embed the shared styles at build time so supervised hosts need no source checkout.
+  const css = [await Bun.file(join(import.meta.dir, 'browser.css')).text(),
+    await Bun.file(join(import.meta.dir, 'retry.css')).text(), visualCss, panelCss].join('\n');
   const assets = new Map<string, [BodyInit, string]>([
     ['/', [page, 'text/html; charset=utf-8']],
     ['/browser.js', [script, 'text/javascript']],

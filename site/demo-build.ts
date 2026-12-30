@@ -1,7 +1,7 @@
 /** Build a real official-kit demo from the canonical example, without requiring a Rust CLI in Pages CI. */
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
-import { extractHostConfig, resolveHostPlan } from '@loop-kit/host';
+import { extractHostConfig, resolveHostPlan, verifyHostPlan } from '@loop-kit/host';
 import config from '../examples/host-kits/custom-provider/official.config';
 export async function buildDemo(output: string): Promise<void> {
   const example = resolve(import.meta.dir, '../examples/host-kits/custom-provider');
@@ -12,11 +12,12 @@ export async function buildDemo(output: string): Promise<void> {
   const modules = await Promise.all(refs.map(async (ref, index) => ({ ...ref, sha256: digest(new Uint8Array(await Bun.file(paths[index]!).arrayBuffer())) })));
   const plan = resolveHostPlan(inert, {
     target: 'counter', modules, configDigest: digest(await Bun.file(join(example, 'official.config.ts')).text()),
-    sourceSnapshotDigest: digest((await Promise.all(['app.ts', 'counter.ts', 'counter-provider.ts'].map(file => Bun.file(join(example, file)).text()))).join('\0')),
+    sourceSnapshotDigest: 'sha256:' + digest((await Promise.all(['app.ts', 'counter.ts', 'counter-provider.ts'].map(file => Bun.file(join(example, file)).text()))).join('\0')),
     lockDigests: [{ path: 'bun.lock', sha256: digest(await Bun.file(resolve(import.meta.dir, '../bun.lock')).text()) }],
     toolchain: [{ id: 'bun', version: Bun.version, sha256: digest(Bun.version) }],
     provenance: { route: 'site-build', note: 'Trusted repository example; not a CLI plan or installed-distribution receipt.' },
   }, digest);
+  verifyHostPlan(plan);
   const runtimeRefs = refs.filter(ref => ref !== target.kit.coordinator);
   const imports = runtimeRefs.map((ref, i) => `import * as m${i} from ${JSON.stringify(paths[refs.indexOf(ref)])};`).join('\n');
   const source = `import { bootstrapBrowser } from '@loop-kit/host-browser';\n${imports}\nconst modules={${runtimeRefs.map((ref, i) => `${JSON.stringify(ref.specifier)}:m${i}`).join(',')}};\nconst plan=${JSON.stringify(plan)};\nlet runtime;const button=document.querySelector('#lifecycle'),status=document.querySelector('#status');\nasync function launch(){runtime=await bootstrapBrowser({plan,modules,root:document.querySelector('#app')});button.textContent='Stop application';status.textContent='Running · independent provider state';}\nbutton.addEventListener('click',async()=>{button.disabled=true;try{if(runtime){await runtime.dispose();runtime=undefined;button.textContent='Start a fresh application';status.textContent='Disposed · surface and owned service released';}else await launch();}catch(error){status.textContent=String(error);throw error;}finally{button.disabled=false;}});\nawait launch();button.disabled=false;\n`;

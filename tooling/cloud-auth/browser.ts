@@ -1,5 +1,6 @@
 import { createDomSurface } from '@loop-kit/host-browser';
 import { h } from '@loop-kit/ui';
+import { mountAppearance } from '../../site/appearance/panel';
 import { retryId, type DeskView } from './contracts';
 import { createDesk, decorate, text, type DeskAction } from './desk-ui';
 import { registryBody, transferRelease } from './registry-ui';
@@ -77,7 +78,6 @@ function mount() {
     root.classList.toggle('signed-in', !!session);
     root.setAttribute('aria-live', session ? 'off' : 'polite');
     void surface.render({ revision: ++revision, root: h('column', { key: 'card' },
-      text('brand', 'Loop Cloud'),
       h('column', { key: 'content' },
         h('row', { key: 'toolbar' }, text('title', title),
           session && h('button', { key: 'refresh', label: 'Refresh', text: 'Refresh', disabled: !!pending }),
@@ -319,6 +319,14 @@ function mount() {
       else if (session && !pending && !retryFork.activate(event.key)) desk.activate(event.key);
     }
   })();
+
+  // Appearance stays local to this browser, outside session data and desk actions.
+  const dark = matchMedia('(prefers-color-scheme: dark)');
+  const setTheme = () => { document.documentElement.dataset.theme = dark.matches ? 'dark' : 'light'; };
+  setTheme();
+  dark.addEventListener('change', setTheme, { signal });
+  const disposeAppearance = mountAppearance(document.querySelector<HTMLElement>('#appearance')!);
+  signal.addEventListener('abort', disposeAppearance, { once: true });
 }
 
 mount();

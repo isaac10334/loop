@@ -1,0 +1,30 @@
+/* Preserve each host's light/dark switch and its own typography. */
+:root[data-loop-palette=lagoon], [data-loop-palette=lagoon] {
+  --paper:#e9f7f7; --panel:#f8ffff; --canvas:#d9eeee;
+  --ink:#092f46; --muted:#365c70; --line:#9fbec5;
+  --accent:#00665f; --accent-soft:#c2ebe4;
+}
+:root[data-loop-palette=orchid], [data-loop-palette=orchid] {
+  --paper:#faf0fd; --panel:#fffaff; --canvas:#f1e1f7;
+  --ink:#34204c; --muted:#695176; --line:#cbb4d1;
+  --accent:#982064; --accent-soft:#fad8ed;
+}
+:root[data-theme=dark][data-loop-palette=lagoon], :root[data-theme=dark] [data-loop-palette=lagoon] {
+  --paper:#09202e; --panel:#0d2c3e; --canvas:#14384b;
+  --ink:#e0fbff; --muted:#a4cbd7; --line:#436679;
+  --accent:#60e5c9; --accent-soft:#174943;
+}
+:root[data-theme=dark][data-loop-palette=orchid], :root[data-theme=dark] [data-loop-palette=orchid] {
+  --paper:#251730; --panel:#312141; --canvas:#3f284f;
+  --ink:#fff0fa; --muted:#d8bbde; --line:#765989;
+  --accent:#ff9cd9; --accent-soft:#592746;
+}
+:root[data-loop-palette], [data-loop-palette] { --code:var(--canvas); --wash:var(--accent-soft); --copper:var(--accent) }
+:root[data-loop-palette] #cloud-workbench.loop-market {
+  --m-ink:var(--ink); --m-red:var(--accent); --m-spot:var(--accent); --m-sub:var(--muted);
+  --m-sheet:var(--panel); --m-paper:var(--paper); --m-soft:var(--canvas); --m-rule:var(--line);
+}
+[data-loop-preview] { display:inline-block; vertical-align:middle }
+[data-loop-preview] > svg { display:block; width:100%; height:auto }
+[data-loop-gear] #gear-drag-surface image { display:none }
+[data-loop-gear] #gear-drag-surface .gear-index { stroke:#fff6de }

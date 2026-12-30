@@ -8,6 +8,28 @@ If you just want to try a different screen on the [optical press](https://isaac1
 stay with the built-in examples. They run locally. Editing a source sketch in
 Playground doesn't compile Wasm or publish anything.
 
+## Try a theme or gear without an account
+
+[Preview Orchid](https://isaac10334.github.io/loop/marketplace/?appearance=orchid)
+or choose **Appearance** on a Loop Cloud desk that includes the panel. Select a
+theme or a pair of gears. The sample changes immediately. Press Escape to leave
+without installing. **Inspect pinned recipe** shows the settings and their
+SHA-256 digest. The host draws the gears and chooses the colors from bundled
+presets. A match checks the recipe, not who wrote it.
+
+1. Expand **Fork a local copy**, name it and choose **Save fork**. Your copy
+   keeps the same recipe and records its parent. It stays in this browser.
+2. Choose **Install** for the copy. Install a gear too. On the site, open
+   [Gears](https://isaac10334.github.io/loop/playground/?example=gears#gears)
+   and use the arrow keys to turn the new wheels.
+3. Open **Customize appearance** and choose **Revert theme**. The gears stay
+   installed. **Revert gear** steps back through gear changes independently.
+   **Change history** lists forks, installs and reversions, newest first.
+
+The site and desk keep separate, editable browser records. They don't sync to
+an account. Blocked storage prevents saving. If the record is damaged, review
+the reset prompt before discarding that host's history and local copies.
+
 ## Try the public Loop Cloud alpha
 
 Open [Marketplace](https://isaac10334.github.io/loop/marketplace/), expand

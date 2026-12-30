@@ -12,7 +12,7 @@ export const pressAssets = [
   'press/art/halftone.webp', 'press/art/engraving.webp', 'press/art/halftone-small.webp', 'press/art/engraving-small.webp',
   ...['bed','optics','dots','lines','throw','palm','latch','rams','shadow','poster'].map(name => `press/machine/${name}.webp`),
 ];
-export const bundles = { 'cloud.js': 'cloud.ts', 'story.js': 'blog/start.ts', 'press.js': 'press/start.ts', 'playground.js': 'playground.ts' };
+export const bundles = { 'appearance.js': 'appearance/start.ts', 'cloud.js': 'cloud.ts', 'story.js': 'blog/start.ts', 'press.js': 'press/start.ts', 'playground.js': 'playground.ts' };
 
 // Browser history updates can request the icon for every register stop.
 // Keep the tiny trusted site mark available when connectivity drops.
@@ -26,6 +26,7 @@ function frame(root: string, title: string, description: string, head: string, b
     <link rel="preload" href="${root}assets/loop-display.woff2" as="font" type="font/woff2" crossorigin>
     <link rel="stylesheet" href="${root}docs/_assets/docs.css">
     <link rel="stylesheet" href="${root}assets/landing.css">
+    ${body.includes('data-appearance') ? `<link rel="stylesheet" href="${root}assets/appearance.css"><script type="module" src="${root}assets/appearance.js"></script>` : ''}
     ${styles.map(style=>`<link rel="stylesheet" href="${root}assets/${style}.css">`).join('')}
     ${head}
     <script type="module" src="${root}docs/_assets/docs.js"></script>
