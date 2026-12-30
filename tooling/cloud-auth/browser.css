@@ -14,8 +14,9 @@
 }
 
 * { box-sizing: border-box; }
-body { margin: 0; }
-#app {
+body {
+  margin: 0;
+  grid-template-columns: minmax(0, 1fr);
   display: grid;
   place-items: center;
   min-height: 100vh;
@@ -24,7 +25,7 @@ body { margin: 0; }
   background: radial-gradient(circle, color-mix(in srgb, var(--ink) 12%, transparent) 1px, transparent 1px) center / 24px 24px;
 }
 
-[data-loop-key="card"] {
+#desk-card {
   --inset: clamp(1.5rem, 6vw, 2.5rem);
   width: min(100%, 28rem);
   min-width: 0;
@@ -36,37 +37,21 @@ body { margin: 0; }
   overflow-wrap: anywhere;
 }
 
-/* The linked rings are decoration, not a remote image or extra spoken text. */
-[data-loop-key="brand"] {
-  display: block;
-  position: relative;
-  isolation: isolate;
-  overflow: hidden;
-  padding: 1.8rem var(--inset);
-  background: #103c3b;
-  color: #fffaf0;
+#desk-brand {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: .6rem;
+  padding: 1rem min(var(--inset), 5vw);
+  background: var(--ink);
+  color: var(--panel);
   font-weight: 680;
-  font-size: 1.45rem;
+  font-size: 1.35rem;
   letter-spacing: -.045em;
 }
-[data-loop-key="brand"]::before,
-[data-loop-key="brand"]::after {
-  content: '';
-  position: absolute;
-  z-index: -1;
-  width: 5.6rem;
-  height: 5.6rem;
-  border: .55rem solid #ff9470;
-  border-radius: 50%;
-  top: 26%;
-  right: 3rem;
-}
-[data-loop-key="brand"]::after {
-  top: auto;
-  bottom: 26%;
-  right: -1rem;
-  border-color: #bde5ce;
-}
+#appearance { font-size: 1rem; letter-spacing: normal; overflow-wrap: normal; }
+#appearance button.appearance-launch { width: auto; padding-inline: .85rem; }
 
 [data-loop-key="content"] { display: grid; padding: var(--inset); gap: 1rem; }
 [data-loop-key="title"] {
@@ -84,12 +69,10 @@ body { margin: 0; }
   color: var(--warning);
   font-size: .94rem;
 }
-#app { grid-template-columns: minmax(0, 1fr); }
 [data-loop-key="toolbar"] { display: contents; }
 [data-loop-key="toolbar"] button { order: 1; }
-#app.signed-in { align-items: start; padding: clamp(.65rem, 3vw, 2.6rem); }
-.signed-in [data-loop-key="card"] { width: min(100%, 76rem); --inset: clamp(1rem, 3vw, 2rem); }
-.signed-in [data-loop-key="brand"] { padding-block: 1rem; }
+body:has(#app.signed-in) { align-items: start; padding: clamp(.65rem, 3vw, 2.6rem); }
+#desk-card:has(#app.signed-in) { width: min(100%, 76rem); --inset: clamp(1rem, 3vw, 2rem); }
 .signed-in [data-loop-key="title"] { margin-right: auto; font-size: 1.45rem; }
 .signed-in [data-layout="row"] { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
 .signed-in [data-layout="column"] { display: grid; min-width: 0; align-content: start; gap: .85rem; }
@@ -132,7 +115,7 @@ body { margin: 0; }
   border: 1px solid var(--line);
   font-weight: 600;
 }
-[role="region"] { border-radius: .9rem; border: 1px solid var(--line); overflow: hidden; }
+:where(#app) [role="region"] { border-radius: .9rem; border: 1px solid var(--line); overflow: hidden; }
 .signed-in [data-loop-key$="-sections"] { align-items: start; padding: 0 1.2rem 1.2rem; gap: 1.5rem; }
 [data-loop-key$="-sections"] > [data-layout] { flex: 1 1 24rem; }
 .signed-in [data-loop-key$="-identity"] { gap: 0; flex: 1 1 9rem; }
@@ -145,7 +128,7 @@ body { margin: 0; }
 }
 [data-loop-key$="-project"]::before { content: ''; display: inline-block; width: .55rem; height: .55rem; margin-inline-end: .6rem; border: 2px solid var(--accent); border-radius: 50%; }
 :is([data-loop-key$="-empty"], [data-loop-key$="-hint"], [data-loop-key="guide"], [data-loop-key$="-pager"]) { font-size: .92rem; color: var(--muted); }
-input {
+:where(#app) input {
   font: inherit;
   color: inherit;
   background: var(--panel);
@@ -156,7 +139,7 @@ input {
   border-radius: .6rem;
   padding: .5rem .7rem;
 }
-input:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+:where(#app) input:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
 .signed-in button { margin: 0; min-height: 2.8rem; padding: .5rem 1rem; font-size: .92rem; }
 .signed-in :is([data-loop-key$="-member"], [data-loop-key$="-pager"], [data-loop-key="toolbar"]) button {
   background: var(--panel);
@@ -250,7 +233,7 @@ input:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
   [data-loop-key="registry-tools"] button, [data-loop-key="registry"] [data-loop-key$="-actions"] button { flex: auto; }
 }
 
-button {
+:where(#app) button {
   margin-top: .75rem;
   min-height: 3.25rem;
   padding: .75rem 1.5rem;
@@ -262,13 +245,10 @@ button {
   font-weight: 650;
   cursor: pointer;
 }
-button:focus-visible { outline: 3px solid var(--accent); outline-offset: 4px; }
-button:disabled { cursor: progress; background: var(--muted); }
-button:enabled:hover, button:enabled:active { background: var(--accent); }
+:where(#app) button:focus-visible { outline: 3px solid var(--accent); outline-offset: 4px; }
+:where(#app) button:disabled { cursor: progress; background: var(--muted); }
+:where(#app) button:enabled:hover, :where(#app) button:enabled:active { background: var(--accent); }
 
-@media (max-width: 23rem) {
-  [data-loop-key="brand"]::before, [data-loop-key="brand"]::after { display: none; }
-}
 @media (prefers-color-scheme: dark) {
   :root {
     color-scheme: dark;

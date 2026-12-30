@@ -1,0 +1,81 @@
+/* The dialog stays legible even while the host changes palette. */
+button.appearance-launch, .appearance-dialog {
+  --ap-ink:#172839; --ap-rule:#cbd4da; --ap-blue:#124e79;
+  box-sizing:border-box; font:500 15px/1.4 'DM Sans',system-ui,sans-serif;
+  color:var(--ap-ink); background:#fff; border:1px solid var(--ap-rule);
+}
+button.appearance-launch {
+  display:flex; align-items:center; justify-content:center; gap:8px;
+  width:150px; max-width:100%; min-height:44px; padding:5px 9px;
+  border-radius:24px; cursor:pointer; font-weight:650;
+}
+.appearance-launch [data-loop-preview] { width:40px; flex:none }
+[data-appearance]:not([data-host=desk]) button.appearance-launch {
+  width:100%; justify-content:flex-start; padding:12px 20px; gap:18px;
+  text-align:left; border-radius:14px; background:var(--panel,#fff);
+  border-color:var(--line,#bcc6ce); color:var(--ink,#172839); margin:12px 0 24px;
+}
+[data-appearance]:not([data-host=desk]) .appearance-launch [data-loop-preview] { width:80px }
+.appearance-launch small { display:block; font-size:14px; font-weight:450 }
+.appearance-launch b { margin-left:auto; font-size:22px }
+button.appearance-launch:hover { border-color:currentColor }
+dialog.appearance-dialog {
+  color-scheme:light; position:fixed; inset:0; margin:auto; padding:20px 24px;
+  width:min(600px,94vw); max-height:92dvh; overflow:auto; overscroll-behavior:contain;
+  border-radius:20px; box-shadow:0 20px 80px #09162736; overflow-wrap:anywhere;
+}
+.appearance-dialog::backdrop { background:#07192985 }
+.appearance-dialog * { box-sizing:border-box; min-width:0 }
+.appearance-dialog header,.appearance-sample { display:flex; align-items:center; justify-content:space-between; gap:12px }
+.appearance-dialog h2 { font-weight:700; font-family:inherit; font-size:28px; line-height:1.15; margin:0; color:inherit }
+.appearance-dialog small,.appearance-dialog [data-loop-key=label] {
+  text-transform:uppercase; letter-spacing:.1em; font-size:12px; font-weight:750; color:#486076;
+}
+.appearance-sample {
+  padding:14px 24px; border-radius:12px; margin:16px 0; background:var(--canvas,#e7eef7);
+  color:var(--ink,#172839); font-size:20px; line-height:1.18;
+}
+.appearance-sample [data-loop-preview] { width:34%; flex:none }
+.appearance-choices { display:grid; grid-template-columns:1fr 1fr; gap:16px }
+.appearance-dialog :is([data-loop-key=theme],[data-loop-key=gear]) { display:flex; flex-direction:column; gap:6px; align-items:stretch }
+.appearance-dialog [data-loop-key=options] { display:flex; flex-wrap:wrap; gap:5px }
+.appearance-dialog [data-loop-key=current] { color:#425970; font-size:14px }
+.appearance-dialog button,.appearance-dialog input {
+  margin:0; min-height:42px; padding:8px 12px; font:inherit; font-weight:600;
+  border:1px solid var(--ap-rule); border-radius:9px; background:white; color:var(--ap-ink);
+  white-space:normal; overflow-wrap:anywhere; max-width:100%;
+}
+.appearance-dialog button:enabled,.appearance-dialog summary { cursor:pointer }
+.appearance-dialog button:disabled { color:#566678; background:#edf1f5; border-color:transparent }
+.appearance-dialog button:enabled:hover,.appearance-dialog button[aria-pressed=true] { border-color:var(--ap-blue); background:#e4f2ff; color:#123958 }
+.appearance-dialog button[aria-pressed=true] { box-shadow:inset 0 0 0 1px var(--ap-blue) }
+.appearance-dialog button[data-variant] { flex:auto }
+.appearance-dialog button[data-variant]::before {
+  content:""; display:inline-block; width:.72em; height:.72em; margin-right:6px;
+  border-radius:50%; background:var(--swatch);
+}
+.appearance-dialog [data-variant=lagoon] { --swatch:#007e73 }
+.appearance-dialog [data-variant=orchid] { --swatch:#ad3078 }
+.appearance-dialog [data-variant=solar] { --swatch:#cc6206 }
+.appearance-dialog [data-variant=lunar] { --swatch:#5159c8 }
+.appearance-dialog button[data-loop-key=install]:enabled { background:var(--ap-blue); color:white }
+.appearance-dialog button[data-loop-key=install]:enabled:hover { background:#103654 }
+.appearance-dialog [data-loop-key=actions] button { width:100%; margin-top:10px }
+.appearance-dialog :focus-visible,button.appearance-launch:focus-visible { outline:3px solid #1878d1; outline-offset:2px }
+.appearance-dialog p,.appearance-dialog details,.appearance-dialog [role=status] { font-size:14px; line-height:1.45; color:#394f64 }
+.appearance-dialog p { margin:14px 0 6px }
+.appearance-dialog details { margin:0; padding:0; background:none; border:0 }
+.appearance-dialog summary { padding:7px 0; font-weight:650; color:var(--ap-blue) }
+.appearance-dialog code { display:block; white-space:pre-wrap; overflow-wrap:anywhere; padding:8px; color:inherit; background:#edf3f8; font:13px/1.5 monospace }
+.appearance-dialog label { display:grid; gap:5px; margin:6px 0 }
+.appearance-dialog [role=status]:not(:empty) { margin:10px 0; font-weight:650 }
+.appearance-dialog ol { padding-left:22px; margin:0 }
+@media (max-width:520px) {
+  dialog.appearance-dialog { padding:16px }
+  .appearance-dialog .appearance-sample { padding:12px; margin:12px 0; font-size:17px }
+  .appearance-choices { gap:10px }
+  .appearance-dialog [data-loop-key=options] button { flex-basis:100% }
+  .appearance-dialog button { padding:7px; font-size:14px }
+  [data-appearance]:not([data-host=desk]) button.appearance-launch { padding:10px; gap:10px }
+  [data-appearance]:not([data-host=desk]) .appearance-launch [data-loop-preview] { width:54px }
+}

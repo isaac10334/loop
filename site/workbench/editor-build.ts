@@ -29,7 +29,7 @@ export async function buildEditor(root: string) {
 
 async function buildOffline(root: string, tools: string[]) {
   const files = ['./' + noticeFile, ...tools.map(name => './' + name), './', '../docs/_assets/docs.js', '../docs/_assets/docs.css',
-    ...['landing.css','press.css','labs.css','marketplace.css','secondary.css','playground.js',
+    ...['landing.css','appearance.css','appearance.js','press.css','labs.css','marketplace.css','secondary.css','playground.js',
       'loop-sans.woff2','loop-display.woff2'].map(file => '../assets/' + file)];
   // Export the exact browser worker and VM inputs that belong to this build.
   const pins: Record<string, string> = {};

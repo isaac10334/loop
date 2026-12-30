@@ -6,6 +6,7 @@ export function marketplaceMarkup(root = '../'): string {
     <div class="market-head"><h1 id="workbench-title">Marketplace</h1>
       <p>Run a browser example, edit a local copy of a project or verify a Component from your own registry.</p>
     </div>
+    <div data-appearance></div>
     <div id="loop-workbench-root" data-root="${root}">
       <div class="market-static">${examples.map(({ id, title, summary }) => `
         <a href="${root}playground/?example=${id}${id === 'press' ? '&amp;screen=halftone&amp;register=0' : ''}">
