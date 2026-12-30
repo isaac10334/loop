@@ -74,7 +74,7 @@ function draw() {
   text('receiveTitle', owner ? 'Confirm the laptop' : 'Confirm the desktop');
   text('remoteLabel', owner ? 'Laptop code' : 'Desktop code');
   show('saved', !owner || (paired && !!state.id));
-  show('save', !!state.id);
+  show('save', !!run.value.trim());
   show('hint', !owner && !connected && !state.id);
   show('approval', owner ? !paired : !connected);
   show('pair', owner && !paired);

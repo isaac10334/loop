@@ -153,6 +153,7 @@ try {
   desktop = await open(await start(true, '-new'));
   await pair('direct');
   assert.equal(await client.inputValue('#id'), '');
+  assert(await client.isHidden('#save'));
   assert(await client.isEnabled('#build'));
   for (const p of [client, desktop]) await p.click('#stop');
   for (const child of children) {
