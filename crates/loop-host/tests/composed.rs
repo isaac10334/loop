@@ -14,6 +14,7 @@ use loop_host::{
 fn grants(exposure: u32) -> Grants {
     Grants {
         pointer: None,
+        controllers: None,
         gpu: Some("app".into()),
         lookup: Some((
             "palette".into(),

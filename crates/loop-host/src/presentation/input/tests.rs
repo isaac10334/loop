@@ -344,3 +344,38 @@ fn linked_guest_can_release_reacquire_and_trap_without_leaking_a_grab() -> Resul
     assert_eq!(c.snapshot(true).motion, (0., 0.));
     Ok(())
 }
+
+#[test]
+fn blur_between_frames_retires_controller_ids_without_pointer_capture() {
+    use crate::runtime::pads::Raw;
+    let window = FakeWindow::default();
+    let mut c = Controls::default();
+    c.handle(&WindowEvent::Focused(true), &window).unwrap();
+    c.pads.update(42, Raw::default());
+    let before = c.pads.sample().devices[0].id;
+    c.pads.update(
+        42,
+        Raw {
+            buttons: 1,
+            ..Raw::default()
+        },
+    );
+    c.handle(&WindowEvent::Focused(false), &window).unwrap();
+    c.handle(&WindowEvent::Focused(true), &window).unwrap();
+    let cleared = c.pads.sample();
+    assert!(cleared.devices.is_empty() && cleared.events.is_empty());
+    c.pads.update(
+        42,
+        Raw {
+            buttons: 1,
+            ..Raw::default()
+        },
+    );
+    let after = c.pads.sample();
+    assert_ne!(after.devices[0].id, before);
+    assert_eq!(after.events.len(), 1);
+    assert!(matches!(
+        after.events[0].kind,
+        crate::runtime::controllers::Kind::Connected
+    ));
+}

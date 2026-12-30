@@ -163,17 +163,14 @@ fn check(profile: &Path, approved: &str, cli_rgba: &Path) -> Result<()> {
         Instance::check_grants(
             &linked,
             approved,
-            &Grants {
-                gpu: None,
-                lookup: None
-            }
+            &Grants::default()
         )
         .is_err(),
         "missing GPU grant accepted"
     );
     let grants = Grants {
         gpu: Some("app".into()),
-        lookup: None,
+        ..Grants::default()
     };
     let mut app = Instance::launch(&linked, approved, grants)?;
     ensure!(

@@ -43,6 +43,8 @@ struct Changes {
 
 #[derive(Default)]
 pub(super) struct Controls {
+    gamepads: Option<super::gamepads::Gamepads>,
+    pads: crate::runtime::pads::Queue,
     held: BTreeSet<String>,
     // Preserve taps entirely between two successfully acquired frames.
     pressed: BTreeSet<String>,
@@ -60,6 +62,32 @@ pub(super) struct Controls {
 }
 
 impl Controls {
+    fn disconnect(&mut self) {
+        self.gamepads = None;
+        self.pads.reset();
+    }
+
+    pub(super) fn controllers(
+        &mut self,
+        approved: bool,
+        window: &Window,
+    ) -> Option<crate::runtime::controllers::Snapshot> {
+        if !approved || !self.focused || !window.has_focus() {
+            if self.gamepads.is_some() {
+                self.disconnect();
+            }
+            return None;
+        }
+        if self.gamepads.is_none() {
+            self.gamepads = super::gamepads::Gamepads::new().ok();
+        }
+        if self.gamepads.as_mut()?.poll(&mut self.pads).is_err() {
+            self.disconnect();
+            return None;
+        }
+        Some(self.pads.sample())
+    }
+
     pub fn set_enabled(&mut self, enabled: bool) {
         self.enabled = enabled;
     }
@@ -74,6 +102,7 @@ impl Controls {
                 self.focus_changed |= self.focused != *focused;
                 self.focused = *focused;
                 if !focused {
+                    self.disconnect();
                     self.cursor = None;
                     self.release(window)?;
                 }
@@ -224,6 +253,11 @@ impl Controls {
     }
 
     pub fn reset(&mut self, window: &Window) -> Result<()> {
+        self.disconnect();
+        self.release(window)
+    }
+
+    pub(super) fn release_pointer(&mut self, window: &Window) -> Result<()> {
         self.release(window)
     }
 

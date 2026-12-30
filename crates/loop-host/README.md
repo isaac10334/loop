@@ -118,6 +118,35 @@ the cursor visible. A new press can retry. Headless frames report denied.
 Remove external clipping and cursor repositioning before enabling this port.
 Keep absolute UI input and stop deriving turns from cursor position differences.
 
+### Controller input
+
+Import `loopkit:runtime/controllers@0.1.0` and bind it to `"$host"` on the
+component that reads the devices. For [named Windows profiles](../../docs/public/cli.md#allow-controller-input-on-windows),
+review `--controllers-for` independently of pointer capture. Embedders set
+`Grants.controllers` to the exact importer or use `..Grants::default()` to deny.
+A mismatched grant fails admission. Old frame and runner signatures still work.
+
+Read `sample()` once per frame. Repeated reads return the same snapshot.
+Without consent, focus, or a working provider, and in scripted or headless
+frames, expect `granted = false` and empty lists. Retire bindings on denial.
+Blur, replacement and shutdown drop the Windows subscription. Revoking the
+named approval stops playback. No device serial or player assignment crosses
+the port.
+
+- Keep bindings downstream, keyed by session ID. Connection reports current
+  state. A button already held produces neither a press nor a matching release.
+  On disconnect cancel held actions and forget the ID. Reconnect gets a fresh
+  ID. Apply remaps to future presses only.
+- Use `devices` for continuous state. Sticks point right and up with a radial
+  dead zone of 0.15. Triggers start at 0.05. Both rescale to full range.
+  These values are independent of raw mouse counts and logical UI coordinates.
+  Button bits 0–17 are Menu, View, A, B, X, Y, D-pad up/down/left/right,
+  left/right shoulder, left/right stick click and paddles 1–4.
+- Windows samples the latest reading per presented frame. Taps between polls
+  can be missed. At most eight devices and 64 events fit. On overflow discard
+  pending actions and rebuild from current state without synthesizing presses.
+  A lost removal history retires all identities.
+
 ### Live updates
 
 For [live WGSL edits](../../docs/public/cli.md#edit-shaders-while-the-window-stays-open-windows),

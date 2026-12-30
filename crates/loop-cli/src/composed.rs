@@ -60,7 +60,7 @@ pub struct Options {
 impl Options {
     /// Preview the existing launch policy without instantiating or saving consent.
     pub(super) fn check_bindings(&self, linked: &Linked, pin: &str) -> Result<()> {
-        let policy = grants(self.gpu_for.clone(), self.lookup.clone(), None)?;
+        let policy = grants(self.gpu_for.clone(), self.lookup.clone(), None, None)?;
         Instance::check_grants(linked, pin, &policy)
     }
 }
@@ -138,7 +138,12 @@ pub fn inspect(path: &Path, output: Option<&Path>) -> Result<()> {
     Ok(())
 }
 
-fn grants(gpu: Option<String>, values: Vec<String>, pointer: Option<String>) -> Result<Grants> {
+fn grants(
+    gpu: Option<String>,
+    values: Vec<String>,
+    pointer: Option<String>,
+    controllers: Option<String>,
+) -> Result<Grants> {
     let mut lookup = None;
     for value in values {
         let (node, entry) = value
@@ -164,6 +169,7 @@ fn grants(gpu: Option<String>, values: Vec<String>, pointer: Option<String>) -> 
         gpu,
         lookup,
         pointer,
+        controllers,
     })
 }
 
@@ -176,7 +182,7 @@ pub fn run(path: &Path, options: Options, headless: bool, expected: Option<&str>
             "E_PROFILE_APPROVAL: inspect with loop compose, then supply --approve-plan SHA256",
         )?
         .to_owned();
-    // A profile hash alone does not pin operator consent to pointer capture.
+    // A profile hash alone does not pin operator consent to desktop input grants.
     launch(
         Linked::load(path)?,
         approved,
@@ -193,12 +199,13 @@ fn launch(
     options: Options,
     headless: bool,
     expected: Option<&str>,
-    pointer: Option<named::PointerApproval>,
+    input: Option<named::InputApproval>,
 ) -> Result<()> {
     let grants = grants(
         options.gpu_for,
         options.lookup,
-        pointer.as_ref().map(|p| p.importer.clone()),
+        input.as_ref().and_then(|p| p.pointer.clone()),
+        input.as_ref().and_then(|p| p.controllers.clone()),
     )?;
     let mut checkpoint = options.restore_state.map(read_state).transpose()?;
     if !headless {
@@ -221,7 +228,7 @@ fn launch(
                             scripted: options.exercise_surface,
                             cancelled: Some(Box::new(move || {
                                 crate::dev::cancellation_requested()
-                                    || pointer.as_ref().is_some_and(|p| (p.revoked)())
+                                    || input.as_ref().is_some_and(|p| (p.revoked)())
                             })),
                             checkpoint,
                             ..Default::default()
@@ -299,9 +306,9 @@ mod tests {
     #[test]
     fn lookup_grants_cannot_merge_principals_or_overwrite_entries() {
         for bad in ["other:x=2", "one:x=2", "one:=1", "one:key=-1"] {
-            assert!(grants(None, vec!["one:x=1".into(), bad.into()], None).is_err());
+            assert!(grants(None, vec!["one:x=1".into(), bad.into()], None, None).is_err());
         }
-        let g = grants(None, vec!["one:x=1".into(), "one:y=2".into()], None).unwrap();
+        let g = grants(None, vec!["one:x=1".into(), "one:y=2".into()], None, None).unwrap();
         assert_eq!(g.lookup.unwrap().1["y"], 2);
     }
 }
