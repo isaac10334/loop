@@ -25,7 +25,7 @@ pub enum Action {
     },
     /// Print the stored scope even when the original application is unavailable.
     Inspect { name: String },
-    /// Remove future consent, not running instances or saved responses.
+    /// Remove consent. Active pointer and development sessions check for revocation.
     Revoke { name: String },
     /// Preview or authorize WGSL edits or a staged root Component for this session.
     #[cfg(windows)]
@@ -62,12 +62,56 @@ pub struct Request {
     headless: bool,
     #[arg(long)]
     gpu_for: Option<String>,
+    /// Permit this desktop importer to request pointer capture on a fresh click.
+    #[arg(long, requires = "gpu_for", conflicts_with = "headless")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pointer_for: Option<String>,
     /// Exact integer lookup grant, NODE:KEY=VALUE. Stored locally in clear text.
     #[arg(long)]
     lookup: Vec<String>,
     /// Limit the approved run to this many frames.
     #[arg(long,value_parser=clap::value_parser!(u32).range(1..=100000))]
     frames: Option<u32>,
+}
+
+impl Request {
+    fn grants(&self) -> Result<Grants> {
+        ensure!(
+            self.pointer_for.is_none() || (!self.headless && self.gpu_for.is_some()),
+            "E_POINTER_TARGET: require a desktop GPU profile"
+        );
+        grants(
+            self.gpu_for.clone(),
+            self.lookup.clone(),
+            self.pointer_for.clone(),
+        )
+    }
+}
+
+/// Carries only the reviewed importer and the receipt identity through launch.
+pub(super) struct PointerApproval {
+    pub(super) importer: String,
+    #[cfg(windows)]
+    pub(super) revoked: Box<dyn Fn() -> bool>,
+}
+
+#[cfg(windows)]
+fn monitor(valid: impl Fn() -> bool + 'static) -> Box<dyn Fn() -> bool> {
+    use std::{
+        cell::Cell,
+        time::{Duration, Instant},
+    };
+    // As in live development, poll the receipt at most once per 100 ms.
+    let next = Cell::new(Some(Instant::now()));
+    Box::new(move || {
+        let Some(check) = next.get() else { return true };
+        let now = Instant::now();
+        if now < check {
+            return false;
+        }
+        next.set(valid().then_some(now + Duration::from_millis(100)));
+        next.get().is_none()
+    })
 }
 
 #[derive(Serialize, Deserialize)]
@@ -118,7 +162,7 @@ fn capture(mut request: Request) -> Result<(Receipt, Linked)> {
         "E_NAMED_STORE: inside application directory"
     );
     let linked = Linked::load(&request.profile)?;
-    let policy = grants(request.gpu_for.clone(), request.lookup.clone())?;
+    let policy = request.grants()?;
     Instance::check_grants(&linked, linked.sha256(), &policy)?;
     let plans = crate::native::plans(&linked)?;
     let plan = &plans[usize::from(!request.headless)];
@@ -278,7 +322,7 @@ fn develop(name: &str, token: Option<String>, staged: Option<(PathBuf, String)>)
         token == approval,
         "E_DEV_APPROVAL: review this live editing scope"
     );
-    let policy = grants(request.gpu_for, request.lookup)?;
+    let policy = request.grants()?;
     let authorized = Box::new(move || {
         load(&request.name).is_ok_and(|record| record.approval == receipt.approval)
     });
@@ -330,6 +374,13 @@ fn develop(name: &str, token: Option<String>, staged: Option<(PathBuf, String)>)
 pub fn replay(name: &str, save: bool, restore: Option<PathBuf>) -> Result<()> {
     let (new, linked) = verified(name)?;
     let request = new.request;
+    let pointer = request.pointer_for.map(|importer| PointerApproval {
+        importer,
+        #[cfg(windows)]
+        revoked: monitor(move || {
+            load(&request.name).is_ok_and(|record| record.approval == new.approval)
+        }),
+    });
     let output = if save {
         let path = location(name)?.with_file_name(format!(
             "state-{name}-{}.bin",
@@ -356,9 +407,75 @@ pub fn replay(name: &str, save: bool, restore: Option<PathBuf>) -> Result<()> {
         options,
         request.headless,
         Some(new.pins["hostPlanId"].as_str().context("E_NAMED_HOST")?),
+        pointer,
     )?;
     if let Some(path) = output {
         eprintln!("Saved response: {}", path.display());
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use clap::Parser;
+
+    #[test]
+    fn pointer_flag_requires_a_named_desktop_gpu_scope() {
+        let preview = [
+            "loop",
+            "profile",
+            "preview",
+            "demo",
+            "demo.loop.toml",
+            "--pointer-for",
+            "app",
+        ];
+        assert!(crate::Cli::try_parse_from(preview).is_err());
+        let desktop = preview.into_iter().chain(["--gpu-for", "app"]);
+        assert!(crate::Cli::try_parse_from(desktop.clone()).is_ok());
+        assert!(crate::Cli::try_parse_from(desktop.chain(["--headless"])).is_err());
+        assert!(
+            crate::Cli::try_parse_from([
+                "loop",
+                "run",
+                "demo.loop.toml",
+                "--approve-plan",
+                "pin",
+                "--gpu-for",
+                "app",
+                "--pointer-for",
+                "app"
+            ])
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn pointer_consent_is_separate_and_bound_to_desktop_importer() -> Result<()> {
+        let original = r#"{"name":"demo","profile":"demo.loop.toml","headless":false,"gpuFor":"app","lookup":[],"frames":2}"#;
+        let mut request: Request = serde_json::from_str(original)?;
+        assert_eq!(serde_json::to_string(&request)?, original);
+        assert!(request.grants()?.pointer.is_none());
+        let pins = BTreeMap::new();
+        let original = digest(&request, &pins)?;
+        request.pointer_for = Some("app".into());
+        let granted = digest(&request, &pins)?;
+        assert_ne!(granted, original);
+        assert_eq!(request.grants()?.pointer.as_deref(), Some("app"));
+        request.pointer_for = Some("other".into());
+        assert_ne!(digest(&request, &pins)?, granted);
+        request.headless = true;
+        assert!(request.grants().is_err());
+        Ok(())
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn revoked_receipt_does_not_reactivate() {
+        let valid = std::cell::Cell::new(false);
+        let revoked = monitor(move || valid.replace(true));
+        assert!(revoked());
+        assert!(revoked());
+    }
 }

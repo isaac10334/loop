@@ -53,7 +53,7 @@ sha256 = "<provider digest>"
 "loopkit:runtime/lookup@0.1.0" = "$host"
 ```
 
-Append a `"wasi:…@0.2.9" = "$host"` line per actual incidental import in
+Append a `"wasi:â€¦@0.2.9" = "$host"` line per actual incidental import in
 **each** component's table. The stock runner supplies traps, not WASI access.
 No top-level function imports, disconnected nodes, extra edges, cycles or version
 negotiation. Max 32 nodes, 256 bindings, 32 MiB per Component, 64 MiB combined,
@@ -84,6 +84,41 @@ restore a separately verified checkpoint in a fresh instance. No GPU preemption,
 rollback of already committed work or transparent retry. With `presentation`,
 `presentation::run` owns one Windows event loop on the UI thread. It takes the
 same pins and grants. The standalone host needs neither CLI nor daemon at runtime.
+
+### Relative pointer input
+
+Import `loopkit:runtime/pointer@0.1.0` in the guest world and bind that exact
+name to `"$host"` on the importing component. The [WIT](wit/runtime/runtime.wit)
+keeps the original application frame and runner intact. Use a
+[reviewed desktop profile](../../docs/public/cli.md#allow-pointer-capture-on-windows)
+or set `Grants.pointer` to the exact importer in a trusted Windows presenter.
+Omit it to deny capture. A different importer fails admission. Embedders using
+a Rust struct literal should add `pointer: None` or use `..Grants::default()`.
+
+Read `sample()` once per frame. Repeated reads return the same snapshot.
+`focused` is the current state and `focus-changed` records any transition
+since the last frame, including a loss and return between frames. While free,
+use button masks for menus. Only call `request()` on an `activation` intended
+for capture. A true result queues the request until the frame succeeds.
+Wait for `granted` before applying motion or edits. A denied OS grab leaves
+the cursor visible. A new press can retry. Headless frames report denied.
+
+- Motion accumulates raw device counts while captured. Keep sensitivity
+  independent of DPI and output size. Wheel lines and physical pixel deltas
+  have separate totals. Edges are bit sets, so repeated taps can coalesce.
+- The frame pointer maps physical client coordinates into the fixed output,
+  independently of logical desktop units and monitor origin. With this import,
+  free mouse presses appear only in the masks. The activation and its matching
+  release never carry into captured edits.
+- Call `release()` when opening a menu. Release overrides a request. Escape,
+  blur, device removal, replacement and shutdown clear accumulated input and
+  release the grab. Shutdown includes traps, revocation, GPU loss and close.
+  Only a new focused press can start another capture.
+
+Remove external clipping and cursor repositioning before enabling this port.
+Keep absolute UI input and stop deriving turns from cursor position differences.
+
+### Live updates
 
 For [live WGSL edits](../../docs/public/cli.md#edit-shaders-while-the-window-stays-open-windows),
 `presentation::Options::development` requires a trusted, absolute program path,

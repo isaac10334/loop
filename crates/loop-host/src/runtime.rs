@@ -23,12 +23,17 @@ pub use admission::Limits;
 
 mod bindings {
     wasmtime::component::bindgen!({
-        path: "wit/runtime", world: "runner",
+        path: "wit/runtime", world: "pointer-runner",
         additional_derives: [serde::Deserialize, serde::Serialize],
     });
 }
 pub use bindings::exports::loopkit::runtime::application::Input;
+pub use bindings::loopkit::runtime::pointer;
 use bindings::loopkit::runtime::{gpu, lookup};
+#[cfg(test)]
+pub(crate) mod pointer_tests;
+
+pub const POINTER: &str = "loopkit:runtime/pointer@0.1.0";
 
 pub const GPU: &str = "loopkit:runtime/gpu@0.1.0";
 pub const LOOKUP: &str = "loopkit:runtime/lookup@0.1.0";
@@ -41,6 +46,8 @@ const FUEL: u64 = 100_000_000;
 /// granting an empty lookup allows calls but discloses no entries.
 #[derive(Clone, Default)]
 pub struct Grants {
+    /// Allows a focused desktop session to accept capture requests.
+    pub pointer: Option<String>,
     pub gpu: Option<String>,
     pub lookup: Option<(String, BTreeMap<String, u32>)>,
 }
@@ -62,6 +69,11 @@ impl Cancellation {
             gate.engine.increment_epoch();
         }
     }
+    #[cfg(all(windows, feature = "presentation"))]
+    pub(crate) fn belongs_to(&self, instance: &Instance) -> bool {
+        self.0.ptr_eq(&instance.cancellation().0)
+    }
+
     pub fn retired(&self) -> bool {
         self.0
             .upgrade()
@@ -78,6 +90,53 @@ struct State {
     command_limit: usize,
     refused_count: Option<usize>,
     pending: Option<Vec<gpu::Command>>,
+    pointer_enabled: bool,
+    pointer_approved: bool,
+    snapshot: Option<pointer::Snapshot>,
+    request: Option<bool>,
+}
+
+impl pointer::Host for State {
+    fn sample(&mut self) -> pointer::Snapshot {
+        if self.active
+            && !self.gate.retired.load(Ordering::Acquire)
+            && let Some(snapshot) = self.snapshot
+        {
+            return snapshot;
+        }
+        pointer::Snapshot {
+            focused: false,
+            focus_changed: false,
+            capture: pointer::Capture::Denied,
+            activation: false,
+            motion: (0., 0.),
+            wheel_lines: (0., 0.),
+            wheel_pixels: (0., 0.),
+            pressed: 0,
+            released: 0,
+            held: 0,
+        }
+    }
+
+    fn request(&mut self) -> bool {
+        let snapshot = self.sample();
+        if self.pointer_enabled
+            && self.pointer_approved
+            && snapshot.focused
+            && snapshot.activation
+            && self.request.is_none()
+        {
+            self.request = Some(true);
+            return true;
+        }
+        false
+    }
+
+    fn release(&mut self) {
+        if self.active {
+            self.request = Some(false);
+        }
+    }
 }
 
 impl lookup::Host for State {
@@ -152,7 +211,7 @@ fn lower(command: gpu::Command) -> Command {
 /// the instance: guest state may have advanced, even without a GPU submission.
 pub struct Instance {
     store: Store<State>,
-    runner: bindings::Runner,
+    runner: bindings::PointerRunner,
     session: Option<Session>,
     size: [u32; 2],
     sequence: u64,
@@ -221,11 +280,16 @@ impl Instance {
                 ensure!(
                     target != "$host"
                         || port.starts_with("wasi:")
-                        || matches!(port.as_str(), GPU | LOOKUP),
+                        || matches!(port.as_str(), GPU | LOOKUP | POINTER),
                     "E_PROFILE_PORT: no stock provider for {port}"
                 );
             }
         }
+        ensure!(
+            grants.pointer.is_none() || grants.pointer.as_deref() == linked.importer(POINTER),
+            "E_POINTER_GRANT: require exact importer {:?}",
+            linked.importer(POINTER)
+        );
         ensure!(
             linked.importer(GPU) == grants.gpu.as_deref(),
             "E_GPU_GRANT: require exact importer {:?}",
@@ -243,7 +307,7 @@ impl Instance {
         Ok(())
     }
 
-    fn prepare_component(bytes: &[u8]) -> Result<bindings::RunnerPre<State>> {
+    fn prepare_component(bytes: &[u8]) -> Result<bindings::PointerRunnerPre<State>> {
         let mut config = Config::new();
         config
             .consume_fuel(true)
@@ -251,13 +315,22 @@ impl Instance {
             .wasm_component_model(true);
         let engine = Engine::new(&config)?;
         let component = Component::from_binary(&engine, bytes)?;
-        transfer::check_other_imports(&component, &[(LOOKUP, "get"), (GPU, "submit")])?;
+        transfer::check_other_imports(
+            &component,
+            &[
+                (LOOKUP, "get"),
+                (GPU, "submit"),
+                (POINTER, "sample"),
+                (POINTER, "request"),
+                (POINTER, "release"),
+            ],
+        )?;
         let Some((_, app)) = component.get_export(None, APPLICATION) else {
             anyhow::bail!("E_PROFILE_APPLICATION: missing {APPLICATION}");
         };
         let mut linker = Linker::new(&engine);
         // Leave only validated WASI adapter members to be filled by trap stubs.
-        bindings::Runner::add_to_linker::<_, HasSelf<_>>(&mut linker, |s| s)?;
+        bindings::PointerRunner::add_to_linker::<_, HasSelf<_>>(&mut linker, |s| s)?;
         linker.define_unknown_imports_as_traps(&component)?;
         let linked = linker
             .instantiate_pre(&component)
@@ -273,7 +346,7 @@ impl Instance {
         frame
             .typecheck::<(Input,), (Result<Vec<u8>, String>,)>(&linked.instance_type())
             .context("E_PROFILE_APPLICATION_ABI")?;
-        Ok(bindings::RunnerPre::new(linked).context("E_PROFILE_APPLICATION_ABI")?)
+        Ok(bindings::PointerRunnerPre::new(linked).context("E_PROFILE_APPLICATION_ABI")?)
     }
 
     fn open(
@@ -317,6 +390,10 @@ impl Instance {
                 command_limit: requested.commands,
                 refused_count: None,
                 pending: None,
+                pointer_enabled: linked.importer(POINTER).is_some(),
+                pointer_approved: grants.pointer.is_some(),
+                snapshot: None,
+                request: None,
             },
         );
         store.limiter(|s| &mut s.limits);
@@ -354,6 +431,22 @@ impl Instance {
     pub fn graphics(&self) -> Option<&Session> {
         self.session.as_ref()
     }
+    #[cfg(all(windows, feature = "presentation"))]
+    pub(crate) fn pointer_policy(&self) -> (bool, bool) {
+        let state = self.store.data();
+        (state.pointer_enabled, state.pointer_approved)
+    }
+
+    #[cfg(any(test, all(windows, feature = "presentation")))]
+    pub(crate) fn stage_pointer(&mut self, snapshot: pointer::Snapshot) {
+        self.store.data_mut().snapshot = Some(snapshot);
+    }
+
+    #[cfg(any(test, all(windows, feature = "presentation")))]
+    pub(crate) fn take_pointer_request(&mut self) -> Option<bool> {
+        self.store.data_mut().request.take()
+    }
+
     /// Return a fresh input envelope. The host supplies elapsed time and events.
     pub fn input(&self) -> Input {
         Input {
@@ -396,12 +489,14 @@ impl Instance {
         ensure!(!cancellation.retired(), "E_FRAME_REVOKED");
         let result = self.execute(input, cancelled);
         if result.is_err() {
+            self.store.data_mut().request = None;
             cancellation.revoke();
         }
         result
     }
     fn execute(&mut self, input: &Input, cancelled: impl Fn() -> bool) -> Result<Vec<u8>> {
         self.store.set_fuel(self.fuel)?;
+        self.store.data_mut().request = None;
         self.store.data_mut().active = true;
         let answer = self
             .runner
@@ -409,6 +504,7 @@ impl Instance {
             .call_frame(&mut self.store, input);
         let state = self.store.data_mut();
         state.active = false;
+        state.snapshot = None;
         let pending = state.pending.take();
         if let Some(count) = state.refused_count {
             graphics::limit("commands", count as u64, state.command_limit as u64)?;

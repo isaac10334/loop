@@ -39,3 +39,33 @@ world runner {
     import gpu;
     export application;
 }
+
+/// Optional desktop port. The application frame ABI stays unchanged.
+interface pointer {
+    enum capture { free, granted, denied }
+    /// Once per frame. Motion is device counts, wheel units stay separate.
+    /// Button masks use bits 0..4 for left, right, middle, back and forward.
+    record snapshot {
+        focused: bool,
+        focus-changed: bool,
+        capture: capture,
+        activation: bool,
+        motion: tuple<f64, f64>,
+        wheel-lines: tuple<f64, f64>,
+        wheel-pixels: tuple<f64, f64>,
+        pressed: u32,
+        released: u32,
+        held: u32,
+    }
+    sample: func() -> snapshot;
+    /// True stages a request on a fresh focused press. Check the next
+    /// snapshot for OS success. Never treat the activation as an edit.
+    request: func() -> bool;
+    /// Release wins over request in the same frame.
+    release: func();
+}
+
+world pointer-runner {
+    include runner;
+    import pointer;
+}
