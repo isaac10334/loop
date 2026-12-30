@@ -3,7 +3,7 @@ import { validateDomFrame } from '@loop-kit/host-browser';
 import { h, type UiNode } from '@loop-kit/ui';
 import type { DeskView, PrivateRelease, RegistryIntent, Role } from './contracts';
 import { createDesk, type DeskAction } from './desk-ui';
-import { registryBody, reviewedIntent } from './registry-ui';
+import { registryBody, reviewedIntent, transferRelease } from './registry-ui';
 
 const binding = { orgId: 'org', projectId: 'project' };
 const pin = { releaseId: 'a'.repeat(32), digest: 'b'.repeat(64) };
@@ -142,6 +142,22 @@ test('publish bounds labels, world and file before submit; retry preserves draft
   expect(command.action).toBe('publish');
   expect(command).not.toHaveProperty('capabilities');
   expect(command).not.toHaveProperty('parent');
+  const chunks: number[] = [];
+  let discarded = false;
+  const reply = await transferRelease(await registryBody(f.request()), async value => {
+    const { command } = value as { command: { action: string; offset?: number; base64: string } };
+    if (command.action === 'discard') discarded = true;
+    if (command.offset !== undefined) {
+      expect(discarded).toBe(true);
+      expect(atob(command.base64)).toHaveLength(65536);
+      chunks.push(command.offset);
+      return Response.json({ offset: command.offset + 65536 });
+    }
+    if (command.action === 'commit') return Response.json({ release });
+    return Response.json({ offset: 1, digest: 'wrong' });
+  });
+  expect(await reply.json()).toEqual({ release });
+  expect(chunks).toEqual(Array.from({ length: 8 }, (_, i) => i * 65536));
   for (const status of [409, 400, 503]) {
     f.desk.registry.fail(f.request(), status);
     f.render();

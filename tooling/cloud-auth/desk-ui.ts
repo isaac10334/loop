@@ -13,6 +13,7 @@ const activityLabels = new Map([
   ['remove', 'Remove member'], ['role', 'Change role'], ['github-import', 'Import from GitHub'],
   ['registry-list', 'List releases'], ['registry-publish', 'Publish release'], ['registry-fork', 'Fork release'],
   ['registry-withdraw', 'Withdraw release'], ['registry-fetch', 'Fetch release'],
+  ['registry-stage', 'Stage upload'], ['registry-discard', 'Reset upload'], ['registry-commit', 'Check upload'],
   ['registry-preview', 'Review Registry request'], ['registry-approve', 'Approve Registry request'],
 ]);
 

@@ -88,14 +88,45 @@ def denied_source(base, release, token, target):
         dict(target_org_slug=target, target_project_slug='default', new_name='unoccupied'))
 
 
+def tenant(base, admin, slug):
+    return api(base, 'orgs', 201, body=dict(slug=slug, display_name=slug), admin=admin)['token']
+
+
+def active_component(base, admin):
+    """Keep two active pins to identical bytes alongside the withdrawal fixture."""
+    owner = tenant(base, admin, 'active')
+    wasm = b'\0asm\x0d\0\x01\0'  # Empty Component, not a core module.
+    digest = hashlib.sha256(wasm).hexdigest()
+    destination = dict(create_only=True, require_component=True, expected_visibility='private')
+    request = dict(org_slug='active', project_slug='default', name='original', version='1.0.0',
+                   wit_world='example:demo/test@1.0.0', wasm_base64=base64.b64encode(wasm).decode(),
+                   expected_sha256=digest, **destination)
+    source = api(base, 'components', 201, owner, request)['component']
+    fork = api(base, exact(source, '/fork'), 201, owner,
+               dict(target_org_slug='active', target_project_slug='default', new_name='copy',
+                    new_version='1.0.0', **destination))['component']
+    assert source['digest'] == fork['digest'] == digest
+    assert fork['forked_from_release_id'] == source['release_id'] != fork['release_id']
+    return owner, (source, fork, wasm)
+
+
+def check_active(base, owner, foreign, pins):
+    source, fork, wasm = pins
+    for release, lineage in ((source, [source]), (fork, [fork, source])):
+        selected = api(base, exact(release), token=owner)
+        assert selected['component'] == release
+        assert [edge['release_id'] for edge in selected['lineage']] == [r['release_id'] for r in lineage]
+        api(base, exact(release), DENIED, foreign)
+    blob = 'blobs/' + source['digest']
+    assert api(base, blob, token=owner) == wasm
+    api(base, blob, DENIED, foreign)
+
+
 def exercise(base, admin=None, *, peer=None):
     """Use a second process on the same store when available; otherwise race two clients."""
     org, other = 'release-' + secrets.token_hex(5), 'other-' + secrets.token_hex(5)
 
-    def tenant(slug):
-        return api(base, 'orgs', 201, body=dict(slug=slug, display_name=slug), admin=admin)['token']
-
-    owner, foreign = tenant(org), tenant(other)
+    owner, foreign = tenant(base, admin, org), tenant(base, admin, other)
     second = api(base, 'tokens', 201, owner, dict(label='writer', scopes=['read', 'write']))['token']
     project = api(base, 'projects', 201, owner, dict(org_slug=org, slug='copy', visibility='private'))['project']
     bases, writers = (base, peer or base), (owner, second)
@@ -228,8 +259,13 @@ if __name__ == '__main__':
         operator, fresh = secrets.token_hex(24), secrets.token_hex(24)
         with service(cli, root / 'live', operator) as a, service(cli, root / 'live', operator) as b:
             state = exercise(a, operator, peer=b)
+            owner, pins = active_component(a, operator)
         with service(cli, root / 'live', operator) as restarted:
             check_restart(restarted, state)
+            check_active(restarted, owner, state[0], pins)
+            bundle = api(restarted, 'export', token=owner, body=dict(org_slug='active'))
         with service(cli, root / 'fresh', fresh) as restored:
             check_restore(restored, state, fresh)
+            receipt = api(restored, 'import', admin=fresh, body=dict(bundle=bundle, issue_admin_token=True))
+            check_active(restored, receipt['token'], tenant(restored, fresh, 'outsider'), pins)
     print('Private release races, tenant isolation, withdrawal, restart and restore passed.')

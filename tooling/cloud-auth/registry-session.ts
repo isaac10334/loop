@@ -1,4 +1,5 @@
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
+import { maxChunkBytes } from './upload-store';
 import { isDeepStrictEqual } from 'node:util';
 import type { Identity, IdentityProvider, Invitation, RegistryCommand, RegistryIntent } from './contracts';
 import type { DeskStore } from './desk';
@@ -39,13 +40,21 @@ export function registrySession(options: RegistryOptions, desk: DeskStore, origi
     const org = access(s);
     return !!org && org.version === version && (action === 'list' || org.role === 'owner' || (org.role === 'editor' && action !== 'withdraw'));
   };
-  async function execute(s: Session, version: number, op: Exclude<RegistryCommand, {action:'preview'|'approve'}> | Extract<RegistryIntent, {action:'fetch'}>, expiresAt: number) {
+  async function execute(s: Session, version: number, op: Exclude<RegistryCommand, {action:'preview'|'approve'}> | Extract<RegistryIntent, {action:'fetch'}>, expiresAt: number, staged = false) {
     const check = () => {
       if (expiresAt <= now() || !allowed(s, version, op.action)) throw new RegistryError(403);
     };
     let result: Response;
     try {
       check();
+      if (staged && op.action === 'publish') {
+        // A previous commit may have succeeded without a reply. Never attribute
+        // another publisher's matching release to this request.
+        const { releases } = await run({ action: 'list' }, check);
+        if (releases.some((r: {name: string; version: string}) => r.name === op.name && r.version === op.version)) {
+          throw new RegistryError(409);
+        }
+      }
       const data = await run(op, check);
       if (!await active(s)) throw new RegistryError(403);
       check();
@@ -72,6 +81,44 @@ export function registrySession(options: RegistryOptions, desk: DeskStore, origi
           request.headers.get('x-loop-context') !== session.context || request.headers.has('authorization')) return status(403);
       if (!fields(body, 4) || typeof body.version !== 'number' || !Number.isSafeInteger(body.version)) return status(400);
       const { command: cmd, version } = body;
+      if ((fields(cmd, 2) || fields(cmd, 4)) && (cmd.action === 'stage' || cmd.action === 'commit' || cmd.action === 'discard')) {
+        const { intent: plan, action } = cmd;
+        if (!intent(plan) || plan.action !== 'publish' || (cmd.action !== 'stage' && !fields(cmd, 2))) return status(400);
+        const actor = session.invitation;
+        const scope = JSON.stringify([binding(version), restoredAt]);
+        const outcome = (response: Response) => {
+          desk.registryAudit(actor, projectId, action, response.status, plan.digest);
+          return response;
+        };
+        if (body.orgId !== orgId || body.projectId !== projectId || !await active(session) || !allowed(session, version, 'publish')) {
+          return outcome(status(403));
+        }
+        try {
+          if (cmd.action === 'discard') {
+            desk.clearUpload(actor, scope, plan);
+            return outcome(Response.json({}));
+          }
+          let chunk;
+          if (fields(cmd, 4)) {
+            const { offset, base64 } = cmd;
+            if (typeof offset !== 'number' || typeof base64 !== 'string' || base64.length > Math.ceil(maxChunkBytes / 3) * 4) {
+              return outcome(status(400));
+            }
+            const data = Buffer.from(base64, 'base64');
+            if (data.toString('base64') !== base64) return outcome(status(400));
+            chunk = { offset, data };
+          }
+          const bytes = desk.upload(actor, scope, plan, now(), chunk);
+          const digest = createHash('sha256').update(bytes).digest('hex');
+          if (cmd.action === 'stage') return outcome(Response.json({ offset: bytes.length, digest }));
+          if (!bytes.length || digest !== plan.digest) return outcome(status(400));
+          const reply = await execute(session, version, { ...plan, wasmBase64: bytes.toString('base64') }, session.expiresAt, true);
+          if (reply.ok) desk.clearUpload(actor, scope, plan);
+          return reply;
+        } catch (error) {
+          return outcome(status(error instanceof RegistryError ? error.status : 503));
+        }
+      }
       if (fields(cmd, 2) && cmd.action === 'retry' && typeof cmd.id === 'string') {
         if (body.orgId !== orgId || body.projectId !== projectId || !await active(session) || !allowed(session, version, 'fork')) return status(403);
         const saved = desk.takeFork(session.invitation, binding(version), now(), cmd.id);

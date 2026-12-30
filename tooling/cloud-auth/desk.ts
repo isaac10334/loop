@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { Database } from 'bun:sqlite';
 import { closeSync, openSync } from 'node:fs';
 import type { DeskCommand, DeskView, ForkRetry, Invitation, Role } from './contracts';
+import { clearUpload, upload, type Chunk, type Publish } from './upload-store';
 
 // Scope durable grants to the operator binding, not just a reusable sandbox or display ID.
 const digest = (...parts: string[]) => createHash('sha256').update(JSON.stringify(parts)).digest('hex');
@@ -97,6 +98,15 @@ export class DeskStore {
   }
 
   close() { this.db.close(); }
+
+  // The caller checks live membership first. Staged bytes never carry an approval.
+  upload(actor: Invitation, binding: string, intent: Publish, now: number, chunk?: Chunk) {
+    return upload(this.db, account(actor), binding, intent, now, chunk);
+  }
+
+  clearUpload(actor: Invitation, binding: string, intent: Publish) {
+    clearUpload(this.db, account(actor), binding, intent);
+  }
 
   requireProject(tenant: Invitation, orgId: string, projectId: string) {
     const project = this.db.query(`SELECT 1 FROM organizations o JOIN projects p ON p.org = o.id
