@@ -34,6 +34,151 @@ without compiling or receiving all source. A self-host must support explicit
 pairing and the same recovery test without a managed account. Managed sandbox
 procurement, billing and automatic Fleet scheduling are not 0.4 prerequisites.
 
+### Build on a paired desktop
+
+The [self-hosted example](../examples/paired-build/owner.ts) grants one peer
+five minutes to submit or inspect one public WAT closure in one journal.
+The owner sees the same [review](../examples/paired-build/profile.ts) as the
+client. Both operators confirm fresh public pins over a trusted channel.
+The peer checks a signed offer before sending source. The desktop accepts
+only the exact reviewed request. It runs a locally installed wasm-tools
+1.263.0 with fixed arguments and checks the output against an independent
+pin. Both clients hash the returned 39 bytes and invoke the core Wasm export
+`answer` expecting 42. No Registry, account, shell or managed worker is needed.
+
+Run from a trusted checkout with Bun. Use a fresh private directory for each
+trial and one owner process per database. The HTTP rehearsal below binds
+ephemeral IPv4 loopback ports on one machine.
+
+1. On the desktop run `bun examples/paired-build/owner.ts PATH_TO_NEW_DB`.
+   Review the profile and note the port. Keep the console open.
+2. On the client run `bun examples/paired-build/desk.ts PORT`. Open its URL
+   in a clean Chrome profile. Confirm the browser pin on the desktop and
+   type `relay BROWSER_PIN` there. Verify the returned desktop pin before
+   entering it in Chrome. Review the file and terms, then approve. Save the
+   run ID and close the tab. The local relay can read every signed body.
+3. Reopen the page, exchange fresh pins, enter the ID and inspect. If the
+   submit reply was lost, type `status` on the desktop to recover the ID.
+   Check one usage entry, the digest and the answer. Type `revoke` there.
+   The old session must now fail. Pair again to read the committed result.
+   Replacing a session lets admitted work finish. Revocation cancels pending
+   work and fences its lease. A cancelled run stays terminal.
+4. Repeat with `desk.ts off` and with an incorrect desktop pin. Require denial
+   before source transfer. Use fresh pins after any failed exchange.
+5. For an independent native build use a new journal and run
+   `bun examples/paired-build/direct.ts PORT` on the client. Type the printed
+   `direct` command on the desktop. After review enter `approve DESKTOP_PIN`
+   on the client. To resume, restart the client, pair again and enter
+   `inspect DESKTOP_PIN RUN_ID`. This Bun client bypasses the HTTP relay.
+6. After worker loss reopen the same journal and check `status`. Pair again.
+   Only the desktop can type `retry` after lease expiry. The scheduler allows
+   three attempts within ten seconds of the first claim. Stop the desktop
+   with `stop`, interrupt the desk and
+   remove only the disposable trial directory after retaining the receipt.
+
+For local checks set `LOOP_PAIRED_BUILD_TEST=1` and run
+`bun test examples/paired-build examples/run-recovery`. Run
+`node examples/paired-build/browser.mjs` with Chrome and playwright-core
+available (or set `PLAYWRIGHT_CORE` to its installed path).
+
+#### Paired build over iroh
+
+Build the [transport](../crates/loop-captp/examples/paired_build.rs) with
+`cargo build --locked -p loop-captp --features iroh-transport --example paired_build`.
+Use its absolute path for BINARY. To repeat the tests over direct loopback
+QUIC, also set `LOOP_PAIRED_IROH` to that path for the Bun tests and run
+`node examples/paired-build/browser.mjs BINARY` for Chrome. The browser
+uses a local HTTP bridge. Neither local test reaches an external relay.
+
+For a manual loopback trial use these commands in separate terminals.
+
+```text
+bun examples/paired-build/node.ts loopback BINARY JOURNAL
+bun examples/paired-build/laptop.ts loopback browser BINARY
+```
+
+The [desktop](../examples/paired-build/node.ts) takes `relay CODE` for the
+browser or `direct CODE` for the native client. Replace `browser` with
+`native` in the second command for that path. Verify the entire code on
+each end. It pins both the iroh endpoint and the signing key. Follow the
+review and recovery steps above, restarting the client for each new pair.
+The desktop accepts only this job protocol on the pinned connection. The
+local operator retains cancellation, retry and shutdown.
+
+For a separately approved network trial, replace `loopback` on **both**
+machines with one of the following modes. Confirm the endpoints, machines,
+networks and disclosure of this public fixture before starting either process.
+
+- `approved-relay` uses the browser bridge. Both endpoints disable direct
+  IP transport and use a single relay at `use1-1.relay.n0.iroh.link` over
+  secure WebSocket on TCP 443. The remote relay sees connection metadata.
+- `approved-direct` uses the native client. The same relay coordinates
+  rendezvous, with QUIC address discovery on UDP 7842 and ephemeral IPv4
+  peer UDP. Before application admission, iroh can share interface addresses
+  and probe peer-advertised NAT candidates, including private addresses.
+  On separate networks these may reach unrelated LAN devices. Keep both
+  codes private and require consent for those probes before choosing this
+  mode. Once both ends select IP, they replace the probe endpoints
+  with IP-only endpoints on the same ports. Failure to rebind or reconnect
+  ends the attempt before job transfer. The build cannot fall back to relay.
+
+Both modes disable peer discovery and router port mapping. The transport
+reports the selected path and cumulative QUIC byte counters on standard
+error. Record these on each machine alongside the result and independent
+network evidence. Browser counters measure only signed HTTP bodies.
+Loopback proves no cross-network reachability. Keep private work out of
+this fixture. It exercises trusted core Wasm compilation without hostile-code
+isolation or Component qualification.
+
+#### Guided Windows trial
+
+Use the [desktop guide](../examples/paired-build/guided-owner.ts) on the
+machine with the compiler and the [laptop guide](../examples/paired-build/guided.ts)
+on the client. BINARY is the reviewed transport above. Each desktop journal
+belongs to one route. Use fresh paths for new jobs and keep both files when
+resuming. For an isolated trial run both commands on one Windows machine.
+
+```text
+bun examples/paired-build/guided-owner.ts loopback BINARY RELAY_DB DIRECT_DB
+bun examples/paired-build/guided.ts loopback BINARY
+```
+
+Each command opens a local page in the default browser. Keep its URL private.
+The fragment grants control of this local guide. The browser must support
+WebCrypto Ed25519 and WebAssembly. The Windows launcher can bundle the
+laptop entry for Bun, the browser entry `guide.ts` as `guide.js`, the
+matching `guide.html` and the reviewed `paired_build.exe` beside the Bun
+runtime. No compiler is needed on the laptop.
+
+Only after approving the traffic above, replace `loopback` with
+`approved-network` on both devices. The guides still wait for explicit
+route selection and pairing before starting the transport.
+
+1. Choose the same route on both pages. On the laptop select **Start pairing**.
+   Copy its entire code privately to the desktop. Confirm the recipient and
+   review the file before selecting **Approve and pair**. Copy the desktop
+   code back to the laptop.
+2. For a new job, review the file on the laptop and select **Approve and build**.
+   The laptop polls that run until the result is ready. Check the large **42**,
+   one accepted build, the digest and the selected path on each device. Keep
+   the run ID private. For an existing job paste the ID if needed and select
+   **Recover run**. The desktop page also shows the saved ID.
+3. Use **New pairing** on each device for fresh codes without cancelling the
+   job. To check revocation select **Revoke access** on the desktop and
+   **Check again** on the laptop. Recover a committed result with fresh codes.
+   A cancelled job stays terminal. Use **Stop** to close each local controller.
+
+Restore a closed tab with Ctrl+Shift+T. The laptop creates new keys when
+pairing again. Run IDs survive tab loss in the launcher process. After the
+process exits use the desktop journal to recover the ID. Pairings expire
+after five minutes. The local controller closes after ten minutes without
+requests. A missing helper, stalled startup or lost reply requires checking
+the route and existing run before any new submission.
+
+Run `node examples/paired-build/guided.mjs BINARY` with the Chrome prerequisites
+above for the two local pages, tab loss, recovery across a new client process,
+revocation and switching routes without restarting the desktop.
+
 ### Private service recovery on one Node
 
 Run `LOOP_SERVICE_TEST=1 bun test examples/service-recovery` after building

@@ -1,8 +1,8 @@
 import { Database } from 'bun:sqlite';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 
 type Scope = { account: string; environment: string; project: string };
-type Request = Scope & { key: string; source: string; recipe: 'uppercase-v1' | 'uppercase-and-write-v1' };
+type Request = Scope & { key: string; source: string; recipe: 'uppercase-v1' | 'uppercase-and-write-v1' | 'wat-v1' };
 export type Lease = { id: string; epoch: number; token: string };
 type Status = 'queued' | 'running' | 'reconciling' | 'failed' | 'cancelled' | 'succeeded';
 type Attempt = {
@@ -26,7 +26,7 @@ type Run = {
   receipt?: string;
 };
 const limits = { leaseMs: 1000, maxRunMs: 10000, maxBytes: 4096, maxAttempts: 3 };
-const output = (request: Request) => Buffer.from(request.source.toUpperCase());
+type WatProfile = Readonly<{ source: string; artifactDigest: string }>;
 const scopeKey = ({ account, environment, project }: Scope) => JSON.stringify([account, environment, project]);
 
 // Trusted, local scheduler. Only the host opens the database and supplies the
@@ -34,7 +34,7 @@ const scopeKey = ({ account, environment, project }: Scope) => JSON.stringify([a
 export class Runs {
   private readonly db: Database;
 
-  constructor(path: string, private readonly now: () => number = Date.now) {
+  constructor(path: string, private readonly now: () => number = Date.now, private readonly wat?: WatProfile) {
     this.db = new Database(path, { strict: true });
     try {
       this.db.exec(`
@@ -54,12 +54,18 @@ export class Runs {
     this.db.close();
   }
 
+  find(scope: Scope, key: string) {
+    const submission = JSON.stringify([scopeKey(scope), key]);
+    return this.db.query<{ id: string }, [string]>('SELECT id FROM runs WHERE submission=?').get(submission)?.id;
+  }
+
   submit({ account, environment, project, key, source, recipe }: Request) {
     const request = { account, environment, project, key, source, recipe };
     if (![account, environment, project, key].every(validName) ||
-        !['uppercase-v1', 'uppercase-and-write-v1'].includes(recipe) ||
         typeof source !== 'string' || Buffer.byteLength(source) > limits.maxBytes ||
-        output(request).length > limits.maxBytes) throw new Error('invalid request or byte limit');
+        (recipe === 'wat-v1' ? source !== this.wat?.source :
+          !['uppercase-v1', 'uppercase-and-write-v1'].includes(recipe) ||
+          Buffer.byteLength(source.toUpperCase()) > limits.maxBytes)) throw new Error('invalid request or byte limit');
     const submission = JSON.stringify([scopeKey(request), key]);
     return this.db.transaction(() => {
       const row = this.db.query<{ state: string }, [string]>('SELECT state FROM runs WHERE submission=?').get(submission);
@@ -89,7 +95,11 @@ export class Runs {
       ? this.db.query<{ bytes: Uint8Array }, [string]>('SELECT bytes FROM results WHERE id=?').get(id)!.bytes
       : null;
     const queueEnd = run.attempts[0]?.started ?? run.cancelledAt ?? this.now();
-    return { ...run, queueMs: queueEnd - run.queued, result };
+    if (result && !this.matches(run.request, result)) throw new Error('corrupt result');
+    const usage = result
+      ? this.db.query<{ count: number }, [string]>('SELECT count(*) AS count FROM usage WHERE id=?').get(id)!.count
+      : 0;
+    return { ...run, queueMs: queueEnd - run.queued, result, usage };
   }
 
   private update<T>(id: string, change: (run: Run, now: number) => T) {
@@ -142,9 +152,19 @@ export class Runs {
     });
   }
 
+  // Only the trusted host may supply a build profile. Never accept a digest
+  // chosen by the worker as proof of its own upload.
+  private matches(request: Request, bytes: Uint8Array) {
+    if (request.recipe === 'wat-v1') {
+      return !!this.wat && request.source === this.wat.source &&
+        createHash('sha256').update(bytes).digest('hex') === this.wat.artifactDigest;
+    }
+    return Buffer.from(request.source.toUpperCase()).equals(bytes);
+  }
+
   upload(lease: Lease, bytes: Uint8Array) {
     this.leased(lease, (run, attempt) => {
-      if (bytes.byteLength > run.limits.maxBytes || !output(run.request).equals(bytes))
+      if (bytes.byteLength > run.limits.maxBytes || !this.matches(run.request, bytes))
         throw new Error('output mismatch');
       this.db.run('INSERT INTO uploads VALUES(?,?,?)', [run.id, attempt.epoch, bytes]);
     });
@@ -154,7 +174,7 @@ export class Runs {
     const row = this.db.query<{ bytes: Uint8Array }, [string, number]>(
       'SELECT bytes FROM uploads WHERE id=? AND epoch=?'
     ).get(run.id, attempt.epoch);
-    if (!row || !output(run.request).equals(row.bytes)) throw new Error('missing or corrupt upload');
+    if (!row || !this.matches(run.request, row.bytes)) throw new Error('missing or corrupt upload');
     return row.bytes;
   }
 
@@ -168,7 +188,7 @@ export class Runs {
 
   complete(lease: Lease) {
     this.leased(lease, (run, attempt) => {
-      if (run.request.recipe !== 'uppercase-v1') throw new Error('receipt required');
+      if (run.request.recipe !== 'uppercase-v1' && run.request.recipe !== 'wat-v1') throw new Error('receipt required');
       this.accept(run, attempt);
     });
   }
@@ -205,7 +225,7 @@ export class Runs {
     this.update(id, run => {
       if (run.status !== 'reconciling') throw new Error('no pending write');
       const attempt = run.attempts.at(-1)!;
-      if (record.id !== id || !validName(record.receipt) || !output(run.request).equals(record.bytes))
+      if (record.id !== id || !validName(record.receipt) || !this.matches(run.request, record.bytes))
         throw new Error('receipt mismatch');
       run.receipt = record.receipt;
       if (run.cancelRequested) run.status = attempt.outcome = 'cancelled';
