@@ -3,22 +3,38 @@ import { mkdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { listener, serve } from './cloud-auth/serve';
-import { createGitHub } from './cloud-auth/github';
+import { createGitHub, validRepository } from './cloud-auth/github';
 import { createWorkOS } from './cloud-auth/workos';
+
+// Construct the fixed read adapter here. Never forward credential fields to the desk binding.
+function githubSettings(input: unknown) {
+  if (input === undefined) return;
+  if (!input || typeof input !== 'object') throw Error('Invalid GitHub settings');
+  const { appId, binding, privateKey, webhookSecret } = input as Record<string, unknown>;
+  if (Object.keys(input).length !== 4 || typeof appId !== 'string' || typeof privateKey !== 'string' ||
+      typeof webhookSecret !== 'string' || !binding || typeof binding !== 'object') throw Error('Invalid GitHub settings');
+  const { tenant, orgId, projectId, repo, installationId, repositoryId } = binding as Record<string, unknown>;
+  if (Object.keys(binding).length !== 6 || tenant !== 'sandbox' || typeof orgId !== 'string' || typeof projectId !== 'string' ||
+      typeof repo !== 'string' || typeof installationId !== 'number' || typeof repositoryId !== 'number' ||
+      !validRepository({ repo, installationId, repositoryId })) throw Error('Invalid GitHub binding');
+  return { appId, webhookSecret, binding: { tenant, orgId, projectId, repo, installationId, repositoryId },
+    importRevision: createGitHub({ appId, privateKey }) };
+}
 
 // Only systemd chooses credential and state directories. No path or bind overrides in desk.json.
 export function supervisedSettings(input: Record<string, unknown>, credentials: string, state: string) {
-  const { origin, registry, bootstrap } = input;
+  const { origin, registry, bootstrap, github } = input;
   if (![credentials, state].every(path => isAbsolute(path) && !path.includes(':')) ||
-      Object.keys(input).some(k => !['clientId', 'apiKey', 'organizationId', 'subject', 'secondSubject', 'origin', 'registry', 'bootstrap'].includes(k)) ||
+      Object.keys(input).some(k => !['clientId', 'apiKey', 'organizationId', 'subject', 'secondSubject', 'origin', 'registry', 'bootstrap', 'github'].includes(k)) ||
       typeof origin !== 'string' || (bootstrap !== undefined && bootstrap !== true) ||
+      (github !== undefined && bootstrap) ||
       (registry !== undefined && (bootstrap || !registry || typeof registry !== 'object' ||
         !('origin' in registry) || registry.origin !== 'http://127.0.0.1:8788' || !('tenant' in registry) || registry.tenant !== 'sandbox'))) {
     throw Error('Invalid supervised settings');
   }
   const https = { origin, certFile: join(credentials, 'chain.pem'), keyFile: join(credentials, 'key.pem') };
   listener(8791, https, true);
-  return { directory: state, https };
+  return { directory: state, https, github: githubSettings(github) };
 }
 
 // Explicit staging invitations. No CLI secrets, ambient key or browser enrollment.
@@ -29,9 +45,9 @@ async function main() {
   const credentials = process.env.CREDENTIALS_DIRECTORY ?? '';
   if (supervised && !isAbsolute(credentials)) throw Error('Missing credentials');
   const input = await (supervised ? Bun.file(join(credentials, 'desk.json')) : Bun.stdin).json();
-  const { clientId, apiKey, organizationId, subject, secondSubject, github, registry } = input;
-  const { directory, https } = supervised ? supervisedSettings(input, credentials, process.env.STATE_DIRECTORY ?? '') :
-    { directory: join(homedir(), '.loop', 'staging'), https: input.https };
+  const { clientId, apiKey, organizationId, subject, secondSubject, registry } = input;
+  const { directory, https, github } = supervised ? supervisedSettings(input, credentials, process.env.STATE_DIRECTORY ?? '') :
+    { directory: join(homedir(), '.loop', 'staging'), https: input.https, github: githubSettings(input.github) };
   const subjects: string[] = secondSubject == null || secondSubject === '' ? [subject] : [subject, secondSubject];
   if (typeof clientId !== 'string' || !/^client_[A-Za-z0-9]+$/.test(clientId) ||
       typeof organizationId !== 'string' || !/^org_[A-Za-z0-9]+$/.test(organizationId) ||
@@ -52,11 +68,7 @@ async function main() {
   const environment = createHash('sha256').update(JSON.stringify([clientId, issuer, organizationId])).digest('hex');
   const database = join(directory, `${environment}.sqlite`);
   const service = supervised ? { environment, bootstrap: input.bootstrap === true } : undefined;
-  const desk = await serve(provider, invitations, 8791, database, github ? {
-    binding: github.binding, webhookSecret: github.webhookSecret, importRevision: createGitHub({
-      appId: github.appId, privateKey: github.privateKey,
-    }),
-  } : undefined, registry, https, service);
+  const desk = await serve(provider, invitations, 8791, database, github, registry, https, service);
   if (supervised) {
     process.once('SIGTERM', () => { void desk.stop(); });
   } else {

@@ -1,10 +1,11 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import type { Identity, IdentityProvider, Invitation } from './contracts';
 import type { DeskStore } from './desk';
-import type { createGitHub } from './github';
+import { type createGitHub, validRepository } from './github';
 
 export interface GitHubOptions {
   binding: { tenant: string; orgId: string; projectId: string; repo: string; installationId: number; repositoryId: number };
+  appId: string;
   webhookSecret: string;
   importRevision: ReturnType<typeof createGitHub>;
 }
@@ -16,7 +17,7 @@ const status = (status: number) => new Response(null, { status });
 
 // GitHub signs the bytes, not the event or delivery headers. Accept only negative
 // transitions; neither an installation event nor a replay can grant access.
-async function webhook(request: Request, desk: DeskStore, { binding, webhookSecret }: GitHubOptions) {
+async function webhook(request: Request, desk: DeskStore, { appId, binding, webhookSecret }: GitHubOptions) {
   const delivery = request.headers.get('x-github-delivery');
   const signature = request.headers.get('x-hub-signature-256') ?? '';
   if (!delivery || !/^[\da-f-]{36}$/i.test(delivery) || !/^sha256=[\da-f]{64}$/.test(signature)) return status(403);
@@ -26,6 +27,7 @@ async function webhook(request: Request, desk: DeskStore, { binding, webhookSecr
   const body = JSON.parse(raw.toString()) as { action?: string; installation?: { id: number; app_id: number }; repositories_removed?: {id: number}[] };
   if (body?.installation?.id !== binding.installationId) return status(403);
   if (!Number.isSafeInteger(body.installation.app_id)) return status(400);
+  if (body.installation.app_id !== Number(appId)) return status(403);
   const revoked = (event === 'installation' && (body.action === 'deleted' || body.action === 'suspend')) ||
     (event === 'installation_repositories' && body.action === 'removed' && !!body.repositories_removed?.some(r => r.id === binding.repositoryId));
   if (!revoked) return status(204);
@@ -37,7 +39,11 @@ export function pairing(options: GitHubOptions, desk: DeskStore, origin: string,
   grants: ReadonlySet<Invitation>, sessions: Map<string, Session>, now: () => number) {
   const { binding: b } = options;
   if (typeof options.webhookSecret !== 'string' || options.webhookSecret.length < 32 ||
-      ![b.installationId, b.repositoryId].every(id => Number.isSafeInteger(id) && id > 0)) throw Error('Invalid GitHub configuration');
+      typeof options.appId !== 'string' || !/^[1-9]\d*$/.test(options.appId) || !Number.isSafeInteger(Number(options.appId)) ||
+      !validRepository(b) || typeof b.orgId !== 'string' || typeof b.projectId !== 'string') throw Error('Invalid GitHub configuration');
+  const tenant = [...grants].find(grant => grant.tenant === b.tenant);
+  if (!tenant) throw Error('Unknown GitHub tenant');
+  desk.requireProject(tenant, b.orgId, b.projectId);
   const pending = new Map<string, Pending>();
   const tokens = new Map<string, Approval>();
   const consumed = new WeakSet<Approval>();

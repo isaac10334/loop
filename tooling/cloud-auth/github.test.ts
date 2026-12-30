@@ -109,3 +109,26 @@ test('rejects unsafe or ambiguous paths, links, submodules and oversize snapshot
     expect(calls.at(-1)?.method).toBe('DELETE');
   }
 });
+
+test('GitHub refuses proxy and verbose fetch settings before startup and dispatch', async () => {
+  // Isolate mutations because Bun can retain proxy settings after deletion.
+  const child = Bun.spawn([process.execPath, '--no-env-file', '-e', `
+    import { createGitHub } from './github.ts';
+    import { generateKeyPairSync } from 'node:crypto';
+    const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048,
+      privateKeyEncoding: { type: 'pkcs1', format: 'pem' }, publicKeyEncoding: { type: 'spki', format: 'pem' } });
+    const options = { appId: '42', privateKey, request() { process.exit(2); } };
+    const run = createGitHub(options);
+    for (const key of ['BUN_VERBOSE_FETCH', 'HTTPS_PROXY']) {
+      process.env[key] = key === 'HTTPS_PROXY' ? 'http://127.0.0.1:1' : '1';
+      try { createGitHub(options); process.exit(1); } catch (error) {
+        if (!error.message.includes('without proxy')) throw error;
+      }
+      try { await run(${JSON.stringify(binding)}, '${revision}'); process.exit(1); } catch (error) {
+        if (error.message !== '${denied}') throw error;
+      }
+      delete process.env[key];
+    }
+  `], { cwd: import.meta.dir, stdout: 'ignore', stderr: 'inherit' });
+  expect(await child.exited).toBe(0);
+});

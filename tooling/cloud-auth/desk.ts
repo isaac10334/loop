@@ -49,6 +49,8 @@ export class DeskStore {
           SELECT id, scope, name, version, creator FROM organizations LIMIT 0;
           SELECT id, org, name FROM projects LIMIT 0;
           SELECT org, account, principal, role FROM members LIMIT 0;
+          SELECT project, repository, revision, tree, files FROM github_imports LIMIT 0;
+          SELECT installation, delivery, digest, revoked FROM github_events LIMIT 0;
           SELECT at, actor, action, status, org, target, role FROM audit LIMIT 0;
           SELECT id, actor, binding, at, name, version, release_id, digest FROM fork_retries LIMIT 0;
         `);
