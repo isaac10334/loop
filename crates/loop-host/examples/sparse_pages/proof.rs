@@ -11,7 +11,7 @@ const START: Scene = Scene {
     pages: [Page(4, 0), Page(8, 20), Page(16, 40), Page(32, 60)],
 };
 
-fn limits(indirect: bool) -> Budget {
+pub(super) fn limits(indirect: bool) -> Budget {
     Budget {
         allow_indirect: indirect,
         max_resident_bytes: 82000,
@@ -42,23 +42,31 @@ fn frame(session: &mut Session, build: impl FnOnce() -> Result<Vec<Command>>) ->
 }
 
 fn check_summary(session: &mut Session, scene: Scene) -> Result<()> {
+    check_bytes(session, 2, &scene.summary())
+}
+
+pub(super) fn check_bytes(session: &mut Session, buffer: u32, expected: &[u8]) -> Result<()> {
     let before = session.stats();
-    session.request_summary(2, 0, 64)?;
-    ensure!(session.request_summary(2, 0, 64).is_err());
+    let size = expected.len() as u64;
+    session.request_summary(buffer, 0, size)?;
+    ensure!(session.request_summary(buffer, 0, size).is_err());
     let start = Instant::now();
     loop {
         if let Some(bytes) = session.poll_summary()? {
-            ensure!(bytes == scene.summary(), "unexpected draw arguments");
+            ensure!(
+                bytes == expected,
+                "buffer {buffer}: {bytes:?} != {expected:?}"
+            );
             break;
         }
         ensure!(start.elapsed() < Duration::from_secs(5), "summary timeout");
         std::thread::yield_now();
     }
-    ensure!(session.stats().readback_bytes - before.readback_bytes == 64);
+    ensure!(session.stats().readback_bytes - before.readback_bytes == size);
     Ok(())
 }
 
-fn available(flags: wgpu::DownlevelFlags, budget: Budget) -> bool {
+pub(super) fn available(flags: wgpu::DownlevelFlags, budget: Budget) -> bool {
     use wgpu::DownlevelFlags as Flags;
     budget.allow_indirect
         && flags
