@@ -614,9 +614,14 @@ impl ExecutionContext for HostExecutionContext {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    pub(crate) static SPAWNS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 // Spool instead of blocking on inherited pipes from grandchildren. Never put
 // a truncated digest in a receipt: oversized tool output fails the attempt.
-fn supervised(
+pub(crate) fn supervised(
     cmd: &mut Command,
     timeout_ms: u64,
     cancelled: impl Fn() -> bool,
@@ -639,6 +644,8 @@ fn supervised(
     }
     let start = Instant::now();
     let mut child = cmd.spawn().map_err(io)?;
+    #[cfg(test)]
+    SPAWNS.set(SPAWNS.get() + 1);
     let tree = ProcessTree::attach(&child).map_err(|message| {
         let _ = child.kill();
         let _ = child.wait();

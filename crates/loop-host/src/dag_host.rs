@@ -21,6 +21,7 @@ use loop_core::toolchain::{
     ToolchainManifest, bytes_digest,
 };
 use loop_core::workspace_preview::{Recipe, plan_check_graph};
+pub mod rust_metadata;
 mod snapshot;
 #[cfg(test)]
 use loop_core::toolchain::ToolchainRegistry;
