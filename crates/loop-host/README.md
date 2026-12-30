@@ -53,7 +53,7 @@ sha256 = "<provider digest>"
 "loopkit:runtime/lookup@0.1.0" = "$host"
 ```
 
-Append a `"wasi:Ã¢â‚¬Â¦@0.2.9" = "$host"` line per actual incidental import in
+Append a `"wasi:â€¦@0.2.9" = "$host"` line per actual incidental import in
 **each** component's table. The stock runner supplies traps, not WASI access.
 No top-level function imports, disconnected nodes, extra edges, cycles or version
 negotiation. Max 32 nodes, 256 bindings, 32 MiB per Component, 64 MiB combined,
