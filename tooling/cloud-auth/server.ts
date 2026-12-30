@@ -4,6 +4,7 @@ import { randomBytes } from 'node:crypto';
 import { retryId, type DeskCommand, type DeskView, type Identity, type IdentityProvider, type Invitation, type SessionView } from './contracts';
 import { type DeskStore, parseCommand } from './desk';
 import { pairing, type GitHubOptions } from './pairing';
+import { bindDirectory, type NodeDirectory } from './node-directory';
 
 const lifetime = 300_000;
 const capacity = 1024;
@@ -32,10 +33,11 @@ interface Options {
   desk?: DeskStore;
   github?: GitHubOptions;
   registry?: RegistryOptions;
+  directory?: NodeDirectory;
 }
 
 /** Restart drops all flows and sessions. Only the operator grants tenant sign-in. */
-export function createAuth({ origin, provider, invitations, desk, github, registry, now = Date.now }: Options) {
+export function createAuth({ origin, provider, invitations, desk, github, registry, directory, now = Date.now }: Options) {
   const flows = new Map<string, Flow>();
   const sessions = new Map<string, Session>();
   const grants = new Set<Invitation>();
@@ -57,6 +59,7 @@ export function createAuth({ origin, provider, invitations, desk, github, regist
     grants.add({ ...entry });
   }
   invitations.forEach(invite);
+  const discover = directory && bindDirectory(directory, grants);
 
   function removeInvitation(tenant: string, principal: string) {
     for (const grant of grants) {
@@ -147,7 +150,8 @@ export function createAuth({ origin, provider, invitations, desk, github, regist
     if (read && path === '/auth/callback') return callback(request, url.searchParams);
     const tenant = /^\/api\/tenants\/([\w-]+)$/.exec(path)?.[1];
     const projectDesk = path === '/api/desk' ? desk : undefined;
-    if (!(read && (path === '/api/session' || tenant)) && !(projectDesk && (read || request.method === 'POST'))) {
+    const listNodes = path === '/api/node-services' && !url.search && discover;
+    if (!(read && (path === '/api/session' || tenant || listNodes)) && !(projectDesk && (read || request.method === 'POST'))) {
       return new Response(null, { status: 404 });
     }
     if (!session) return new Response(null, { status: 401 });
@@ -164,6 +168,7 @@ export function createAuth({ origin, provider, invitations, desk, github, regist
       sessions.delete(id);
       return new Response(null, { status: 401 });
     }
+    if (listNodes) return listNodes(session.invitation, now());
     const { principal, tenant: bound } = session.invitation;
     if (tenant && tenant !== bound) return new Response(null, { status: 403 });
     const view: SessionView = { principal, tenant: bound, expiresAt: session.expiresAt };

@@ -47,3 +47,15 @@ this test. Building the portable router for Wasm does not verify either one.
 The same command runs a [typed counter application](../../specs/runtime/captp-iroh.md#typed-application-over-direct-native-iroh)
 locally and across two processes. Its serial test transport exercises peer
 authorization, quota exhaustion, cancellation and reconnect after a lost reply.
+
+## Discover paired services
+
+The [directory](src/directory.rs) exposes one owner's read-only offers to a
+paired endpoint. Supply independent pins and authenticated transport identities.
+An account may see a snapshot. Only the owner opens a session and chooses which
+service to export. Withdraw a service to fence its existing readers, or unpair
+to fence them all. Disconnect each session when its stream ends.
+
+Run the [paired read checks](../../specs/runtime/captp-iroh.md#paired-service-discovery)
+for direct iroh and Chromium. The HTTP relay sees all fixture data. Keep it on
+loopback with disposable identities.
