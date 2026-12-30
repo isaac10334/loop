@@ -18,7 +18,10 @@ use anyhow::{Context, Result, ensure};
 use pollster::block_on;
 pub use program::*;
 use resources::{Pass, Resources, compile};
-use std::{collections::VecDeque, time::Duration};
+use std::{
+    collections::{HashMap, VecDeque},
+    time::Duration,
+};
 
 /// Logical counters. Submissions count accepted command batches, not readback
 /// copies, GPU completion, or presentation. Build counts exclude failed edits.
@@ -103,7 +106,7 @@ impl Session {
         queue: wgpu::Queue,
     ) -> Result<Self> {
         let resident_bytes = program.validate_for(budget, &device.limits())?;
-        Ok(Self::allocate(program, budget, device, queue, resident_bytes)?.0)
+        Ok(Self::allocate(program, budget, device, queue, resident_bytes, None)?.0)
     }
 
     fn allocate(
@@ -112,15 +115,28 @@ impl Session {
         device: wgpu::Device,
         queue: wgpu::Queue,
         resident_bytes: u64,
+        prior: Option<&HashMap<String, wgpu::ShaderModule>>,
     ) -> Result<(Self, Vec<wgpu::ShaderModule>)> {
         let info = device.adapter_info();
         let adapter = format!("{} ({:?}, {:?})", info.name, info.backend, info.device_type);
-        let modules = program
-            .shaders
-            .iter()
-            .enumerate()
-            .map(|(i, s)| compile(&device, s).with_context(|| format!("shader {i}")))
-            .collect::<Result<Vec<_>>>()?;
+        // Equal sources must resolve to one module handle, even if the
+        // same WGSL occupies multiple indices in the approved program.
+        let mut known = HashMap::<&str, wgpu::ShaderModule>::new();
+        let mut modules = Vec::with_capacity(program.shaders.len());
+        for (i, source) in program.shaders.iter().enumerate() {
+            let module = match known
+                .get(source.as_str())
+                .or_else(|| prior.and_then(|m| m.get(source)))
+            {
+                Some(module) => module.clone(),
+                None => {
+                    let module = compile(&device, source).with_context(|| format!("shader {i}"))?;
+                    known.insert(source, module.clone());
+                    module
+                }
+            };
+            modules.push(module);
+        }
         let resources = Resources::new(&device, program)?;
         let passes = program
             .pipelines

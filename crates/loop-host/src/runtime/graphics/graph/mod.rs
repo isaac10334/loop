@@ -1,14 +1,16 @@
 //! Ordered, host-reviewed native GPU passes. See the graphics README for
 //! resource lifetimes, shader obligations and recovery.
 mod encode;
+pub mod reload;
 mod shader;
 mod validate;
 use super::{Budget, Command, Program, Session, Stats, checked};
 use anyhow::{Context, Result, ensure};
+use std::{collections::HashMap, sync::Arc};
 
 /// A reviewed native schedule. The base supplies dimensions, buffers, textures,
 /// samplers and WGSL. Leave its pipeline list empty and use version 1.
-#[derive(Clone, Debug)]
+#[derive(serde::Serialize, Clone, Debug)]
 pub struct Graph {
     pub base: Program,
     /// Only these buffers can be uploaded. Initially zero.
@@ -17,7 +19,7 @@ pub struct Graph {
     pub passes: Vec<Node>,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(serde::Serialize, Clone, Copy, Debug)]
 pub struct Target {
     pub size: [u32; 2],
     pub layers: u32,
@@ -26,7 +28,7 @@ pub struct Target {
     pub history: bool,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(serde::Serialize, Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Format {
     Hdr,
     Color,
@@ -34,7 +36,7 @@ pub enum Format {
 }
 
 /// Single 2D slice. Previous reads the last successful frame, initially zero.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(serde::Serialize, Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum View {
     Output,
     Slice {
@@ -45,7 +47,7 @@ pub enum View {
     },
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(serde::Serialize, Clone, Copy, Debug)]
 pub enum Port {
     Uniform(u32),
     Read(u32),
@@ -57,14 +59,14 @@ pub enum Port {
     Sample(View),
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(serde::Serialize, Clone, Copy, Debug)]
 pub struct Color {
     pub view: View,
     pub load: bool,
     pub blend: bool,
 }
 
-#[derive(Clone, Debug)]
+#[derive(serde::Serialize, Clone, Debug)]
 pub struct Node {
     pub shader: u32,
     /// Group zero, in consecutive binding order.
@@ -72,7 +74,7 @@ pub struct Node {
     pub work: Work,
 }
 
-#[derive(Clone, Debug)]
+#[derive(serde::Serialize, Clone, Debug)]
 pub enum Work {
     Compute {
         entry: String,
@@ -87,7 +89,7 @@ pub enum Work {
     },
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(serde::Serialize, Clone, Copy, Debug)]
 pub enum Count {
     /// Workgroups XYZ or vertices, instances, 1.
     Direct([u32; 3]),
@@ -101,8 +103,17 @@ pub enum Count {
 pub struct GraphSession {
     session: Session,
     schedule: encode::Schedule,
+    modules: Arc<HashMap<String, wgpu::ShaderModule>>,
     inputs: Vec<u32>,
     commands: usize,
+}
+
+// Only immutable compiled objects cross generations. In particular, no
+// bind group, input, output or history view is shared with a trial frame.
+struct Reuse {
+    device: wgpu::Device,
+    modules: Arc<HashMap<String, wgpu::ShaderModule>>,
+    pipelines: Vec<encode::Cached>,
 }
 
 impl Graph {
@@ -133,13 +144,49 @@ impl Graph {
         device: wgpu::Device,
         queue: wgpu::Queue,
     ) -> Result<GraphSession> {
+        self.build(budget, device, queue, None)
+    }
+
+    fn rebuild(
+        &self,
+        budget: Budget,
+        device: wgpu::Device,
+        queue: wgpu::Queue,
+        prior: &Reuse,
+    ) -> Result<GraphSession> {
+        ensure!(
+            device == prior.device,
+            "graph reload requires the same device"
+        );
+        self.build(budget, device, queue, Some(prior))
+    }
+
+    fn build(
+        &self,
+        budget: Budget,
+        device: wgpu::Device,
+        queue: wgpu::Queue,
+        prior: Option<&Reuse>,
+    ) -> Result<GraphSession> {
         let bytes = self.admit(budget, &device.limits())?;
-        let (mut session, modules) = Session::allocate(&self.base, budget, device, queue, bytes)?;
-        let schedule = encode::Schedule::new(&session, self, &modules)?;
-        session.stats.pipeline_builds = self.passes.len() as u64;
+        let (mut session, modules) = Session::allocate(
+            &self.base,
+            budget,
+            device,
+            queue,
+            bytes,
+            prior.map(|r| r.modules.as_ref()),
+        )?;
+        let schedule = encode::Schedule::new(
+            &mut session,
+            self,
+            &modules,
+            prior.map_or(&[], |r| r.pipelines.as_slice()),
+        )?;
         Ok(GraphSession {
             session,
             schedule,
+            modules: Arc::new(self.base.shaders.iter().cloned().zip(modules).collect()),
             inputs: self.inputs.clone(),
             commands: self.passes.len(),
         })
@@ -147,9 +194,21 @@ impl Graph {
 }
 
 impl GraphSession {
+    fn reuse(&self) -> Reuse {
+        Reuse {
+            device: self.session.device.clone(),
+            modules: self.modules.clone(),
+            pipelines: self.schedule.cached(),
+        }
+    }
+
     /// Submit sparse input writes and the entire schedule as one batch.
     /// Only a successful submission advances history. Discard after device loss.
     pub fn frame(&mut self, writes: &[Command]) -> Result<()> {
+        self.frame_if(writes, || true)
+    }
+
+    fn frame_if(&mut self, writes: &[Command], authorized: impl FnOnce() -> bool) -> Result<()> {
         let s = &mut self.session;
         ensure!(
             writes.len() <= s.budget.max_commands - self.commands,
@@ -177,6 +236,7 @@ impl GraphSession {
             self.schedule
                 .encode(encoder, s, (s.stats.submissions % 2) as usize)
         })?;
+        ensure!(authorized(), "render grant revoked");
         s.enqueue(batch)?;
         s.stats.submissions += 1;
         s.stats.commands += (writes.len() + self.commands) as u64;

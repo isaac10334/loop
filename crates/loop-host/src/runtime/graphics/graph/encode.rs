@@ -13,18 +13,66 @@ pub(super) struct Schedule {
 type Views = HashMap<View, wgpu::TextureView>;
 
 struct Step {
-    pipeline: Pipeline,
+    compiled: Cached,
+    colors: Vec<Color>,
+    depth: Option<View>,
     groups: Option<[wgpu::BindGroup; 2]>,
     count: Count,
 }
 
+#[derive(Clone)]
 enum Pipeline {
     Compute(wgpu::ComputePipeline),
+    Raster(wgpu::RenderPipeline),
+}
+
+// Match the inputs to create_*_pipeline, independent of pass order,
+// dispatch dimensions, load operations and the resources bound this frame.
+#[derive(Clone, PartialEq)]
+enum PipelineKey {
+    Compute(String),
     Raster {
-        pipeline: wgpu::RenderPipeline,
-        colors: Vec<Color>,
-        depth: Option<View>,
+        vertex: String,
+        fragment: String,
+        targets: Vec<Option<wgpu::ColorTargetState>>,
+        depth: bool,
     },
+}
+
+impl PipelineKey {
+    fn of(work: &Work, views: &Views) -> Self {
+        match work {
+            Work::Compute { entry, .. } => Self::Compute(entry.clone()),
+            Work::Raster {
+                vertex,
+                fragment,
+                colors,
+                depth,
+                ..
+            } => Self::Raster {
+                vertex: vertex.clone(),
+                fragment: fragment.clone(),
+                targets: colors
+                    .iter()
+                    .map(|c| {
+                        Some(wgpu::ColorTargetState {
+                            format: views[&c.view].texture().format(),
+                            blend: c.blend.then_some(wgpu::BlendState::ALPHA_BLENDING),
+                            write_mask: wgpu::ColorWrites::ALL,
+                        })
+                    })
+                    .collect(),
+                depth: depth.is_some(),
+            },
+        }
+    }
+}
+
+#[derive(Clone)]
+pub(super) struct Cached {
+    module: wgpu::ShaderModule,
+    key: PipelineKey,
+    pipeline: Pipeline,
 }
 
 fn allocate(device: &wgpu::Device, target: &Target) -> wgpu::Texture {
@@ -148,46 +196,26 @@ fn bind(
         })
 }
 
-impl Step {
-    fn new(
-        session: &Session,
-        node: &Node,
-        module: &wgpu::ShaderModule,
-        views: &[Views; 2],
-    ) -> Result<Self> {
-        let device = &session.device;
-        let (pipeline, count) = checked(device, || match &node.work {
-            Work::Compute { entry, groups } => (
-                Pipeline::Compute(device.create_compute_pipeline(
-                    &wgpu::ComputePipelineDescriptor {
-                        label: None,
-                        layout: None,
-                        module,
-                        entry_point: Some(entry),
-                        compilation_options: Default::default(),
-                        cache: None,
-                    },
-                )),
-                *groups,
-            ),
-            Work::Raster {
+impl PipelineKey {
+    fn compile(&self, device: &wgpu::Device, module: &wgpu::ShaderModule) -> Result<Pipeline> {
+        checked(device, || match self {
+            Self::Compute(entry) => Pipeline::Compute(device.create_compute_pipeline(
+                &wgpu::ComputePipelineDescriptor {
+                    label: None,
+                    layout: None,
+                    module,
+                    entry_point: Some(entry),
+                    compilation_options: Default::default(),
+                    cache: None,
+                },
+            )),
+            Self::Raster {
                 vertex,
                 fragment,
-                colors,
+                targets,
                 depth,
-                draw,
-            } => {
-                let targets = colors
-                    .iter()
-                    .map(|color| {
-                        Some(wgpu::ColorTargetState {
-                            format: views[0][&color.view].texture().format(),
-                            blend: color.blend.then_some(wgpu::BlendState::ALPHA_BLENDING),
-                            write_mask: wgpu::ColorWrites::ALL,
-                        })
-                    })
-                    .collect::<Vec<_>>();
-                let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            } => Pipeline::Raster(
+                device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                     label: None,
                     layout: None,
                     vertex: wgpu::VertexState {
@@ -200,10 +228,10 @@ impl Step {
                         module,
                         entry_point: Some(fragment),
                         compilation_options: Default::default(),
-                        targets: &targets,
+                        targets,
                     }),
                     primitive: Default::default(),
-                    depth_stencil: depth.map(|_| wgpu::DepthStencilState {
+                    depth_stencil: depth.then_some(wgpu::DepthStencilState {
                         format: TextureFormat::Depth32Float,
                         depth_write_enabled: Some(true),
                         depth_compare: Some(wgpu::CompareFunction::Less),
@@ -213,23 +241,45 @@ impl Step {
                     multisample: Default::default(),
                     multiview_mask: None,
                     cache: None,
-                });
-                (
-                    Pipeline::Raster {
-                        pipeline,
-                        colors: colors.clone(),
-                        depth: *depth,
-                    },
-                    *draw,
-                )
-            }
-        })?;
+                }),
+            ),
+        })
+    }
+}
+
+impl Step {
+    fn new(
+        session: &mut Session,
+        node: &Node,
+        module: &wgpu::ShaderModule,
+        views: &[Views; 2],
+        prior: &[Cached],
+    ) -> Result<Self> {
+        let device = &session.device;
+        let key = PipelineKey::of(&node.work, &views[0]);
+        let pipeline = if let Some(hit) = prior.iter().find(|c| c.module == *module && c.key == key)
+        {
+            hit.pipeline.clone()
+        } else {
+            let pipeline = key.compile(device, module)?;
+            session.stats.pipeline_builds += 1;
+            pipeline
+        };
+        let (count, colors, depth) = match &node.work {
+            Work::Compute { groups, .. } => (*groups, Vec::new(), None),
+            Work::Raster {
+                draw,
+                colors,
+                depth,
+                ..
+            } => (*draw, colors.clone(), *depth),
+        };
         let groups = if node.ports.is_empty() {
             None
         } else {
             let layout = checked(device, || match &pipeline {
                 Pipeline::Compute(p) => p.get_bind_group_layout(0),
-                Pipeline::Raster { pipeline, .. } => pipeline.get_bind_group_layout(0),
+                Pipeline::Raster(p) => p.get_bind_group_layout(0),
             })?;
             Some(checked(device, || {
                 views
@@ -238,7 +288,13 @@ impl Step {
             })?)
         };
         Ok(Self {
-            pipeline,
+            compiled: Cached {
+                module: module.clone(),
+                key,
+                pipeline,
+            },
+            colors,
+            depth,
             groups,
             count,
         })
@@ -246,10 +302,18 @@ impl Step {
 }
 
 impl Schedule {
+    pub(super) fn cached(&self) -> Vec<Cached> {
+        self.steps
+            .iter()
+            .map(|step| step.compiled.clone())
+            .collect()
+    }
+
     pub(super) fn new(
-        session: &Session,
+        session: &mut Session,
         graph: &Graph,
         modules: &[wgpu::ShaderModule],
+        prior: &[Cached],
     ) -> Result<Self> {
         let views = create_views(session, graph)?;
         let steps = graph
@@ -257,7 +321,7 @@ impl Schedule {
             .iter()
             .enumerate()
             .map(|(i, node)| {
-                Step::new(session, node, &modules[node.shader as usize], &views)
+                Step::new(session, node, &modules[node.shader as usize], &views, prior)
                     .with_context(|| format!("graph pass {i}"))
             })
             .collect::<Result<_>>()?;
@@ -275,7 +339,7 @@ impl Schedule {
         let mut attachments = Vec::new();
         for step in &self.steps {
             let group = step.groups.as_ref().map(|groups| &groups[parity]);
-            match &step.pipeline {
+            match &step.compiled.pipeline {
                 Pipeline::Compute(pipeline) => {
                     let mut pass = encoder.begin_compute_pass(&Default::default());
                     pass.set_pipeline(pipeline);
@@ -289,13 +353,9 @@ impl Schedule {
                         }
                     }
                 }
-                Pipeline::Raster {
-                    pipeline,
-                    colors,
-                    depth,
-                } => {
+                Pipeline::Raster(pipeline) => {
                     attachments.clear();
-                    attachments.extend(colors.iter().map(|color| {
+                    attachments.extend(step.colors.iter().map(|color| {
                         Some(wgpu::RenderPassColorAttachment {
                             view: &views[&color.view],
                             depth_slice: None,
@@ -311,14 +371,15 @@ impl Schedule {
                         })
                     }));
                     let depth_stencil_attachment =
-                        depth.map(|view| wgpu::RenderPassDepthStencilAttachment {
-                            view: &views[&view],
-                            depth_ops: Some(wgpu::Operations {
-                                load: wgpu::LoadOp::Clear(1.0),
-                                store: wgpu::StoreOp::Store,
-                            }),
-                            stencil_ops: None,
-                        });
+                        step.depth
+                            .map(|view| wgpu::RenderPassDepthStencilAttachment {
+                                view: &views[&view],
+                                depth_ops: Some(wgpu::Operations {
+                                    load: wgpu::LoadOp::Clear(1.0),
+                                    store: wgpu::StoreOp::Store,
+                                }),
+                                stencil_ops: None,
+                            });
                     let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                         color_attachments: &attachments,
                         depth_stencil_attachment,

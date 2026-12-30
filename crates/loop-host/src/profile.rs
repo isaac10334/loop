@@ -43,6 +43,18 @@ pub struct Linked {
     program: Option<Vec<u8>>,
 }
 
+// Ignore only the replaceable root artifact digest. Preserve all bindings and providers.
+#[cfg(feature = "loop-gpu")]
+pub(crate) fn scope(profile: &Profile) -> Result<Vec<u8>> {
+    let mut value = serde_json::to_value(profile)?;
+    for (index, node) in profile.component.iter().enumerate() {
+        if node.id == profile.root {
+            value["component"][index]["sha256"] = serde_json::Value::Null;
+        }
+    }
+    Ok(serde_json::to_vec(&value)?)
+}
+
 pub(crate) fn digest(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
 }

@@ -141,6 +141,49 @@ physical VRAM reclamation.
 cargo test --locked -p loop-host --features loop-gpu --test graphics_graph -- --include-ignored --nocapture
 ```
 
+### Replace a running graph and Component
+
+Use [reload::Renderer](graph/reload.rs) when a CPU-only application returns
+a complete checkpoint from each frame. The trusted host maps that response
+to graph input writes. The application receives no GPU, lookup, controller
+or pointer grant. The stock presenter and its profile format stay unchanged.
+
+1. Review the linked profile and graph together. Record both digests from
+   `Pins::measure` in host policy. The graph digest covers this version's
+   serialized Rust descriptor, including WGSL. Pass a matched device and
+   queue to `Renderer::from_device`. Supply a thread-safe callback that
+   checks the exact pair against current approval on every call.
+2. Choose an eight-byte ASCII alphanumeric checkpoint tag. The decoder
+   must check the entire payload and produce all writes needed to start
+   with zeroed resources and empty history. Keep it free of side effects.
+   The tag identifies a schema. Only review and application tests can
+   establish that a guest restores it correctly.
+3. Fill in events on `input()` and call `frame`. Only the initial input
+   may carry a saved checkpoint. The owner can copy `checkpoint()` after
+   success. The renderer never writes a save or updates approvals.
+4. Call `stage` with captured inputs. One worker admits the same profile
+   scope with a replaceable root digest, launches a fresh Component and
+   builds the approved graph. Both graphs together must fit the resident
+   byte limit. Allow memory for two Wasmtime instances. Unchanged shader
+   modules and matching pipelines can be shared. Each generation owns its
+   bindings, output and history.
+5. At a frame boundary call `try_apply` with the next input. On `Ok(false)`
+   keep running `frame` with that input. On `Ok(true)` the trial consumed it.
+   The trial resumes the latest committed bytes, waits for its queue fence
+   and rechecks approval before publishing. The wait also covers earlier
+   graph work and can stall the boundary. Release external views and submit
+   presentation work on the same queue before the trial.
+6. A rejected edit leaves the active guest, output and checkpoint intact.
+   Call `frame` with the unconsumed input to continue. Active revocation,
+   a failed active frame or a trial fence failure stops the renderer.
+   On device loss discard it and follow the recovery procedure above.
+   Drop joins the worker and attempts to drain outstanding submissions.
+
+The [reload test](../../../tests/graphics_graph/reload.rs) checks tagged
+state, rendered pixels, pipeline builds and live wgpu handles. Its timings
+cover host submission and a fenced trial on a small offscreen graph.
+They exclude presentation and cannot establish desktop frame pacing.
+
 ## Admit a reviewed application
 
 Run `loop compose PROFILE --output linked.wasm` when an artifact changes.
