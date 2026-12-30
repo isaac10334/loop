@@ -81,7 +81,7 @@ sha256="{}"
     Linked::load(path)
 }
 
-fn click() -> Snapshot {
+pub(crate) fn click() -> Snapshot {
     Snapshot {
         focused: true,
         focus_changed: true,
@@ -114,19 +114,20 @@ fn linked_pointer_requires_exact_grant_and_fresh_activation() -> Result<()> {
     };
     assert!(error.to_string().contains("E_POINTER_GRANT"));
     let mut denied = Instance::launch(&app, app.sha256(), Grants::default())?;
-    denied.stage_pointer(click());
-    assert_eq!(denied.frame(&denied.input())?[68], 0);
+    assert_eq!(
+        denied.frame_with_pointer(&denied.input(), Some(click()), || false)?[68],
+        0
+    );
     assert_eq!(denied.take_pointer_request(), None);
 
     let mut guest = launch("app")?;
-    guest.stage_pointer(click());
-    let response = guest.frame(&guest.input())?;
+    let response = guest.frame_with_pointer(&guest.input(), Some(click()), || false)?;
     assert_eq!(&response[..4], &[1, 1, 0, 1]);
     assert_eq!(response[68], 1);
     assert_eq!(guest.take_pointer_request(), Some(true));
     assert_eq!(guest.take_pointer_request(), None);
 
-    guest.stage_pointer(Snapshot {
+    let snapshot = Snapshot {
         capture: Capture::Granted,
         activation: false,
         focus_changed: false,
@@ -137,8 +138,8 @@ fn linked_pointer_requires_exact_grant_and_fresh_activation() -> Result<()> {
         released: 1,
         held: 2,
         ..click()
-    });
-    let response = guest.frame(&guest.input())?;
+    };
+    let response = guest.frame_with_pointer(&guest.input(), Some(snapshot), || false)?;
     assert_eq!(&response[..4], &[1, 0, 1, 0]);
     assert_eq!(&response[8..16], &(-42.5f64).to_le_bytes());
     assert_eq!(&response[32..40], &2f64.to_le_bytes());
@@ -150,16 +151,20 @@ fn linked_pointer_requires_exact_grant_and_fresh_activation() -> Result<()> {
     assert_eq!(&response[8..], &[0; 61]);
     assert_eq!(guest.take_pointer_request(), None);
     for (focused, activation) in [(true, false), (false, true)] {
-        guest.stage_pointer(Snapshot {
+        let snapshot = Snapshot {
             focused,
             activation,
             ..click()
-        });
-        assert_eq!(guest.frame(&guest.input())?[68], 0);
+        };
+        assert_eq!(
+            guest.frame_with_pointer(&guest.input(), Some(snapshot), || false)?[68],
+            0
+        );
         assert_eq!(guest.take_pointer_request(), None);
     }
-    guest.stage_pointer(click());
-    let error = guest.frame(&guest.input()).unwrap_err();
+    let error = guest
+        .frame_with_pointer(&guest.input(), Some(click()), || false)
+        .unwrap_err();
     assert!(error.to_string().contains("E_FRAME_TRAP"));
     assert!(guest.cancellation().retired());
     assert_eq!(guest.take_pointer_request(), None);

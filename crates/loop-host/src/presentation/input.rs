@@ -205,7 +205,7 @@ impl Controls {
     fn commit(&mut self, window: &impl Cursor, request: Option<bool>) -> Result<()> {
         let activation = mem::take(&mut self.activation);
         match request {
-            Some(false) => self.release(window)?,
+            Some(false) if self.captured => self.release(window)?,
             Some(true) if !self.captured => {
                 self.clear();
                 self.captured = activation

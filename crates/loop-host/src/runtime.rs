@@ -438,11 +438,6 @@ impl Instance {
     }
 
     #[cfg(any(test, all(windows, feature = "presentation")))]
-    pub(crate) fn stage_pointer(&mut self, snapshot: pointer::Snapshot) {
-        self.store.data_mut().snapshot = Some(snapshot);
-    }
-
-    #[cfg(any(test, all(windows, feature = "presentation")))]
     pub(crate) fn take_pointer_request(&mut self) -> Option<bool> {
         self.store.data_mut().request.take()
     }
@@ -471,6 +466,17 @@ impl Instance {
         input: &Input,
         cancelled: impl Fn() -> bool,
     ) -> Result<Vec<u8>> {
+        self.frame_with_pointer(input, None, cancelled)
+    }
+
+    // Keep input on the caller's stack until this instance actually runs.
+    // A successful replacement can park the current instance without calling it.
+    pub(crate) fn frame_with_pointer(
+        &mut self,
+        input: &Input,
+        snapshot: Option<pointer::Snapshot>,
+        cancelled: impl Fn() -> bool,
+    ) -> Result<Vec<u8>> {
         ensure!(!cancelled(), "E_FRAME_CANCELLED");
         ensure!(
             input.sequence == self.sequence && [input.width, input.height] == self.size,
@@ -487,16 +493,22 @@ impl Instance {
         );
         let cancellation = self.cancellation();
         ensure!(!cancellation.retired(), "E_FRAME_REVOKED");
-        let result = self.execute(input, cancelled);
+        let result = self.execute(input, snapshot, cancelled);
         if result.is_err() {
             self.store.data_mut().request = None;
             cancellation.revoke();
         }
         result
     }
-    fn execute(&mut self, input: &Input, cancelled: impl Fn() -> bool) -> Result<Vec<u8>> {
+    fn execute(
+        &mut self,
+        input: &Input,
+        snapshot: Option<pointer::Snapshot>,
+        cancelled: impl Fn() -> bool,
+    ) -> Result<Vec<u8>> {
         self.store.set_fuel(self.fuel)?;
         self.store.data_mut().request = None;
+        self.store.data_mut().snapshot = snapshot;
         self.store.data_mut().active = true;
         let answer = self
             .runner

@@ -309,10 +309,7 @@ impl App<'_> {
         let mut event = self.controls.sample(&mut input, size);
         let owner = view.instance.cancellation();
         let (enabled, approved) = view.instance.pointer_policy();
-        if enabled {
-            view.instance
-                .stage_pointer(self.controls.snapshot(approved && !self.options.scripted));
-        }
+        let snapshot = enabled.then(|| self.controls.snapshot(approved && !self.options.scripted));
         if self.options.scripted && self.report.presented == 1 {
             if !input.keys.iter().any(|key| key == "ArrowRight") {
                 input.keys.push("ArrowRight".into());
@@ -332,9 +329,9 @@ impl App<'_> {
             if !session.authorized() {
                 return Ok(Some("revoked"));
             }
-            session.frame(view, &input, &self.report.last_response, stopping)
+            session.frame(view, &input, snapshot, &self.report.last_response, stopping)
         } else {
-            view.instance.frame_with_cancel(&input, stopping)
+            view.instance.frame_with_pointer(&input, snapshot, stopping)
         };
         self.report.last_response = match result {
             Ok(response) => response,

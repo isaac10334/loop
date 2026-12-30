@@ -180,6 +180,26 @@ fn menu_edges_and_wheel_drain_once_without_auto_capture() {
 }
 
 #[test]
+fn repeated_free_or_denied_release_preserves_menu_input() {
+    let window = FakeWindow::default();
+    for approved in [true, false] {
+        let mut c = controls(&window);
+        c.button("KeyW".into(), Pressed);
+        c.handle(&mouse(MouseButton::Left, Pressed), &window)
+            .unwrap();
+        for _ in 0..2 {
+            assert_eq!(frame(&mut c, (320, 200)).keys, ["KeyW"]);
+            assert_eq!(c.snapshot(approved).held, 1);
+            c.commit(&window, Some(false)).unwrap();
+        }
+        c.handle(&mouse(MouseButton::Left, Released), &window)
+            .unwrap();
+        assert_eq!(c.snapshot(approved).released, 1);
+    }
+    assert!(window.grabs.borrow().is_empty());
+}
+
+#[test]
 fn denied_or_stale_requests_never_hide_the_cursor() {
     let window = FakeWindow::default();
     let mut c = controls(&window);
@@ -306,8 +326,7 @@ fn linked_guest_can_release_reacquire_and_trap_without_leaking_a_grab() -> Resul
         let mut input = guest.input();
         c.sample(&mut input, (640, 360).into());
         assert!(input.keys.is_empty());
-        guest.stage_pointer(c.snapshot(true));
-        let result = guest.frame(&input);
+        let result = guest.frame_with_pointer(&input, Some(c.snapshot(true)), || false);
         if tick == 5 {
             assert!(result.unwrap_err().to_string().contains("E_FRAME_TRAP"));
             assert!(guest.cancellation().retired());
