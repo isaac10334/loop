@@ -17,7 +17,7 @@ export function home(base: URL) {
     .replace('<!-- AGENT_PROMPT_WIZARD -->',renderPromptWizard(base.href).replace('id="agent-setup"',''));
 }
 export const experiments = {
-  press: 'Optical press', relay: 'Tide relay', transform: 'Rosette plotter',
+  press: 'Optical press', code: 'Code editor', relay: 'Tide relay', transform: 'Rosette plotter',
   author: 'Source desk', studio: 'Studio', counter: 'Browser counter', gears: 'Gears',
 } as const;
 export function playground() {
@@ -26,7 +26,7 @@ export function playground() {
     <p>Print once with each screen to compare the wings. Open the press to test what each processor can read.</p>
     <a href="https://github.com/isaac10334/loop/tree/main/site/press">Source ↗</a> · <a href="../blog/loop-kit-0-2-0/">Run a swap in Bun →</a></div>`);
   const sections: Record<keyof typeof experiments, string> = {
-    press,
+    press, code: `<div class="calculator"></div>`,
     relay: labMarkup('relay'), transform: labMarkup('transform'),
     author: `<h2>Source desk</h2><p>Start with a built-in sketch. To fork a specific release, <a href="../marketplace/">open its Marketplace page</a>.</p><div id="loop-workbench-root" class="loop-market" data-root="../" data-view="author"></div>`,
     studio: `<h2>Capability Studio</h2><p>Switch the process drawing the points. Revoke compute, then restore it. This local example uses Loop UI and a WebGPU or Canvas 2D display. <a href="https://github.com/isaac10334/loop/tree/main/site/studio">Source ↗</a></p><div id="loop-studio-root" class="loop-surface-mount"></div>`,

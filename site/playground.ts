@@ -1,3 +1,4 @@
+import { mountEditor } from './workbench/editor';
 import { mountLab } from './labs/app';
 import { startPress } from './press/app';
 import { mountMechanism } from './mechanism';
@@ -10,7 +11,8 @@ for (const section of sections) section.hidden = section !== selected;
 for (const link of document.querySelectorAll<HTMLAnchorElement>('[data-example]')) {
   if (link.dataset.example === name) link.setAttribute('aria-current','page');
 }
-const dispose = name === 'relay' || name === 'transform' ? mountLab(selected,name)
+const dispose = name === 'code' ? mountEditor(selected.querySelector<HTMLElement>('.calculator')!)
+  : name === 'relay' || name === 'transform' ? mountLab(selected,name)
   : name === 'press' ? startPress(selected.querySelector('[data-press]')!) : undefined;
 if (name === 'gears') mountMechanism(selected.querySelector<HTMLElement>('.mechanism')!);
 if (name === 'studio' || name === 'author') {

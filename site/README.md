@@ -88,3 +88,62 @@ The docs-specific check verifies persistent shell identity, nested paths, Back/F
 scroll restoration, late-request races, ordinary-navigation fallback, explorer filters,
 mobile navigation, and no-JavaScript links. It writes screenshots and a receipt under
 `target/docs-navigation-check`.
+
+## Compare languages in the Playground
+
+Open `/playground/?example=code#code`. Choose **Prepare offline tools** while
+connected. After it succeeds, disconnect, edit the function and `tests.txt`,
+then press Ctrl or Command + Enter. Escape cancels an active run. To compare
+routes, change the multiplier from 2 to 3 and enter `4 -> 13` and `-3 -> -8`
+on separate lines. Each language has its own local draft and shares the tests.
+**New draft** clears the current source. **Undo replace** restores it.
+**Forget local draft** removes the stored copy. The next edit saves again.
+
+| Route | Execution and output |
+| --- | --- |
+| Direct WAT | Jco 1.15.2 parses the text. The browser runs the admitted core module and assembles an import-free Component with one typed WIT export. Inspect the core disassembly before download. |
+| JavaScript and TypeScript | TypeScript 5.9.3 parses one numeric function. A restricted interpreter evaluates arithmetic, bitwise operations and local constants. The parser stays warm, each vector gets fresh locals. Preview only. |
+| Local VM trial | A fresh 128 MiB i386 Linux guest compiles WAT with WABT 1.0.32 or previews Lua 5.4.4 and GNU dc 1.07.1. VM core bytes pass the direct route’s admission checks before execution and Component assembly. |
+
+Runs accept up to 16 KiB of source and 64 signed 32-bit test pairs. The
+editor terminates the worker on cancellation, edit or timeout. Direct jobs
+get five seconds and VM jobs one minute. The guest has no host mount, shell,
+network relay or standard Lua libraries. The dc subset accepts unsigned
+literals up to nine digits and binary `+ - * / %`. No paired Node or Cloud
+executor is bound to this project. Registry access cannot grant a build.
+
+Save `project.json` for the source, tests, route, tool hashes and WAT binding.
+This is a Playground receipt. The native replay input is the separate
+`calculator.wasm` download. Use `wasm-tools validate calculator.wasm` and
+`wasmtime run --invoke 'transform(4)' calculator.wasm`. The browser tests
+the core. Native replay tests the Component. Neither supplies a Loop workspace
+manifest. See the [execution contract](../specs/toolchain-and-execution-context.md#guest-languages-and-playground-routes).
+
+### Local browser proof
+
+Build the site first. Set `PLAYWRIGHT_MODULE` to an installed Playwright module
+URL and `CHROME_PATH` to Chrome. With Node, wasm-tools and Wasmtime on PATH,
+run `node site/workbench/editor-check.mjs`. It serves only loopback, simulates
+a missing worker, repairs an evicted cache entry, disconnects Chrome and checks
+desktop and narrow layouts, repair, cancellation, timeout, export and replay.
+
+The optional VM recipe requires separate acquisition approval. Use Windows
+tar, Python 3.11+, Clang and ld.lld 22.1.2. The first two commands fetch
+pinned inputs. For offline rebuilds omit the first and drop `--download`.
+
+```powershell
+bun site/workbench/vm-host-build.ts "$env:TEMP/loop-code-vm"
+python site/workbench/vm-image.py "$env:TEMP/loop-code-vm/image" --download
+$trial = bun site/workbench/vm-trial.ts
+node site/workbench/editor-check.mjs --vm $trial
+```
+
+The local recipe stages a separate site under the temporary directory. It
+uses v86 0.5.553 with matching firmware and the Wanix Linux kernel from
+`wanix-extras` 0.4.0-rc2. A complete RAM disk contains the fixed serial
+adapter and Debian i386 tools. No remote disk blocks or precompiled answers
+are needed. The normal site build omits the VM and its controls. Keep the
+trial private. Firmware, kernel, libraries, GPL-covered dc and bundled tool
+notices need review before distribution. To roll back, close trial tabs,
+remove the trial directory, unregister the Playground service worker and
+clear its `loop-editor/` cache. Keep exported work before clearing site data.
