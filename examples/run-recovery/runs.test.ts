@@ -29,6 +29,15 @@ test('a retry pins the reviewed source and cannot switch account, environment or
   expect(inspect()).toMatchObject({ status: 'queued', queueMs: 50, attempts: [] });
 });
 
+test('cancellation before a claim stops the queue clock', () => {
+  now += 50;
+  runs.cancel(scope, id);
+  now += 1000;
+  runs.cancel(scope, id);
+  expect(inspect()).toMatchObject({ status: 'cancelled', queueMs: 50, attempts: [] });
+  expect(() => runs.claim(id, 'late')).toThrow();
+});
+
 test('heartbeat renews only a live lease and preserves its worker across the old deadline', () => {
   const { leaseMs } = inspect().limits;
   const lease = runs.claim(id, 'first');

@@ -18,6 +18,7 @@ type Run = {
   request: Request;
   limits: typeof limits;
   queued: number;
+  cancelledAt?: number;
   status: Status;
   attempts: Attempt[];
   token?: string;
@@ -87,7 +88,8 @@ export class Runs {
     const result = run.status === 'succeeded'
       ? this.db.query<{ bytes: Uint8Array }, [string]>('SELECT bytes FROM results WHERE id=?').get(id)!.bytes
       : null;
-    return { ...run, queueMs: (run.attempts[0]?.started ?? this.now()) - run.queued, result };
+    const queueEnd = run.attempts[0]?.started ?? run.cancelledAt ?? this.now();
+    return { ...run, queueMs: queueEnd - run.queued, result };
   }
 
   private update<T>(id: string, change: (run: Run, now: number) => T) {
@@ -172,10 +174,11 @@ export class Runs {
   }
 
   cancel(scope: Scope, id: string) {
-    this.update(id, run => {
+    this.update(id, (run, now) => {
       if (scopeKey(scope) !== scopeKey(run.request)) throw new Error('run unavailable');
       if (run.status === 'reconciling') run.cancelRequested = true;
       if (run.status !== 'queued' && run.status !== 'running') return;
+      run.cancelledAt = now;
       run.status = 'cancelled';
       const last = run.attempts.at(-1);
       if (last) last.outcome = 'cancelled';
