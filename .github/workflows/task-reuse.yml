@@ -1,0 +1,72 @@
+name: Rust task reuse
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - '.github/workflows/task-reuse.yml'
+      - '.github/task-reuse.sh'
+      - 'crates/loop-host/src/dag_host/**'
+      - 'crates/loop-host/src/dag_host.rs'
+      - 'crates/loop-host/src/task_dag.rs'
+      - 'crates/loop-host/src/toolchain_host.rs'
+      - 'crates/loop-core/src/task_dag.rs'
+      - 'crates/loop-core/src/toolchain.rs'
+      - 'rust-toolchain.toml'
+permissions:
+  contents: read
+concurrency:
+  group: task-reuse-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  CARGO_BUILD_JOBS: 2
+  CARGO_PROFILE_TEST_DEBUG: 0
+  HEAD_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name }}
+jobs:
+  cold:
+    if: '!github.event.pull_request.draft'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - run: bash .github/task-reuse.sh
+
+  produce:
+    if: >-
+      !github.event.pull_request.draft &&
+      github.repository == 'isaac10334/loop' &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    outputs:
+      receipt: ${{ steps.probe.outputs.receipt }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - run: bash .github/task-reuse.sh
+        id: probe
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: metadata-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/metadata
+          if-no-files-found: error
+          retention-days: 1
+
+  consume:
+    needs: produce
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      PRODUCER_RECEIPT: ${{ needs.produce.outputs.receipt }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: metadata-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/metadata
+      - run: bash .github/task-reuse.sh
