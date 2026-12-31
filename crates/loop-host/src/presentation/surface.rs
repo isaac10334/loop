@@ -16,6 +16,8 @@ pub(super) struct View {
     pub(super) device: wgpu::Device,
     pub(super) queue: wgpu::Queue,
     fault: Arc<OnceLock<String>>,
+    #[cfg(test)]
+    immediate: bool,
     reconfigure: bool,
     pub window: Arc<Window>,
 }
@@ -112,6 +114,8 @@ impl View {
             &surface.get_capabilities(&adapter).formats,
         )?;
         let blitter = wgpu::util::TextureBlitter::new(&device, config.format);
+        #[cfg(test)]
+        let surface_modes = surface.get_capabilities(&adapter).present_modes;
         let view = Self {
             instance,
             blitter,
@@ -120,6 +124,8 @@ impl View {
             device,
             queue,
             fault,
+            #[cfg(test)]
+            immediate: surface_modes.contains(&wgpu::PresentMode::Immediate),
             reconfigure: true,
             window,
         };
@@ -227,3 +233,6 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+mod replay;

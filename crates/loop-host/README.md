@@ -85,6 +85,44 @@ rollback of already committed work or transparent retry. With `presentation`,
 `presentation::run` owns one Windows event loop on the UI thread. It takes the
 same pins and grants. The standalone host needs neither CLI nor daemon at runtime.
 
+### Replay ordered input at 120 Hz
+
+With `loop-gpu`, a trusted Rust embedder can pass a finite vector of
+[`runtime::ticks::Event`](src/runtime/ticks.rs) to `Replay::new(end, next, events)`.
+Use simulation microseconds from zero. Tick indices start at zero and end before
+`end`. Each event belongs to `floor(us × 120 / 1,000,000)`. Supply at most
+100,000 ticks and 100,000 events, in time order, with at most 256 per tick.
+Equal timestamps retain source order. Action IDs and signed raw counts are
+application data. Recorded focus and capture changes grant no device access.
+
+Pass consecutive wall intervals to `advance`. Split intervals at pause boundaries.
+Each completed tick calls your simulation once with all its edges. After eight
+steps the clock drops excess whole periods and reports their count. The trace
+slows down during a stall. It never skips an edge. Pausing freezes the fractional
+phase as well. Use `alpha` only when drawing between the previous and current states.
+Save the next tick, seed, held controls and application state together with the
+trace identity. Restart at that boundary with zero fractional time. The
+[example consumer](src/runtime/ticks/tests.rs) clears holds and capture on blur
+and ignores look until recapture. Existing guest snapshots and CLI key schedules
+keep their original behavior.
+
+Run `cargo test --locked -p loop-host --all-features --lib runtime::ticks -- --nocapture`
+for the scripted cadence, stall and restart comparison. For a real Windows Vulkan
+window, build the [volume example](../../examples/composed-volume/README.md)
+at 320 × 180. Review the profile and its pinned assets before supplying the path
+and SHA-256 in `LOOP_VOLUME_PROFILE` and `LOOP_VOLUME_SHA256`. Then run
+`cargo test --locked -p loop-host --all-features --lib volume_tick_window -- --ignored --nocapture`.
+Optionally set `LOOP_VOLUME_CAPTURE` to a new file for the final packed RGBA8 output.
+
+The probe minimizes, restores and resizes its own window. It checks denied
+recapture without activation. For positive capture follow the attended steps
+below. The linked volume renders a rate-limited orbit toward the interpolated
+target. Hashes cover the seeded simulation, excluding the renderer. Jitter
+measures absolute interval error at queue present return. Scripted latency
+runs from trace time adjusted for previously dropped periods to that return.
+Both include the deliberate 250 ms stall. Neither measures physical input
+or scanout. Immediate mode runs only where the surface advertises it.
+
 ### Relative pointer input
 
 Import `loopkit:runtime/pointer@0.1.0` in the guest world and bind that exact
