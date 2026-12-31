@@ -19,6 +19,7 @@ use wasmtime::{
 use graphics::{Budget, Command, Program, Session};
 mod admission;
 pub mod graphics;
+pub mod schedule;
 pub use admission::Limits;
 
 mod bindings {

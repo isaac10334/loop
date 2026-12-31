@@ -3,7 +3,7 @@ use crate::decision::Decision;
 use anyhow::{Context, Result, ensure};
 use loop_host::{
     profile::Linked,
-    runtime::{Grants, Instance},
+    runtime::{Grants, Instance, schedule::Schedule},
 };
 use serde_json::json;
 use std::{
@@ -46,12 +46,15 @@ pub struct Options {
     /// Request a native resize and inject a key and pointer in a finite windowed run.
     #[arg(long, requires_all=["approve_plan","frames"], conflicts_with="headless")]
     exercise_surface: bool,
-    /// Repeated application-defined input keys for the first headless frame.
-    #[arg(long,requires_all=["approve_plan","headless"])]
+    /// Application-defined keys for tick zero. Desktop schedules require --frames.
+    #[arg(long, requires = "approve_plan", conflicts_with = "exercise_surface")]
     key: Vec<String>,
-    /// Deliver a key at a particular zero-based frame, e.g. 2:Space.
-    #[arg(long, requires_all=["approve_plan","headless"])]
+    /// Repeat INDEX:KEY for each held tick at 120 Hz. Omission releases the key.
+    #[arg(long, requires = "approve_plan", conflicts_with = "exercise_surface")]
     key_at: Vec<String>,
+    /// Require the exact inputTrace.sha256 for this finite key schedule.
+    #[arg(long, requires = "approve_plan")]
+    expect_input: Option<String>,
     /// Pass up to 256 KiB of application-owned checkpoint bytes to the first frame.
     #[arg(long, requires = "approve_plan")]
     restore_state: Option<PathBuf>,
@@ -204,6 +207,34 @@ fn launch(
     expected: Option<&str>,
     input: Option<named::InputApproval>,
 ) -> Result<()> {
+    let frames = options.frames.unwrap_or(1);
+    let schedule = if options.key.is_empty() && options.key_at.is_empty() {
+        ensure!(
+            options.expect_input.is_none(),
+            "E_INPUT_TRACE: supply --key or --key-at"
+        );
+        None
+    } else {
+        ensure!(
+            headless || options.frames.is_some(),
+            "E_INPUT_SCHEDULE: desktop requires --frames"
+        );
+        let mut samples: Vec<_> = options.key.into_iter().map(|key| (0, key)).collect();
+        for value in options.key_at {
+            let (tick, key) = value
+                .split_once(':')
+                .context("E_KEY_AT: expected INDEX:KEY")?;
+            samples.push((
+                tick.parse::<u64>().context("E_KEY_AT: invalid tick")?,
+                key.to_owned(),
+            ));
+        }
+        Some(Schedule::new(
+            frames.into(),
+            samples,
+            options.expect_input.as_deref(),
+        )?)
+    };
     let grants = grants(
         options.gpu_for,
         options.lookup,
@@ -230,6 +261,7 @@ fn launch(
                             capture_every: options.capture_every,
                             gpu_timing: options.gpu_timing,
                             scripted: options.exercise_surface,
+                            schedule,
                             cancelled: Some(Box::new(move || {
                                 crate::dev::cancellation_requested()
                                     || input.as_ref().is_some_and(|p| (p.revoked)())
@@ -242,6 +274,10 @@ fn launch(
             ensure!(
                 report.exit != "cancelled" && !crate::dev::cancellation_requested(),
                 "E_FRAME_CANCELLED"
+            );
+            ensure!(
+                report.input_trace.is_none() || report.exit == "frame-limit",
+                "E_INPUT_SCHEDULE: incomplete run"
             );
             ensure!(report.presented != 0, "E_FRAME_EMPTY: no presented frame");
             if let Some(output) = options.write_state {
@@ -262,23 +298,12 @@ fn launch(
                 Instance::launch(linked, &approved, grants)
             }
         })?;
-    let frames = options.frames.unwrap_or(1);
     let mut response = vec![];
-    let mut keys = BTreeMap::from([(0u32, options.key)]);
-    for value in options.key_at {
-        let (index, key) = value
-            .split_once(':')
-            .context("E_KEY_AT: expected INDEX:KEY")?;
-        let index = index.parse::<u32>()?;
-        ensure!(
-            index < frames && !key.is_empty(),
-            "E_KEY_AT: invalid frame or key"
-        );
-        keys.entry(index).or_default().push(key.to_owned());
-    }
-    for index in 0..frames {
+    for _ in 0..frames {
         let mut input = instance.input();
-        input.keys = keys.remove(&index).unwrap_or_default();
+        if let Some(schedule) = &schedule {
+            schedule.apply(&mut input)?;
+        }
         input.checkpoint = checkpoint.take();
         response = instance.frame_with_cancel(&input, crate::dev::cancellation_requested)?;
     }
@@ -300,6 +325,9 @@ fn launch(
         "response":response,
         "gpu":instance.graphics().map(|g|json!({"adapter":g.adapter(),"stats":g.stats()}))
     });
+    if let Some(schedule) = schedule {
+        report["inputTrace"] = json!(schedule.delivery(frames.into()));
+    }
     if let Some(timing) = timing {
         report["gpuTiming"] = json!(timing);
     }

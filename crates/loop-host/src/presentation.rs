@@ -49,6 +49,8 @@ pub struct Options {
     /// resize and inject ArrowRight + center pointer for one frame. This does
     /// not simulate OS events or contribute to OS input latency samples.
     pub scripted: bool,
+    /// Fixed keyboard snapshots instead of live device input. Requires a matching finite limit.
+    pub schedule: Option<crate::runtime::schedule::Schedule>,
     /// Application-defined data delivered only on the first guest frame.
     pub checkpoint: Option<Vec<u8>>,
     /// Fast, monotonic predicate polled on the UI thread, including when idle
@@ -71,6 +73,7 @@ impl Default for Options {
             capture_every: None,
             gpu_timing: false,
             scripted: false,
+            schedule: None,
             checkpoint: None,
             cancelled: None,
             development: None,
@@ -106,6 +109,15 @@ impl Options {
             self.max_frames.is_none_or(|n| n > self.warmup_frames),
             "require a frame after warmup"
         );
+        if let Some(schedule) = &self.schedule {
+            ensure!(
+                Some(schedule.frames()) == self.max_frames
+                    && !self.scripted
+                    && self.development.is_none()
+                    && self.replacement.is_none(),
+                "E_INPUT_SCHEDULE: requires a fixed instance and matching frame limit"
+            );
+        }
         ensure!(
             !self.scripted || matches!(self.max_frames, Some(3..)),
             "script requires at least three finite frames"
@@ -145,6 +157,8 @@ pub struct Report {
     pub resizes: u64,
     pub input_events: u64,
     pub scripted_inputs: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub input_trace: Option<crate::runtime::schedule::Delivery>,
     pub interval_us: Distribution,
     /// Absolute deviation of each measured interval from the target period.
     pub jitter_us: Distribution,
@@ -181,8 +195,9 @@ pub struct Report {
 /// `keys` contains held physical winit codes (`KeyA`, `ArrowLeft`, `Space`,
 /// etc.) and `MouseLeft`/`MouseMiddle`/`MouseRight`; quick taps last one frame.
 /// Pointer coordinates are output pixels from top left. Elapsed time starts at
-/// the first acquired frame. Device/surface loss and guest errors terminate the
-/// session; restart in a fresh process, never replay an uncertain submission.
+/// the first acquired frame unless a fixed keyboard schedule supplies tick time.
+/// Device/surface loss and guest errors terminate the session. Restart in a
+/// fresh process and never replay an uncertain submission.
 pub fn run(
     linked: &Linked,
     approved_sha256: &str,
@@ -191,6 +206,10 @@ pub fn run(
 ) -> Result<Report> {
     let start = Instant::now();
     options.validate()?;
+    ensure!(
+        options.schedule.is_none() || (grants.pointer.is_none() && grants.controllers.is_none()),
+        "E_INPUT_SCHEDULE: live device grants forbidden"
+    );
     Instance::check_grants(linked, approved_sha256, &grants)?;
     ensure!(
         linked.program().is_some(),
@@ -227,6 +246,11 @@ pub fn run(
     };
     event_loop.run_app(&mut app)?;
     app.report.exit = app.outcome.take().context("unexpected event loop exit")??;
+    app.report.input_trace = app
+        .options
+        .schedule
+        .take()
+        .map(|s| s.delivery(app.report.presented));
     app.report.input_events = app.controls.events;
     app.report.last_capture_sha256 = app.capture.as_deref().map(crate::profile::digest);
     std::mem::take(&mut app.timing).finish(&mut app.report);
@@ -323,10 +347,16 @@ impl App<'_> {
         let mut input = view.instance.input();
         input.elapsed_us = (acquired - *self.epoch.get_or_insert(acquired)).as_micros() as u64;
         input.checkpoint = self.options.checkpoint.take();
-        let mut event = self.controls.sample(&mut input, size);
+        let mut event = if let Some(schedule) = &self.options.schedule {
+            schedule.apply(&mut input)?;
+            None
+        } else {
+            self.controls.sample(&mut input, size)
+        };
         let owner = view.instance.cancellation();
         let (enabled, approved) = view.instance.pointer_policy();
-        let snapshot = enabled.then(|| self.controls.snapshot(approved && !self.options.scripted));
+        let snapshot = (enabled && self.options.schedule.is_none())
+            .then(|| self.controls.snapshot(approved && !self.options.scripted));
         if self
             .replacement
             .as_mut()
@@ -377,7 +407,7 @@ impl App<'_> {
             // No press or lock may cross a successful swap, including rollback.
             self.controls.reset(&view.window)?;
             self.controls.set_enabled(view.instance.pointer_policy().0);
-        } else if enabled {
+        } else if enabled && self.options.schedule.is_none() {
             if stopping() || owner.retired() {
                 return Ok(Some("cancelled"));
             }
@@ -466,6 +496,7 @@ impl ApplicationHandler for App<'_> {
                 Ok(Some(reason)) => self.stop(event_loop, Ok(reason)),
                 Err(error) => self.stop(event_loop, Err(error)),
             },
+            _ if self.options.schedule.is_some() => {}
             _ => {
                 if let Some(view) = &self.view
                     && let Err(error) = self.controls.event(&event, &view.window)
@@ -477,7 +508,7 @@ impl ApplicationHandler for App<'_> {
     }
 
     fn device_event(&mut self, event_loop: &ActiveEventLoop, _: DeviceId, event: DeviceEvent) {
-        if self.outcome.is_some() {
+        if self.outcome.is_some() || self.options.schedule.is_some() {
             return;
         }
         match event {
@@ -563,6 +594,23 @@ impl ApplicationHandler for App<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn schedule_requires_matching_limit_and_excludes_surface_probe() {
+        let mut options = Options {
+            schedule: Some(
+                crate::runtime::schedule::Schedule::new(3, [(0, "A".into())], None).unwrap(),
+            ),
+            ..Default::default()
+        };
+        assert!(options.validate().is_err());
+        options.max_frames = Some(4);
+        assert!(options.validate().is_err());
+        options.max_frames = Some(3);
+        assert!(options.validate().is_ok());
+        options.scripted = true;
+        assert!(options.validate().is_err());
+    }
 
     #[test]
     fn validate_finite_script_and_frame_budget_before_startup() {
