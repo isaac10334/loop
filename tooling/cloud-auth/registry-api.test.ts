@@ -32,7 +32,7 @@ function fixture() {
   const component = { org_id: registryOrgId, project_id: registryProjectId, release_id: releaseId, visibility: 'private',
     digest, wit_world: 'echo', requested_capabilities: [], name: 'demo', version: '1.0' };
   const state = { live: true, scopes: ['read', 'write', 'withdraw'], managed: true, writes: 0, reads: 0, hidden: false,
-    corrupt: false, forked: false, lostResponse: false, onInfo() {}, onBytes() {}, onList() {} };
+    corrupt: false, forked: false, lostResponse: false, onInfo() {}, onPin() {}, onBytes() {}, onList() {} };
   const registry = Bun.serve({ hostname: '127.0.0.1', port: 0, async fetch(req) {
     if (req.headers.get('authorization') !== `Bearer ${token}` || req.headers.has('cookie')) return new Response(null, {status:401});
     const path = new URL(req.url).pathname;
@@ -62,7 +62,14 @@ function fixture() {
       return Response.json({ component: { ...component, release_id: '3'.repeat(32), name: input.new_name, version: input.new_version,
         forked_from_digest: digest, forked_from_release_id: releaseId } });
     }
-    if (path === `/api/v1/components/${digest}` && !state.hidden && new URL(req.url).search === `?release_id=${releaseId}`) return Response.json({ component });
+    if (path === `/api/v1/components/${digest}/withdraw` && req.method === 'POST') {
+      state.writes++;
+      return Response.json({ withdrawn: releaseId });
+    }
+    if (path === `/api/v1/components/${digest}` && !state.hidden && new URL(req.url).search === `?release_id=${releaseId}`) {
+      state.onPin();
+      return Response.json({ component });
+    }
     if (path === `/api/v1/blobs/${digest}`) { state.reads++; state.onBytes(); return new Response(state.corrupt ? 'damaged' : bytes); }
     return new Response(null, {status:403});
   } });
@@ -160,6 +167,33 @@ test('a lost commit response cannot overwrite or duplicate the original fork', a
 });
 
 const upload = { wasmBase64: bytes.toString('base64') };
+for (const action of ['fork', 'retry', 'withdraw', 'publish', 'CLI publish'] as const) {
+  test(`provider revocation during Registry lookup stops ${action} before dispatch`, async () => {
+    using f = fixture();
+    const owner = await f.login();
+    let send: () => Promise<Response>;
+    if (action === 'retry') {
+      f.state.managed = false;
+      expect((await owner.send(fork)).status).toBe(503);
+      f.state.managed = true;
+      const { id } = (await f.login()).view.registry.retries[0];
+      send = () => owner.send({ action, id });
+    } else if (action === 'CLI publish') {
+      const execute = await owner.pair(publish);
+      send = () => execute(upload);
+    } else {
+      const command = action === 'fork' ? fork : action === 'withdraw' ? { action, digest, releaseId } : { ...publish, ...upload };
+      send = () => owner.send(command);
+    }
+    const revoke = () => { f.state.live = false; };
+    if (action === 'publish' || action === 'CLI publish') f.state.onInfo = revoke;
+    else f.state.onPin = revoke;
+    expect((await send()).status).toBe(403);
+    expect(f.state.live).toBe(false);
+    expect(f.state.writes).toBe(0);
+  });
+}
+
 test('project, CSRF and role gates precede Registry access, including known pins', async () => {
   using f = fixture();
   const foreign = await f.login('foreign');
@@ -285,7 +319,7 @@ test('an ambient proxy cannot receive the service bearer, including after startu
         token: 'lc_' + 'a'.repeat(64), registryOrgId: 'org_' + 'a'.repeat(16), registryProjectId: 'prj_' + 'b'.repeat(16) };
       const run = privateRegistry(config);
       process.env.HTTP_PROXY = '${proxy.url.origin}';
-      for (const check of [() => privateRegistry(config), () => run({action:'list'}, () => {})]) {
+      for (const check of [() => privateRegistry(config), () => run({action:'list'}, () => {}, async () => {})]) {
         try { await check(); process.exit(1); } catch (error) { if (!error.message.includes('without proxy')) throw error; }
       }
     `], { cwd: import.meta.dir, stdout: 'ignore', stderr: 'inherit' });

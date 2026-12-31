@@ -73,9 +73,11 @@ export function privateRegistry(config: RegistryOptions) {
     return { ...id, name: row.name, version: row.version, world: row.wit_world, capabilities: caps, parent: pin(source) ? source : undefined };
   }
 
-  return async (op: Operation, check: () => void, beforePublish?: () => Promise<void>) => {
+  return async (op: Operation, check: () => void, beforeWrite: () => Promise<void>) => {
     const signal = AbortSignal.timeout(30_000);
     async function request(path: string, body?: unknown) {
+      // Project and pin lookups may have outlived the provider session.
+      if (body) await beforeWrite();
       directOnly();
       check(); // No asynchronous gap between the local authorization check and dispatch.
       const response = await fetch(`${origin}/api/v1/${path}`, { redirect: 'error', signal,
@@ -131,8 +133,6 @@ export function privateRegistry(config: RegistryOptions) {
       if (source?.capabilities.length) throw new RegistryError(403);
       const bytes = Buffer.from(op.wasmBase64, 'base64');
       if (!bytes.length || bytes.length > maxComponentBytes || bytes.toString('base64') !== op.wasmBase64 || sha(bytes) !== op.digest) throw new RegistryError(400);
-      // Project and optional parent resolution may have outlived the identity.
-      if (beforePublish) await beforePublish();
       result = await json('components', { ...destination, org_slug: org, project_slug: slug, name: op.name, version: op.version,
         wit_world: op.world, wasm_base64: op.wasmBase64, expected_sha256: op.digest,
         forked_from_digest: source?.digest, forked_from_release_id: source?.releaseId });
