@@ -88,6 +88,7 @@ export async function acquireValidator() {
   const lifetime = new AbortController();
   return {
     workerBytes,
+    bindings: Object.freeze({ 'ffi.mbt': read('ffi.mbt'), 'contract.wit': read('contract.wit') }),
     async build({ source, helper, count }, { signal, onCompiling } = {}) {
       const stop = AbortSignal.any([lifetime.signal, AbortSignal.timeout(30000), ...(signal ? [signal] : [])]);
       stop.throwIfAborted();
