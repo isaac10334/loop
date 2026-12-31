@@ -32,12 +32,18 @@ export function evaluateReceipt(receipt: CapabilityReceipt, sourceFile: string, 
   if (!/^[a-f0-9]{64}$/i.test(receipt.artifactSha256)) {
     throw new Error(`Invalid artifactSha256 in ${sourceFile}`);
   }
+  for (const key of ['id', 'version', 'language', 'world', 'runnerProfile', 'verifiedBy', 'authorityEvidence'] as const) {
+    if (typeof receipt[key] !== 'string' || !receipt[key].trim()) throw Error('Missing ' + key + ' in ' + sourceFile);
+  }
+  if (!['supported', 'experimental', 'proposed', 'unsupported', 'untested'].includes(receipt.claimedStatus)) {
+    throw Error('Invalid claimedStatus in ' + sourceFile);
+  }
   const expiresMs = Date.parse(receipt.expiresAt);
   const recordedMs = Date.parse(receipt.recordedAt);
-  if (Number.isNaN(expiresMs) || Number.isNaN(recordedMs)) {
+  if (!Number.isFinite(now.getTime()) || !(expiresMs > recordedMs)) {
     throw new Error(`Invalid timestamps in ${sourceFile}`);
   }
-  const stale = expiresMs <= now.getTime();
+  const stale = recordedMs > now.getTime() || expiresMs <= now.getTime();
   // Hard invariant (LK-12): stale or missing evidence can NEVER render as `supported`.
   const effectiveStatus = stale && receipt.claimedStatus === 'supported'
     ? 'untested'
@@ -49,10 +55,12 @@ export function loadEvidenceMatrix(root: string, now = new Date()): EvaluatedRec
   const dir = join(root, 'receipts', 'capability-matrix');
   if (!existsSync(dir)) return [];
   const files = readdirSync(dir).filter(f => f.endsWith('.json')).sort();
-  return files.map(file => {
+  const receipts = files.map(file => {
     const raw = JSON.parse(readFileSync(join(dir, file), 'utf8')) as CapabilityReceipt;
     return evaluateReceipt(raw, `receipts/capability-matrix/${file}`, now);
   });
+  if (new Set(receipts.map(r => r.id)).size !== receipts.length) throw Error('Duplicate capability receipt');
+  return receipts;
 }
 
 export function generateEvidencePayload(root: string, now = new Date()) {
@@ -67,11 +75,15 @@ export function generateEvidencePayload(root: string, now = new Date()) {
 
 if (import.meta.main) {
   const root = resolve(import.meta.dir, '..');
-  const checkOnly = process.argv.includes('--check');
+  const [mode, cli, ...extra] = process.argv.slice(2);
+  if (extra.length || (mode === '--release' ? !cli : cli || (mode && mode !== '--check'))) {
+    throw Error('Usage: bun tooling/capability-matrix.ts [--check | --release <loop-binary>]');
+  }
   const payload = generateEvidencePayload(root);
   const target = join(root, 'site', 'generated-evidence.json');
   const serialized = JSON.stringify(payload, null, 2) + '\n';
-  if (checkOnly) {
+  if (mode) {
+    if (!payload.receiptCount) throw Error('Missing capability receipts');
     if (!existsSync(target) || readFileSync(target, 'utf8').replaceAll('\r\n', '\n') !== serialized) {
       console.error('Evidence matrix drift detected! Run `bun tooling/capability-matrix.ts` to regenerate.');
       process.exit(1);
@@ -80,7 +92,10 @@ if (import.meta.main) {
       console.error(`Found ${payload.staleCount} stale capability receipt(s); refresh before marking supported.`);
       process.exit(1);
     }
-    console.log(`Capability evidence matrix verified (${payload.receiptCount} fresh receipts, 0 drift).`);
+    if (mode === '--release') {
+      const { verifyRuntime } = await import('./runtime-evidence');
+      console.log(JSON.stringify(await verifyRuntime(resolve(cli!)), null, 2));
+    } else console.log(`Capability evidence matrix verified (${payload.receiptCount} fresh receipts, 0 drift).`);
   } else {
     writeFileSync(target, serialized);
     console.log(`Generated ${target} (${payload.receiptCount} receipts, ${payload.staleCount} stale).`);

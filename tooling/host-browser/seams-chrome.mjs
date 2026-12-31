@@ -1,11 +1,10 @@
 // Headless Chrome driver for LK-58, LK-59, and LK-60 browser seams smoke.
-import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 const [origin] = process.argv.slice(2);
 if (!origin || new URL(origin).hostname !== '127.0.0.1') throw Error('Expected a loopback origin');
-const modulePath = process.env.PLAYWRIGHT_MODULE ?? 'C:/Users/ijhar/Desktop/deepseek-harness/node_modules/.pnpm/playwright@1.61.1/node_modules/playwright/index.mjs';
-const { chromium } = await import(pathToFileURL(resolve(modulePath)).href);
+const { PLAYWRIGHT_MODULE } = process.env;
+const { chromium } = await import(PLAYWRIGHT_MODULE ? pathToFileURL(PLAYWRIGHT_MODULE).href : 'playwright');
 const browser = await chromium.launch({
   executablePath: process.env.CHROME_EXECUTABLE ?? 'C:/Program Files/Google/Chrome/Application/chrome.exe',
   headless: process.env.LOOP_HEADED !== '1',

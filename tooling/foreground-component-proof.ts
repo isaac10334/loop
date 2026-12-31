@@ -49,7 +49,8 @@ function componentSource(result: "first" | "second"): string {
         (memory $instance "memory") (realloc (func $instance "realloc")))))`;
 }
 
-export async function proveForegroundComponent(cli: string, verifyBrowser?: (candidate: { digest: Digest; bytes: Uint8Array; result: string }) => Promise<void>) {
+export async function proveForegroundComponent(cli: string | undefined, verifyBrowser?: (candidate: { digest: Digest; bytes: Uint8Array }) => Promise<string>) {
+  if (!cli && !verifyBrowser) throw Error("A foreground execution host is required");
   const root = await mkdtemp(join(tmpdir(), "loop-foreground-proof-"));
   try {
     const tool = await compiler();
@@ -83,12 +84,35 @@ export async function proveForegroundComponent(cli: string, verifyBrowser?: (can
       },
     });
     const plugin = async (args: string[], signal?: AbortSignal) => {
+      if (!cli) throw Error("Missing CLI");
       const { stdout } = await run(cli, ["plugin", "--store", join(root, "plugins"), ...args], {
         cwd: root, env: { ...process.env, PATH: "" }, windowsHide: true, timeout: 10_000, maxBuffer: 64 * 1024, signal,
       });
       return JSON.parse(stdout) as { operation: string; status: string; sha256: string; outputBase64?: string };
     };
     type Candidate = { digest: Digest; result?: string };
+    const executions: { digest: Digest; result: string }[] = [];
+    async function invoke(candidate: Candidate, signal?: AbortSignal) {
+      let result: string | undefined;
+      if (cli) {
+        const released = await plugin(["run", candidate.digest.slice(7)], signal);
+        assert.equal(released.operation, "run");
+        assert.equal(released.status, "ok");
+        assert.equal(released.sha256, candidate.digest.slice(7));
+        assert.equal(typeof released.outputBase64, "string");
+        result = Buffer.from(released.outputBase64!, "base64").toString("utf8");
+      }
+      if (verifyBrowser) {
+        const bytes = artifacts.get(candidate.digest);
+        if (!bytes || digest(bytes) !== candidate.digest) throw Error("Browser artifact bytes do not match receipt");
+        const actual = await verifyBrowser({ digest: candidate.digest, bytes: new Uint8Array(bytes) });
+        if (cli) assert.equal(actual, result);
+        result = actual;
+      }
+      assert.ok(result);
+      executions.push({ digest: candidate.digest, result });
+      candidate.result = result;
+    }
     let active: Candidate | undefined;
     const editor = { selection: 7 };
     const first = await createSourceSnapshot({ [sourcePath]: componentSource("first") });
@@ -100,25 +124,16 @@ export async function proveForegroundComponent(cli: string, verifyBrowser?: (can
         const artifact = receipt.outputs[output]!;
         const bytes = artifacts.get(artifact);
         if (!bytes || digest(bytes) !== artifact) throw Error("Preview artifact bytes do not match receipt");
-        const raw = artifact.slice(7), staged = join(root, `${raw}.wasm`);
-        await writeFile(staged, bytes);
-        const installed = await plugin(["install", staged, "--sha256", raw], signal);
-        assert.equal(installed.sha256, raw);
-        assert.equal(installed.operation, "install");
+        if (cli) {
+          const raw = artifact.slice(7), staged = join(root, `${raw}.wasm`);
+          await writeFile(staged, bytes);
+          const installed = await plugin(["install", staged, "--sha256", raw], signal);
+          assert.equal(installed.sha256, raw);
+          assert.equal(installed.operation, "install");
+        }
         return { digest: artifact };
       },
-      async health(candidate, signal) {
-        const released = await plugin(["run", candidate.digest.slice(7)], signal);
-        assert.equal(released.status, "ok");
-        assert.equal(released.sha256, candidate.digest.slice(7));
-        assert.equal(typeof released.outputBase64, "string");
-        candidate.result = Buffer.from(released.outputBase64!, "base64").toString("utf8");
-        if (verifyBrowser) {
-          const bytes = artifacts.get(candidate.digest);
-          if (!bytes || digest(bytes) !== candidate.digest) throw Error("Browser artifact bytes do not match receipt");
-          await verifyBrowser({ digest: candidate.digest, bytes: new Uint8Array(bytes), result: candidate.result });
-        }
-      },
+      health: invoke,
       // This profile is one-shot and import-free: it owns no shared writer to revoke or restore.
       quiesce() {}, resume() {},
       promote(candidate) { active = candidate; },
@@ -142,9 +157,9 @@ export async function proveForegroundComponent(cli: string, verifyBrowser?: (can
       assert.equal(owner.inspect().draft.digest, broken.digest);
       assert.equal(owner.inspect().editor, editor);
       assert.equal(editor.selection, 7);
-      const stillCallable = await plugin(["run", active!.digest.slice(7)]);
-      assert.equal(stillCallable.sha256, active!.digest.slice(7));
-      assert.equal(Buffer.from(stillCallable.outputBase64!, "base64").toString("utf8"), "second");
+      const secondArtifact = active!.digest;
+      await invoke(active!);
+      assert.equal(active!.result, "second");
       const previous = owner.inspect().previous!;
       assert.equal(previous.receipt.outputs[output], firstArtifact);
       const restore = await owner.restore(previous.generation);
@@ -154,7 +169,7 @@ export async function proveForegroundComponent(cli: string, verifyBrowser?: (can
       assert.equal(active!.result, "first");
       assert.equal(owner.inspect().draft.digest, broken.digest);
       assert.equal(owner.inspect().editor, editor);
-      return { passed: true, recipe: recipe.digest, firstArtifact, secondArtifact: `sha256:${stillCallable.sha256}`,
+      return { passed: true, recipe: recipe.digest, firstArtifact, secondArtifact, executions,
         restoredArtifact: active!.digest, compilerCalls, failedBuildRetainedDraftAndActive: true, runtime: targetProfile };
     } finally {
       await owner.dispose();

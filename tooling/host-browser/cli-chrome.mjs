@@ -22,8 +22,8 @@ async function launch(instance, operation='run', previousEpoch) {
  while(Date.now()<end){try{for(const epoch of await readdir(join(root,'.loop/instances/web',instance))){const file=join(root,'.loop/instances/web',instance,epoch,'launch.json');const record=JSON.parse(await readFile(file,'utf8'));if(record.epoch!==previousEpoch&&['awaiting-browser','active'].includes(record.state))return {child,record,file};}}catch{} if(child.exitCode!==null)throw Error(`Launch exited ${child.exitCode}: ${log.stderr}`);await new Promise(r=>setTimeout(r,50));}
  throw Error('Timed out waiting for explicit instance endpoint');
 }
-const installed=process.env.PLAYWRIGHT_MODULE??'C:/Users/ijhar/Desktop/deepseek-harness/node_modules/.pnpm/playwright@1.61.1/node_modules/playwright/index.mjs';
-const {chromium}=await import(pathToFileURL(installed).href);
+const { PLAYWRIGHT_MODULE } = process.env;
+const { chromium } = await import(PLAYWRIGHT_MODULE ? pathToFileURL(PLAYWRIGHT_MODULE).href : 'playwright');
 await mkdir(join(output,'tmp'),{recursive:true});process.env.TEMP=join(output,'tmp');process.env.TMP=join(output,'tmp');
 const context=await chromium.launchPersistentContext(join(output,'profile'),{executablePath:process.env.CHROME_EXECUTABLE??'C:/Program Files/Google/Chrome/Application/chrome.exe',headless:true,downloadsPath:join(output,'tmp'),args:['--no-first-run','--no-default-browser-check','--disable-background-networking']});
 const receipt={cli,cliSha256:createHash('sha256').update(await readFile(cli)).digest('hex'),root,output,mode,browser:context.browser()?.version(),tests:[],consoleErrors,pageErrors,failedRequests,launchLogs};
