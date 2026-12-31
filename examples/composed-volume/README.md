@@ -31,7 +31,7 @@ trusted guest. Neither pins nor compiler-generated WASI imports grant authority.
 ## Controls
 
 A presenter passes held physical key codes and pointer coordinates in output pixels
-from the top left. Headless `--key` applies on frame 0; repeat `--key-at N:CODE` for
+from the top left. On either target, `--key` applies on tick 0. Repeat `--key-at N:CODE` for
 additional frames. Movement steps once per frame. Edits fire once per press.
 
 | Input | Effect |
@@ -42,6 +42,31 @@ additional frames. Movement steps once per frame. Edits fire once per press.
 | B | Cut a diagonal bore with eight overlapping strokes |
 | MouseLeft / MouseRight | Aim in the plane through the brush and carve / fill on press |
 | H / R | Hide the brush while held / reset the scene |
+
+## Compare a fixed keyboard schedule on Windows
+
+Run this only on trusted local build output. The probe approves each target's GPU
+plan separately, rejects swapped host pins and compares checkpoints and packed
+output at ticks 7 and 9 across a camera rebase. Use a new results directory.
+
+```powershell
+python replay.py --loop loop --out out --results replay-results
+```
+
+Supply `--frames` on desktop (headless defaults to one). With either key flag,
+each successful frame advances one tick. Elapsed microseconds equal
+`floor(tick × 1000000 / 120)` even if presentation misses a slot or runs at
+another rate. Repeat a key on adjacent ticks to hold it. Omit it to release.
+Ending while held adds no release. Use at most 100,000 ticks and 100,000 key
+samples, with up to 256 distinct nonempty keys of at most 128 UTF-8 bytes per tick.
+
+The scheduled window opens without requesting focus. Close and cancellation
+remain available. Live keys, pointer and controller input are excluded, as are
+device grants and `--exercise-surface`. An interrupted schedule saves no reply.
+The JSON `inputTrace` (under `presentation` on desktop) counts completed ticks,
+key samples, presses and releases. Pass its `sha256` to `--expect-input` on
+another run to check the rate, frame limit and ordered keys per tick before
+launch. Pin the profile, host and starting checkpoint separately.
 
 ## What to inspect
 

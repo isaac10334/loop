@@ -60,6 +60,7 @@ impl View {
             event_loop.create_window(
                 Window::default_attributes()
                     .with_title(&options.title)
+                    .with_active(options.schedule.is_none())
                     .with_inner_size(PhysicalSize::<u32>::from(options.size))
                     .with_visible(false),
             )?,
