@@ -1,27 +1,9 @@
-# Portable package development proof
+# Portable package development
 
-This October 28, 2026 proof exercises a file/Git adapter. For the current Rust
-planner, derived views and proposed object-level reconciliation, start with the
-[workspace engine](../specs/derived-workspace-and-meta-graph.md). The internal
-TypeScript package below is not part of the public v0.1 npm surface.
-
-## Ownership
-
-- Loop `@loop-kit/workspace`: immutable bounded source, pinned dependency identities,
-  build provider/receipt types and checked change requests. No host application imports.
-- Loop capabilities: optional immutable WIT provenance; host reflection retains it.
-  Existing ID/version matching and cooperative lifecycle semantics remain intact.
-- Loop development tooling: actual WIT parsing/codegen, TS7.1 content mapping,
-  explicit file snapshots and GitHub REST adapter.
-- Independent `loop-svg-editor` repository: source/controller/static SVG validation,
-  one portable UI and standalone/host application public-SDK document adapters.
-- host application: current store, permissions, package preparation/installation, opened-asset
-  bindings, sandbox, production renderer and concrete compiler providers.
-
-The editor is a TypeScript web contribution. Its WIT resource contract/codegen
-proof is not a claim that the editor UI already executes as a Rust/WASM Component.
-The existing Rust CLI/application ABI is preserved and has not been promoted into
-a generic package host by this work.
+For the Rust planner, derived views and proposed object-level reconciliation,
+start with the [workspace engine](../specs/derived-workspace-and-meta-graph.md).
+The [file and Git adapter](#source-and-git-change-requests) runs from this checkout
+and needs no downstream project to run its test.
 
 ## Accept named objects locally
 
@@ -389,25 +371,29 @@ The manifest itself always participates in source identity. Paths never imply au
 case collisions, invalid OS names and oversized closures. Snapshots include exact
 UTF-8 text and dependency pins; binary dependency tarballs stay separate.
 
-```powershell
-bun run workspace snapshot C:/src/ilt/loop-svg-editor target/svg-editor-source.json
-bun run workspace change C:/src/ilt/loop-svg-editor 23652ca007ee0a950a2ad6c660d9e3d521c49072 isaac10334/loop-svg-editor target/svg-editor-change.json
-```
+With the workspace package built, run `bun test tooling/workspace.test.ts` from
+the Loop root. It creates a temporary Git repository, checks one changed file
+against its committed base and removes the fixture.
 
-The example repository name is the intended projection destination, not evidence
-that a remote repository exists. The independent local repository has no remote.
-The concrete request changes `src/ui.ts` and `test/editor.test.ts`; the adjacent
-base/next snapshot JSON makes it reviewable. Each path records its expected base
-digest, including explicit additions/deletions. Dependency-pin changes currently
-reject; lockfile projection and general merging are later contracts.
-
-Submission is a separate explicit operation:
+For your own repository, set `$project` to its root and `$repository` to its
+intended GitHub destination (`owner/repo`). Commit the manifest and source files
+there, then edit a declared file without committing. Run from the Loop root.
 
 ```powershell
-# Supply a repository-scoped credential through the process environment.
-# Do not store the credential in source, request JSON or a package.
-bun run workspace submit target/svg-editor-change.json isaac10334/loop-svg-editor main
+$base = git -C $project rev-parse HEAD
+bun run workspace snapshot $project target/source.json
+bun run workspace change $project $base $repository target/change.json
 ```
+
+Review `target/change.json` alongside `change.json.base.json` and
+`change.json.next.json` in the same directory. Each path records its expected
+base digest, including explicit additions and deletions. Dependency-pin changes
+currently reject. These local commands do not contact GitHub.
+
+Only submit a reviewed request with permission to create a branch and draft PR.
+Supply a repository-scoped credential through the process environment. Keep it
+out of source, request JSON and packages. For a destination using `main`, run
+`bun run workspace submit target/change.json $repository main`.
 
 The CLI reads `GH_TOKEN` only for submission. The injected REST provider restricts
 repository and branch namespace; verifies pinned source bytes, parent commit,
@@ -436,7 +422,35 @@ mutable VM pooling. Scripts can use only the imports compiled into that engine;
 they cannot dynamically acquire arbitrary new WIT imports. Stop owns external effects
 and worker termination, not only a cooperative guest flag.
 
-## Verification and remaining gates
+## Historical file and Git proof (October 28, 2026)
+
+The internal TypeScript workspace package was outside the public v0.1 npm surface.
+The ownership and acceptance notes below apply only to that run.
+
+### Ownership
+
+- Loop `@loop-kit/workspace`: immutable bounded source, pinned dependency identities,
+  build provider/receipt types and checked change requests. No host application imports.
+- Loop capabilities: optional immutable WIT provenance; host reflection retains it.
+  Existing ID/version matching and cooperative lifecycle semantics remain intact.
+- Loop development tooling: actual WIT parsing/codegen, TS7.1 content mapping,
+  explicit file snapshots and GitHub REST adapter.
+- Independent `loop-svg-editor` repository: source/controller/static SVG validation,
+  one portable UI and standalone/host application public-SDK document adapters.
+- host application: current store, permissions, package preparation/installation, opened-asset
+  bindings, sandbox, production renderer and concrete compiler providers.
+
+The editor is a TypeScript web contribution. Its WIT resource contract/codegen
+proof is not a claim that the editor UI already executes as a Rust/WASM Component.
+The existing Rust CLI/application ABI is preserved and has not been promoted into
+a generic package host by this work.
+
+The original request used the independent editor at base
+`23652ca007ee0a950a2ad6c660d9e3d521c49072` and changed `src/ui.ts` and
+`test/editor.test.ts`. The projection named `isaac10334/loop-svg-editor`.
+The local repository had no remote.
+
+### Verification and remaining gates
 
 The source/contract/adapter tests, packed external consumers and host application acceptance
 are recorded in host application's `docs/independent-package-proof.md`. A real fresh Rust cloud

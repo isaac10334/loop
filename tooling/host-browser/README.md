@@ -83,6 +83,11 @@ that the original bytes also work after restoring the previous selection. This
 is import-free Component evidence, not browser/native host-kit or semantic UI
 parity.
 
+Use `--browser-only` in place of the binary to run without a CLI. Both modes
+invoke B again after the invalid edit. Set `LOOP_FOREGROUND_CAPTURE` to an
+empty output directory to capture each worker result in Chrome. The screenshots
+show the test results after disposal. They do not exercise an editor UI.
+
 For actual evaluated config/installed tarballs, use:
 
 ```sh

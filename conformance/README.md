@@ -5,6 +5,48 @@ runners. This first slice of [RFC #14](../specs/multilingual-architecture-and-la
 implements a bounded part of [#16](https://github.com/isaac10334/loop/issues/16),
 not sandbox certification or the full cross-runtime matrix.
 
+## Reproduce a runtime claim
+
+Start with a clean archive of the commit under review in a new directory.
+Use the locked dependencies, installed Rust toolchain with wasm32-wasip2,
+Bun, Node, Chrome and Playwright. Set `PLAYWRIGHT_MODULE` to an existing
+Playwright entry file if Node cannot resolve `playwright`. Set
+`CHROME_EXECUTABLE` to select Chrome. Run from the archive root.
+
+```powershell
+$cli = (Get-Command loop -CommandType Application).Source
+bun run build
+bun tooling/document-component.ts
+bun tooling/capability-matrix.ts --release $cli
+```
+
+Keep the commit, binary origin and successful JSON output together. The
+[release check](../tooling/runtime-evidence.ts) reports the supplied binary's
+version and digest. Passing a locally built binary measures that build.
+Only use an installed release to report installed behavior. An error, skipped
+artifact, absent browser or inspection alone leaves execution untested.
+Discard partial output and rerun after correcting the failure.
+
+| Route | Required observation | Limit |
+| --- | --- | --- |
+| WAT, import-free `loop:cli/invoke-v1` profile | CLI help lists install, inspect and run. Wasmtime and a [Chrome worker](../tooling/host-browser/README.md) independently return first, second, second after a broken edit, then first after restore. Pins and recipe agree. | A byte export, separate from the semantic WIT world. The local builder owns the draft. |
+| Rust, [semantic-tool](../contracts/document-tool/semantic-guest/wit/world.wit) | The same Component and four grant cases pass in Chrome and the source-built native host. | This measures the host library separately from the supplied CLI. |
+| SDK | The [public inventory](../tooling/packages.ts) reports current manifest versions. Run `bun run verify` in the checkout for packed consumer checks. | The workspace coordinator is private. Local packages give no registry availability guarantee. |
+
+For individual runs use `bun tooling/foreground-component-proof.ts $cli` and
+`bun tooling/host-browser/foreground-byte-proof.ts --browser-only`.
+The browser rejects a wrong digest and an unlisted call, then checks worker
+disposal. For the other [provider roles](../specs/derived-workspace-and-meta-graph.md#one-engine-several-hosts),
+require separate consumer, denial and cleanup evidence. These runs leave
+application, UI replacement, infrastructure and other unexercised roles untested.
+
+`bun tooling/capability-matrix.ts --check` compares dated receipts with their
+site projection. It checks freshness and drift only. To challenge it in a
+disposable copy, expire a supported receipt, regenerate with
+`bun tooling/capability-matrix.ts` and repeat `--check`. The projected status
+must be `untested` and the command must fail even with matching files.
+
+
 ## Vector structure and execution
 
 [`capability-host@1.0/vectors.json`](capability-host@1.0/vectors.json) is language-neutral

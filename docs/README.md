@@ -21,24 +21,21 @@ for the publication checks, artwork recipes and division between Loop and the br
 | Understand graph objects, variants and fork updates | [Workspace engine](../specs/derived-workspace-and-meta-graph.md), [implemented boundaries](../ARCHITECTURE.md#workspace-engine) |
 | Try a working package/editor | [Workbench](../examples/workbench/README.md), [Portable development](portable-development.md), [WIT editor example](../examples/wit-editor/README.md) |
 | Use the current CLI | [CLI commands and workflow](cli.md), [Windows setup](../crates/loop-cli/WINDOWS.md) |
-| Reproduce native execution | [Windows desktop proof](windows-desktop-proof.md) |
-| Implement the next slice | [Development alpha](development-alpha/README.md), [specifications](../specs/README.md) |
+| Run the desktop starter and check a relocated CLI | [Windows development setup](../crates/loop-cli/WINDOWS.md#development-checkout-no-installed-loop-required), [standalone desktop directory](cli.md#build-a-standalone-desktop-directory) |
+| Check execution and permission claims | [Shared conformance vectors](../conformance/README.md) |
+| Plan implementation | [Specifications](../specs/README.md) |
 | Understand source-build host kits, providers and acceptance limits | [System guide](host-kits.md), [Rust/Electrobun backends](reference/desktop-hosts.md), [contract](../specs/host-kits.md), [project/help proposals](../specs/host-kits-examples.md) |
-| Review host-kit evidence and agent skill delivery | [November audit](development-alpha/host-kits-evidence.md), [skill contract](../specs/host-kits.md#8-repo-skill-and-optional-data-driven-installation) |
+| Review agent skill delivery | [Skill contract](../specs/host-kits.md#8-repo-skill-and-optional-data-driven-installation) |
 | Understand runtime terms and limits | [Runtime reference](reference/runtime.md) |
 | Run cheat-resistant oracle verification | [Oracle verification reference](reference/oracle-verification.md) |
 | Understand accounts and distribution | [Identity and distribution](reference/identity-and-distribution.md) |
 | Find and maintain repository knowledge | [Knowledge map](../knowledge/README.md), [generated catalog](../knowledge/_index.md), [maintenance operations](reference/knowledge.md) |
 | Develop with agents: knowledge owners, issues, worktrees, PRs and approvals | [Agent development workflow](reference/agent-workflow.md);  |
-| Check package/layer ownership | [Architecture](../ARCHITECTURE.md), [local evidence ledger](../ENGINEERING_PLAN.md) |
+| Check package/layer ownership | [Architecture](../ARCHITECTURE.md) |
 | Understand long-term direction (distributed OCap, compute, Loop Cloud, Loop Harness) | [Vision and north star](../VISION.md) (directional intent, not current support claims) |
 | Prepare releases | [Release workflow](../RELEASING.md) |
 
-Dates on evidence pages identify those runs. They do not establish acceptance of
-later edits. Keep actual results in the existing engineering ledgers and link the
-receipts. Record unresolved decisions in the root `QUESTIONS.md`.
-
-The alpha guide routes runtime/development gates and the supporting host-kit
-contracts through the specification index. Its former runtime,
-local-development, cloud-and-identity and repo-and-agent-map pages were merged
-into those owner specifications and the two references above.
+The engineering ledger and dated reports preserve earlier results. Their local
+paths and downstream repositories are specific to those runs. Recheck changed
+inputs before relying on a result. Record unresolved decisions in `QUESTIONS.md` at
+the repository root.

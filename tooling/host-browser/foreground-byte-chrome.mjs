@@ -3,10 +3,10 @@ import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-const [origin, temporary] = process.argv.slice(2);
+const [origin, temporary, step] = process.argv.slice(2);
 if (!origin || !temporary || new URL(origin).hostname !== '127.0.0.1') throw Error('Expected a loopback origin and temporary directory');
-const modulePath = process.env.PLAYWRIGHT_MODULE ?? 'C:/Users/ijhar/Desktop/deepseek-harness/node_modules/.pnpm/playwright@1.61.1/node_modules/playwright/index.mjs';
-const { chromium } = await import(pathToFileURL(modulePath).href);
+const { PLAYWRIGHT_MODULE } = process.env;
+const { chromium } = await import(PLAYWRIGHT_MODULE ? pathToFileURL(PLAYWRIGHT_MODULE).href : 'playwright');
 const temp = join(temporary, 'chrome-temp');
 await mkdir(temp, { recursive: true });
 process.env.TEMP = temp; process.env.TMP = temp;
@@ -23,5 +23,25 @@ try {
   await page.waitForFunction(() => typeof globalThis.foregroundByteProof === 'function');
   const result = await page.evaluate(() => globalThis.foregroundByteProof());
   if (errors.length) throw Error(`Browser errors: ${errors.join('; ')}`);
+  if (process.env.LOOP_FOREGROUND_CAPTURE) {
+    const stage = ['Build A', 'Build B', 'Failed edit · B retained', 'Restore A'][Number(step)];
+    if (!stage) throw Error('Unknown proof step');
+    await page.setViewportSize({ width: 840, height: 310 });
+    await page.evaluate(({ stage, result }) => {
+      document.body.style.cssText = 'font:18px system-ui;color:#182e43;margin:32px;background:#f3f8fb';
+      const heading = document.createElement('h1'), details = document.createElement('pre');
+      heading.textContent = stage;
+      details.style.fontSize = '16px';
+      details.textContent = [
+        'invoke-v1 returned  ' + result.result,
+        result.digest,
+        'Digest mismatch rejected  ' + result.mismatchRejected,
+        'Unknown export rejected   ' + result.unallowlistedRejected,
+        'Workers after disposal    ' + result.cleanup.workers,
+      ].join('\n');
+      document.body.append('Loop  /  Chrome worker  /  Foreground Component', heading, details);
+    }, { stage, result });
+    await page.screenshot({ path: join(process.env.LOOP_FOREGROUND_CAPTURE, 'foreground-' + Number(step) + '.png') });
+  }
   console.log(JSON.stringify({ browser: context.browser()?.version(), ...result }));
 } finally { await context.close(); }

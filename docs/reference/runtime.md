@@ -91,13 +91,13 @@ jobs each need their own completion/failure contract.
 [HK1](../../specs/host-kits.md) proposes typed kit composition and a trusted
 Rust/Bun config boundary. Kits select reviewed integrations; they do not grant
 guest authority, bridge missing ABIs or require all product/tooling code to become
-Components. [The November audit](../development-alpha/host-kits-evidence.md) keeps
-new disposable feasibility separate from the production runtime gate.
+Components. Use the [conformance runners](../../conformance/README.md) to check
+the specific host and grant behavior covered by each profile.
 
 The JS lifecycle host and Rust Wasmtime host remain separate implementations.
 The Rust CLI has its existing application world, templates and release path.
-The [native proof](../windows-desktop-proof.md) does not establish a general JS
-Component-provider adapter. The independent SVG editor is sandboxed web code.
+Running the [desktop starter](../cli.md#build-a-standalone-desktop-directory)
+does not establish a general JS Component-provider adapter.
 
 Loop's QuickJS evaluator has static `evaluate/start/dispatch/stop` exports and one
 active logical session. host application owns a worker per program instance. Calling

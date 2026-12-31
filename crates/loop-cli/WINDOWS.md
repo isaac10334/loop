@@ -330,10 +330,12 @@ from a fresh PowerShell process. It creates an external Rust project and records
 noninteractive transcripts, including expected failures. Use a prepared Cargo
 cache. The script sets offline environment variables for that process.
 
-For legacy host development, pass an absolute checkout path:
+To test a local desktop host, start at the checkout root and choose an unused
+destination outside the checkout.
 
 ```powershell
-loop-dev create hello --host-source C:\src\ilt\loop --yes
+$demo = Join-Path $env:TEMP 'loop-desktop-demo'
+loop-dev create $demo --template desktop --language rust --host-source (Get-Location).Path --yes
 ```
 
 `test-cli.ps1` copies the supplied binary to a temporary directory outside the

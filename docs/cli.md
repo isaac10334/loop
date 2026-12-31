@@ -445,9 +445,9 @@ a prerequisite. The bundled `--headless` mode runs its built-in count check; it
 is not the full `loop run` action grammar.
 
 Build refuses an existing `dist/hello` directory. Preserve or move the previous
-bundle yourself before rebuilding; the CLI does not silently replace it. See
-[recorded native/relocation evidence](windows-desktop-proof.md) for what was
-actually tested, including its clean-machine/installer limitations.
+bundle yourself before rebuilding. To check relocation, copy the entire bundle
+to a new directory and run its executable there with `--headless`. That checks the
+packaged guest on this machine. Installer and clean-machine checks are separate.
 
 ## Generated versus user-owned hosts
 
