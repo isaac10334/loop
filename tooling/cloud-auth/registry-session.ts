@@ -54,14 +54,14 @@ export function registrySession(options: RegistryOptions, desk: DeskStore, origi
       if (staged && op.action === 'publish') {
         // A previous commit may have succeeded without a reply. Never attribute
         // another publisher's matching release to this request.
-        const { releases } = await run({ action: 'list' }, check);
+        const { releases } = await run({ action: 'list' }, check, refresh);
         await refresh();
         check();
         if (releases.some((r: {name: string; version: string}) => r.name === op.name && r.version === op.version)) {
           throw new RegistryError(409);
         }
       }
-      const data = await run(op, check, staged ? refresh : undefined);
+      const data = await run(op, check, refresh);
       await refresh();
       check();
       result = Response.json({ ...data, orgId, projectId, registryOrgId, registryProjectId });
