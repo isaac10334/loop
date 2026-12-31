@@ -20,6 +20,7 @@ use graphics::{Budget, Command, Program, Session};
 mod admission;
 pub mod graphics;
 pub mod schedule;
+pub mod ticks;
 pub use admission::Limits;
 
 mod bindings {
