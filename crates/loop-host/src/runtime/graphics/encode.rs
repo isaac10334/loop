@@ -1,4 +1,4 @@
-use super::{Command, Session, checked, resources::Compiled};
+use super::{Command, Samples, Session, checked, resources::Compiled, timing::Slot};
 use anyhow::Result;
 
 impl Session {
@@ -32,8 +32,19 @@ impl Session {
         Ok(Some(staging))
     }
 
-    pub(super) fn encode(&self, commands: &[Command], bytes: u64) -> Result<wgpu::CommandBuffer> {
-        self.encode_then(commands, bytes, |_| {})
+    pub(super) fn encode_timed(
+        &self,
+        commands: &[Command],
+        bytes: u64,
+        slot: Option<&mut Slot>,
+        samples: &mut Samples,
+    ) -> Result<wgpu::CommandBuffer> {
+        let start = std::time::Instant::now();
+        let upload = self.upload(commands, bytes)?;
+        if bytes > 0 {
+            samples.push(start.elapsed());
+        }
+        self.encode(commands, upload, slot, |_| {})
     }
 
     pub(super) fn encode_then(
@@ -42,7 +53,16 @@ impl Session {
         bytes: u64,
         finish: impl FnOnce(&mut wgpu::CommandEncoder),
     ) -> Result<wgpu::CommandBuffer> {
-        let upload = self.upload(commands, bytes)?;
+        self.encode(commands, self.upload(commands, bytes)?, None, finish)
+    }
+
+    fn encode(
+        &self,
+        commands: &[Command],
+        upload: Option<wgpu::Buffer>,
+        mut slot: Option<&mut Slot>,
+        finish: impl FnOnce(&mut wgpu::CommandEncoder),
+    ) -> Result<wgpu::CommandBuffer> {
         let buffers = &self.resources.buffers;
         checked(&self.device, || {
             let mut encoder = self.device.create_command_encoder(&Default::default());
@@ -83,10 +103,21 @@ impl Session {
                     Command::Dispatch { pipeline, .. }
                     | Command::DispatchIndirect { pipeline, .. } => {
                         let state = &self.passes[pipeline as usize];
+                        let timestamp_writes = slot
+                            .as_deref_mut()
+                            .and_then(|s| s.stamp(pipeline))
+                            .map(|(query_set, i)| wgpu::ComputePassTimestampWrites {
+                                query_set,
+                                beginning_of_pass_write_index: Some(i),
+                                end_of_pass_write_index: Some(i + 1),
+                            });
                         let Compiled::Compute(pipeline) = &state.pipeline else {
                             unreachable!("validated compute pipeline")
                         };
-                        let mut pass = encoder.begin_compute_pass(&Default::default());
+                        let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                            timestamp_writes,
+                            ..Default::default()
+                        });
                         pass.set_pipeline(pipeline);
                         pass.set_bind_group(0, &state.group, &[]);
                         match *cmd {
@@ -108,6 +139,14 @@ impl Session {
                             Some(scene) => (scene, &mut first_scene),
                             None => (&self.resources.color, &mut first_color),
                         };
+                        let timestamp_writes = slot
+                            .as_deref_mut()
+                            .and_then(|s| s.stamp(pipeline))
+                            .map(|(query_set, i)| wgpu::RenderPassTimestampWrites {
+                                query_set,
+                                beginning_of_pass_write_index: Some(i),
+                                end_of_pass_write_index: Some(i + 1),
+                            });
                         let Compiled::Render(pipeline, depth) = &state.pipeline else {
                             unreachable!("validated render pipeline")
                         };
@@ -126,6 +165,7 @@ impl Session {
                         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                             color_attachments: &[Some(color)],
                             depth_stencil_attachment,
+                            timestamp_writes,
                             ..Default::default()
                         });
                         pass.set_pipeline(pipeline);
@@ -143,6 +183,9 @@ impl Session {
                         }
                     }
                 }
+            }
+            if let Some(slot) = slot {
+                slot.resolve(&mut encoder);
             }
             finish(&mut encoder);
             encoder.finish()

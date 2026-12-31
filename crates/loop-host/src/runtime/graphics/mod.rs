@@ -8,6 +8,12 @@ pub mod graph;
 mod program;
 mod readback;
 mod resources;
+mod samples;
+mod timing;
+pub use samples::Distribution;
+pub(crate) use samples::Samples;
+pub(crate) use timing::timing_features;
+pub use timing::{GpuTiming, PipelineTiming};
 mod revision;
 pub use revision::{ShaderBuild, ShaderRevision};
 pub mod shader;
@@ -54,6 +60,7 @@ pub struct Session {
     in_flight: VecDeque<wgpu::SubmissionIndex>,
     summary: Option<readback::Pending>,
     stats: Stats,
+    pub(super) timing: Option<Box<timing::Recorder>>,
 }
 
 // Buffer/pipeline creation and encoding return invalid objects on many errors.
@@ -85,6 +92,22 @@ impl Session {
     fn open_device(
         validate: impl FnOnce(&wgpu::Limits) -> Result<u64>,
     ) -> Result<(wgpu::Device, wgpu::Queue)> {
+        Self::device_for(validate, false)
+    }
+
+    pub(super) fn timed(program: &Program, budget: Budget) -> Result<Self> {
+        program.validate(budget)?;
+        let (device, queue) =
+            Self::device_for(|limits| program.validate_for(budget, limits), true)?;
+        let mut session = Self::from_device(program, budget, device, queue)?;
+        session.start_timing(false)?;
+        Ok(session)
+    }
+
+    fn device_for(
+        validate: impl FnOnce(&wgpu::Limits) -> Result<u64>,
+        timing: bool,
+    ) -> Result<(wgpu::Device, wgpu::Queue)> {
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
             backends: wgpu::Backends::VULKAN,
             ..wgpu::InstanceDescriptor::new_without_display_handle()
@@ -92,8 +115,11 @@ impl Session {
         let adapter = block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))
             .context("request Vulkan adapter")?;
         validate(&adapter.limits())?;
-        let (device, queue) = block_on(adapter.request_device(&wgpu::DeviceDescriptor::default()))
-            .context("open GPU device")?;
+        let (device, queue) = block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+            required_features: timing_features(&adapter, timing),
+            ..Default::default()
+        }))
+        .context("open GPU device")?;
         Ok((device, queue))
     }
 
@@ -166,6 +192,7 @@ impl Session {
                 stats,
                 in_flight: VecDeque::new(),
                 summary: None,
+                timing: None,
             },
             modules,
         ))
@@ -214,9 +241,25 @@ impl Session {
             self.budget,
             self.device.limits().max_compute_workgroups_per_dimension,
         )?;
+        let measuring = self.timing.as_ref().is_some_and(|t| t.active);
+        let wait = (measuring && self.in_flight.len() >= self.budget.max_in_flight)
+            .then(std::time::Instant::now);
         self.reserve()?;
-        let batch = self.encode(commands, transfers.writes)?;
-        self.enqueue(batch)?;
+        if measuring && let Some(mut timing) = self.timing.take() {
+            if let Some(start) = wait {
+                timing.wait.push(start.elapsed());
+            }
+            let (slot, upload) = timing.begin(&self.device, commands)?;
+            let batch = self.encode_timed(commands, transfers.writes, slot, upload)?;
+            let start = std::time::Instant::now();
+            self.enqueue(batch)?;
+            timing.submit.push(start.elapsed());
+            timing.submitted(&self.device)?;
+            self.timing = Some(timing);
+        } else {
+            let batch = self.encode_then(commands, transfers.writes, |_| {})?;
+            self.enqueue(batch)?;
+        }
         self.stats.submissions += 1;
         self.stats.commands += commands.len() as u64;
         self.stats.write_bytes += transfers.writes;

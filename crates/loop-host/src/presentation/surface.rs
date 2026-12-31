@@ -74,8 +74,14 @@ impl View {
             ..Default::default()
         }))
         .context("request Vulkan presentation adapter")?;
-        let (device, queue) = block_on(adapter.request_device(&Default::default()))
-            .context("open presentation device")?;
+        let (device, queue) = block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+            required_features: crate::runtime::graphics::timing_features(
+                &adapter,
+                options.gpu_timing,
+            ),
+            ..Default::default()
+        }))
+        .context("open presentation device")?;
         // Callbacks may arrive off-thread. Never access the window or guest here.
         let fault = Arc::new(OnceLock::new());
         let lost = fault.clone();
@@ -86,8 +92,11 @@ impl View {
         device.on_uncaptured_error(Arc::new(move |error: wgpu::Error| {
             let _ = errors.set(error.to_string());
         }));
-        let instance =
+        let mut instance =
             Instance::launch_on(linked, approved, grants, device.clone(), queue.clone())?;
+        if options.gpu_timing {
+            instance.graphics_mut()?.start_timing(true)?;
+        }
         let size = window.inner_size();
         let mut config = surface
             .get_default_config(&adapter, size.width, size.height)
@@ -159,7 +168,7 @@ impl View {
         }
     }
 
-    pub fn present(&self, frame: wgpu::SurfaceTexture) -> Result<()> {
+    pub fn present(&mut self, frame: wgpu::SurfaceTexture, measure: bool) -> Result<()> {
         let source = self
             .instance
             .graphics()
@@ -172,7 +181,12 @@ impl View {
         self.queue.submit([encoder.finish()]);
         self.check()?;
         self.window.pre_present_notify();
+        let start = measure.then(std::time::Instant::now);
         self.queue.present(frame);
+        if let Some(start) = start {
+            let elapsed = start.elapsed();
+            self.instance.graphics_mut()?.record_present(elapsed);
+        }
         self.check()
     }
 

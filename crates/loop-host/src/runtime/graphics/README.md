@@ -17,6 +17,45 @@ visible if the replacement fails validation.
 
 ## Program v1
 
+### Measure a fixed program
+
+Use `Instance::launch_with_gpu_timing` for a headless run or set
+`presentation::Options::gpu_timing` on Windows. Both require the usual
+profile approval and importer grants. The host requests only the optional
+timestamp feature. The guest receives no new imports or counter access.
+Use a separate run for capture, live editing or instance replacement.
+
+Each dispatch or draw, direct or indirect, contributes one duration to its
+zero-based pipeline index. A batch can resolve its first 64 pairs. Four
+reusable slots each own a query set and two 1 KiB buffers. Resolution shares
+the program submission. The host polls without waiting and reads 16 bytes
+per pair asynchronously. `queryBytes` counts these copies separately from
+image and buffer readback. Headless callers collect once with
+`finish_gpu_timing`. Windowed teardown uses the existing queue drain.
+Dropping the session retires outstanding mappings.
+
+Check `timestampQueries` first. If false, CPU measurements continue and
+every attempted pass counts as dropped. Full slots, excess passes, failed
+mappings, reversed timestamps and pairs still pending at collection also
+increase `droppedSamples`. A failed mapping retires its slot for the rest of
+the run. Check `retiredSlots` for this loss of capacity. Distributions retain
+the latest 16,384 observations
+each. Zero count means unavailable. Windowed timing skips warmup frames.
+
+* `uploadUs` measures staging allocation and CPU copies for uploading batches.
+  Use `writeBytes` and `copyBytes` for logical transfer volumes.
+* `queueWaitUs` measures each existing wait for in-flight capacity, including
+  calls that return immediately. `submitUs` covers host queue submission.
+* `gpuTiming.frameCpuUs` covers guest execution through command commit,
+  including those costs. The outer desktop `frameCpuUs` also includes host
+  work through presentation. Compare `acquireUs` and `gpuTiming.presentWaitUs`
+  for surface acquisition and the FIFO present call. Headless runs report
+  null for present wait. None of these counters establishes scanout.
+
+See the [weighted comparison](../../../../../examples/gpu-ports/README.md#check-which-pass-costs-more).
+
+### Describe the program
+
 The stock runner accepts UTF-8 JSON. This complete example draws a solid color
 when the guest submits `draw` with pipeline 0, three vertices and one instance:
 

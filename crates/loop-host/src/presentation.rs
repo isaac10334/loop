@@ -11,6 +11,7 @@ pub use replacement::{Replacement, Transition};
 mod surface;
 mod timing;
 
+pub use crate::runtime::graphics::Distribution;
 use crate::{
     profile::Linked,
     runtime::{Grants, Instance},
@@ -20,7 +21,6 @@ use input::Controls;
 use serde::Serialize;
 use std::time::{Duration, Instant};
 use surface::View;
-pub use timing::Distribution;
 use timing::{Cadence, Frame, Timing};
 use winit::{
     application::ApplicationHandler,
@@ -43,6 +43,8 @@ pub struct Options {
     /// Diagnostic only: synchronously read the resident output before every Nth
     /// present, including warmup. The ordinary path performs no capture.
     pub capture_every: Option<u64>,
+    /// Optional asynchronous Program v1 pass counters on a fixed instance.
+    pub gpu_timing: bool,
     /// Requires at least three finite frames. After the first, request an OS
     /// resize and inject ArrowRight + center pointer for one frame. This does
     /// not simulate OS events or contribute to OS input latency samples.
@@ -67,6 +69,7 @@ impl Default for Options {
             target_hz: 120,
             warmup_frames: 0,
             capture_every: None,
+            gpu_timing: false,
             scripted: false,
             checkpoint: None,
             cancelled: None,
@@ -78,6 +81,13 @@ impl Default for Options {
 
 impl Options {
     fn validate(&self) -> Result<()> {
+        ensure!(
+            !self.gpu_timing
+                || (self.capture_every.is_none()
+                    && self.development.is_none()
+                    && self.replacement.is_none()),
+            "E_GPU_TIMING: requires fixed program without capture"
+        );
         ensure!(
             self.replacement.is_none() || (self.development.is_none() && self.checkpoint.is_none()),
             "E_DEV_EXCLUSIVE"
@@ -114,8 +124,8 @@ impl Options {
     }
 }
 
-/// Timings are host wall-clock observations, not GPU timestamps or scanout.
-/// Distributions and misses exclude warmup; all other counters include it.
+/// Only gpu_timing.pipelines uses GPU timestamps. No field proves scanout.
+/// Distributions, misses and gpu_timing exclude warmup. Other counters include it.
 #[derive(Default, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Report {
@@ -126,6 +136,8 @@ pub struct Report {
     pub warmup_frames: u64,
     /// Guest program counters only, excluding host blits.
     pub gpu: crate::runtime::graphics::Stats,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gpu_timing: Option<crate::runtime::graphics::GpuTiming>,
     /// Successful FIFO queue.present calls, not confirmed displays.
     pub presented: u64,
     pub skipped: u64,
@@ -299,6 +311,10 @@ impl App<'_> {
             return Ok(None);
         };
         let acquired = Instant::now();
+        let warmup = self.report.presented < self.options.warmup_frames;
+        if self.options.gpu_timing {
+            view.instance.graphics_mut()?.measure_frame(!warmup);
+        }
         if let Some(live) = &mut self.live
             && !live.boundary(&mut view.instance)?
         {
@@ -381,9 +397,8 @@ impl App<'_> {
         } else {
             None
         };
-        view.present(frame)?;
+        view.present(frame, self.options.gpu_timing && !warmup)?;
         let now = Instant::now();
-        let warmup = self.report.presented < self.options.warmup_frames;
         self.timing.record(
             &self.clock,
             Frame {
@@ -516,7 +531,7 @@ impl ApplicationHandler for App<'_> {
     }
 
     fn exiting(&mut self, _: &ActiveEventLoop) {
-        if let Some(view) = self.view.take() {
+        if let Some(mut view) = self.view.take() {
             let start = Instant::now();
             if let Err(error) = self.controls.reset(&view.window) {
                 self.outcome = Some(Err(error));
@@ -531,6 +546,13 @@ impl ApplicationHandler for App<'_> {
                 && !matches!(self.outcome, Some(Err(_)))
             {
                 self.outcome = Some(Err(error));
+            }
+            match view.instance.finish_gpu_timing() {
+                Ok(timing) => self.report.gpu_timing = timing,
+                Err(error) if !matches!(self.outcome, Some(Err(_))) => {
+                    self.outcome = Some(Err(error))
+                }
+                Err(_) => {}
             }
             drop(view);
             self.report.teardown_us = start.elapsed().as_micros() as u64;
@@ -558,6 +580,10 @@ mod tests {
             assert!(options.validate().is_err());
         }
         options.capture_every = Some(3);
+        assert!(options.validate().is_ok());
+        options.gpu_timing = true;
+        assert!(options.validate().is_err());
+        options.capture_every = None;
         assert!(options.validate().is_ok());
         options.warmup_frames = 3;
         assert!(options.validate().is_err());
