@@ -34,6 +34,18 @@ image and buffer readback. Headless callers collect once with
 `finish_gpu_timing`. Windowed teardown uses the existing queue drain.
 Dropping the session retires outstanding mappings.
 
+For the headless CLI, `gpuTiming.pendingSamples` counts individual timestamp
+pairs whose mapping result was still unavailable at the final nonblocking
+poll. It is a subset of `droppedSamples`. Subtract it to find all other
+losses. For example, six dropped with six pending means no other losses
+were observed. Those six durations are still missing. Unsupported timestamp
+queries yield zero pending pairs. An absent field in an older or windowed
+report means the breakdown is unavailable.
+
+Rust callers can use `finish_gpu_timing_with_pending` instead of
+`finish_gpu_timing` to receive the same summary and the pending count.
+Either call consumes the report. Neither waits for late results.
+
 Check `timestampQueries` first. If false, CPU measurements continue and
 every attempted pass counts as dropped. Full slots, excess passes, failed
 mappings, reversed timestamps and pairs still pending at collection also

@@ -312,7 +312,7 @@ fn launch(
         input.checkpoint = checkpoint.take();
         response = instance.frame_with_cancel(&input, crate::dev::cancellation_requested)?;
     }
-    let timing = instance.finish_gpu_timing()?;
+    let timing = instance.finish_gpu_timing_with_pending()?;
     if let Some(output) = options.rgba {
         let pixels = instance.capture()?;
         ensure!(!crate::dev::cancellation_requested(), "E_FRAME_CANCELLED");
@@ -333,8 +333,9 @@ fn launch(
     if let Some(schedule) = schedule {
         report["inputTrace"] = json!(schedule.delivery(frames.into()));
     }
-    if let Some(timing) = timing {
+    if let Some((timing, pending)) = timing {
         report["gpuTiming"] = json!(timing);
+        report["gpuTiming"]["pendingSamples"] = json!(pending);
     }
     println!("{}", Decision::Invoked.report(report));
     Ok(())
