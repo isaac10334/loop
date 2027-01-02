@@ -55,7 +55,7 @@ function wheel(doc: Document, gear: Gear, x: number, y: number, angle = 0) {
 export function applyAppearance(root: HTMLElement, theme: string | null, variant: string | null): void {
   const doc = root.ownerDocument;
   const gear: Gear = variant === 'solar' || variant === 'lunar' ? variant : null;
-  if (theme === 'lagoon' || theme === 'orchid') root.dataset.loopPalette = theme;
+  if (theme === 'lagoon' || theme === 'orchid' || theme === 'resin') root.dataset.loopPalette = theme;
   else delete root.dataset.loopPalette;
   if (gear) root.dataset.loopGear = gear;
   else delete root.dataset.loopGear;

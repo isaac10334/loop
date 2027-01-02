@@ -7,3 +7,7 @@ declare module '*/site/appearance/panel.css' {
   const css: string;
   export default css;
 }
+declare module '*/site/appearance/resin.css' {
+  const css: string;
+  export default css;
+}

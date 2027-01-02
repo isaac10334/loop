@@ -1,4 +1,6 @@
 import { button, column, panel, row, text } from '../workbench/surface';
+import { mountControl } from './control';
+import { mountResin } from './resin';
 import { openStore, type Item, type Slot } from './store';
 import { applyAppearance } from './visual';
 
@@ -19,6 +21,13 @@ export function mountAppearance(root: HTMLElement) {
     <header><div><small>Marketplace</small><h2>Appearance</h2></div>
       <button type="button" aria-label="Close appearance">Close</button></header>
     <div class="appearance-sample"><span data-loop-preview></span><strong></strong></div>
+    <fieldset class="spring">
+      <legend>Spring feel</legend>
+      <label><input type="radio" name="spring" value="crisp"> Crisp</label>
+      <label><input type="radio" name="spring" value="soft"> Soft</label>
+      <label><input type="radio" name="spring" value="off"> Off</label>
+      <p>Saved locally. Try the handle above.<span> System motion settings keep it still.</span></p>
+    </fieldset>
     <div class="appearance-choices"></div>
     <div class="appearance-review">
       <p></p>
@@ -41,7 +50,33 @@ export function mountAppearance(root: HTMLElement) {
   document.body.append(dialog);
   const sample = find('.appearance-sample');
   const status = find('[role=status]');
-  const name = find<HTMLInputElement>('input');
+  const name = find<HTMLInputElement>('.appearance-fork input');
+  const host = desk ? 'desk' : 'site';
+  const motion = [...dialog.querySelectorAll<HTMLInputElement>('.spring input')];
+  const motionKey = 'loop-' + host + '-motion-v1';
+  const rootStyle = document.documentElement.dataset;
+  let saved = null;
+  try { saved = localStorage.getItem(motionKey); } catch { /* Session only. */ }
+  rootStyle.loopMotion = saved === 'soft' || saved === 'off' ? saved : 'crisp';
+  for (const option of motion) {
+    option.checked = rootStyle.loopMotion === option.value;
+    option.onchange = () => {
+      rootStyle.loopMotion = option.value;
+      try {
+        if (option.value === 'crisp') localStorage.removeItem(motionKey);
+        else localStorage.setItem(motionKey, option.value);
+      } catch { find('.spring p').textContent = 'Motion changed for this visit only.'; }
+    };
+  }
+  mountResin(signal);
+  const angle = mountControl(sample, signal, {
+    host, scope: 'gear-angle', label: 'Gear angle', unit: '°', min: 0, max: 360, value: 180,
+    show(value) {
+      sample.querySelectorAll('.loop-wheel').forEach((wheel, i) => {
+        wheel.setAttribute('transform', i ? `translate(207 75) rotate(${10 - value})` : `translate(75 75) rotate(${value})`);
+      });
+    },
+  });
   const children = slots.map(slot => {
     const child = panel(document, signal, ({ key }) => void act(slot, key));
     child.root.setAttribute('role', 'group');
@@ -60,6 +95,9 @@ export function mountAppearance(root: HTMLElement) {
   function paint() {
     applyAppearance(document.documentElement, store?.active.theme?.variant ?? null, store?.active.gear?.variant ?? null);
   }
+  function titleFor(item: Item) {
+    return item.source && item.name.toLowerCase() === 'resin' ? item.name + ' (fork)' : item.name;
+  }
   function render(message = '') {
     if (!store || signal.aborted) return;
     const { items, active, error, log, canRevert } = store;
@@ -68,14 +106,16 @@ export function mountAppearance(root: HTMLElement) {
     const choice = selected;
     const preview = (slot: Slot) => choice?.slot === slot ? choice : active[slot];
     applyAppearance(sample, preview('theme')?.variant ?? null, preview('gear')?.variant ?? null);
-    find('.appearance-sample strong').textContent = choice ? `Preview · ${choice.name}` : 'Installed appearance';
+    angle.refresh();
+    find('.spring').hidden = preview('theme')?.variant !== 'resin' && active.theme?.variant !== 'resin';
+    find('.appearance-sample strong').textContent = choice ? `Preview · ${titleFor(choice)}` : 'Installed appearance';
     children.forEach((child, i) => {
       const slot = slots[i]!;
       const group = items.filter(item => item.slot === slot);
       child.commit(column(slot,
         text('label', labels[slot]),
-        row('options', ...group.map(item => button('pick-' + item.id, item.name, item.name, busy))),
-        text('current', 'Installed · ' + (active[slot]?.name ?? 'Original')),
+        row('options', ...group.map(item => button('pick-' + item.id, titleFor(item), undefined, busy))),
+        text('current', 'Installed · ' + (active[slot] ? titleFor(active[slot]) : 'Original')),
         button('revert', 'Revert ' + slot, 'Revert ' + slot, blocked || !canRevert(slot))));
       for (const item of group) {
         const option = child.find('pick-' + item.id)!;
@@ -98,7 +138,10 @@ export function mountAppearance(root: HTMLElement) {
     fork.commit(button('fork', 'Save fork', undefined, blocked || !choice));
     name.disabled = blocked;
     status.textContent = error || message || '';
-    const title = (id: string | null) => items.find(item => item.id === id)?.name ?? id ?? 'Original';
+    const title = (id: string | null) => {
+      const item = items.find(item => item.id === id);
+      return item ? titleFor(item) : id ?? 'Original';
+    };
     find('ol').replaceChildren(...log.slice(-50).reverse().map(entry => {
       const line = document.createElement('li');
       line.textContent = `${entry.action} · ${entry.slot} · ${title(entry.from)} → ${title(entry.to)} · ${new Date(entry.at).toLocaleString()}`;
@@ -167,6 +210,7 @@ export function mountAppearance(root: HTMLElement) {
   find('header button').addEventListener('click', () => dialog.close(), { signal });
   dialog.addEventListener('close', () => {
     name.value = '';
+    angle.cancel();
     if (requested) {
       const url = new URL(location.href);
       url.searchParams.delete('appearance');

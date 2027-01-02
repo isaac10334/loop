@@ -5,7 +5,7 @@ export type Item = Readonly<{
   id: string;
   name: string;
   slot: Slot;
-  variant: 'lagoon' | 'orchid' | 'solar' | 'lunar';
+  variant: 'lagoon' | 'orchid' | 'resin' | 'solar' | 'lunar';
   digest: string;
   source?: string;
 }>;
@@ -17,6 +17,7 @@ export const catalog: readonly Item[] = Object.freeze(([
   { id: 'orchid', name: 'Orchid', slot: 'theme', variant: 'orchid', digest: '9590f0d54e1d927579e9a2db35c31356564dbbdb79141baf061602d62d7b62cd' },
   { id: 'solar', name: 'Solar', slot: 'gear', variant: 'solar', digest: 'd03395a64b5a0112a9121606d176d6fd8b4e16405de0ed805b424b0c9c73ee0b' },
   { id: 'lunar', name: 'Lunar', slot: 'gear', variant: 'lunar', digest: '7855d0a8a3e0999349bb68beaf550753a9661341fa6cc054a952d1c34ef643cf' },
+  { id: 'resin', name: 'Resin', slot: 'theme', variant: 'resin', digest: '26bba5b287cf0b702f8584987c4453fe16456f24bdcdb64faa2eec8da246bab0' },
 ] as const).map(item => Object.freeze(item)));
 
 type Change = Readonly<{
@@ -52,7 +53,7 @@ function check(ok: unknown, message = 'Invalid appearance history.'): asserts ok
 function replay(log: Change[], originals: readonly Item[]) {
   check(Array.isArray(log));
   const byId = new Map(originals.map(item => [item.id, item]));
-  const names = new Set(originals.map(item => item.name.toLowerCase()));
+  const names = new Set(originals.filter(item => item.id !== 'resin').map(item => item.name.toLowerCase()));
   names.add('original'); // The built-in fallback in both the picker and history.
   const active: Record<Slot, Item | null> = { theme: null, gear: null };
   const history: Record<Slot, (Item | null)[]> = { theme: [], gear: [] };
@@ -165,6 +166,8 @@ export async function openStore(storage: StoragePort | null, key: string, signal
     canRevert(slot) { return state.history[slot].length > 0; },
     async fork(id, name) {
       const { slot, digest } = find(id);
+      // Older journals may already have a fork named Resin. Reserve it only for new writes.
+      check(name.trim().toLowerCase() !== 'resin', 'Choose a different name for this fork.');
       const to = 'fork-' + crypto.randomUUID().replaceAll('-', '');
       await save({ action: 'fork', at: new Date().toISOString(), slot, from: id, to, digest, name: name.trim() });
       return find(to);

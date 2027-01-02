@@ -43,7 +43,7 @@ for (const [name,entry] of Object.entries(bundles)) {
 await writeFile(join(publication,'favicon.svg'),new Uint8Array(await Bun.file(join(root,'site/favicon.svg')).arrayBuffer()));
 await mkdir(join(publication, 'assets'), { recursive: true });
 await writeFile(join(publication, 'assets/appearance.css'), (await Promise.all(
-  ['visual', 'panel'].map(name => Bun.file(join(root, 'site/appearance', name + '.css')).text())
+  ['visual', 'panel', 'resin'].map(name => Bun.file(join(root, 'site/appearance', name + '.css')).text())
 )).join('\n'));
 for (const [source, name] of [['site/film/film.css','film.css'],['site/press/press.css','press.css'],['site/labs/labs.css','labs.css'],['site/secondary.css','secondary.css'],['site/assets/kinetic-gear.svg', 'kinetic-gear.svg'], ['site/assets/loop-display.woff2', 'loop-display.woff2'], ['site/assets/Space-Grotesk-LICENSE.txt', 'Space-Grotesk-LICENSE.txt'], ['site/assets/loop-sans.woff2', 'loop-sans.woff2'], ['site/landing.css', 'landing.css'], ['site/assets/DM-Sans-LICENSE.txt', 'DM-Sans-LICENSE.txt']]) {
   await writeFile(join(publication, 'assets', name!), new Uint8Array(await Bun.file(join(root, source!)).arrayBuffer()));

@@ -30,6 +30,22 @@ The site and desk keep separate, editable browser records. They don't sync to
 an account. Blocked storage prevents saving. If the record is damaged, review
 the reset prompt before discarding that host's history and local copies.
 
+### Tune a control
+
+Preview [Resin](https://isaac10334.github.io/loop/marketplace/?appearance=resin)
+and drag **Gear angle**. Choose **Crisp**, **Soft** or **Off** to save the
+spring feel separately. System reduced motion keeps the finish still.
+
+With any theme, choose **Configure interaction here** below the handle.
+The panel explains which rule wins. Change the distance before a drag starts,
+the width of the grab area or the step between values. Try the practice copy.
+Hold Shift for single units or press Escape to cancel a drag.
+
+**Apply locally** saves the rule for that control in this browser. **Undo**
+steps back through up to ten changes. **Reset** clears its history and restores
+the defaults. [Source desk](https://isaac10334.github.io/loop/playground/?example=author)
+has its own **Text zoom** control. Zoom leaves the draft text unchanged.
+
 ## Try the public Loop Cloud alpha
 
 Open [Marketplace](https://isaac10334.github.io/loop/marketplace/), expand

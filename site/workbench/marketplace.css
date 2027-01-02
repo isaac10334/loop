@@ -178,7 +178,7 @@
 .loop-market [data-loop-key=desk-id] {color:var(--m-sub);font:14px/1.45 var(--m-mono)}
 .loop-market [data-loop-key=desk-intro] {max-width:93ch;color:var(--m-sub)}
 .loop-market .market-editor {grid-template-rows:auto 1fr;gap:12px}
-.loop-market .market-editor textarea {min-height:218px;width:100%;padding:18px;font:15px/1.55 var(--m-mono);text-transform:none;letter-spacing:normal;resize:vertical;border-color:var(--m-rule);color:#f9edcc;background:#103c3b;caret-color:#ffc849;tab-size:2}
+.loop-market .market-editor textarea {min-height:218px;width:100%;padding:18px;font:calc(15px * var(--source-zoom,1))/1.55 var(--m-mono);text-transform:none;letter-spacing:normal;resize:vertical;border-color:var(--m-rule);color:#f9edcc;background:#103c3b;caret-color:#ffc849;tab-size:2}
 .loop-market [data-loop-key=pg-requests] {gap:10px;align-self:start}
 .loop-market [data-loop-key=pg-request-note],.loop-market [data-loop-key=pg-lifetime] {color:var(--m-sub);font-size:14px}
 .loop-market [data-loop-key=pg-cap-input] {flex:1 1 148px;width:100%;font:14px var(--m-mono)}
@@ -206,7 +206,7 @@
   .loop-market [data-loop-key=desk-title] {gap:12px}
   .loop-market [data-loop-key=desk-mode] {font-size:11px}
   .loop-market [data-loop-key=desk-id] {font-size:12px}
-  .loop-market .market-editor textarea {font-size:14px;min-height:244px;padding:12px}
+  .loop-market .market-editor textarea {font-size:calc(14px * var(--source-zoom,1));min-height:244px;padding:12px}
   .loop-market [data-loop-key=pg-actions] button {flex:auto;padding-inline:10px}
 }
 @media (prefers-reduced-motion:no-preference) and (hover:hover) {

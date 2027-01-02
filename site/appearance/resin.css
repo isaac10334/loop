@@ -1,0 +1,94 @@
+/* The desk follows the OS. Site pages own a separate light/dark switch. */
+:root[data-loop-palette=resin], .appearance-sample[data-loop-palette=resin] {
+  --paper:#e7f1ef; --panel:#f9fffd; --canvas:#cee3df;
+  --ink:#072e35; --muted:#3b5f64; --line:#98b9b6;
+  --accent:#005e65; --accent-soft:#bbebe1;
+}
+:root[data-theme=dark][data-loop-palette=resin],
+:root[data-theme=dark] .appearance-sample[data-loop-palette=resin] {
+  --paper:#0a2329; --panel:#103138; --canvas:#19434a;
+  --ink:#edfffb; --muted:#accdc9; --line:#50797a;
+  --accent:#6eead8; --accent-soft:#174a4d;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme])[data-loop-palette=resin]:has(#desk-card) {
+    --paper:#0a2329; --panel:#103138; --canvas:#19434a;
+    --ink:#edfffb; --muted:#accdc9; --line:#50797a;
+    --accent:#6eead8; --accent-soft:#174a4d;
+  }
+}
+.appearance-dialog [data-variant=resin] {
+  --swatch:radial-gradient(circle at 35% 22%,white,#56dfce 22%,#006271 60%,#2dc9be);
+}
+
+/* Keep the host's text metrics, hit rectangle and focus ring stationary.
+   Only the cast face moves. The market's stretched card links own their
+   own pseudo-elements and never become keycaps. */
+:is(:root,.appearance-sample)[data-loop-palette=resin] :is(
+  [data-scrub], button.appearance-launch, .appearance-dialog button,
+  .interaction-dialog button, .scrub-control button, #desk-card #app button,
+  .market-draft button[data-loop-key$="-btn"], #workspace button, .calculator button, .first-links a.start, .loop-lab .lab-controls button,
+  #cloud-workbench .market-links a, #cloud-workbench button:not([data-loop-key^="open:"])
+):not(:disabled,[aria-disabled=true],.appearance-sample:not([data-loop-palette=resin]) *) {
+  --resin-face:1;
+
+  &:not([data-scrub]) {
+    position:relative;
+    transform:none;
+    isolation:isolate;
+    background:transparent;
+    border-color:transparent;
+    color:#032d36;
+    box-shadow:none;
+    text-shadow:0 1px #efffffa6;
+
+    &:is([aria-pressed=true],[data-loop-key=install],[data-loop-key=connect-cloud-btn],
+      [data-loop-key=pg-build-diff-btn],[data-loop-key=run-preview-btn],.start,
+      #desk-card [data-loop-key=content] > button,.market-links a:first-child,
+      .interaction-dialog footer button:first-child) {
+      --resin-dye:linear-gradient(#11636b,#003f4b 48%,#005160 72%,#099b99);
+      color:#fff;
+      text-shadow:0 1px 2px #003035;
+    }
+    &::after {
+      content:"";
+      position:absolute;
+      pointer-events:none;
+      z-index:-1;
+      inset:-1px;
+      border-radius:inherit;
+    }
+    &:hover::after { border-color:#013843 }
+    &:active::after { outline:2px solid #0b5e69; outline-offset:-3px }
+    &:focus-visible { outline:3px solid #167ac7; outline-offset:3px }
+  }
+
+  &[data-scrub] {
+    background:
+      linear-gradient(#00161f85,transparent 40%,#ffffff6b) center / 100% 8px no-repeat,
+      linear-gradient(to right,#008688 var(--scrub-position),#89adaf 0) center / 100% 8px no-repeat;
+    & [data-thumb]::before {
+      --resin-dye:
+        linear-gradient(90deg,#003f49 2px,#eafffd 2px) center / 3px 55% no-repeat,
+        linear-gradient(90deg,#098d91,#98fff0 24%,#33bfb3 60%,#0d7b84);
+    }
+    &[data-dragging] [data-thumb]::before { outline:2px solid #004b52 }
+  }
+
+  /* Contact reflection and a narrower caustic on the opposite lip. */
+  &:not([data-scrub])::after, &[data-scrub] [data-thumb]::before {
+    --sink:var(--resin-sink,0px);
+    translate:0 var(--sink);
+    border:1px solid #065d64;
+    background:
+      radial-gradient(ellipse 52px 6px at var(--resin-x,26%) 2px,#fff 2%,#ffffffb0 27%,transparent 100%),
+      radial-gradient(ellipse 70px 10px at calc(100% - var(--resin-x,26%)) 100%,#97fff7,transparent),
+      radial-gradient(ellipse 90px 50% at var(--resin-x,26%) var(--resin-y,0%),#ffffff29,transparent),
+      linear-gradient(112deg,transparent 12%,#fff2 17%,transparent 28%,transparent 73%,#08596812 80%,transparent 90%),
+      var(--resin-dye,linear-gradient(#d8fffc,#a7ebe6 45%,#93dcd8 72%,#4ab8b6));
+    box-shadow:
+      inset 0 1px 1px white,inset 1px 0 2px #fff9,inset -1px 0 2px #004b5577,
+      inset 0 -2px 1px #a7fff4,inset 0 -4px 3px #01566463,
+      0 calc(3px - var(--sink)) #09525b,0 calc(5px - var(--sink)) 5px -2px #002c3666;
+  }
+}

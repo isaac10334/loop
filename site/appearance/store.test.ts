@@ -12,7 +12,7 @@ function memory() {
 test('each host independently replays verified forks, installs and slot-specific undo', async () => {
   const storage = memory();
   const store = await openStore(storage, 'site');
-  expect(store.items).toHaveLength(4);
+  expect(store.items).toHaveLength(5);
   for (const { slot, variant, digest } of catalog) {
     expect(new Bun.SHA256().update(JSON.stringify({ slot, variant })).digest('hex')).toBe(digest);
   }
@@ -128,7 +128,7 @@ test('a full set of fork choices still allows installation and rollback', async 
   await store.install(store.items.at(-1)!.id);
   await store.revert('theme');
   const restored = await openStore(storage, 'site');
-  expect(restored.items).toHaveLength(68);
+  expect(restored.items).toHaveLength(69);
   expect(restored.active.theme).toBeNull();
 });
 
@@ -143,4 +143,18 @@ test('disposed stores cannot commit changes even without Web Locks', async () =>
   await expect(store.install('lunar')).rejects.toThrow();
   await expect(store.revert('gear')).rejects.toThrow();
   expect(storage.getItem('site')).toEqual(before);
+});
+
+test('a pre-existing Resin fork keeps its identity and pin', async () => {
+  const storage = memory();
+  const store = await openStore(storage, 'site');
+  const fork = await store.fork('orchid', 'Older');
+  await store.install(fork.id);
+  storage.setItem('site', storage.getItem('site')!.replace('Older', 'Resin'));
+  const restored = await openStore(storage, 'site');
+  expect(restored.active.theme).toEqual({ ...fork, name: 'Resin' });
+  await restored.install('resin');
+  await restored.revert('theme');
+  expect(restored.active.theme?.id).toBe(fork.id);
+  await expect(store.fork('solar', 'RESIN')).rejects.toThrow('different name');
 });
