@@ -288,10 +288,9 @@ export function mountAuthor(container: HTMLElement, signal: AbortSignal,
   const source = doc.createElement('div');
   source.append(label);
   container.append(heading.root, source, view.root, next);
-  const baseSize = parseFloat(win.getComputedStyle(editor).fontSize);
   mountControl(source, signal, {
     host: 'site', scope: 'source-zoom', label: 'Text zoom', unit: '%', min: 75, max: 200, value: 100,
-    show(value) { editor.style.fontSize = value === 100 ? '' : baseSize * value / 100 + 'px'; },
+    show(value) { editor.style.setProperty('--source-zoom', String(value / 100)); },
   });
 
   let active: Generation = { number: 1, source: seed.source, capabilities: seed.capabilities, sha256: seed.sha256 };

@@ -167,7 +167,9 @@ try {
     }
     if (host === 'site') {
       await page.emulateMedia({ reducedMotion: 'no-preference' });
-      await page.goto(new URL('../playground/?example=author', site).href);
+      await button(dialog, 'Close appearance').click();
+      await button(page, 'Notes editor').click();
+      await button(page, 'Fork in Playground').click();
       const zoom = page.getByRole('slider', { name: 'Text zoom', exact: true });
       const editor = page.getByLabel('Playground Source');
       const source = await editor.inputValue();
@@ -184,6 +186,14 @@ try {
       await zoom.evaluate(el => el.scrollIntoView({ block: 'center' }));
       const check = page.getByRole('button', { name: 'Check & compare' });
       assert(await check.evaluate(el => getComputedStyle(el).getPropertyValue('--resin-face')));
+      await shot('market-editor');
+      await page.goto(new URL('../playground/?example=author', site).href);
+      const standalone = await fontSize();
+      await zoom.press('ArrowRight');
+      assert.equal(await value(zoom), 110);
+      assert(await fontSize() > standalone);
+      assert.equal(await editor.inputValue(), source);
+      await zoom.evaluate(el => el.scrollIntoView({ block: 'center' }));
       await shot('editor');
       await page.locator('.appearance-launch').click();
       await slider.press('ArrowRight');
