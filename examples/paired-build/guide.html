@@ -41,6 +41,13 @@ pre{background:#f3f5ef;border-radius:10px;padding:15px;white-space:pre-wrap;marg
 #answer{display:block;font-size:clamp(108px,22vw,164px);line-height:1.12;letter-spacing:-.08em;padding-right:.08em}
 #verified p,#verified small{color:inherit}
 #status{font-weight:600;color:var(--green)}
+#recovery{border-left:5px solid var(--green)}
+#recovery[data-alert=true]{background:#fff6e4;border-color:#ba7517}
+#summary{width:auto;margin:0;background:transparent;padding:0;font:inherit;line-height:1.6}
+#recovery hr{border:0;border-top:1px solid var(--line);margin:18px 0}
+#recovery .row{justify-content:space-between;flex-wrap:wrap}
+#recovery small{margin-bottom:0}
+#copyReceipt{color:var(--green);border-color:var(--green)}
 #error{padding:14px;background:#ffede4;color:#7c2b12;border-radius:10px;overflow-wrap:anywhere}
 #path{white-space:pre-wrap}
 [hidden]{display:none!important}
@@ -58,6 +65,13 @@ pre{background:#f3f5ef;border-radius:10px;padding:15px;white-space:pre-wrap;marg
 <section id="verified" hidden>
   <h2>Verified result</h2><strong id="answer"></strong>
   <p id="proof"></p><small id="digest"></small>
+</section>
+<section id="recovery" hidden>
+  <h2 id="outcome" role="status"></h2>
+  <p id="advice"></p>
+  <hr>
+  <div class="row"><pre id="summary"></pre><button id="copyReceipt">Copy receipt</button></div>
+  <small>Only the summary above is copied. Keep the full page and run ID private.</small>
 </section>
 <section id="choose" hidden>
   <div id="routes" class="row">

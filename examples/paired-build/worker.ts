@@ -20,7 +20,7 @@ function invoke(executable: string, action: '--version' | 'parse') {
 export class Builder {
   private readonly runs: Runs;
 
-  constructor(path: string, now?: () => number) {
+  constructor(path: string, private readonly now: () => number = Date.now) {
     this.runs = new Runs(path, now, { source, artifactDigest });
   }
 
@@ -40,9 +40,9 @@ export class Builder {
   }
 
   progress(id: string) {
-    const { attempts, limits, status } = this.runs.inspect(scope, id);
+    const { attempts, limits, status, usage } = this.runs.inspect(scope, id);
     return {
-      id, status, attempts: attempts.length, maxAttempts: limits.maxAttempts,
+      id, status, usage, observed: this.now(), attempts: attempts.length, maxAttempts: limits.maxAttempts,
       expires: status === 'running' ? attempts.at(-1)?.expires : undefined,
       deadline: attempts.length ? attempts[0].started + limits.maxRunMs : undefined,
     };

@@ -20,11 +20,12 @@ export function controls(binary: string, network: boolean, owner?: Record<Route,
     local?: Client; remote?: string; confirmed?: string; session?: Session; busy?: boolean;
   };
   let active: Active | undefined;
-  function state() {
-    const run = route && owner?.[route].status();
+  function state(selected = route) {
+    const run = selected && owner?.[selected].status();
+    const progress = run && 'attempts' in run ? run : undefined;
     return {
-      role, network, route, code: active?.code, path: active?.path, error: active?.error,
-      ...(run || { id: route && saved[route] }),
+      role, network, route: selected, code: active?.code, path: active?.path, error: active?.error,
+      id: progress?.id ?? (route && saved[route]), status: run?.status, progress,
     };
   }
 
@@ -88,7 +89,11 @@ export function controls(binary: string, network: boolean, owner?: Record<Route,
   }
 
   async function command(action: string, args: Record<string, string>) {
-    if (action === 'state') return state();
+    if (action === 'state') {
+      // A restarted owner can inspect the selected journal before granting access.
+      if (owner && !active) return state(args.route === 'direct' ? 'direct' : 'relay');
+      return state();
+    }
     if (action === 'reset' || action === 'stop') {
       await reset();
       return state();
