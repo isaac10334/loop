@@ -5,12 +5,16 @@ import { mkdir } from 'node:fs/promises';
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE);
 const base = new URL((process.env.DOCS_ORIGIN ?? 'http://127.0.0.1:3098/loop').replace(/\/+$/, '') + '/');
 assert(['localhost', '127.0.0.1'].includes(base.hostname));
-const evidence = 'target/workspace-' + Date.now();
+const evidence = process.env.PROOF ?? 'target/workspace-' + Date.now();
 await mkdir(evidence, { recursive: true });
 const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH });
 try {
   for (const width of [390, 1440]) {
-    const page = await browser.newPage({ viewport: { width, height: 900 }, reducedMotion: 'reduce' });
+    const viewport = { width, height: width === 390 ? 844 : 900 };
+    const page = await browser.newPage({
+      viewport, reducedMotion: 'reduce',
+      recordVideo: process.env.VIDEO === '1' ? { dir: evidence, size: viewport } : undefined,
+    });
     page.setDefaultTimeout(5000);
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
@@ -26,7 +30,12 @@ try {
       if (approve !== undefined) page.once('dialog', dialog => approve ? dialog.accept() : dialog.dismiss());
       await action(key).press('Enter');
     };
-    await page.goto(new URL('#workspace', base).href, { waitUntil: 'networkidle' });
+    await page.goto(base.href, { waitUntil: 'networkidle' });
+    await page.screenshot({ path: evidence + '/' + width + '-home.png' });
+    await page.locator('.first-links a[href="#workspace"]').press('Enter');
+    await page.waitForURL(url => url.hash === '#workspace');
+    assert.match(await workspace.locator('[data-guide]').innerText(), /Acquire/);
+    assert(await action('phase').isHidden());
     await fits();
     assert(await expand.isDisabled());
     await workspace.locator('[data-inspect]').focus();
@@ -47,6 +56,8 @@ try {
     await shot('denied');
     await press('authorize', true);
     await press('activate');
+    assert(await expand.evaluate(el => el === document.activeElement));
+    assert.match(await workspace.locator('[data-guide]').innerText(), new RegExp('Expand \\+' + step));
     const expected = 'nocturne:02 / layout@1 / ' + step + 'px';
     assert.equal(await workspace.locator('[data-editor]').innerText(), expected);
     assert.equal(await workspace.locator('[data-preview-pin]').innerText(), expected);
@@ -92,7 +103,12 @@ try {
     assert.equal(await workspace.locator('[data-editor]').innerText(), 'Unbound');
     await fits();
     assert.deepEqual(errors, []);
+    const video = page.video();
     await page.close();
+    if (video) {
+      await video.saveAs(evidence + '/' + width + '-workspace.webm');
+      await video.delete();
+    }
     console.log(width, 'keyboard, pins, denial, rollback and reload passed', evidence);
   }
 } finally { await browser.close(); }

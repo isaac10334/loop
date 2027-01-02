@@ -20,10 +20,10 @@
 .intro-copy>p { font-size:clamp(17px,1.48vw,22px); letter-spacing:-.018em; max-width:36ch; line-height:1.45 }
 .first-links { display:flex; align-items:center; gap:30px; margin-top:30px; font-weight:600 }
 .first-links .start { display:flex; align-items:center; background:var(--ink); color:var(--paper); text-decoration:none; padding:14px 22px; gap:26px; border-radius:50px; line-height:1.2 }
-.first-links .start:hover { color:var(--paper); background:var(--accent) }
+.product-page .first-links .start:hover { color:var(--paper); background:var(--ink) }
 .product-intro { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:3%; align-items:center; padding:clamp(36px,4vw,66px) 0 }
 .product-intro .intro-copy { padding:0 }
-.product-page .product-intro h1 { margin:.42em 0; font-size:clamp(32px,4.15vw,58px); line-height:1.06; letter-spacing:-.05em }
+.product-page .product-intro h1 { margin:.42em 0; font-size:clamp(32px,5.1vw,72px); line-height:1.06; letter-spacing:-.05em }
 .product-intro .release { font:550 15px/1.45 'Loop Sans',sans-serif; text-transform:none; letter-spacing:0; color:var(--accent) }
 #browser-app { border-top:1px solid var(--line); padding-block:18px 40px }
 .product-page .lab-intro h2 { font-size:clamp(28px,3vw,40px) }
@@ -57,8 +57,20 @@
 #install p { margin:12px 0 8px; color:var(--muted); line-height:1.5 }
 #install p code { color:var(--ink); font-size:.94em; white-space:nowrap }
 .install-options,.sample-links,.more-tools { display:flex; flex-wrap:wrap; align-items:center; gap:10px 20px; font-size:15px; font-weight:550 }
-.product-page .first-links { margin-top:24px; flex-wrap:wrap; gap:12px 24px }
-.product-page .first-links .start { min-height:46px; padding:12px 18px; gap:16px }
+.product-page .first-links { margin:20px 0; flex-wrap:wrap; gap:12px 24px }
+.proof-sheet {
+  min-width:0;
+  background:radial-gradient(circle,color-mix(in srgb,var(--ink) 15%,transparent) .9px,transparent 1px) center/14px 14px,var(--canvas);
+  border:1px solid var(--line);
+  padding:clamp(8px,1.3vw,20px);
+  border-radius:4px;
+}
+.plate-label { display:flex; justify-content:space-between; align-items:center; color:var(--muted); font:600 13px/1.5 var(--mono); text-transform:uppercase; letter-spacing:.06em }
+.plate-label span { color:var(--accent) }
+.proof-sheet .press-preview { margin:auto }
+.proof-sheet [data-message] { background:var(--canvas); padding:4px; min-height:2em }
+.intro-guides { display:flex; gap:18px; font-size:15px; font-weight:550; margin-top:6px }
+.product-page .first-links .start { background:var(--accent); min-height:46px; padding:12px 18px; gap:16px }
 .product-page .field-note { grid-template-columns:.94fr 1.06fr; gap:6%; align-items:center; padding-block:clamp(42px,5vw,78px) }
 .product-page .field-note h2 { font-size:clamp(28px,3vw,40px); letter-spacing:-.055em; text-wrap:balance }
 .product-page .field-note p:not(.folio) { max-width:54ch }
@@ -71,7 +83,7 @@
 @media(max-width:760px) {
   .product-page .product-intro,.product-page .field-note { grid-template-columns:100%; gap:28px; padding-block:30px }
   .product-intro .intro-copy>p { font-size:16px; margin-bottom:18px }
-  .product-page .product-intro h1 { font-size:clamp(27px,8.6vw,48px) }
+  .product-page .product-intro h1 { font-size:clamp(27px,10.6vw,48px) }
   #install .code-block { padding-inline:12px }
   #install p { font-size:14px }
   .product-page .first-links { margin-top:18px; gap:12px }
@@ -181,13 +193,16 @@
 #workspace :is([data-expand],[data-manager] button):enabled { background:var(--ink); color:var(--paper) }
 #workspace button:enabled:hover { border-color:var(--accent); background:var(--accent); color:var(--paper) }
 #workspace button:disabled { color:var(--muted); cursor:default; background:none }
+#workspace [data-guide] { margin:4px 0 14px; padding:12px 16px; border-left:3px solid var(--accent); background:var(--canvas); font-size:17px; font-weight:550 }
 #workspace [data-manager] { overflow-wrap:anywhere }
 #workspace [data-loop-key=manager] { display:grid; gap:8px }
 #workspace [data-loop-key=phase] { color:var(--accent); text-transform:capitalize }
 #workspace [data-loop-key=message]:empty { display:none }
 #workspace [data-loop-key=logTitle] { font-weight:650 }
 #workspace [data-loop-key=audit] { font:13px/1.6 var(--mono) }
-.shutter-editor:has([aria-expanded=false]) :is([data-loop-key=details],[data-loop-key=logTitle],[data-loop-key=audit]) { display:none }
+.shutter-editor:has([aria-expanded=false]):has([data-phase=missing]) :is([data-editor],[data-loop-key=phase]),
+.shutter-editor:has([aria-expanded=false]) :is([data-loop-key=active],[data-loop-key=details],[data-loop-key=logTitle],[data-loop-key=audit]) { display:none }
+#workspace [data-manager] [data-loop-key=revoke]:enabled:not(:hover) { background:var(--paper); color:var(--ink) }
 #workspace [data-reset] { margin-top:12px }
 .shutter-bed { display:grid; align-items:center; height:264px; padding:0 14px; border-radius:8px; margin:6px 0 16px; background:repeating-linear-gradient(0deg,#436e65 0 1px,transparent 1px 10px) left center/9px 100% no-repeat,#103c3b }
 [data-shutter] { height:100px; position:relative; overflow:hidden; box-shadow:0 2px 0 #e58150,0 -2px 0 #e58150 }

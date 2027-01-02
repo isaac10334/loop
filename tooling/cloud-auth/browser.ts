@@ -86,7 +86,7 @@ function mount() {
           detail('principal', 'Your principal', session.principal),
           detail('tenant', 'Tenant', session.tenant),
           detail('expires', 'Expires', expiry.format(session.expiresAt)))
-          : key === 'start' && text('instructions', 'Use the account your organization invited to Loop Cloud.'),
+          : key === 'start' && text('instructions', 'Use your invited account to create a project or join your team. Signing in leaves your local files on your device.'),
         !!warning && text('warning', warning),
         session && text('status', pending === 'desk' ? 'Working…' : status),
         session && retryFork.render(session, !!pending),
@@ -108,6 +108,7 @@ function mount() {
   async function run(action: Action, command?: DeskAction) {
     if (signal.aborted || (pending && !(pending === 'desk' && action === 'logout'))) return;
     const previous = session;
+    let savedTarget: string | void = undefined;
     let registryOutcome: number | undefined;
     if (command && (!previous || previous.expiresAt <= Date.now())) return refresh();
     request?.abort();
@@ -196,7 +197,7 @@ function mount() {
           const data = await response.json();
           if (!active()) return;
           session = deskView(data);
-          desk.reconcile(previous, session, command);
+          savedTarget = desk.reconcile(previous, session, command);
           if (command) status = saved[command.action];
           // A callback opens a fresh page. Notify peers once; they must read their own session.
           if (revision === 0) changes?.postMessage('changed');
@@ -265,6 +266,11 @@ function mount() {
       retryFork.focus();
     } else if (command?.action === 'preview' || command?.action === 'approve') {
       root.querySelector<HTMLElement>('[data-loop-key="pair-cancel"], [data-loop-key="pair-code"]')?.focus();
+    } else if (savedTarget && document.activeElement === document.body) {
+      const target = root.querySelector<HTMLElement>(`[data-loop-key="${CSS.escape(savedTarget)}"]`);
+      if (target && !(target instanceof HTMLInputElement)) target.tabIndex = -1;
+      target?.focus();
+      target?.scrollIntoView({ block: 'nearest' });
     } else if (focused && document.activeElement === document.body) {
       (root.querySelector<HTMLElement>(`[data-loop-key="${focused}"]`) ?? root.querySelector('button'))?.focus();
     }
