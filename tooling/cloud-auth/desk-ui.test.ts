@@ -33,6 +33,33 @@ function fixture(view: DeskView) {
 
 const session = { principal: 'person', tenant: 'tenant', expiresAt: at + 1_000_000, context: 'context' };
 
+test('a new owner moves from organization to project without uploading or inviting anyone', () => {
+  const view: DeskView = { ...session, organizations: [] };
+  const f = fixture(view);
+  expect(f.nodes.get('step')?.text).toBe('Step 1 of 2');
+  expect(f.nodes.get('join-hint')?.text).toContain('Refresh');
+  expect(f.nodes.has('nav-new')).toBe(false);
+  expect(f.nodes.has('nav-activity')).toBe(false);
+  expect(f.nodes.get('join-hint')?.text).toContain('account ID');
+  const org = { ...organization('owner'), projects: [] };
+  const empty = { ...view };
+  view.organizations = [org];
+  expect(f.desk.reconcile(empty, view, { action: 'organization', name: org.name })).toBe(`org-${org.id}-project-input`);
+  f.render();
+  expect(f.nodes.get('step')?.text).toBe('Step 2 of 2');
+  expect(f.nodes.get('project-guide')?.text).toContain('local files');
+  f.click('nav-new');
+  expect(f.focused.at(-1)).toBe('new-title');
+  const before = { ...view };
+  const project = { id: crypto.randomUUID(), name: 'Level editor' };
+  view.organizations = [{ ...org, projects: [project] }];
+  const target = f.desk.reconcile(before, view, { action: 'project', name: project.name, orgId: org.id, version: org.version });
+  f.render();
+  expect(target && f.nodes.get(target)?.text).toBe(project.name);
+  expect(f.nodes.has('step')).toBe(false);
+  expect(f.sent).toHaveLength(0);
+});
+
 test('jumps reach off-page projects, owner roster and the exact Registry binding without submitting', () => {
   const viewer = { ...organization('viewer'), projects: [] };
   const owner = organization('owner');
@@ -90,6 +117,9 @@ test('no owner controls or stale Registry targets; missing evidence is explicit'
   const view: DeskView = { ...session, organizations: [viewer], registry: { orgId: viewer.id, projectId: viewer.projects[0]!.id } };
   const f = fixture(view);
   expect(f.nodes.has('nav-members')).toBe(false);
+  expect(f.nodes.has('step')).toBe(false);
+  expect(f.nodes.has('project-guide')).toBe(false);
+  expect(f.nodes.has(`org-${viewer.id}-project-input`)).toBe(false);
   expect(f.nodes.has(`org-${viewer.id}-roster`)).toBe(false);
   expect(f.nodes.get('registry-restored')?.text).toBe('Last restore (operator report): Unknown');
   expect(f.nodes.get('registry-limit')?.text).toContain('Unknown');

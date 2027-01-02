@@ -12,8 +12,9 @@ bun test site
 bun site/serve.ts
 ```
 
-The landing uses `landing.css` for its near-black/blue instrument-panel design,
-VectorCraft gear artwork under `assets/`, and the existing real browser-kit demo.
+The landing pairs the live [optical press](press/markup.ts) with a guided
+[layout edit](workspace.ts). The original VectorCraft gears under `assets/`
+remain in Playground alongside the browser counter.
 `mechanism-state.ts` owns the illustrative run/pause/reverse/step/scrub transitions;
 `mechanism.ts` owns its DOM projection and pauses frame scheduling offscreen or
 when hidden. Reduced motion keeps manual controls but disables continuous playback.
@@ -100,13 +101,9 @@ bun site/origin-check.mjs
 ```
 
 The workspace check saves screenshots of keyboard journeys at 390 and 1440 px under
-`target/workspace-*`. For cold browser measurements, run
-`node site/load-check.mjs` with the default preview running. The origin check
-compares the Pages build with an in-memory rendering under a root HTTPS URL
-and switches back. Pass a candidate URL as the first argument. It checks
-navigation and installer compatibility without contacting either host.
-DNS, certificates, Registry access and deployment require separate verification.
-A push to `main` that changes `site/**` triggers the Pages deployment workflow.
+`target/workspace-*`. Set `PROOF` to a private directory and `VIDEO=1` to record
+these journeys there. For cold browser measurements, run
+`node site/load-check.mjs` with the default preview running.
 
 `CHROME_PATH` selects another existing Chrome executable. Run through Node on
 Windows for Playwright pipe support. The script checks the real counter demo,
@@ -118,6 +115,35 @@ The docs-specific check verifies persistent shell identity, nested paths, Back/F
 scroll restoration, late-request races, ordinary-navigation fallback, explorer filters,
 mobile navigation, and no-JavaScript links. It writes screenshots and a receipt under
 `target/docs-navigation-check`.
+
+### Rehearse a change of address
+
+After the default build, run `bun site/origin-check.mjs https://www.example.org/`
+with the proposed HTTPS root. The check renders Pages, the proposed site and
+Pages again in memory. It checks canonical URLs, local assets, Playground
+queries and fragments, the public catalog link and the Windows installer.
+It makes no network requests. A push to `main` that changes `site/**` triggers
+the Pages deployment workflow.
+
+Keep [Pages](https://isaac10334.github.io/loop/) and its `/loop/install.ps1`
+available throughout. Publish the same revision under the new root with its
+own canonical URLs. Preserve query strings and fragments when translating
+links, for example `/loop/playground/?example=code#code` to
+`/playground/?example=code#code`.
+
+Before switching traffic, verify DNS and certificate coverage for the new
+hostname. Route it separately from the [invited desk](../deploy/README.md#supervised-invited-desk).
+Keep the desk host and its exact `/auth/callback` unchanged. Test anonymous
+[Registry reads](../deploy/README.md#monitor-a-public-kit-through-the-proxy)
+from **both** site origins. The reader allows one exact CORS origin at a
+time. Resolve coexistence before cutover. A working download from a terminal
+doesn't prove browser access.
+
+Browser storage stays with each origin. Export work before moving, prepare
+offline tools again and reselect the local VM kit if needed. Test offline
+reopening on both origins. If a check fails, restore Pages links, traffic and
+the previous Registry origin policy. Recheck the old installer and deep links.
+Keep both addresses reachable so users can recover edits in the original browser.
 
 ## Compare languages in the Playground
 

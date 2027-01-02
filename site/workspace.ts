@@ -28,6 +28,20 @@ export function startWorkspace(root: HTMLElement) {
     const step = manager.step();
     const preview = step ? pin(view.active, step) : null;
     const ready = !!preview && editor === preview;
+    panel.dataset.phase = view.phase;
+    const progress = height === 100
+      ? `In Preview, choose Expand +${step} px. The shutter will open to ${100 + step} px.`
+      : `Shutter open to ${height} px. Revoke stops expansion. Undo expansion rolls back one step.`;
+    find('[data-guide]').textContent = {
+      missing: 'Choose Acquire to load the bundled provider.',
+      installed: 'Choose 20 px to reveal more on each click, or 10 px for finer control.',
+      configured: 'Bind connects your chosen step to this preview.',
+      bound: 'Review the requirements, then Authorize for this session. You can cancel.',
+      authorized: 'Choose Activate to use the new step.',
+      active: ready ? progress : 'The editor and preview differ. Reset to start again.',
+      revoked: 'Expansion is off. Restore asks for permission again.',
+      broken: 'Allow tab storage and reset the workspace to start again.',
+    }[view.phase];
     find('[data-editor]').textContent = editor ?? (view.pixels ? `Draft · ${view.pixels} px` : 'Unbound');
     find('[data-preview-pin]').textContent = preview ?? 'Waiting for activation';
     find('[data-shutter]').style.height = height + 'px';
@@ -48,6 +62,10 @@ export function startWorkspace(root: HTMLElement) {
     return mountManager(panel, initial, (action, revision) => {
       const next = manager.run({ action, revision });
       draw(next);
+      if (action === 'activate' && !expand.disabled) {
+        expand.focus({ preventScroll: true });
+        expand.scrollIntoView({ block: 'center' });
+      }
       return next;
     });
   }

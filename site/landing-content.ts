@@ -9,7 +9,7 @@ import { distribution } from './distribution';
 const source = (name: string) => readFileSync(new URL(name, import.meta.url), 'utf8');
 export function home(base: URL) {
   return source('./index.html')
-    .replace('<!-- RELEASE -->',distribution.windows.tag)
+    .replaceAll('<!-- RELEASE -->',distribution.windows.tag)
     .replace('<!-- INSTALL -->',escapeHtml(distribution.windows.installCommand).replace('/loop/', '/<wbr>loop/<wbr>'))
     .replace('INSTALLER_URL',distribution.windows.installer)
     .replace('<!-- PRESS -->',pressPreview())

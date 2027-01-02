@@ -7,23 +7,52 @@
 [![Docs](https://img.shields.io/badge/docs-reference-0f766e)](https://isaac10334.github.io/loop/docs/)
 [![Discord](https://img.shields.io/badge/Discord-Join%20community-5865F2?logo=discord&logoColor=white)](https://discord.gg/pbrqMSXbWM)
 
-Loop Kit is an experimental SDK and runtime architecture for building software out of swappable, typed parts.
+**Loop Kit lets you swap parts of a game, app or tool without rewriting the code that uses them.** A game can read live input during play and a recorded trace during a test. Both providers implement the same typed contract. The host chooses the provider, controls what it can access and releases its resources when the session ends.
 
-An app asks for a service through a typed contract. The host chooses the provider, decides what the app may access and releases resources when their scope closes. For example, a game can take input from a keyboard during play and from a saved trace during replay.
-
-> **Pre-alpha:** The TypeScript runtime and Rust Wasmtime host remain separate implementations. Check the [capability support matrix](docs/public/support.md) before relying on a particular bridge, renderer or guest profile.
+[Try a live edit](https://isaac10334.github.io/loop/#workspace) · [Run locally](#run-a-local-service) · [Use the TypeScript SDK](#a-quick-look-at-the-api) · [Check host support](docs/public/support.md)
 
 ## Get started
 
-For a **Windows x64** project, [read the PowerShell installer](https://isaac10334.github.io/loop/install.ps1). This command downloads and runs it as your user from any folder. It installs the latest GitHub release, updates your user PATH and sets up Rust:
+### Open the shutter
+
+In the [browser workspace](https://isaac10334.github.io/loop/#workspace), change how much of the moth print appears with each click. You need no install or account.
+
+1. Choose **Acquire** to load the bundled layout provider, then **Configure 20 px** and **Bind**.
+2. Choose **Authorize**. Review the permission to supply the step for this session, accept it and choose **Activate**.
+3. Choose **Expand +20 px**. The preview grows from **100 px to 120 px**. Choose **Revoke** to disable expansion, then **Undo expansion** to return to 100 px.
+
+**Reset workspace** clears the binding and history so you can try 10 px. The edit stays in this tab. Reloading requires fresh permission.
+
+### Run a local service
+
+The public CLI is [v0.3.0 for Windows x64](https://github.com/isaac10334/loop/releases/tag/v0.3.0). The [0.4.0 candidate](#trying-it-from-source) is a source build. This example starts a new project with the public CLI and [Bun](https://bun.sh/) 1.3.14.
+
+[Read the PowerShell installer](https://isaac10334.github.io/loop/install.ps1) first. The command below downloads and immediately runs it as your user. It installs the latest GitHub release, updates your user PATH and sets up Rust. To pin v0.3.0, [save the script](docs/public/installation.md#save-and-review-the-installer) or [verify the portable ZIP](docs/public/installation.md#portable-zip).
 
 ```powershell
 powershell -c "irm https://isaac10334.github.io/loop/install.ps1 | iex"
 ```
 
-Open a new terminal and run `loop doctor`. To use exactly v0.3.0, [save and review the installer](docs/public/installation.md#save-and-review-the-installer) or [verify the portable ZIP](docs/public/installation.md#portable-zip) instead.
+Open a **new terminal** outside any workspace. Check for `loop 0.3.0` and confirm that `loop doctor` finds Bun before creating the project.
 
-Choose a [Rust game, browser app or TypeScript service](docs/public/quickstart.md). To add Loop to an existing TypeScript app without the CLI, [try the SDK directly](#a-quick-look-at-the-api).
+```powershell
+loop --version
+loop doctor
+loop create ticker --kit headless --yes
+loop inspect ticker --json
+```
+
+[Review the generated files, install dependencies and run the service](docs/public/quickstart.md#run-a-headless-service). The configuration runs with your user permissions. Expect `Headless application ready` and a message every five seconds. From another terminal in the parent of `ticker`, run `loop stop service-local --root ticker --target service` to stop it.
+
+If PowerShell can't find `loop`, try `& "$env:LOCALAPPDATA\Loop\bin\loop.exe" --version` for a managed install. If you're upgrading, keep your project pins, locks and checkpoints together. [Test on a copy and roll back](docs/public/installation.md#upgrade-or-roll-back) with the matching CLI and data.
+
+Prefer a [Rust game](docs/public/quickstart.md#1-create-inspect-build-and-run-a-native-rust-game-host) or a [browser app](docs/public/quickstart.md#run-the-installed-browser-starter)? Both starters include a way to check the result and stop the app.
+
+### Explore Loop Cloud
+
+[Browse kits](https://isaac10334.github.io/loop/cloud/) and compare versions in the read-only public Registry without an account. The Cloud desk is an optional, invitation-only pilot. Use your invitation to open the desk and check your organization and project access. Neither the shutter nor the local service uploads your project.
+
+> **Pre-alpha** · The TypeScript runtime and Rust Wasmtime host remain separate implementations. Check the [capability support matrix](docs/public/support.md) before relying on a particular bridge, renderer or guest profile.
 
 ---
 
@@ -79,7 +108,7 @@ await host.dispose();
 
 ## Trying it from source
 
-To try changes beyond the published packages, build from a checkout with [Bun](https://bun.sh/):
+For the **0.4.0 source candidate**, use the [Windows development setup](crates/loop-cli/WINDOWS.md#development-checkout-no-installed-loop-required) to build the CLI separately from the installed `loop`. To check the TypeScript SDK, run these commands in the checkout with [Bun](https://bun.sh/).
 
 ```powershell
 bun install --frozen-lockfile

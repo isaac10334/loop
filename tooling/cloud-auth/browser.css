@@ -77,16 +77,42 @@ body:has(#app.signed-in) { align-items: start; padding: clamp(.65rem, 3vw, 2.6re
 .signed-in [data-layout="row"] { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
 .signed-in [data-layout="column"] { display: grid; min-width: 0; align-content: start; gap: .85rem; }
 .signed-in [data-loop-key="card"] { gap: 0; }
-.signed-in :is([data-loop-key="details"], [data-loop-key="overview"]) {
+.signed-in [data-loop-key="details"] {
   gap: 1rem 2rem;
   padding-bottom: 1.25rem;
   border-bottom: 1px solid var(--line);
 }
 .signed-in [data-loop-key="details"] > [data-layout] { display: grid; gap: .15rem; }
 .signed-in [data-loop-key="principal"] { flex: 1 1 14rem; }
-.signed-in [data-loop-key="overview"] { padding-top: .75rem; }
-[data-loop-key="intro"] { flex: 1 1 15rem; }
-[data-loop-key="organization-form"] { flex: 1 1 23rem; }
+.signed-in [data-loop-key="overview"] {
+  gap: 1rem 2.5rem;
+  padding: clamp(1rem, 3vw, 2.25rem);
+  border-radius: 1rem;
+  background: var(--paper);
+  border: 1px solid var(--line);
+}
+[data-loop-key="intro"] { flex: 1 1 18rem; }
+[data-loop-key="principal-value"], [data-loop-key="tenant-value"] { user-select: all; unicode-bidi: isolate; }
+[data-loop-key="overview"] [data-loop-key="organization-form"] { flex: 1 1 25rem; }
+[data-loop-key="join-hint"] {
+  flex-basis: 100%;
+  border-top: 1px solid var(--line);
+  padding-top: .85rem;
+}
+[data-loop-key="step"] {
+  color: var(--accent);
+  font: bold .8rem/1.5 ui-monospace, monospace;
+  letter-spacing: .08em;
+  text-transform: uppercase;
+}
+[data-loop-key="project-guide"] { color: var(--muted); }
+[data-loop-key="new-organization"] { margin-block-start: 1rem; max-width: 36rem; }
+:is([data-loop-key="new-organization"] button, [data-loop-key$="-invite-submit"]) {
+  background: var(--paper);
+  color: var(--ink);
+  border-color: var(--line);
+}
+[data-loop-key$="-project-input"] { scroll-margin-block: 13rem 6rem; }
 [data-loop-key="status"] { font-weight: 600; }
 [data-loop-key="status"]:empty { display: none; }
 [data-loop-key="desk"] [role="heading"] { font-size: 1.35rem; font-weight: 650; line-height: 1.25; letter-spacing: -.035em; }
@@ -97,6 +123,7 @@ body:has(#app.signed-in) { align-items: start; padding: clamp(.65rem, 3vw, 2.6re
 [data-loop-key="desk"] :is([aria-level="4"], [aria-level="5"]) { scroll-margin-block-start: 10rem; }
 [data-loop-key="desk"] [data-loop-key="registry-title"] { scroll-margin-block-start: 15rem; }
 .signed-in [data-loop-key="desk-nav"] { gap: .4rem; }
+.signed-in [data-loop-key="nav-new"] { margin-inline-start: auto; }
 .signed-in [data-loop-key="desk-nav"] button {
   color: var(--ink);
   background: var(--paper);
@@ -106,7 +133,7 @@ body:has(#app.signed-in) { align-items: start; padding: clamp(.65rem, 3vw, 2.6re
 .signed-in [data-loop-key="organizations-pager"] { border: 0; padding-block: 0; }
 .signed-in :is([data-loop-key="intro"], [data-loop-key$="-form"]) { gap: .3rem; }
 [data-loop-key$="-header"] { justify-content: space-between; padding: 1rem 1.2rem; background: var(--paper); }
-[data-loop-key$="-identifier"] { padding-inline: 1.2rem; color: var(--muted); font-size: .875rem; }
+[data-loop-key$="-identifier"] { padding: .8rem 1.2rem; border-top: 1px solid var(--line); color: var(--muted); font-size: .875rem; }
 [data-loop-key$="-role"] { color: var(--muted); font-size: .875rem; text-transform: capitalize; }
 [data-loop-key$="-header"] [data-loop-key$="-role"] {
   padding: .15rem .75rem;
@@ -126,6 +153,16 @@ body:has(#app.signed-in) { align-items: start; padding: clamp(.65rem, 3vw, 2.6re
   border-top: 1px solid var(--line);
   padding-block: .7rem;
 }
+.signed-in [data-loop-key$="-files"]:empty { display: none; }
+.signed-in [data-loop-key$="-files"]:not(:empty) + [data-loop-key$="-project-form"] button:not(:hover) {
+  color: var(--ink);
+  background: var(--paper);
+  border-color: var(--line);
+}
+.signed-in [data-loop-key$="-files"] > [data-loop-key$="-entry"]:has(> [data-loop-key$="-project"]:focus) {
+  background: var(--paper);
+}
+[data-loop-key$="-project"] { font-size: 1.125rem; }
 [data-loop-key$="-project"]::before { content: ''; display: inline-block; width: .55rem; height: .55rem; margin-inline-end: .6rem; border: 2px solid var(--accent); border-radius: 50%; }
 :is([data-loop-key$="-empty"], [data-loop-key$="-hint"], [data-loop-key="guide"], [data-loop-key$="-pager"]) { font-size: .92rem; color: var(--muted); }
 :where(#app) input {
@@ -151,6 +188,9 @@ body:has(#app.signed-in) { align-items: start; padding: clamp(.65rem, 3vw, 2.6re
 .signed-in button:enabled:hover { background: var(--accent); color: var(--panel); }
 .signed-in button:disabled { opacity: .65; }
 @media (max-width: 35rem) {
+  .signed-in [data-loop-key="details"] { gap: .45rem 1rem; padding-bottom: .75rem; }
+  .signed-in [data-loop-key="details"] > [data-layout] { display: flex; gap: .25rem .65rem; }
+  .signed-in [data-loop-key="principal"] { flex-basis: 100%; }
   .signed-in [data-loop-key="title"], [data-loop-key$="-controls"] button { width: 100%; }
   .signed-in [data-loop-key$="-sections"] { padding: 0 .8rem 1rem; }
   .signed-in [data-loop-key$="-identity"] { flex-basis: 100%; }

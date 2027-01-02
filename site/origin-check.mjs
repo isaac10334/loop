@@ -4,6 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { destinations } from './destinations.ts';
 import { distribution } from './distribution.ts';
 import { siteBase } from './exports.ts';
+import { alphaOrigin } from './workbench/kit-panel.ts';
 
 const pages = siteBase();
 const candidate = siteBase(process.argv[2] ?? 'https://preview.invalid/');
@@ -15,16 +16,20 @@ const output = path => readFile(new URL('../target/site/' + path, import.meta.ur
 async function inspect(html, url) {
   const links = new Set();
   const ids = new Set();
+  const assets = new Set();
   let canonical, command = '';
   await new HTMLRewriter()
     .on('link[rel=canonical]', { element(node) { canonical = node.getAttribute('href'); } })
+    .on('link[rel=stylesheet], link[rel=preload], script[src], iframe[src], img[src]', { element(node) {
+      assets.add(new URL(node.getAttribute('src') ?? node.getAttribute('href'), url).href);
+    } })
     .on('a[href]', { element(node) {
       links.add(new URL(node.getAttribute('href').replaceAll('&amp;', '&'), url).href);
     } })
     .on('#install pre code', { text(chunk) { command += chunk.text; } })
     .on('[id]', { element(node) { ids.add(node.getAttribute('id')); } })
     .transform(new Response(html)).text();
-  return { canonical, command, links, ids };
+  return { canonical, command, links, ids, assets };
 }
 
 const routes = ['', 'cloud/', 'marketplace/', 'playground/'];
@@ -34,12 +39,27 @@ function rehearse(base) {
     const url = new URL(path, base);
     const page = await inspect(files[path + 'index.html'], url);
     assert.equal(page.canonical, url.href);
+    for (const asset of page.assets) {
+      assert(asset.startsWith(base.href), url.href + ' escaped site base: ' + asset);
+      assert(await Bun.file(new URL('../target/site/' + asset.slice(base.href.length), import.meta.url)).exists(),
+        url.href + ' missing asset ' + asset);
+    }
     const targets = ['#agent-setup', 'cloud/', 'marketplace/', 'playground/', 'docs/installation.html'];
     if (!path) {
       targets.push('#workspace', 'docs/installation.html#save-and-review-the-installer', 'docs/quickstart.html');
-      assert(page.ids.has('agent-setup') && page.ids.has('workspace'));
+      // The legacy #playground link lives in noscript. browser-check verifies its redirect.
+      for (const id of ['agent-setup', 'workspace', 'install', 'browser-app', 'cloud-workbench', 'capability-studio', 'landing-capabilities']) {
+        assert(page.ids.has(id), url.href + ' missing #' + id);
+      }
       assert.equal(page.command, Bun.escapeHTML(distribution.windows.installCommand));
       assert(page.links.has('https://isaac10334.github.io/loop/install.ps1'));
+    }
+    if (path === 'cloud/') targets.push(alphaOrigin + '/api/v1/featured-kits');
+    if (path === 'playground/') {
+      for (const id of ['press', 'code', 'relay', 'transform', 'author', 'studio', 'counter', 'gears']) {
+        targets.push('playground/?example=' + id + '#' + id);
+        assert(page.ids.has(id), url.href + ' missing #' + id);
+      }
     }
     if (path === 'marketplace/') targets.push('playground/?example=press&screen=halftone&register=0');
     for (const target of targets) {
