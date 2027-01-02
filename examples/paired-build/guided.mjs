@@ -31,6 +31,19 @@ async function start(owner, suffix = '') {
   return value;
 }
 const errors = [];
+async function checkReceipt(page, expected, name) {
+  // Never use the system clipboard or capture the surrounding private page.
+  await page.evaluate(() => Object.defineProperty(navigator, 'clipboard', {
+    configurable: true, value: { async writeText(value) { window.copied = value; } },
+  }));
+  assert.equal(await page.textContent('#summary'), expected);
+  if (process.env.LOOP_GUIDE_EVIDENCE) {
+    const image = await page.locator('#recovery').screenshot();
+    await writeFile(join(process.env.LOOP_GUIDE_EVIDENCE, name + '.png'), image, { flag: 'wx' });
+  }
+  await page.click('#copyReceipt');
+  assert.equal(await page.evaluate(() => window.copied), expected);
+}
 async function open(url) {
   const page = await browser.newPage({ serviceWorkers: 'block', viewport: { width: 1024, height: 760 } });
   page.setDefaultTimeout(14000);
@@ -108,6 +121,8 @@ try {
   await client.click('#build');
   const id = await check();
   assert(id);
+  await desktop.waitForFunction(() => document.querySelector('#outcome').textContent === 'Build accepted');
+  await checkReceipt(desktop, 'Loopback · Browser relay mode\nBuild accepted\nAttempts 1 of 3\nAccepted builds 1 · No build fee', 'accepted');
   await client.close();
   await desktop.click('#reset');
   client = await open(laptop);
@@ -117,9 +132,11 @@ try {
   await client.click('#inspect');
   assert.equal(await check(), id);
   await desktop.click('#revoke');
+  await desktop.waitForFunction(() => document.querySelector('#step').textContent.includes('Access revoked'));
   await client.click('#inspect');
   await client.waitForSelector('#error');
   assert(await client.isHidden('#answer'));
+  assert(await client.isHidden('#recovery'));
   // A new laptop process has no in-memory ID. Recover from the owner's
   // existing journal with an explicitly supplied ID and no new submission.
   await client.click('#stop');
@@ -145,16 +162,54 @@ try {
   await client.waitForFunction(() => document.querySelector('#error').textContent.includes('full code'));
   assert(await desktop.isHidden('#saved'));
   await client.fill('#remote', directCode);
+  // Lose the local reply after the desktop accepted the build.
+  const loseReply = async request => {
+    if (request.request().postDataJSON().action !== 'build') return request.fallback();
+    assert((await request.fetch()).ok());
+    await request.abort();
+  };
+  await client.route('**/control', loseReply);
   await client.click('#build');
+  await client.waitForSelector('#error');
+  assert(await client.isHidden('#build'));
+  await client.unroute('**/control', loseReply);
+  await client.click('#reset');
+  await desktop.click('#reset');
+  await pair('direct');
+  assert(await client.isHidden('#build'));
+  await client.click('#inspect');
   const directId = await check();
   assert(directId && directId !== id);
   await desktop.click('#stop');
   await client.click('#reset');
+  // Leave a committed claim with no worker, already outside the run window.
+  const seed = spawnSync('bun', ['--no-env-file', '-e', `
+    import { Builder } from './examples/paired-build/worker';
+    import { Runs } from './examples/run-recovery/runs';
+    const path = process.argv.at(-1);
+    const builder = new Builder(path, () => 0);
+    const id = builder.submit();
+    builder.close();
+    const runs = new Runs(path, () => 0);
+    runs.claim(id, 'desktop');
+    runs.close();
+  `, join(dir, 'relay-new.db')], { timeout: 5000, windowsHide: true });
+  assert.equal(seed.status, 0);
   desktop = await open(await start(true, '-new'));
+  await desktop.waitForSelector('#recovery');
+  await checkReceipt(desktop, 'Loopback · Browser relay mode\nRun deadline reached\nAttempts 1 of 3\nAccepted builds 0 · No build fee', 'deadline');
+  await pair('relay');
+  await client.fill('#id', await desktop.inputValue('#id'));
+  await client.click('#inspect');
+  await client.waitForFunction(() => document.querySelector('#outcome').textContent === 'No final result reported');
+  assert(await client.isHidden('#build'));
+  await client.click('#reset');
+  await desktop.click('#reset');
   await pair('direct');
   assert.equal(await client.inputValue('#id'), '');
   assert(await client.isHidden('#save'));
   assert(await client.isEnabled('#build'));
+  assert(await desktop.isHidden('#recovery'));
   for (const p of [client, desktop]) await p.click('#stop');
   for (const child of children) {
     if (child.exitCode === null) await once(child, 'exit');

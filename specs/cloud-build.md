@@ -175,9 +175,24 @@ after five minutes. The local controller closes after ten minutes without
 requests. A missing helper, stalled startup or lost reply requires checking
 the route and existing run before any new submission.
 
+After a desktop restart, select the original route to check the journal
+before pairing. An expired lease fences the old worker. If time and attempts
+remain, stop the guide before opening that journal in the desktop console.
+Check `status`, confirm the peer again and use `retry` only for the same run.
+A deadline or attempt limit ends recovery even if the journal still says
+`running`. Preserve the journal. Cancelling a connection leaves the outcome
+open. Recover by ID before considering any new work.
+
+**Copy receipt** copies the selected mode, outcome, accepted build count and
+fixture fee, plus attempt counts on the desktop. It omits pairing material,
+IDs, file contents, paths and hashes. Keep the page private. This summary
+cannot prove the actual network path or authorize a retry.
+
 Run `node examples/paired-build/guided.mjs BINARY` with the Chrome prerequisites
 above for the two local pages, tab loss, recovery across a new client process,
-revocation and switching routes without restarting the desktop.
+revocation, lost replies, an expired journal and switching routes. Set
+`LOOP_GUIDE_EVIDENCE` to a new empty directory to save only the two receipt
+panels. The check uses disposable journals and stays on loopback.
 
 ### Private service recovery on one Node
 

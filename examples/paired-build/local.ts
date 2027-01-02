@@ -1,11 +1,13 @@
+import type { Builder } from './worker';
 import { peer } from './peer';
 import { guideCode, inspection, type Route } from './profile';
 
 type Client = Awaited<ReturnType<typeof peer>>;
 type Session = Awaited<ReturnType<Client['connect']>>;
 type State = {
+  progress?: ReturnType<Builder['progress']>; id?: string; status?: string;
   role: 'owner' | 'laptop'; network: boolean; route?: Route;
-  id?: string; status?: string; code?: string; error?: string; path?: string;
+  code?: string; error?: string; path?: string;
   receipt?: Awaited<ReturnType<Session['inspect']>>;
 };
 

@@ -20,11 +20,17 @@ export function controls(binary: string, network: boolean, owner?: Record<Route,
     local?: Client; remote?: string; confirmed?: string; session?: Session; busy?: boolean;
   };
   let active: Active | undefined;
-  function state() {
-    const run = route && owner?.[route].status();
+  function state(selected = route) {
+    let run: ReturnType<Resource['status']> | undefined;
+    try { if (selected && owner) run = owner[selected].status(); }
+    catch {
+      // An unreadable journal must not block the other route or shutdown.
+      run = { status: 'unavailable' };
+    }
+    const progress = run && 'attempts' in run ? run : undefined;
     return {
-      role, network, route, code: active?.code, path: active?.path, error: active?.error,
-      ...(run || { id: route && saved[route] }),
+      role, network, route: selected, code: active?.code, path: active?.path, error: active?.error,
+      id: progress?.id ?? (route && saved[route]), status: run?.status, progress,
     };
   }
 
@@ -48,6 +54,7 @@ export function controls(binary: string, network: boolean, owner?: Record<Route,
 
   async function start(selected: Route, code: string) {
     if (active) throw new Notice('Select New pairing first.');
+    if (owner && state(selected).status === 'unavailable') throw new Notice('Cannot read this journal. Keep it for review.');
     const pin = owner ? remoteCode(code, selected) : undefined;
     if (!owner && selected === 'relay') endpoint(code);
     route = selected;
@@ -88,7 +95,11 @@ export function controls(binary: string, network: boolean, owner?: Record<Route,
   }
 
   async function command(action: string, args: Record<string, string>) {
-    if (action === 'state') return state();
+    if (action === 'state') {
+      // A restarted owner can inspect the selected journal before granting access.
+      if (owner && !active) return state(args.route === 'direct' ? 'direct' : 'relay');
+      return state();
+    }
     if (action === 'reset' || action === 'stop') {
       await reset();
       return state();
