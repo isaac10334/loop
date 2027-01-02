@@ -92,6 +92,7 @@ body:has(#app.signed-in) { align-items: start; padding: clamp(.65rem, 3vw, 2.6re
   border: 1px solid var(--line);
 }
 [data-loop-key="intro"] { flex: 1 1 18rem; }
+[data-loop-key="principal-value"], [data-loop-key="tenant-value"] { user-select: all; unicode-bidi: isolate; }
 [data-loop-key="overview"] [data-loop-key="organization-form"] { flex: 1 1 25rem; }
 [data-loop-key="join-hint"] {
   flex-basis: 100%;
@@ -132,7 +133,7 @@ body:has(#app.signed-in) { align-items: start; padding: clamp(.65rem, 3vw, 2.6re
 .signed-in [data-loop-key="organizations-pager"] { border: 0; padding-block: 0; }
 .signed-in :is([data-loop-key="intro"], [data-loop-key$="-form"]) { gap: .3rem; }
 [data-loop-key$="-header"] { justify-content: space-between; padding: 1rem 1.2rem; background: var(--paper); }
-[data-loop-key$="-identifier"] { padding-inline: 1.2rem; color: var(--muted); font-size: .875rem; }
+[data-loop-key$="-identifier"] { padding: .8rem 1.2rem; border-top: 1px solid var(--line); color: var(--muted); font-size: .875rem; }
 [data-loop-key$="-role"] { color: var(--muted); font-size: .875rem; text-transform: capitalize; }
 [data-loop-key$="-header"] [data-loop-key$="-role"] {
   padding: .15rem .75rem;
@@ -152,6 +153,18 @@ body:has(#app.signed-in) { align-items: start; padding: clamp(.65rem, 3vw, 2.6re
   border-top: 1px solid var(--line);
   padding-block: .7rem;
 }
+.signed-in [data-loop-key$="-files"]:empty { display: none; }
+.signed-in [data-loop-key$="-files"]:not(:empty) + [data-loop-key$="-project-form"] button:not(:hover) {
+  color: var(--ink);
+  background: var(--paper);
+  border-color: var(--line);
+}
+.signed-in [data-loop-key$="-files"] > [data-loop-key$="-entry"]:focus-within {
+  background: var(--paper);
+  border-inline-start: .25rem solid var(--accent);
+  padding-inline: 1rem;
+}
+[data-loop-key$="-project"] { font-size: 1.125rem; }
 [data-loop-key$="-project"]::before { content: ''; display: inline-block; width: .55rem; height: .55rem; margin-inline-end: .6rem; border: 2px solid var(--accent); border-radius: 50%; }
 :is([data-loop-key$="-empty"], [data-loop-key$="-hint"], [data-loop-key="guide"], [data-loop-key$="-pager"]) { font-size: .92rem; color: var(--muted); }
 :where(#app) input {

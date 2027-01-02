@@ -97,7 +97,7 @@ export function createDesk(root: HTMLElement, redraw: () => void, submit: (comma
             const value = field.value.trim();
             const change = command(value);
             const invite = change.action === 'invite';
-            const error = invite ? (!value || value !== field.value ? 'Enter the exact principal, without extra spaces.' : '')
+            const error = invite ? (!value || value !== field.value ? 'Enter the exact account ID, without extra spaces.' : '')
               : (!value || value.length > 64 ? 'Use a name with 1 to 64 characters.' : '');
             field.setCustomValidity(error);
             if (field.reportValidity()) submit(change);
@@ -142,9 +142,9 @@ export function createDesk(root: HTMLElement, redraw: () => void, submit: (comma
           text('organizations-title', 'Start your first project'),
           text('guide', 'Name the organization that will own your project. You can work alone or invite teammates later.')),
         organization,
-        text('join-hint', 'Joining a team? Give the owner your principal above, then choose Refresh after they invite you.')),
+        text('join-hint', 'Joining a team? Share your account ID above with the organization owner. Choose Refresh after they invite you.')),
       current && text('organizations-title', 'Organizations'),
-      h('row', { key: 'desk-nav' },
+      current && h('row', { key: 'desk-nav' },
         projects && button('nav-projects', 'Projects', () => {
           pages.set('organizations', orgs.indexOf(projects));
           jump(`org-${projects.id}-projects-title`);
@@ -159,21 +159,18 @@ export function createDesk(root: HTMLElement, redraw: () => void, submit: (comma
           jump('registry-title');
         }, `Registry for ${bound.projects[projectIndex]!.name} in ${bound.name}`),
         button('nav-activity', 'My activity', () => { pages.delete('activity'); jump('activity-title'); }),
-        current && button('nav-new', 'New organization', () => jump('new-title'))),
+        button('nav-new', 'New organization', () => jump('new-title'))),
       page('organizations', 'organization', orgs, 1, org => {
         const key = `org-${org.id}`;
         const target = { orgId: org.id, version: org.version };
         const owner = org.role === 'owner';
         return h('column', { key },
           h('row', { key: `${key}-header` }, text(`${key}-name`, org.name), text(`${key}-role`, org.role)),
-          text(`${key}-identifier`, `Organization ID: ${org.id}`),
           h('row', { key: `${key}-sections` },
             h('column', { key: `${key}-projects` },
               owner && !org.projects.length && text('step', 'Step 2 of 2'),
               text(`${key}-projects-title`, org.role !== 'viewer' && !org.projects.length ? 'Name the first project' : 'Projects'),
               org.role !== 'viewer' && !org.projects.length && text('project-guide', 'Try “Level editor”. This saves the name in Loop Cloud. Your local files stay on your device.'),
-              org.role === 'viewer' ? text(`${key}-hint`, 'View only. Ask an owner for editor access to create projects.')
-                : form(`${key}-project`, 'Project name', 'Create project', name => ({ ...target, action: 'project', name })),
               !org.projects.length && org.role === 'viewer' && text(`${key}-empty`, 'No projects yet.'),
               page(`${key}-files`, 'projects', org.projects, projectPageSize, (project, j) => {
                 const name = text(`${key}-${j}-project`, project.name);
@@ -196,10 +193,12 @@ export function createDesk(root: HTMLElement, redraw: () => void, submit: (comma
                       h('row', { key: 'pair-controls' }, h('input', { key: 'pair-code', label: 'CLI pairing code', disabled, value: drafts.get('pair-code') ?? '' }),
                         button('pair-preview', 'Review import', () => submit({ ...target, action: 'preview', projectId: project.id,
                           userCode: (drafts.get('pair-code') ?? '').trim().toUpperCase() }))))));
-              })),
+              }),
+              org.role === 'viewer' ? text(`${key}-hint`, 'View only. Ask an owner for editor access to create projects.')
+                : form(`${key}-project`, org.projects.length ? 'New project name' : 'Project name', 'Create project', name => ({ ...target, action: 'project', name }))),
             owner && h('column', { key: `${key}-members` }, text(`${key}-members-title`, 'Members'),
-              text(`${key}-hint`, 'Use the exact principal of an account in your tenant. Viewer access starts immediately.'),
-              form(`${key}-invite`, 'Principal', 'Invite viewer', principal => ({ ...target, action: 'invite', principal })),
+              text(`${key}-hint`, 'Ask your teammate for their account ID from the top of their desk. Check they’re in the same account group. Viewer access starts immediately.'),
+              form(`${key}-invite`, 'Teammate’s account ID', 'Invite viewer', principal => ({ ...target, action: 'invite', principal })),
               page(`${key}-roster`, 'members', org.members, 6, ({ principal, role }, j) => {
                 const id = `${key}-${j}`;
                 const next = role === 'viewer' ? 'editor' : 'viewer';
@@ -215,7 +214,8 @@ export function createDesk(root: HTMLElement, redraw: () => void, submit: (comma
                         button(`${id}-confirm`, 'Confirm removal', () => submit({ ...target, action: 'remove', principal }), `Confirm removal: ${principal}`)]
                     : [button(`${id}-change`, `Make ${next}`, () => submit({ ...target, action: 'role', principal, role: next }), `Make ${next}: ${principal}`),
                         button(`${id}-remove`, 'Remove', () => confirm(id), `Remove: ${principal}`)]));
-              }))));
+              }))),
+          text(`${key}-identifier`, `Organization ID: ${org.id}`));
       }),
       current && h('column', { key: 'new-organization' }, text('new-title', 'New organization'), organization),
       h('column', { key: 'personal-activity' },

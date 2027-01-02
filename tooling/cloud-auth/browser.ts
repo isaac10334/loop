@@ -83,9 +83,9 @@ function mount() {
           session && h('button', { key: 'refresh', label: 'Refresh', text: 'Refresh', disabled: !!pending }),
           h('button', { key, label, text: label, loading: pending === key })),
         session ? h('row', { key: 'details' },
-          detail('principal', 'Your principal', session.principal),
-          detail('tenant', 'Tenant', session.tenant),
-          detail('expires', 'Expires', expiry.format(session.expiresAt)))
+          detail('principal', 'Your account ID', session.principal),
+          detail('tenant', 'Account group (tenant)', session.tenant),
+          detail('expires', 'Session expires', expiry.format(session.expiresAt)))
           : key === 'start' && text('instructions', 'Use your invited account to create a project or join your team. Signing in leaves your local files on your device.'),
         !!warning && text('warning', warning),
         session && text('status', pending === 'desk' ? 'Working…' : status),

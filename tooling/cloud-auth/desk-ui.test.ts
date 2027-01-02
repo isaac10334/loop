@@ -39,6 +39,8 @@ test('a new owner moves from organization to project without uploading or inviti
   expect(f.nodes.get('step')?.text).toBe('Step 1 of 2');
   expect(f.nodes.get('join-hint')?.text).toContain('Refresh');
   expect(f.nodes.has('nav-new')).toBe(false);
+  expect(f.nodes.has('nav-activity')).toBe(false);
+  expect(f.nodes.get('join-hint')?.text).toContain('account ID');
   const org = { ...organization('owner'), projects: [] };
   const empty = { ...view };
   view.organizations = [org];
