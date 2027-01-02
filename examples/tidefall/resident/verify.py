@@ -10,6 +10,19 @@ from prepare import ROOT  # Also selects the sibling composed-volume helpers.
 from check import changes, png, require, sha
 
 
+def check_motion(cut, weather, orbit, fracture):
+    # A passing cloud or changing sunlight can move pixels on a fixed beach.
+    # At orbital distance the lower corners must also clear the planet.
+    for label, before, after in (("weather", cut, weather), ("orbit", weather, orbit),
+                                 ("fracture", orbit, fracture)):
+        require(changes(before, after) > 1920*1080//10, f"{label}: stalled view")
+    for x in (0, 1920-128):
+        start = (1920*1040 + x)*4
+        strip = orbit[start:start+128*4]
+        for channel in range(3):
+            require(sum(strip[channel::4]) < 128*32, "orbit: expected dark space below globe")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--loop", type=Path, required=True)
@@ -103,9 +116,10 @@ def main():
     shore = run("shore")
     cut = run("cut", 121, edit=120)
     require(0 < changes(shore, cut) < 1920*1080//100, "expected local shore edit")
-    run("weather", 295)
-    run("orbit", 591)
+    weather = run("weather", 295)
+    orbit = run("orbit", 591)
     fracture = run("fracture", 811)
+    check_motion(cut, weather, orbit, fracture)
     for side in ("east", "west"):
         plan = f"without-{side}"
         for label, image in (("shore", shore), ("fracture", fracture)):
