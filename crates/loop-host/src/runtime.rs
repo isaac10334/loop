@@ -282,6 +282,15 @@ impl Instance {
     /// Stop measuring and collect only ready counters. Incomplete pairs count
     /// as dropped. No guest buffers or pixels are accessed, even at teardown.
     pub fn finish_gpu_timing(&mut self) -> Result<Option<graphics::GpuTiming>> {
+        Ok(self
+            .finish_gpu_timing_with_pending()?
+            .map(|(timing, _)| timing))
+    }
+
+    /// Consume the same report as [Self::finish_gpu_timing], also returning
+    /// the number of pass pairs still awaiting mapping at the final poll.
+    /// The count is included in dropped_samples. Neither method waits.
+    pub fn finish_gpu_timing_with_pending(&mut self) -> Result<Option<(graphics::GpuTiming, u64)>> {
         match self.session.as_mut() {
             Some(session) => session.finish_timing(),
             None => Ok(None),

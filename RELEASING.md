@@ -89,6 +89,12 @@ durations per app and CLI, plus separate candidate GPU counters. Process
 time includes startup and teardown. The 0.3.0 CLI applies keys by frame index
 and lacks scheduled desktop replay and the candidate timing reports.
 
+When the headless report includes `gpuTiming.pendingSamples`, record it
+alongside `droppedSamples`. Pending pairs already count toward the total.
+Keep the [remaining losses](crates/loop-host/src/runtime/graphics/README.md)
+separate and flag incomplete pass timings even if every missing pair was
+still pending. Do not infer a breakdown for older receipts.
+
 After a full comparison, use the [Tidefall recovery example](crates/loop-host/examples/tidefall_recovery/probe.rs)
 on the same Windows Vulkan adapter. Pass the reviewed trial digest and the
 original comparison directory. This command runs the source host headlessly.

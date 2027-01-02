@@ -149,6 +149,15 @@ fn skipped(count: usize, available: bool) -> u64 {
     count.saturating_sub(if available { PASSES } else { 0 }) as u64
 }
 
+// Preserve the original total even if a submission left stamped IDs without
+// a mapping. Only outstanding callbacks can still return a late sample.
+fn finish_counts(dropped: u64, slots: impl Iterator<Item = (usize, bool)>) -> (u64, u64) {
+    slots.fold((dropped, 0), |(total, pending), (pairs, waiting)| {
+        let pairs = pairs as u64;
+        (total + pairs, pending + if waiting { pairs } else { 0 })
+    })
+}
+
 impl Recorder {
     fn poll(&mut self, device: &wgpu::Device) -> Result<()> {
         if self.slots.iter().any(|s| s.pending.is_some()) {
@@ -252,19 +261,25 @@ impl Session {
         }
     }
 
-    pub(in crate::runtime) fn finish_timing(&mut self) -> Result<Option<GpuTiming>> {
+    pub(in crate::runtime) fn finish_timing(&mut self) -> Result<Option<(GpuTiming, u64)>> {
         let Some(mut t) = self.timing.take() else {
             return Ok(None);
         };
         t.poll(&self.device)?;
-        Ok(Some(GpuTiming {
+        let (dropped_samples, pending_samples) = finish_counts(
+            t.dropped,
+            t.slots
+                .iter()
+                .map(|slot| (slot.ids.len(), slot.pending.is_some())),
+        );
+        let timing = GpuTiming {
             timestamp_queries: t.supported,
             retired_slots: if t.supported {
                 SLOTS - t.slots.len()
             } else {
                 0
             },
-            dropped_samples: t.dropped + t.slots.iter().map(|s| s.ids.len() as u64).sum::<u64>(),
+            dropped_samples,
             query_bytes: t.bytes,
             pipelines: t
                 .samples
@@ -280,7 +295,8 @@ impl Session {
             upload_us: t.upload.finish(),
             frame_cpu_us: t.cpu.finish(),
             present_wait_us: t.present.map(Samples::finish),
-        }))
+        };
+        Ok(Some((timing, pending_samples)))
     }
 }
 
@@ -311,6 +327,23 @@ mod tests {
     }
 
     #[test]
+    fn pending_is_a_subset_of_total_losses_in_pass_pairs() {
+        // No timestamp support: every pass was skipped, no callback pending.
+        assert_eq!(
+            finish_counts(skipped(72, false), std::iter::empty()),
+            (72, 0)
+        );
+        // Already lost: eight over the batch cap and three in a retired slot.
+        // Two in-flight mappings hold six pairs. The idle slot adds nothing.
+        let slots = [(4, true), (0, false), (2, true)];
+        assert_eq!(
+            finish_counts(skipped(72, true) + 3, slots.into_iter()),
+            (17, 6)
+        );
+        assert_eq!(finish_counts(0, [(2, false)].into_iter()), (2, 0));
+    }
+
+    #[test]
     #[ignore = "requires live Vulkan"]
     fn opt_in_and_fallback_preserve_command_and_readback_counts() -> Result<()> {
         let program: Program = serde_json::from_str(
@@ -338,7 +371,7 @@ mod tests {
                 instances: 1,
             };
             // Simulate a failed callback before any real queries. Retiring
-            // this slot must leave the remaining three available.
+            // this slot must not affect the pending count.
             let recorder = session.timing.as_mut().unwrap();
             if let Some(slot) = recorder.slots.first_mut() {
                 let (tx, rx) = std::sync::mpsc::channel();
@@ -346,11 +379,20 @@ mod tests {
                 slot.pending = Some(rx);
                 slot.ids.push(0);
             }
+            // Keep another callback unresolved while the remaining slots
+            // service real draws. Its two pairs must still be pending at finish.
+            let (held, rx) = std::sync::mpsc::channel();
+            if let Some(slot) = recorder.slots.get_mut(1) {
+                slot.pending = Some(rx);
+                slot.ids.extend([0, 0]);
+            }
             let commands = vec![draw; 65];
             for _ in 0..10 {
                 session.submit(&commands)?;
             }
-            let timing = session.finish_timing()?.unwrap();
+            let (timing, pending) = session.finish_timing()?.unwrap();
+            drop(held);
+            assert!(session.finish_timing()?.is_none());
             assert_eq!(session.stats().readback_bytes, 0);
             assert_eq!(session.stats().submissions, 10);
             assert_eq!(timing.submit_us.count, 10);
@@ -358,14 +400,15 @@ mod tests {
             let collected = timing.pipelines[0].gpu_us.count as u64;
             assert_eq!(
                 timing.dropped_samples + collected,
-                650 + timing.retired_slots as u64
+                650 + if timing.timestamp_queries { 3 } else { 0 }
             );
             if timing.timestamp_queries {
+                assert!(pending >= 2 && pending + 11 <= timing.dropped_samples);
                 assert_eq!(timing.retired_slots, 1);
                 assert!(request && collected > 0 && timing.dropped_samples >= 11);
                 assert!(timing.query_bytes <= 10 * 64 * PAIR);
             } else {
-                assert_eq!((timing.query_bytes, collected), (0, 0));
+                assert_eq!((timing.query_bytes, collected, pending), (0, 0, 0));
             }
         }
         Ok(())
