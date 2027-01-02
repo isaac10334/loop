@@ -198,6 +198,13 @@ try {
   desktop = await open(await start(true, '-new'));
   await desktop.waitForSelector('#recovery');
   await checkReceipt(desktop, 'Loopback · Browser relay mode\nRun deadline reached\nAttempts 1 of 3\nAccepted builds 0 · No build fee', 'deadline');
+  await pair('relay');
+  await client.fill('#id', await desktop.inputValue('#id'));
+  await client.click('#inspect');
+  await client.waitForFunction(() => document.querySelector('#outcome').textContent === 'No final result reported');
+  assert(await client.isHidden('#build'));
+  await client.click('#reset');
+  await desktop.click('#reset');
   await pair('direct');
   assert.equal(await client.inputValue('#id'), '');
   assert(await client.isHidden('#save'));

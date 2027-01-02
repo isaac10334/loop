@@ -1,3 +1,4 @@
+import { Database } from 'bun:sqlite';
 import { expect, test } from 'bun:test';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -61,4 +62,36 @@ test('the final lease can finish until expiry and only allowlisted facts are cop
   expect(lost.summary).toBe('Paired · Native direct mode\nAttempt limit reached\nAttempts 3 of 3\nAccepted builds 0 · No build fee');
   expect(report({ ...run, status: 'cancelled' }, 'direct', true).title).toBe('Run cancelled');
   expect(report({ ...run, status: run.error }, 'relay', false).summary).not.toContain(run.error);
+});
+
+test('a damaged result blocks only its route and never traps the local controller', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'paired-damage-'));
+  const path = join(dir, 'private.db');
+  try {
+    const builder = new Builder(path);
+    builder.submit();
+    builder.close();
+    const db = new Database(path);
+    db.run("UPDATE runs SET state=json_set(state, '$.status', 'succeeded')");
+    db.close();
+    const app = controls('', false, {
+      relay: execution(new Builder(path)), direct: execution(new Builder(':memory:')),
+    });
+    try {
+      const state = await app.request('state', {});
+      expect(state.status).toBe('unavailable');
+      expect(state.progress).toBeUndefined();
+      expect(state.id).toBeUndefined();
+      await expect(app.request('pair', { route: 'relay', code: 'unused' })).rejects.toThrow('journal');
+      expect((await app.request('state', { route: 'direct' })).status).toBe('empty');
+      await app.request('reset', {});
+      await app.request('stop', {});
+    } finally { await app.close(); }
+  } finally { rmSync(dir, { recursive: true }); }
+});
+
+test('the laptop cannot infer a live worker from a running journal entry', () => {
+  const info = report({ status: 'running', usage: 0 }, 'relay', false);
+  expect(info.title).toBe('No final result reported');
+  expect(info.advice).toContain('desktop');
 });

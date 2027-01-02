@@ -12,17 +12,17 @@ function outcome(run: Result | Progress) {
     case 'failed': return ['Run failed', 'This run is final. Keep the journal and review the failure with the owner.'];
     case 'queued': return ['Waiting for a worker', 'Check the desktop worker. Keep this run and do not submit again.'];
     case 'running':
-      if ('attempts' in run) {
-        if (run.deadline !== undefined && run.observed >= run.deadline)
-          return ['Run deadline reached', 'The worker can no longer finish this run. Keep the journal and check the worker. Do not submit again.'];
-        if (run.expires !== undefined && run.observed >= run.expires) {
-          if (run.attempts >= run.maxAttempts)
-            return ['Attempt limit reached', 'The last lease expired. No retries remain. Keep the journal for review.'];
-          const remaining = run.deadline === undefined ? '' :
-            'At the last check, ' + Math.ceil((run.deadline - run.observed) / 1000) + ' s remained. ';
-          return ['Worker lease expired', remaining + 'Do not submit again. Only the owner can retry before the deadline. ' +
-            'Stop the guide, open the same journal in the owner console, check status and pair again before retry.'];
-        }
+      if (!('attempts' in run))
+        return ['No final result reported', 'Check the lease and deadline on the desktop. Inspect this run again without resubmitting.'];
+      if (run.deadline !== undefined && run.observed >= run.deadline)
+        return ['Run deadline reached', 'The worker can no longer finish this run. Keep the journal and check the worker. Do not submit again.'];
+      if (run.expires !== undefined && run.observed >= run.expires) {
+        if (run.attempts >= run.maxAttempts)
+          return ['Attempt limit reached', 'The last lease expired. No retries remain. Keep the journal for review.'];
+        const remaining = run.deadline === undefined ? '' :
+          'At the last check, ' + Math.ceil((run.deadline - run.observed) / 1000) + ' s remained. ';
+        return ['Worker lease expired', remaining + 'Do not submit again. Only the owner can retry before the deadline. ' +
+          'Stop the guide, open the same journal in the owner console, check status and pair again before retry.'];
       }
       return ['Build in progress', 'Wait for this run. If updates stop, check the lease on the desktop.'];
     default: return ['Run unavailable', 'Check the original desktop journal before taking any action.'];

@@ -39,6 +39,7 @@ function controls() {
     button.disabled = busy || stopped ||
       (['pair', 'build', 'inspect'].includes(button.id) && !ready) ||
       (button.id === 'inspect' && !run.value.trim()) ||
+      (button.id === 'pair' && state?.route === route && state.status === 'unavailable') ||
       (button.id === 'build' && !!run.value.trim());
   }
   remote.readOnly = busy || connected;
@@ -108,7 +109,9 @@ function draw() {
       text('copyReceipt', 'Copy receipt');
     }
   }
-  text('status', active && state.status === 'empty' ? 'Waiting for the laptop...' : '');
+  text('status', !stopped && state.route === route && state.status === 'unavailable'
+    ? 'Cannot read this journal. Keep it for review. Check the original route before pairing.'
+    : active && state.status === 'empty' ? 'Waiting for the laptop…' : '');
   text('path', stopped ? '' : state.path ?? '');
   controls();
 }
