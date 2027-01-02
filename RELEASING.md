@@ -221,6 +221,42 @@ The host rehearsal below verifies the packaged crate. If a new `loop-captp`
 version is missing, stop: neither [Rust publisher](.github/WORKFLOWS.md)
 is authorized for it. A new release route requires separate review.
 
+### Check the packaged workspace engine
+
+From a clean candidate commit run `python conformance/packaged-selection/check.py`.
+Use Python 3.12+, the installed [Rust toolchain](rust-toolchain.toml), a native
+linker and Cargo's standard crates.io cache with the locked core dependencies.
+Use a temporary directory outside any checkout or parent Cargo configuration.
+Missing archives, mismatched checksums or stale exact pins stop the check.
+
+The [driver](conformance/packaged-selection/check.py) packages core with
+`cargo package --frozen --no-verify`. The separate consumer performs the build.
+It uses an empty Cargo home with a directory source containing only the candidate
+and dependency archives checked against both locks. It rejects a deliberately
+wrong core checksum, then builds with `--frozen`. Record the printed Git revision,
+crate SHA-256 and workspace and consumer lock digests with the rehearsal.
+
+The [Rust consumer](conformance/packaged-selection/main.rs) uses
+`selection::evaluate_stored` to preview an edit. Its host checks write rights
+before calling `document::apply_document_cas` inside a storage transaction.
+Expect outline and preview to agree on `studio/title`, change generation once
+and repeat the accepted `snapshot_generation` after a second process reads
+the saved graph. The fixture checks contract mismatch, viewer denial, stale
+preview and CAS conflict. Only graph bytes survive between processes. The
+temporary store and build are discarded. Cargo runs offline without OS network isolation.
+
+The [published baseline](docs/public/installation.md) lists core 0.2.0.
+Current source still declares that version. A local pass cannot establish that
+the published archive exports these APIs. Before shipping changed core bytes,
+choose a new core version and align the exact pins in `loop-host`, `loop-cli`,
+`loop-replay` and `experiments/windows-wgpu`. The [workspace bump](tooling/release-bump.ts)
+leaves core independent. Refresh the root lock and affected standalone locks,
+including the workspace guest, host-plan Wasm, Windows experiment and examples.
+Repeat this check, then follow the publication checks below. For downstream
+acceptance use the new exact registry version and a committed consumer lock,
+remove the local replacement and verify the registry checksum and downloaded
+bytes before repeating the fixture against that release.
+
 ### Host-first Windows release
 
 If the host pins an unpublished `loop-core`, first rehearse [Publish Rust core](.github/workflows/publish-core.yml) on `main` with its own exact `version`, full `expected_sha` and `publish: false`. Review the crate contents and SHA-256. Only with separate authorization request `publish: true` at the same revision. Compare that attempt's archive with the rehearsal before approving `crates`. Cargo repackages on publish: verify the downloaded crate against both the reviewed digest and the registry checksum before proceeding. Stop on a mismatch or uncertain write; inspect the registry before any retry.
