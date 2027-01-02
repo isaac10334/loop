@@ -107,7 +107,8 @@ def schedule(frames, tick, key):
 def presentation(report, frames):
     view = report["presentation"]
     require(view["outputSize"] == view["surfaceSize"] == [1920, 1080]
-            and "RTX 3060" in view["adapter"] and view["targetHz"] == 120,
+            and view["adapter"].partition(" (")[0] == "NVIDIA GeForce RTX 3060"
+            and view["targetHz"] == 120,
             "wrong adapter, cadence or physical surface")
     require(view["exit"] == "frame-limit" and view["presented"] == frames
             and view["captures"] == view["resizes"] == view["warmupFrames"] == 0

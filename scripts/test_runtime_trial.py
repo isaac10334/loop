@@ -37,13 +37,18 @@ class Trials(unittest.TestCase):
 
     def test_raw_stall_and_surface_checks(self):
         view = dict(outputSize=[1920, 1080], surfaceSize=[1920, 1080],
-                    adapter="RTX 3060", targetHz=120, exit="frame-limit", presented=101,
+                    adapter="NVIDIA GeForce RTX 3060 (Vulkan, DiscreteGpu)",
+                    targetHz=120, exit="frame-limit", presented=101,
                     resizes=0, captures=0, warmupFrames=0, gpu={"readbackBytes": 0},
                     intervalUs=dict(count=100, p95=16666, p99=33300))
         raw = [33300001, 90000000] + [16666666]*98
         report = dict(presentation=view, presentIntervalsNs=raw)
         self.assertEqual(trial.presentation(report, 101), {"p95": 16666666, "p99": 33300001})
         self.assertEqual(raw[0], 33300001)
+        for suffix in (" Ti", " Laptop GPU"):
+            wrong = f"NVIDIA GeForce RTX 3060{suffix} (Vulkan, DiscreteGpu)"
+            with self.assertRaisesRegex(ValueError, "wrong adapter"):
+                trial.presentation(dict(report, presentation={**view, "adapter": wrong}), 101)
         for change in (dict(surfaceSize=[960, 540]), dict(resizes=1), dict(captures=1),
                        dict(presented=100), dict(exit="cancelled")):
             with self.assertRaises(ValueError):
