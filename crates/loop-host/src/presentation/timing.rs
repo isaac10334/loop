@@ -44,6 +44,7 @@ pub(super) struct Frame {
 pub(super) struct Timing {
     pub last_present: Option<Instant>,
     interval: Samples,
+    pub(super) intervals_ns: Option<Vec<u64>>,
     cpu: Samples,
     acquire: Samples,
     response: Samples,
@@ -73,6 +74,9 @@ impl Timing {
             let interval = now - previous;
             self.jitter.push(interval.abs_diff(period));
             self.interval.push(interval);
+            if let Some(raw) = &mut self.intervals_ns {
+                raw.push(interval.as_nanos() as u64);
+            }
             if interval > period {
                 self.missed += 1;
                 self.streak += 1;
@@ -131,6 +135,40 @@ mod tests {
         let mut report = super::super::Report::default();
         timing.finish(&mut report);
         report
+    }
+
+    #[test]
+    fn measure_presentation_retains_unsorted_nanoseconds_across_stalls() {
+        let mut timing = Timing::default();
+        assert!(timing.intervals_ns.is_none());
+        timing.intervals_ns = Some(Vec::with_capacity(3));
+        let epoch = Instant::now();
+        let mut clock = Cadence::new(epoch, 1000);
+        let mut now = epoch;
+        for ns in [0, 1_000_123, 52_000_456, 1_000_001] {
+            now += Duration::from_nanos(ns);
+            let start = clock.due();
+            timing.record(
+                &clock,
+                Frame {
+                    start,
+                    acquired: start,
+                    presented: now,
+                    event: None,
+                    capture: None,
+                },
+                false,
+            );
+            clock.advance(now);
+        }
+        assert_eq!(
+            timing.intervals_ns.take().unwrap(),
+            [1_000_123, 52_000_456, 1_000_001]
+        );
+        let mut report = super::super::Report::default();
+        timing.finish(&mut report);
+        assert_eq!(report.interval_us.count, 3);
+        assert_eq!(report.interval_us.max, 52_000);
     }
 
     #[test]

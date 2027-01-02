@@ -51,6 +51,73 @@ Record the candidate receipt against LK-216 and recheck it at LK-207.
 Missing hardware, an unexplained regression or an incomplete route blocks
 qualification. This gate grants no permission to publish.
 
+### Compare staged Windows CLIs
+
+Use [runtime_trial.py](scripts/runtime_trial.py) from the checkout with Python
+3.11 or later. Prepare the [resident Tidefall](examples/tidefall/README.md)
+and [sandstone](examples/composed-volume/README.md) profiles first. Review
+both programs, Components and import bindings. Staging runs the supplied
+executables for version and plan inspection. Use only trusted local files.
+
+Set $baseline and $candidate to absolute paths to the two loop.exe files,
+$driver to the observed driver version and $work to a fresh directory outside
+the checkout. Use verified release bytes for the baseline. A version string
+alone cannot establish release provenance. Add one --artifact PATH per separate
+SDK or provider file to pin its bytes in place. Embedded providers are covered
+by the executable digest.
+
+~~~powershell
+$trial = 'scripts/runtime_trial.py'
+python -B $trial stage "$work/stage" --baseline $baseline --candidate $candidate --driver $driver --flight examples/tidefall/resident/out --volume examples/composed-volume/out
+~~~
+
+Review trial.json, its copied inputs and the four inspection reports. Set $pin
+to the reviewed trial.json SHA-256 printed by stage. Each command below uses
+a fresh output directory and grants GPU access only to app. Stage again after
+any runner, CLI, shader, guest or related artifact changes.
+
+~~~powershell
+python -B $trial smoke "$work/stage" "$work/smoke" --approve $pin
+python -B $trial compare "$work/stage" "$work/compare" --approve $pin
+~~~
+
+Smoke stops the flight at the cut. Compare runs all 1,441 frames. Both check
+the eight-stroke bore, compare separate RGBA captures and reopen saves in
+both directions using separate processes. This checks save rollback without
+replacing an installation. Compare also records three uncaptured process
+durations per app and CLI, plus separate candidate GPU counters. Process
+time includes startup and teardown. The 0.3.0 CLI applies keys by frame index
+and lacks scheduled desktop replay and the candidate timing reports.
+
+**Attended only.** On Windows with an RTX 3060 and room for a 1920 × 1080
+client area, run the following command after reviewing the comparison.
+
+~~~powershell
+python -B $trial attend "$work/stage" "$work/attended" --approve $pin
+~~~
+
+This compares a headless endpoint with four separate candidate windows.
+The first primes the caches. Each subsequent process rebuilds the GPU field
+and measures the entire route without a warmup exclusion. The runner checks
+the surface and output sizes, schedule, checkpoint, chronological intervals
+and both nearest-rank thresholds for each of the three repeats. Inspect
+[the CLI timing fields](docs/public/cli.md) for stalls, missed slots and
+unavailable GPU samples. Retain the staging folder and raw reports together.
+A missing receipt means the run did not complete successfully. A receipt
+covers only the selected checks. Independently verify the release pins,
+default regressions, time to first interaction, peak memory, fuel, physical
+device behavior, fallback and fault trials before promotion.
+
+For a scheduled Windows run against a direct linked profile, add
+`--measure-presentation` to request a client area matching the program output.
+Use `--gpu-for app`, `--frames` between 2 and 16,384 and a fixed schedule
+such as `--key-at 1:KeyE`. Omit warmup, capture and live device input.
+The top-level `presentIntervalsNs` array preserves one nanosecond interval
+between each pair of successful present returns in order, including stalls.
+Check `presentation.surfaceSize`, `outputSize` and `resizes` before comparing
+runs. Windows can choose a different size. The ordinary window still
+requests 960 × 540.
+
 ## Version-bump policy
 
 Bump versions when preparing a release, not for every development commit. During

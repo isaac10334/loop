@@ -43,6 +43,9 @@ pub struct Options {
     /// Sample GPU pass times asynchronously when timestamps are available.
     #[arg(long, requires_all=["approve_plan","gpu_for"], conflicts_with_all=["rgba","capture_every"])]
     gpu_timing: bool,
+    /// Request the output-sized window and raw present intervals for 2..=16384 scheduled frames without warmup.
+    #[arg(long, requires_all=["approve_plan","gpu_for","frames"], conflicts_with_all=["headless","capture_every","exercise_surface"])]
+    measure_presentation: bool,
     /// Request a native resize and inject a key and pointer in a finite windowed run.
     #[arg(long, requires_all=["approve_plan","frames"], conflicts_with="headless")]
     exercise_surface: bool,
@@ -248,28 +251,29 @@ fn launch(
         #[cfg(windows)]
         {
             use loop_host::presentation;
-            let (plan, report) =
+            let (plan, (report, intervals)) =
                 crate::native::start(&linked, false, expected, grants, |linked, grants| {
-                    presentation::run(
-                        linked,
-                        &approved,
-                        grants,
-                        presentation::Options {
-                            max_frames: options.frames.map(u64::from),
-                            target_hz: options.target_hz.unwrap_or(120),
-                            warmup_frames: options.warmup_frames.unwrap_or(0),
-                            capture_every: options.capture_every,
-                            gpu_timing: options.gpu_timing,
-                            scripted: options.exercise_surface,
-                            schedule,
-                            cancelled: Some(Box::new(move || {
-                                crate::dev::cancellation_requested()
-                                    || input.as_ref().is_some_and(|p| (p.revoked)())
-                            })),
-                            checkpoint,
-                            ..Default::default()
-                        },
-                    )
+                    let window = presentation::Options {
+                        max_frames: options.frames.map(u64::from),
+                        target_hz: options.target_hz.unwrap_or(120),
+                        warmup_frames: options.warmup_frames.unwrap_or(0),
+                        capture_every: options.capture_every,
+                        gpu_timing: options.gpu_timing,
+                        scripted: options.exercise_surface,
+                        schedule,
+                        cancelled: Some(Box::new(move || {
+                            crate::dev::cancellation_requested()
+                                || input.as_ref().is_some_and(|p| (p.revoked)())
+                        })),
+                        checkpoint,
+                        ..Default::default()
+                    };
+                    if options.measure_presentation {
+                        presentation::measure(linked, &approved, grants, window)
+                    } else {
+                        presentation::run(linked, &approved, grants, window)
+                            .map(|r| (r, Vec::new()))
+                    }
                 })?;
             ensure!(
                 report.exit != "cancelled" && !crate::dev::cancellation_requested(),
@@ -283,10 +287,11 @@ fn launch(
             if let Some(output) = options.write_state {
                 create(&output, &report.last_response)?;
             }
-            println!(
-                "{}",
-                Decision::Invoked.report(json!({"hostPlanId":plan.plan_id,"sha256":linked.sha256(),"componentSha256":linked.component_sha256(),"presentation":report}))
-            );
+            let mut result = json!({"hostPlanId":plan.plan_id,"sha256":linked.sha256(),"componentSha256":linked.component_sha256(),"presentation":report});
+            if options.measure_presentation {
+                result["presentIntervalsNs"] = json!(intervals);
+            }
+            println!("{}", Decision::Invoked.report(result));
             return Ok(());
         }
     }
@@ -338,6 +343,46 @@ fn launch(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn measure_presentation_requires_a_finite_desktop_gpu_run() {
+        use clap::Parser;
+        let parse = |args: &[&str]| {
+            let mut run = vec![
+                "loop",
+                "run",
+                "app.loop.toml",
+                "--measure-presentation",
+                "--approve-plan",
+                "pin",
+            ];
+            run.extend_from_slice(args);
+            crate::Cli::try_parse_from(run)
+        };
+        assert!(parse(&["--frames", "3"]).is_err());
+        assert!(parse(&["--gpu-for", "app"]).is_err());
+        for extra in [
+            &["--headless"][..],
+            &["--capture-every", "1"],
+            &["--exercise-surface"],
+        ] {
+            let mut args = vec!["--gpu-for", "app", "--frames", "3"];
+            args.extend_from_slice(extra);
+            assert!(parse(&args).is_err());
+        }
+        assert!(
+            parse(&[
+                "--gpu-for",
+                "app",
+                "--frames",
+                "3",
+                "--gpu-timing",
+                "--key-at",
+                "1:KeyE"
+            ])
+            .is_ok()
+        );
+    }
+
     #[test]
     fn gpu_timing_requires_an_approved_gpu_run_without_capture() {
         use clap::Parser;
