@@ -131,6 +131,18 @@ impl Options {
         Ok(())
     }
 
+    fn measurement_frames(&self) -> Result<u64> {
+        let frames = self.max_frames.unwrap_or_default();
+        ensure!(
+            (2..=16_384).contains(&frames)
+                && self.schedule.is_some()
+                && self.capture_every.is_none()
+                && self.warmup_frames == 0,
+            "E_PRESENT_MEASUREMENT: require 2..16384 scheduled frames without capture or warmup"
+        );
+        Ok(frames)
+    }
+
     fn cancelled(&self) -> bool {
         self.cancelled.as_ref().is_some_and(|f| f())
     }
@@ -202,8 +214,40 @@ pub fn run(
     linked: &Linked,
     approved_sha256: &str,
     grants: Grants,
-    mut options: Options,
+    options: Options,
 ) -> Result<Report> {
+    run_inner(linked, approved_sha256, grants, options, None).map(|(report, _)| report)
+}
+
+/// Like [run], requesting the approved program's physical output dimensions.
+/// Requires 2..=16,384 scheduled frames without capture or warmup. Returns
+/// chronological nanoseconds between successive queue.present returns, not
+/// scanout timestamps. Rejects incomplete runs. Check the actual surface size
+/// and resize count in the report before comparing different runs.
+pub fn measure(
+    linked: &Linked,
+    approved_sha256: &str,
+    grants: Grants,
+    options: Options,
+) -> Result<(Report, Vec<u64>)> {
+    let frames = options.measurement_frames()?;
+    let (report, intervals) = run_inner(linked, approved_sha256, grants, options, Some(frames))?;
+    ensure!(
+        report.exit == "frame-limit"
+            && report.presented == frames
+            && intervals.len() as u64 == frames - 1,
+        "E_PRESENT_MEASUREMENT: incomplete presentation series"
+    );
+    Ok((report, intervals))
+}
+
+fn run_inner(
+    linked: &Linked,
+    approved_sha256: &str,
+    grants: Grants,
+    mut options: Options,
+    measure_frames: Option<u64>,
+) -> Result<(Report, Vec<u64>)> {
     let start = Instant::now();
     options.validate()?;
     ensure!(
@@ -211,10 +255,16 @@ pub fn run(
         "E_INPUT_SCHEDULE: live device grants forbidden"
     );
     Instance::check_grants(linked, approved_sha256, &grants)?;
-    ensure!(
-        linked.program().is_some(),
-        "presentation requires a GPU program"
-    );
+    let program = linked
+        .program()
+        .context("presentation requires a GPU program")?;
+    let mut timing = Timing::default();
+    if let Some(frames) = measure_frames {
+        let output: crate::runtime::graphics::Program = serde_json::from_slice(program)?;
+        options.size = [output.width, output.height];
+        // The finite frame limit stops the event loop after exactly this many intervals.
+        timing.intervals_ns = Some(Vec::with_capacity((frames - 1) as usize));
+    }
     let event_loop = EventLoop::builder().with_any_thread(true).build()?;
     let mut app = App {
         replacement: options
@@ -242,7 +292,7 @@ pub fn run(
         view: None,
         outcome: None,
         controls: Controls::default(),
-        timing: Timing::default(),
+        timing,
     };
     event_loop.run_app(&mut app)?;
     app.report.exit = app.outcome.take().context("unexpected event loop exit")??;
@@ -253,8 +303,9 @@ pub fn run(
         .map(|s| s.delivery(app.report.presented));
     app.report.input_events = app.controls.events;
     app.report.last_capture_sha256 = app.capture.as_deref().map(crate::profile::digest);
+    let intervals = app.timing.intervals_ns.take().unwrap_or_default();
     std::mem::take(&mut app.timing).finish(&mut app.report);
-    Ok(std::mem::take(&mut app.report))
+    Ok((std::mem::take(&mut app.report), intervals))
 }
 
 struct App<'a> {
@@ -610,6 +661,33 @@ mod tests {
         assert!(options.validate().is_ok());
         options.scripted = true;
         assert!(options.validate().is_err());
+    }
+
+    #[test]
+    fn measure_presentation_requires_a_bounded_schedule_and_no_capture() {
+        let mut options = Options {
+            max_frames: Some(3),
+            ..Default::default()
+        };
+        assert!(options.measurement_frames().is_err());
+        for frames in [1, 2, 16_384, 16_385] {
+            options.max_frames = Some(frames);
+            options.schedule = Some(
+                crate::runtime::schedule::Schedule::new(frames, [(0, "A".into())], None).unwrap(),
+            );
+            assert_eq!(
+                options.measurement_frames().is_ok(),
+                matches!(frames, 2 | 16_384)
+            );
+        }
+        options.max_frames = Some(3);
+        options.schedule =
+            Some(crate::runtime::schedule::Schedule::new(3, [(0, "A".into())], None).unwrap());
+        options.capture_every = Some(1);
+        assert!(options.measurement_frames().is_err());
+        options.capture_every = None;
+        options.warmup_frames = 1;
+        assert!(options.measurement_frames().is_err());
     }
 
     #[test]
