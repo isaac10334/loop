@@ -89,6 +89,25 @@ durations per app and CLI, plus separate candidate GPU counters. Process
 time includes startup and teardown. The 0.3.0 CLI applies keys by frame index
 and lacks scheduled desktop replay and the candidate timing reports.
 
+After a full comparison, use the [Tidefall recovery example](crates/loop-host/examples/tidefall_recovery/probe.rs)
+on the same Windows Vulkan adapter. Pass the reviewed trial digest and the
+original comparison directory. This command runs the source host headlessly.
+It reads the pinned guest and staged results without launching either CLI.
+
+~~~powershell
+cargo run --locked --offline -p loop-host --all-features --example tidefall_recovery -- "$work/stage" $pin "$work/compare"
+~~~
+
+At flight step 810 the example requests a second logical device limited to
+2048-pixel textures. Expect E_GPU_LIMIT for the 4096-pixel tiles and an
+unchanged, still advancing original scene. The example destroys its own
+logical device, waits for the callback, checks revoked access and releases
+the resources. It restores the edited checkpoint on a fresh device and
+compares the split frame, next frame and final pixels and state. Save the
+JSON with the comparison. This checks explicit teardown and reconstruction
+on one adapter. It cannot establish physical device loss, successful hot
+reload or operation on a different GPU.
+
 **Attended only.** On Windows with an RTX 3060 and room for a 1920 × 1080
 client area, run the following command after reviewing the comparison.
 
