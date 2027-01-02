@@ -1,6 +1,7 @@
 """Cold recovery and migration rollback. Run unprivileged in a fresh Linux network namespace."""
 from contextlib import contextmanager
 from http.client import HTTPConnection
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -9,6 +10,7 @@ import secrets
 import select
 import shutil
 import socket
+import stat
 import subprocess as sp
 import sys
 import tempfile
@@ -163,17 +165,22 @@ def desk(root, token, releases, binding=None):
         return result
 
 
-def proof(root):
+def proof(root, paired=None):
     original, candidate = Stores('original'), Stores('candidate')
     backup, migrated = root / 'backup', root / 'migrated'
     with tempfile.TemporaryDirectory(dir=root) as directory:
         source = Path(directory)
         with original.run(source, fresh=True):
-            owner, pins = private['active_component'](origin, original.admin)
+            fixture = {} if paired is None else dict(wasm=paired, world='example:paired/calculator@1.0.0')
+            owner, pins = private['active_component'](origin, original.admin, **fixture)
             first, fork, _ = pins
             foreign = private['tenant'](origin, original.admin, 'foreign')
-            service = grant(owner)
-            binding = desk(source, service, [first, fork])
+            if paired is None:
+                service = grant(owner)
+                binding = desk(source, service, [first, fork])
+            else:
+                assert all(pin['visibility'] == 'private' and pin['wit_world'] == fixture['world']
+                           for pin in (first, fork))
             baseline = export(owner)
             original.inventory(owner, baseline, pins, foreign)
         shutil.copytree(source, backup, ignore=shutil.ignore_patterns('*.sock'))
@@ -183,25 +190,31 @@ def proof(root):
         shutil.copytree(backup, restored, dirs_exist_ok=True)
         with original.run(restored):
             original.inventory(owner, baseline, pins, foreign)
-            desk(restored, service, [first, fork], binding)
+            if paired is None:
+                desk(restored, service, [first, fork], binding)
     shutil.copytree(backup, migrated, ignore=shutil.ignore_patterns('pg', 'objects'))
     with candidate.run(migrated, fresh=True):
         new = api(origin, 'import', admin=candidate.admin, body=dict(bundle=baseline, issue_admin_token=True))['token']
-        for stale in (owner, service):
-            api(origin, 'orgs', 401, stale)
+        api(origin, 'orgs', 401, owner)
+        if paired is None:
+            api(origin, 'orgs', 401, service)
         candidate.inventory(new, baseline, pins, private['tenant'](origin, candidate.admin, 'foreign'))
-        replacement = grant(new)
-        desk(migrated, replacement, [first, fork], binding)
-        withdraw(new, fork)
-        desk(migrated, replacement, [first], binding)
-        changed = export(new)
-        assert changed['truth_events'][:-1] == baseline['truth_events']
-        event = changed['truth_events'][-1]
-        assert event['kind'] == 'component.withdrawn' and event['payload']['release_id'] == fork['release_id']
+        if paired is None:
+            replacement = grant(new)
+            desk(migrated, replacement, [first, fork], binding)
+            withdraw(new, fork)
+            desk(migrated, replacement, [first], binding)
+            changed = export(new)
+            assert changed['truth_events'][:-1] == baseline['truth_events']
+            event = changed['truth_events'][-1]
+            assert event['kind'] == 'component.withdrawn' and event['payload']['release_id'] == fork['release_id']
     print('Candidate stopped and retained. Rolling back under freeze.', flush=True)
     rollback = shutil.copytree(backup, root / 'rollback')
     with original.run(rollback):
         original.inventory(owner, baseline, pins, foreign)
+        if paired is not None:
+            api(origin, 'orgs', 401, new)
+            return  # No desk binding or withdrawal in the paired writer drill.
         api(origin, 'orgs', 401, replacement)
         withdraw(owner, fork)
         listing = private['listing'](origin, 'active', owner)
@@ -216,12 +229,38 @@ def proof(root):
         desk(rollback, service, [first], binding)
 
 
+# Pin the exact wasm-tools 1.263.0 wrapper independently of the transport.
+ANSWER = 'bdd1b01f276add8b8c7b04f5143e8dbc3fd60f89068f8cfd3cf1d9a25e1a57ae'
+
+
+def paired_component(path):
+    with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), 'rb') as stream:
+        if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+            raise ValueError('Expected a regular Component file')
+        data = stream.read(269)
+    if hashlib.sha256(data).hexdigest() != ANSWER:
+        raise ValueError('Unexpected paired Component')
+    return data
+
+
 if __name__ == '__main__':
-    if (not __debug__ or len(sys.argv) != 3 or os.getuid() == 0 or socket.if_nameindex() != [(1, 'lo')]
+    paired = sys.argv[1:2] == ['--approve-paired']
+    if (not __debug__ or len(sys.argv) != (4 if paired else 3) or os.getuid() == 0
+            or socket.if_nameindex() != [(1, 'lo')]
             or any(Path('/proc/net/' + name).read_text().splitlines()[1:] for name in ('tcp', 'tcp6'))):
-        sys.exit('Run unprivileged in a fresh loopback-only network namespace: test-desk-recovery.py RECOVER_JS BIN_DIR')
-    binaries = Path(sys.argv[2]).resolve(strict=True)
+        sys.exit('Run unprivileged in a fresh loopback-only network namespace: '
+                 'test-desk-recovery.py RECOVER_JS BIN_DIR or --approve-paired COMPONENT BIN_DIR')
+    # The paired recipe nests a single non-root mapping inside the namespace
+    # creator. Refuse the initial user namespace even on a loopback-only host.
+    if paired and Path('/proc/self/uid_map').read_text().split() != [str(os.getuid()), '0', '1']:
+        sys.exit('Use the isolated user and network namespaces in the paired recipe')
+    binaries = Path(sys.argv[-1]).resolve(strict=True)
     os.umask(0o077)
+    component = paired_component(Path(sys.argv[2])) if paired else None
     with tempfile.TemporaryDirectory(dir='/dev/shm') as directory:
-        proof(Path(directory))
-    print('Cold recovery, migration, rollback and withdrawal reconciliation passed. Temporary stores removed.')
+        proof(Path(directory), component)
+    if paired:
+        print('Paired Component, two private pins, foreign denial, cold restore, migration and rollback passed. '
+              'Temporary stores removed. Writer API only.')
+    else:
+        print('Cold recovery, migration, rollback and withdrawal reconciliation passed. Temporary stores removed.')

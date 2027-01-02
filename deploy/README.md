@@ -87,6 +87,44 @@ The [drill](test-desk-recovery.py) uses local trust authentication for disposabl
 
 The test removes its temporary stores under `/dev/shm` on exit. After interruption, confirm the namespace processes have stopped before removing only this run's private files and build output. This same-version exercise keeps secrets in memory across phases. It does not test key escrow, encrypted transport of backups, a binary downgrade or recovery from an actual region loss.
 
+#### Recover a paired build through the private writer
+
+Use only the reviewed public [answer job](../examples/paired-build/profile.ts).
+With Bun and wasm-tools 1.263.0 already installed, choose a new file in a
+private temporary directory. The first approval runs one in-process pairing
+and exports its result. No listener or remote peer is involved.
+
+```sh
+bun --no-env-file deploy/desk/paired.ts --approve-local-answer "$out/answer.wasm"
+```
+
+The peer verifies the 39-byte module and calls `answer` for 42. The producer
+wraps the same journal bytes as `example:paired/calculator@1.0.0`, validates
+the Component and extracts the module to compare it with the original.
+Transfer only the 268-byte Component. Its SHA-256 must be
+`bdd1b01f276add8b8c7b04f5143e8dbc3fd60f89068f8cfd3cf1d9a25e1a57ae`.
+A matching file alone cannot prove that a fresh job ran.
+
+For the second approval use the disposable Linux prerequisites above with
+`unshare`, `ip` and a verified `loop-cloud-serve` in `$bin`. Run as a regular
+user with an absolute trusted PATH. The outer namespace brings up only its
+own loopback. The inner mapping runs the drill as the original non-root UID.
+
+```sh
+env -i PATH="$PATH" HOME=/nonexistent unshare -Urn sh -ec '
+  ip link set lo up
+  exec unshare --map-user="$1" --map-group="$2" python3 -B deploy/test-desk-recovery.py \
+    --approve-paired "$3" "$4"
+' sh "$(id -u)" "$(id -g)" "$out/answer.wasm" "$bin"
+```
+
+The writer creates a private release and fork in fresh PostgreSQL and S3
+stores. It checks both pins, lineage, exact bytes and foreign denial after
+cold restore, portable import and rollback. Each store rejects the other
+store's owner grant. Keep the two success messages as the receipt and remove
+the temporary Component after review. This path skips desk login, CLI,
+adapter and withdrawal checks. Run the full drill above for those claims.
+
 #### Cost and exit plan for a US host
 
 Design candidate checked 2026-12-30, with no order or deployment. Use one Linux B3-8 in [Vint Hill, Virginia](https://us.ovhcloud.com/public-cloud/regions-availability/) with the units above. Treat this as [one availability zone](https://us.ovhcloud.com/public-cloud/object-storage/classes/). [Standard support](https://us.ovhcloud.com/support-levels/standard/) covers infrastructure incidents. The operator owns application recovery.
