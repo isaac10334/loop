@@ -1,4 +1,5 @@
 /** Local capability sketches and the generation editor. Never compile or evaluate input. */
+import { mountControl } from '../appearance/control.js';
 import { defineCapability, type Capability } from "@loop-kit/capabilities";
 import { createHost } from "@loop-kit/host";
 import { h, type UiEvent } from '@loop-kit/ui';
@@ -284,7 +285,14 @@ export function mountAuthor(container: HTMLElement, signal: AbortSignal,
   next.target = '_blank';
   next.rel = 'noopener';
   container.classList.add('market-desk');
-  container.append(heading.root, label, view.root, next);
+  const source = doc.createElement('div');
+  source.append(label);
+  container.append(heading.root, source, view.root, next);
+  const baseSize = parseFloat(win.getComputedStyle(editor).fontSize);
+  mountControl(source, signal, {
+    host: 'site', scope: 'source-zoom', label: 'Text zoom', unit: '%', min: 75, max: 200, value: 100,
+    show(value) { editor.style.fontSize = value === 100 ? '' : baseSize * value / 100 + 'px'; },
+  });
 
   let active: Generation = { number: 1, source: seed.source, capabilities: seed.capabilities, sha256: seed.sha256 };
   const history: Generation[] = [];

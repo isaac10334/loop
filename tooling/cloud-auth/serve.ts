@@ -1,4 +1,5 @@
 import { join } from 'node:path';
+import resinCss from '../../site/appearance/resin.css' with { type: 'text' };
 import visualCss from '../../site/appearance/visual.css' with { type: 'text' };
 import panelCss from '../../site/appearance/panel.css' with { type: 'text' };
 import type { IdentityProvider, Invitation } from './contracts';
@@ -48,7 +49,7 @@ export async function serve(provider: IdentityProvider, invitations: Invitation[
   if (!script) throw Error('Missing sign-in UI');
   // Embed the shared styles at build time so supervised hosts need no source checkout.
   const css = [await Bun.file(join(import.meta.dir, 'browser.css')).text(),
-    await Bun.file(join(import.meta.dir, 'retry.css')).text(), visualCss, panelCss].join('\n');
+    await Bun.file(join(import.meta.dir, 'retry.css')).text(), visualCss, panelCss, resinCss].join('\n');
   const assets = new Map<string, [BodyInit, string]>([
     ['/', [page, 'text/html; charset=utf-8']],
     ['/browser.js', [script, 'text/javascript']],

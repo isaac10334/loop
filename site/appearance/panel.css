@@ -79,3 +79,61 @@ dialog.appearance-dialog {
   [data-appearance]:not([data-host=desk]) button.appearance-launch { padding:10px; gap:10px }
   [data-appearance]:not([data-host=desk]) .appearance-launch [data-loop-preview] { width:54px }
 }
+
+.appearance-dialog .spring[hidden] { display:none }
+.appearance-dialog .spring { display:flex; align-items:center; flex-wrap:wrap; gap:0 18px; margin:0 0 14px; padding:0; border:0; min-width:0 }
+.spring legend { font-size:14px; font-weight:700; padding:0 }
+.appearance-dialog .spring label { display:flex; align-items:center; gap:6px; min-height:44px; margin:0; cursor:pointer }
+.appearance-dialog .spring input { width:18px; height:18px; min-height:0; padding:0; accent-color:#00666b }
+.appearance-dialog .spring p { flex-basis:100%; margin:0 }
+@media (prefers-reduced-motion:no-preference) and (forced-colors:none) { .spring span { display:none } }
+.appearance-sample { flex-wrap:wrap }
+.appearance-sample strong { flex:1 }
+.scrub-control { flex-basis:100%; min-width:0; font:550 14px/1.4 'DM Sans',system-ui,sans-serif }
+@media (min-width:760px) {
+  .market-desk .scrub-control { display:grid; grid-template-columns:1fr auto; column-gap:22px; align-items:center }
+  .market-desk .scrub-control button { grid-column:2; grid-row:1 / 3 }
+}
+.market-desk .scrub-control { margin:16px 0; color:var(--m-ink) }
+.scrub-control > div:first-child,.practice > div:first-child,.interaction-dialog header {
+  display:flex; align-items:center; justify-content:space-between; font-variant-numeric:tabular-nums;
+}
+.scrub-control [data-scrub],.practice [data-scrub] {
+  position:relative; height:44px; margin:6px 0; padding:0; touch-action:pan-y; user-select:none; cursor:pointer;
+  background:linear-gradient(to right,#126599 var(--scrub-position),#859bab 0) center / 100% 5px no-repeat;
+}
+[data-scrub]:focus-visible,.interaction-dialog :focus-visible,.scrub-control button:focus-visible {
+  outline:3px solid #2984cc; outline-offset:2px;
+}
+[data-scrub] [data-thumb] { position:absolute; inset-block:0; touch-action:none; cursor:ew-resize }
+[data-scrub] [data-thumb]::before {
+  content:""; position:absolute; left:50%; margin-left:-13px; top:6px; width:26px; height:32px;
+  border:2px solid white; box-sizing:border-box; border-radius:9px; background:#124e79; box-shadow:0 1px 4px #0d2d5180;
+}
+.scrub-control button,.interaction-dialog button,.interaction-dialog input {
+  font:600 14px/1.25 'DM Sans',system-ui,sans-serif; border:1px solid #b6c9d4; border-radius:9px;
+  color:#124e79; background:white; min-height:44px; cursor:pointer; padding:8px 12px; margin:0;
+}
+.scrub-control button { width:100% }
+dialog.interaction-dialog {
+  box-sizing:border-box; position:fixed; inset:0; margin:auto; padding:22px; width:min(480px,94vw);
+  max-height:92dvh; overflow:auto; overscroll-behavior:contain; color-scheme:light; color:#172839;
+  background:white; border:1px solid #cbd4da; border-radius:20px; font:500 15px/1.45 'DM Sans',system-ui,sans-serif;
+}
+.interaction-dialog::backdrop { background:#06192e88 }
+.interaction-dialog h2 { margin:0; font:700 25px/1.3 'DM Sans',system-ui,sans-serif }
+.interaction-dialog small { color:#466175; font-weight:700; text-transform:uppercase; letter-spacing:.1em }
+.practice { padding:16px 18px 8px; background:#e4f0f3; border-radius:12px }
+.practice [data-thumb] { background:#1265991a; border-radius:9px }
+.parameters { display:grid; grid-template-columns:repeat(3,1fr); gap:10px; margin-top:16px }
+.parameters label { display:grid; grid-template-rows:1fr auto auto; gap:5px; color:#395268; font-size:14px; min-width:0 }
+.parameters input { min-width:0; width:100%; box-sizing:border-box; font-size:17px; cursor:text }
+.interaction-dialog p { margin:12px 0; color:#395268; font-size:14px }
+.interaction-dialog footer { display:flex; flex-wrap:wrap; gap:8px }
+.interaction-dialog footer button:first-child { flex:1; background:#124e79; color:white }
+.interaction-dialog button:disabled { opacity:.55; cursor:default }
+.interaction-dialog [role=status] { margin-bottom:0; font-weight:650 }
+@media (forced-colors:active) {
+  [data-scrub] { outline:1px solid CanvasText }
+  [data-scrub] [data-thumb]::before { border-color:ButtonText }
+}
