@@ -92,14 +92,13 @@ def tenant(base, admin, slug):
     return api(base, 'orgs', 201, body=dict(slug=slug, display_name=slug), admin=admin)['token']
 
 
-def active_component(base, admin):
+def active_component(base, admin, *, wasm=b'\0asm\x0d\0\x01\0', world='example:demo/test@1.0.0'):
     """Keep two active pins to identical bytes alongside the withdrawal fixture."""
     owner = tenant(base, admin, 'active')
-    wasm = b'\0asm\x0d\0\x01\0'  # Empty Component, not a core module.
     digest = hashlib.sha256(wasm).hexdigest()
     destination = dict(create_only=True, require_component=True, expected_visibility='private')
     request = dict(org_slug='active', project_slug='default', name='original', version='1.0.0',
-                   wit_world='example:demo/test@1.0.0', wasm_base64=base64.b64encode(wasm).decode(),
+                   wit_world=world, wasm_base64=base64.b64encode(wasm).decode(),
                    expected_sha256=digest, **destination)
     source = api(base, 'components', 201, owner, request)['component']
     fork = api(base, exact(source, '/fork'), 201, owner,
