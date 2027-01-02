@@ -159,12 +159,11 @@ body:has(#app.signed-in) { align-items: start; padding: clamp(.65rem, 3vw, 2.6re
   background: var(--paper);
   border-color: var(--line);
 }
-.signed-in [data-loop-key$="-files"] > [data-loop-key$="-entry"]:focus-within {
+.signed-in [data-loop-key$="-files"] > [data-loop-key$="-entry"]:has(> [data-loop-key$="-project"]:focus) {
   background: var(--paper);
-  border-inline-start: .25rem solid var(--accent);
-  padding-inline: 1rem;
+  box-shadow: inset .25rem 0 var(--accent);
 }
-[data-loop-key$="-project"] { font-size: 1.125rem; }
+[data-loop-key$="-project"] { font-size: 1.125rem; padding-inline-start: .75rem; }
 [data-loop-key$="-project"]::before { content: ''; display: inline-block; width: .55rem; height: .55rem; margin-inline-end: .6rem; border: 2px solid var(--accent); border-radius: 50%; }
 :is([data-loop-key$="-empty"], [data-loop-key$="-hint"], [data-loop-key="guide"], [data-loop-key$="-pager"]) { font-size: .92rem; color: var(--muted); }
 :where(#app) input {

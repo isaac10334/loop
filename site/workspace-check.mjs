@@ -36,11 +36,13 @@ try {
     await page.waitForURL(url => url.hash === '#workspace');
     assert.match(await workspace.locator('[data-guide]').innerText(), /Acquire/);
     assert(await action('phase').isHidden());
+    assert(await workspace.locator('[data-editor]').isHidden());
     await fits();
     assert(await expand.isDisabled());
     await workspace.locator('[data-inspect]').focus();
     await page.keyboard.press('Enter');
     assert(await action('details').isVisible());
+    assert(await workspace.locator('[data-editor]').isVisible());
     assert.match(await action('details').innerText(), /Source transfer · 0 bytes/);
     await page.keyboard.press('Tab');
     assert(await action('acquire').evaluate(el => el === document.activeElement));

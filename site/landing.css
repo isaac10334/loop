@@ -200,7 +200,7 @@
 #workspace [data-loop-key=message]:empty { display:none }
 #workspace [data-loop-key=logTitle] { font-weight:650 }
 #workspace [data-loop-key=audit] { font:13px/1.6 var(--mono) }
-.shutter-editor:has([aria-expanded=false]):has([data-phase=missing]) :is([data-editor],[data-loop-key=phase]),
+#workspace .shutter-editor:has([aria-expanded=false]):has([data-phase=missing]) :is([data-editor],[data-loop-key=phase]),
 .shutter-editor:has([aria-expanded=false]) :is([data-loop-key=active],[data-loop-key=details],[data-loop-key=logTitle],[data-loop-key=audit]) { display:none }
 #workspace [data-manager] [data-loop-key=revoke]:enabled:not(:hover) { background:var(--paper); color:var(--ink) }
 #workspace [data-reset] { margin-top:12px }

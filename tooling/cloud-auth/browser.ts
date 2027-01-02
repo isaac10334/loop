@@ -207,11 +207,13 @@ function mount() {
           clear();
           if (previous) warning = 'Your session ended. Sign in again to continue.';
         } else if (command && response.status === 400) {
-          warning = command.action === 'invite' ? 'Check the exact principal and try again.' : 'Check the name. Use 1 to 64 characters.';
+          warning = command.action === 'invite' ? 'Check the exact account ID and try again.' : 'Check the name. Use 1 to 64 characters.';
         } else if (command && (response.status === 403 || response.status === 409)) {
           clear();
           warning = response.status === 403
-            ? 'Access denied. Check your permissions and the principal’s tenant. Review the refreshed list before trying again.'
+            ? command.action === 'invite'
+              ? 'Access denied. Check your permissions, the account ID and the account group before trying again.'
+              : 'Access denied. Check your permissions and review the refreshed list before trying again.'
             : 'This change conflicts with current data. Review the refreshed list before trying again.';
           pending = undefined;
           return refresh();
